@@ -48,7 +48,7 @@ from livepeer_builder.protocols import (
 )
 from livepeer_builder.services.actor_writes import ActorWrites
 from livepeer_builder.services.allocation_delivery import DeliverySecrets, delivered
-from livepeer_builder.services.allocation_read import for_a_builder, known, with_allowance
+from livepeer_builder.services.allocation_read import for_a_builder, known_actors, with_allowance
 from livepeer_builder.services.grants import allotted_from_grant, idempotency_key, manager_for_command
 from livepeer_builder.services.ledger import OperationLedger, RunningOperation
 from livepeer_builder.services.payment_keys import BEGAN_ON, PREVIOUS_CUSTODY, PaymentKeys, recorded_secret
@@ -290,18 +290,8 @@ class PaymentsService:
         scope = tenant_id or (None if admin.credential_kind == "clearinghouse_admin" else admin.tenant_id)
         resource = None if scope is None else ResourceRef(kind="actor", tenant_id=scope)
         self._policy.check(admin, Operation.ADMIN_READ, resource)
-        allocations = {(a.tenant_id, a.actor_id): a for a in await self._store.list_actors(scope)}
-        sightings = {(s.tenant_id, s.actor_id): s for s in await self._store.list_sightings(scope)}
-        listed = [
-            known(key, allocations.get(key), sightings.get(key))
-            for key in sorted(allocations.keys() | sightings.keys())
-        ]
-        return [
-            actor
-            for actor in listed
-            if (allotted is None or actor.allotted == allotted)
-            and (status is None or (actor.allocation is not None and actor.allocation.status == status))
-        ][:limit]
+        rows, seen = await self._store.list_actors(scope), await self._store.list_sightings(scope)
+        return known_actors(rows, seen, status=status, allotted=allotted)[:limit]
 
     async def get_actor(self, admin: ActorContext, tenant_id: str, actor_id: str) -> ActorAllocation:
         resource = ResourceRef(kind="actor", tenant_id=tenant_id, owner_actor_id=actor_id)

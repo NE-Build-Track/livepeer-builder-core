@@ -18,6 +18,28 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to query names that are refused (#158)
+
+On 29 November 2026 every route the engine registers began to refuse a query name it does not declare:
+a 422 that names it, before the route does anything. Until then such a name was ignored, and the request
+was answered as if it had not sent it: `GET /v1/keys?application_id=acme` answered a clearinghouse admin
+every tenant's keys, and `GET /v1/clearinghouse/tenants/{tenant_id}/actors?provisioned=false` the
+allotted actors too. A request body already refused a field it does not know (#163 review).
+
+| What | Before | Now |
+| --- | --- | --- |
+| A query name the route does not declare, on any route of the engine, `/livez` and `/readyz` included | Ignored: the route answered as without it | 422, with one entry for each such name: `{"type": "extra_forbidden", "loc": ["query", "<name>"], "msg": "Extra inputs are not permitted", "input": "<what was sent>"}` ([access.md](access.md#answers)) |
+| `GET /v1/clearinghouse/actors?tenant_id=...` | 200, the credential's own tenant: the name was not read | 422: the route declares no `tenant_id` |
+| A request with no credential, or one the listener or the route refuses | 401, 403 | The same, before its query is read |
+| The names a route declares (`app`, `stream`, `limit`, `before`, `after`, `cursor`, `tenant_id`, `actor_id`, `allocation_id`, `start`, `end`, `status`, `allotted`) | Read | The same |
+| FastAPI's own pages (`/openapi.json`, `/docs`, `/redoc`), and a route an application adds to the app (`extend`) | Read their queries as they choose | The same: they are not the engine's routes |
+
+**Move the clients.** A client sends each route only the query names its operation declares in the
+[published schema](../generated/openapi.json). One that adds a name to every request (a cache-buster such
+as `?_=1700000000`, or a tracing name) stops adding it to the engine's routes. The engine's own callers
+send declared names only: an engine in its `work` role (`limit` and `cursor` on a tenant's usage),
+`lpb payments check` and `scripts/live_probe.py`.
+
 ## Upgrading to the discovery address checked at start (#154)
 
 On 21 November 2026 the check that an engine has a discovery address moved from reading settings to
@@ -56,9 +78,9 @@ On 18 November 2026 the names in every contract followed the domain language (D8
 changed: no behaviour, no status code and no permission, except where an old name would otherwise be
 ignored without a word (#163 review): an engine with JWT must name where a token's tenant comes from,
 a key request and a reconciliation must name their tenant, and every request body refuses a field it
-does not know.
-No old name is kept as an alias: an old route is 404, an old field is refused as unknown, and an old
-environment variable is ignored.
+does not know. Since 29 November 2026 every query refuses a name its route does not know too (#158).
+No old name is kept as an alias: an old route is 404, an old field or query name is refused as unknown,
+and an old environment variable is ignored.
 
 | What | Before | Now |
 | --- | --- | --- |
@@ -91,7 +113,10 @@ environment variable is ignored.
 - **Move the clients.** A client that sends `application_id`, the kind `admin` or an old path is
   refused. So is a key request without `tenant_id` and a reconciliation without `?tenant_id=`: neither
   is read as `default` any more, and any field a request body does not know is a 422 (#163 review).
-  The builder console and the sample apps move with their next pin.
+  A query name a route does not know is a 422 as well (#158,
+  [above](#upgrading-to-query-names-that-are-refused-158)): `GET /v1/keys?application_id=acme` and an
+  actor list with `?provisioned=false` are refused, where each was answered as if the name were not
+  there. The builder console and the sample apps move with their next pin.
 
 **What a repeat gets.** An admin command recorded before the upgrade is still answered from its record
 when it is repeated under the new names: the ledger compares the same fingerprint, and the provider
@@ -138,7 +163,8 @@ nested under a tenant, with #165.
 On 18 November 2026 a tenant became an account at the clearinghouse, with an admin of its own (D83,
 #165). A tenant's id is its grant's id, so no route or body takes a separate grant id, and the routes
 that took a tenant in a query string or a grant in a body are nested under the tenant. No old path or
-field is kept as an alias: an old path is 404, and an old field is a 422.
+field is kept as an alias: an old path is 404, and an old field is a 422. So is an old query name, since
+#158.
 
 | What | Before | Now |
 | --- | --- | --- |
@@ -422,7 +448,7 @@ allocation's key are as they were. There is no migration.
 | The public listener | Every route but the private group | Every route but the private group, which now holds the paths that name a tenant |
 | The private listener | Every route | Every route but a tenant's own routes, which name no tenant (404 there) |
 | `/v1/clearinghouse/keys`, `/v1/clearinghouse/keys/{key_id}` and its commands | 404: an engine's own keys left them for `/v1/keys` in #164 | A tenant's own access keys. A clearinghouse admin is 403 there, and the engine's own keys stay at `/v1/keys` |
-| `GET /v1/clearinghouse/actors` | 404 since #165 | A tenant's own actor list. A `tenant_id` in its query is not read |
+| `GET /v1/clearinghouse/actors` | 404 since #165 | A tenant's own actor list. A `tenant_id` in its query names no other tenant: it was not read, and since #158 it is a 422, as any query name the route does not declare |
 | An engine in its `work` role | Called `/v1/clearinghouse/tenants/{LPB_CLEARINGHOUSE_TENANT_ID}/...`, and the clearinghouse refused another tenant, and a key of another tenant than the path's (403) | Calls the paths that name no tenant. A command about another tenant than `LPB_CLEARINGHOUSE_TENANT_ID` is refused in the engine before anything is sent: a `ProviderError` 403, `resource belongs to another tenant`, as the clearinghouse's was. A key of another tenant than that setting is refused in the engine too: it reads the key's grant before its first request of a process, one `GET /v1/clearinghouse/grant` more, which a command makes before its operation record is begun, and every request is a `ProviderError` 403 while the key is another tenant's ([payments.md](payments.md#who-the-engine-is-at-the-clearinghouse)) |
 | `lpb payments check` | `GET /v1/clearinghouse/tenants/{t}/grant` and `.../usage` | `GET /v1/clearinghouse/grant` and `GET /v1/clearinghouse/usage`. A 403 names `LPB_CLEARINGHOUSE_TOKEN`: the key is not a tenant admin's or an auditor's. A grant of another tenant than `LPB_CLEARINGHOUSE_TENANT_ID` is `unexpected`, says the key belongs to another tenant, and fails the usage probe too; no grant is printed |
 | `http/clearinghouse.py` | `mount_tenant_routes` (a tenant's routes and the runner list) and `mount_clearinghouse_admin_routes` | `mount_tenant_routes` (a tenant's own routes, which name no tenant), `mount_named_tenant_routes`, `mount_runner_list_routes` and `mount_clearinghouse_admin_routes`. `mount_clearinghouse_routes` mounts them all. Each form of a tenant's routes takes the required `deliver_allocation_keys` |

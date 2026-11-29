@@ -234,6 +234,13 @@ With API keys on, it also declares the `lpk_` bearer scheme, so Swagger offers A
 `LPB_AUTH=jwt` it declares the JWT bearer scheme. With neither it declares none, because the engine
 cannot know what your authenticator expects; declare your scheme in `extend` if Swagger should send it.
 
+A route you add is yours, and reads its query as you wrote it. The engine's own routes refuse a query
+name they do not declare, a 422 ([access.md](../contracts/access.md#answers), #158), and that check is
+on the routes the engine adds, not on the app: a route of yours that takes `request: Request` and reads
+`request.query_params` freely is answered as before, and so is one that declares its names and is sent
+another. To have the engine's rule on a route of your own, add it inside a function marked
+`@engine_routes` (`livepeer_builder.http.query_names`).
+
 <!-- example: tests/unit/test_service_mode_example.py#service-mode -->
 ```python
 def corp_supply() -> EngineSupply:

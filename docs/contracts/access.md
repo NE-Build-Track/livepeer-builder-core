@@ -133,6 +133,40 @@ converted to UTC when the request is parsed. One that UTC cannot hold, because i
 year 1 or after year 9999 (`0001-01-01T00:00:00+14:00`), is a 422 at the same point; it was a 500. The
 same test fails when a route declares a plain `datetime` query parameter.
 
+**A query name a route does not declare is a 422 (#158).** Every route the engine registers refuses it,
+`/livez` and `/readyz` included, as every request body refuses a field it does not know (#163 review).
+Such a name used to be ignored: a key list that named its tenant under the name it had before #163
+answered a clearinghouse admin every tenant's keys, and an actor list with `?provisioned=false` the
+allotted actors too ([upgrade note](index.md#upgrading-to-query-names-that-are-refused-158)). The
+names a route declares are read from the route itself, its handler's parameters and its dependencies',
+under the name each has in a query string (`app` on the catalog and the runner list); they are the query
+parameters of its operation in the [published schema](../generated/openapi.json).
+
+- **The answer** is FastAPI's 422 for an extra query parameter. `detail` has one entry for each unknown
+  name, in the order the names were first sent:
+  `{"type": "extra_forbidden", "loc": ["query", "<name>"], "msg": "Extra inputs are not permitted", "input": "<value>"}`.
+  An unknown body field is the same entry at `["body", "<name>"]`. A name sent twice is one entry, whose
+  `input` is the list of the values sent.
+- **Everything the request got wrong is in one 422**, as for a body: the unknown query names first, then
+  whatever else was refused, such as a declared name with a bad value or a body field.
+- **The order.** A request with no credential, or a bad one, is 401 before its query is read, and a
+  credential the listener or the route itself refuses is 403 ([Listeners](#listeners); a tenant's own
+  routes and the paths that name a tenant each take their own kinds). Then the 422, when the request is
+  parsed: before the permission check and before the route does anything, so no list is computed, no
+  job starts and no provider is called. An actor key at `GET /v1/keys?nope=1` is therefore 422, where
+  `GET /v1/keys` is its 403. This is the order for an unknown body field. A body over the request limit
+  is 413 before any of it.
+- **Not the engine's routes.** FastAPI's own schema and docs pages (`/openapi.json`, `/docs`, `/redoc`
+  and the docs' sign-in redirect page, which reads a query of its own) answer as before. So does a route
+  an application adds to the app, with `extend` or on what `create_app` answers: one that reads its
+  query freely still does ([extending-the-engine.md](../design-docs/extending-the-engine.md#service-mode)).
+
+The check is one class, `EngineRoute` (`http/query_names.py`), and no list of names is kept: each
+function that adds the engine's routes to an app is marked `@engine_routes`, which makes the routes it
+adds that class. `tests/structure/test_request_names.py` fails for a route of the engine that is not one,
+and `tests/unit/test_query_name_sweep.py` calls every route of every role, on each listener and with
+engine API keys on and off, with a name it does not declare.
+
 A summary with no `start` starts 30 days before its `end`. An `end` before `0001-01-31T00:00:00Z` has no
 such start, so with no `start` it is a 400 that names `end` (`InvalidRequest` in process), after the
 permission check; it was a 500 (#158). The same `end` with its own `start` is read as before.

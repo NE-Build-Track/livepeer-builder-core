@@ -795,7 +795,10 @@ engine with both halves stores each payment key and returns none. Mounted by its
 `deliver_allocation_keys=True`, that set hands each key to the caller once. The keyword is required
 ([payments.md](../contracts/payments.md#payment-keys)). Every route is a closure over `engine`: nothing is looked up from a
 global or from `app.state`. `actor_dependency(engine)` is the authentication dependency, and routes you
-add with `extend` use the same one.
+add with `extend` use the same one. Each function that adds the engine's routes is marked
+`@engine_routes` (`http/query_names.py`), so every route it adds is an `EngineRoute`, which refuses a
+query name it does not declare with a 422 (#158, [access.md](../contracts/access.md#answers)). The
+routes you add are not.
 
 ### Routes
 

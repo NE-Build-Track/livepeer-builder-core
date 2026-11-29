@@ -11,8 +11,9 @@
 - **Decisions:** D82 to D87 in [m4-decisions.md](../../design-docs/m4-decisions.md).
 - **Branches:** a stack. P1 targets `releases/m4`, and each later ticket targets the branch before it.
   Merges are merge commits, so the stack needs no rebase.
-- **Progress:** every pull request of ISS-31 is merged into `releases/m4`: P1 to P8, and the amendment
-  of D87 point 3 of 19 November (a tenant's routes from the credential,
+- **Progress:** **done.** ISS-31 closed on 29 November 2026. Every pull request of ISS-31 is merged into
+  `releases/m4`: P1 to P8, and the amendment of D87 point 3 of 19 November (a tenant's routes from the
+  credential,
   [#185](https://github.com/NE-Build-Track/livepeer-builder-core/pull/185)). The paid proofs were run on
   that code on 26 November 2026, from the runbook in
   [deploy/README.md](../../../deploy/README.md#proof-runbook), with a second enterprise engine and a
@@ -83,7 +84,8 @@ Funded evidence for both configurations is ISS-36, not this plan.
   Merged into `releases/m4` on 24 November 2026:
   [#185](https://github.com/NE-Build-Track/livepeer-builder-core/pull/185).
 - [x] **26 November 2026.** The paid proofs run on `releases/m4` with all of the above merged:
-  [the evidence](../../references/evidence/2026-11-26-payment-clearinghouse-proofs.md).
+  [the evidence](../../references/evidence/2026-11-26-payment-clearinghouse-proofs.md). Merged into
+  `releases/m4` on 29 November 2026: [#198](https://github.com/NE-Build-Track/livepeer-builder-core/pull/198).
 
 Each pull request ticks its own line here in the same change.
 

@@ -11,8 +11,12 @@
   state brought up to date and its test plan marked.
 - **Decisions:** D69 in [m4-decisions.md](../../design-docs/m4-decisions.md), and the guide's amendment of
   18 November 2026 (async jobs are the work half's; `tenant_id`).
-- **Branch:** `tasks/m4/iss-26-async-jobs`, based on `releases/m4`. One pull request, #184.
-- **Progress:** built and in review.
+- **Branch:** `tasks/m4/iss-26-async-jobs`, based on `releases/m4`. One pull request, #184, and a
+  follow-up for the queue's limit, #197.
+- **Progress:** **done.** Merged into `releases/m4` as
+  [#184](https://github.com/NE-Build-Track/livepeer-builder-core/pull/184) on 25 November 2026 and
+  [#197](https://github.com/NE-Build-Track/livepeer-builder-core/pull/197) on 26 November 2026; ISS-26
+  closed on 26 November 2026.
 
 ## Goal
 
@@ -26,12 +30,17 @@ recovery references and never starts a replacement execution.
 From ISS-26, as amended on 25 November 2026: the supported handle is the engine's own, and a provider
 request id is ISS-48's.
 
-- [ ] A job outlives its original request and exposes durable status and an eventual result or
+- [x] A job outlives its original request and exposes durable status and an eventual result or
   failure, through the supported handle: the engine's own job id, the `operation_ref`, and each
   attempt's manifest and payment session, read with `GET /v1/jobs/{id}` and
-  `GET /v1/jobs/{id}/result` ([engine.md](../../contracts/engine.md#async-jobs)).
-- [ ] A disconnect and a restart preserve the job's identity and recovery references without submitting
-  a replacement execution ([restart and stop](../../contracts/engine.md#restart-and-stop)).
+  `GET /v1/jobs/{id}/result` ([engine.md](../../contracts/engine.md#async-jobs)). Shown by
+  `test_async_jobs.py`, `test_async_http.py`, `test_async_results.py` and `test_async_repeats.py`, all
+  in `tests/unit/`.
+- [x] A disconnect and a restart preserve the job's identity and recovery references without submitting
+  a replacement execution ([restart and stop](../../contracts/engine.md#restart-and-stop)). Shown by
+  `tests/unit/test_async_client_gone.py` and `tests/store/test_async_restart.py`: a queued job and one
+  claimed with no attempt each run once after a restart, and a job with a paid attempt in flight is
+  never run again.
 
 ## Progress
 
@@ -88,7 +97,12 @@ request id is ISS-48's.
   the attempt's own write used up the time; the drain stops a hand-driven step that outlasts it; a
   queued job is asked about its actor first, and an app that waits is looked at once a poll interval;
   results that have their time are purged with no retention setting on.
-- [ ] **ISS-26.** Built and in review: [#184](https://github.com/NE-Build-Track/livepeer-builder-core/pull/184).
+- [x] **25 November 2026, merged.** ISS-26 is merged into `releases/m4`:
+  [#184](https://github.com/NE-Build-Track/livepeer-builder-core/pull/184).
+- [x] **26 November 2026, the queue's limit.** A claimed job that may go back to the queue keeps its
+  place, so a claim and a give-back do not free one, and a repeat that loses the last place is answered
+  with the job that holds its reference. Merged into `releases/m4`:
+  [#197](https://github.com/NE-Build-Track/livepeer-builder-core/pull/197).
 
 ## Decision log
 

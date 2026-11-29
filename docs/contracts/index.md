@@ -30,7 +30,7 @@ allotted actors too. A request body already refused a field it does not know (#1
 | --- | --- | --- |
 | A query name the route does not declare, on any route of the engine, `/livez` and `/readyz` included | Ignored: the route answered as without it | 422, with one entry for each such name: `{"type": "extra_forbidden", "loc": ["query", "<name>"], "msg": "Extra inputs are not permitted", "input": "<what was sent>"}` ([access.md](access.md#answers)) |
 | `GET /v1/clearinghouse/actors?tenant_id=...` | 200, the credential's own tenant: the name was not read | 422: the route declares no `tenant_id` |
-| A request with no credential, or one the listener or the route refuses | 401, 403 | The same, before its query is read |
+| A request with no credential, or one the listener or the route refuses, on a route that asks for one | 401, 403 | The same, before its query is read |
 | The names a route declares (`app`, `stream`, `limit`, `before`, `after`, `cursor`, `tenant_id`, `actor_id`, `allocation_id`, `start`, `end`, `status`, `allotted`) | Read | The same |
 | FastAPI's own pages (`/openapi.json`, `/docs`, `/redoc`), and a route an application adds to the app (`extend`) | Read their queries as they choose | The same: they are not the engine's routes |
 

@@ -149,12 +149,13 @@ parameters of its operation in the [published schema](../generated/openapi.json)
   `input` is the list of the values sent.
 - **Everything the request got wrong is in one 422**, as for a body: the unknown query names first, then
   whatever else was refused, such as a declared name with a bad value or a body field.
-- **The order.** A request with no credential, or a bad one, is 401 before its query is read, and a
-  credential the listener or the route itself refuses is 403 ([Listeners](#listeners); a tenant's own
+- **The order.** On a route that asks for a credential, a request with none, or a bad one, is 401
+  before its query is read, and a credential the listener or the route itself refuses is 403 ([Listeners](#listeners); a tenant's own
   routes and the paths that name a tenant each take their own kinds). Then the 422, when the request is
   parsed: before the permission check and before the route does anything, so no list is computed, no
   job starts and no provider is called. An actor key at `GET /v1/keys?nope=1` is therefore 422, where
-  `GET /v1/keys` is its 403. This is the order for an unknown body field. A body over the request limit
+  `GET /v1/keys` is its 403. A route that asks for no credential, such as `GET /v1/offerings` and the
+  two health routes, has only the 422 to answer. This is the order for an unknown body field. A body over the request limit
   is 413 before any of it.
 - **Not the engine's routes.** FastAPI's own schema and docs pages (`/openapi.json`, `/docs`, `/redoc`
   and the docs' sign-in redirect page, which reads a query of its own) answer as before. So does a route

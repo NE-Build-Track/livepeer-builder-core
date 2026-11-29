@@ -150,6 +150,12 @@ class ActorWrites:
         await self._store.save_actor(actor)
         return True
 
+    def revoked(self, actor: ActorAllocation) -> ActorAllocation:
+        """The answer of a command whose actor no longer holds the allocation it acted on: ``actor`` as
+        the command was given it, ``revoked`` now. Nothing is written: the stored row is another
+        allocation's, allotted since, and is never the answer to this command."""
+        return actor.model_copy(update={"status": "revoked", "updated_at": self._clock.now()})
+
     async def topped_up(self, actor: ActorAllocation) -> ActorAllocation:
         """After a top-up: ``exhausted`` becomes ``active``. Any other status stays as it is stored, one
         another command wrote meanwhile included, and the answer is the actor as stored."""

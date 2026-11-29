@@ -383,7 +383,7 @@ class PaymentsService:
                 return stored
             # Allotted again since: the row is another allocation's, perhaps live. The answer is the
             # allocation this call revoked, never an active actor as the result of a revoke.
-            return actor.model_copy(update={"status": "revoked", "updated_at": self._clock.now()})
+            return self._writes.revoked(actor)
         if revoked.secret_ref != actor.secret_ref:  # a rotation stored a new key meanwhile: forget it too
             await self._forget(revoked)  # by its own custody, which may differ from the first row's
         return revoked

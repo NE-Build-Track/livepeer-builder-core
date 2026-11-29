@@ -138,9 +138,10 @@ stands.
 **Money.** Only a job moves money: each paid job sends the orchestrator payment tickets from the
 wallet's deposit, for the price the runner asked. A grant and an allocation are entries in Batteries'
 ledger, which cap what the signer will sign; creating them moves nothing on-chain. So the spend is the
-price of one fixed job and a few payment cycles of one live job. Keep `GRANT` and `ALLOT` to the smallest
-amounts that cover one job at the rates `GET /v1/offerings` shows: an orchestrator may charge many times
-what another does for the same capability. Each step below says what it costs.
+price of three fixed jobs (steps 4, 7 and 8) and a few payment cycles of one live job (step 5). Keep
+`GRANT` and `ALLOT` to the smallest amounts that cover one job at the rates `GET /v1/offerings` shows:
+an orchestrator may charge many times what another does for the same capability. Each step below says
+what it costs.
 
 **What you supply** (values never go in git, a pull request or a terminal):
 
@@ -495,7 +496,8 @@ dave -o /dev/null -w '%{http_code}\n' $WORK/v1/allowance                      # 
 ```
 
 Costs nothing more. Check: the payment is in tenant two's usage and tenant one's count has not moved;
-tenant two's `spent` is the fee and bob's allocation still shows 0; each engine refuses the other's key.
+tenant two's `spent` is dave's fee and no more, so bob's allocation has spent nothing; each engine
+refuses the other's key.
 
 ### 8. Proof (c): an engine in its `both` role still pays by itself
 
@@ -543,7 +545,7 @@ Then its README's "Use" section, with one tenant, one actor, an allocation of `A
 
 For the evidence document, with no address, credential or tenant id: the commit the engine image was
 built from; each check of steps 1 to 8 and what it showed; for each job its kind, how long it ran, its
-state, whether a payment was sent and its cost after sync; the two `stored` outputs of step 3; tenant
+state, whether a payment was sent and its cost after sync; the `stored` outputs of step 3; tenant
 one's and tenant two's usage counts, before step 7 and after it; the 402 of step 6; and the total
 charged to allocations.
 

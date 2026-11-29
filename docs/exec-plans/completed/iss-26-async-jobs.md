@@ -34,8 +34,8 @@ request id is ISS-48's.
   failure, through the supported handle: the engine's own job id, the `operation_ref`, and each
   attempt's manifest and payment session, read with `GET /v1/jobs/{id}` and
   `GET /v1/jobs/{id}/result` ([engine.md](../../contracts/engine.md#async-jobs)). Shown by
-  `tests/unit/test_async_jobs.py`, `test_async_http.py`, `test_async_results.py` and
-  `test_async_repeats.py`.
+  `test_async_jobs.py`, `test_async_http.py`, `test_async_results.py` and `test_async_repeats.py`, all
+  in `tests/unit/`.
 - [x] A disconnect and a restart preserve the job's identity and recovery references without submitting
   a replacement execution ([restart and stop](../../contracts/engine.md#restart-and-stop)). Shown by
   `tests/unit/test_async_client_gone.py` and `tests/store/test_async_restart.py`: a queued job and one

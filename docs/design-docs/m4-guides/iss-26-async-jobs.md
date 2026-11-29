@@ -8,9 +8,10 @@
 > **Amended on 18 November 2026** by the payment clearinghouse (D82 to D86). See [Amended on 18
 > November 2026](#amended-on-18-november-2026).
 >
-> **Built on 19 November 2026** on `tasks/m4/iss-26-async-jobs` (base `releases/m4`), and in review as #184.
+> **Built on 19 November 2026** and merged into `releases/m4` on 25 November 2026 (#184), with the
+> queue's limit on 26 November 2026 (#197). ISS-26 closed that day.
 > [Current state](#current-state-verified) says what is built and where, the [test plan](#test-plan-test-driven)
-> is marked, and the contract is [engine.md](../../contracts/engine.md#async-jobs). The work is tracked in
+> is marked, and the contract is [engine.md](../../contracts/engine.md#async-jobs). The work is recorded in
 > [the exec plan](../../exec-plans/completed/iss-26-async-jobs.md).
 >
 > **Decided on 25 November 2026** (Mike, after three reviews of #184). The design below is kept. A
@@ -18,9 +19,9 @@
 > deadline, and a queued job waits through what may pass. See [Decided where this guide is
 > silent](#current-state-verified).
 
-**Status:** locked (D69) and built; in review as #184. The proposal below, from "Decision proposed"
-on, is kept as it was locked: where a locked answer, the amendment or a later decision differs, that
-one wins, and [Current state](#current-state-verified) says what the code does.\
+**Status:** locked (D69), built and merged (#184, #197); ISS-26 is closed. The proposal below, from
+"Decision proposed" on, is kept as it was locked: where a locked answer, the amendment or a later
+decision differs, that one wins, and [Current state](#current-state-verified) says what the code does.\
 **Tracker:** ISS-26 ([Network-Engineering-SPE#40](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/40)).\
 **Owner:** John (engine). **Reviewers:** Mike, John.\
 **Verified against:** builder-core `tasks/m4/iss-26-async-jobs` on `releases/m4` at `ee5975e`, on

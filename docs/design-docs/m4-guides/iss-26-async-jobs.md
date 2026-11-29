@@ -11,7 +11,7 @@
 > **Built on 19 November 2026** on `tasks/m4/iss-26-async-jobs` (base `releases/m4`), and in review as #184.
 > [Current state](#current-state-verified) says what is built and where, the [test plan](#test-plan-test-driven)
 > is marked, and the contract is [engine.md](../../contracts/engine.md#async-jobs). The work is tracked in
-> [the exec plan](../../exec-plans/active/iss-26-async-jobs.md).
+> [the exec plan](../../exec-plans/completed/iss-26-async-jobs.md).
 >
 > **Decided on 25 November 2026** (Mike, after three reviews of #184). The design below is kept. A
 > claimed job has one owner, every write after a claim checks the claim, a job's `timeout_s` is one

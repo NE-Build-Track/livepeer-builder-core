@@ -9,7 +9,7 @@
 amended D85 point 1 and D87 points 1 and 3 on 19 and 23 November 2026, after review of #180 and #186: an
 enterprise's engine signs at the signer itself. He amended D87 point 3 on 19 November too, after the
 reviewer's comment on #175: a tenant's routes name no tenant on the public listener. The work is tracked in
-[the exec plan](../../exec-plans/active/iss-31-payment-clearinghouse.md).\
+[the exec plan](../../exec-plans/completed/iss-31-payment-clearinghouse.md).\
 **Tracker:** ISS-31 ([Network-Engineering-SPE#45](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/45)),
 source task P4, amended on 18 November. Its work is eight builder-core issues, #162 to #169 (P1 to P8).\
 **Owner:** John (engine). **Reviewers:** Mike, John.\

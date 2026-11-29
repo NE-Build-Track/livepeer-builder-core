@@ -117,6 +117,7 @@ SHARED = {
     "http/limits.py",
     "http/listeners.py",  # which listener serves which group of routes (#167)
     "http/params.py",
+    "http/query_names.py",  # every route of either half refuses a query name it does not declare (#158)
     "http/replies.py",
     "http/server.py",
     "http/unprocessable.py",

@@ -308,12 +308,13 @@ async def test_the_routes_that_took_a_grant_in_a_body_are_gone(make_engine: Engi
             assert (await client.request(method, path, json={}, headers=admin)).status_code == 404, path
 
 
-async def test_the_actor_list_that_took_a_tenant_in_its_query_is_a_tenants_own_and_reads_no_query(
+async def test_the_actor_list_that_took_a_tenant_in_its_query_is_a_tenants_own_and_takes_none(
     make_engine: EngineFactory, admin: ActorContext
 ) -> None:
     """Until #165 ``GET /v1/clearinghouse/actors`` took the tenant in its query string. Since 19 November
     2026 the path is a tenant's own actor list (D87 point 3, as amended): the tenant is the credential's,
-    and a ``tenant_id`` in the query is not read, so it names no other tenant."""
+    and a ``tenant_id`` in the query names no other tenant. It was not read, and the list answered was
+    the credential's own. Since #158 it is a 422, as any query name the route does not declare."""
     engine = await make_engine()
     await allot(
         engine,
@@ -322,10 +323,14 @@ async def test_the_actor_list_that_took_a_tenant_in_its_query_is_a_tenants_own_a
     )
     assert engine.keys is not None
     desk = await engine.keys.issue(admin, kind="tenant_admin", actor_id="desk", operation_ref="desk")
+    headers = {"Authorization": f"Bearer {desk.token}"}
     async with client_of(create_app(engine, manage_lifecycle=False)) as client:
-        own = await client.get(
-            OWN + "/actors", params={"tenant_id": "other"}, headers={"Authorization": f"Bearer {desk.token}"}
-        )
+        named = await client.get(OWN + "/actors", params={"tenant_id": "other"}, headers=headers)
+        own = await client.get(OWN + "/actors", headers=headers)
+    assert named.status_code == 422
+    assert [(entry["type"], entry["loc"]) for entry in named.json()["detail"]] == [
+        ("extra_forbidden", ["query", "tenant_id"])
+    ]
     assert own.status_code == 200
     assert [(row["tenant_id"], row["actor_id"]) for row in own.json()] == [("default", "alice")]
 

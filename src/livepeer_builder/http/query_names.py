@@ -1,0 +1,108 @@
+"""A query name a route does not declare is a 422, on every route the engine registers (#158).
+
+A route read the query names it declares and ignored every other. ``GET /v1/keys`` with the tenant
+under the name it had before #163 answered a clearinghouse admin every tenant's keys, and
+``GET .../actors?provisioned=false`` the allotted actors too: a client that still sent an old name, or
+misspelled one, was answered as if it had not sent it. A request body already refuses a field it does
+not know (``http/bodies.py``, #163 review). A query is refused the same way, with the same answer.
+
+**The check** is one class, ``EngineRoute``: the class of every route of the engine. It adds one
+dependency to its route, a query parameter model with no field that forbids every other name (FastAPI's
+own way to refuse an extra query parameter), less the names the route declares. Those are read from the
+route itself: every query parameter of its handler and of its dependencies, under the name it has in a
+query string (``Query(alias="app")`` is ``app``). No list of names is kept, here or beside a route.
+
+**The answer** is FastAPI's 422 for such a name: one entry for each unknown name, ``extra_forbidden`` at
+``["query", name]``, as an unknown body field is ``extra_forbidden`` at ``["body", name]``. A name sent
+twice is one entry. FastAPI reads the model with the route's other parameters and its body, so one 422
+says everything the request got wrong, and the handler is never called. What a dependency raises still
+comes first, for a query as for a body: no credential is 401, and a credential the listener or the route
+itself refuses is 403. A refusal the service makes (its access policy) comes after the request is read.
+
+**Which routes.** ``engine_routes`` marks a function that adds the engine's routes to an app: while it
+runs, the app's routes are made ``EngineRoute``s, and afterwards they are what they were. So the routes
+an application adds to the same app (``extend``, or ``@app.get`` on what ``create_app`` answers) are not
+the engine's: one that reads its query freely still does. FastAPI's own schema and docs pages are not
+added by the engine either, and its sign-in redirect page reads a query of its own.
+``tests/structure/test_request_names.py`` fails for a route of the engine that is no ``EngineRoute``, and
+``tests/unit/test_query_name_sweep.py`` calls every route of every role with a name it does not declare.
+
+A route declares each query name as a parameter of its own. One that declared a query parameter model
+would have its fields refused here: this module reads a model's own name, not its fields.
+"""
+
+import functools
+from collections.abc import Callable, Iterator, Sequence
+from typing import Annotated, Any, Concatenate
+
+from fastapi import Depends, FastAPI, Query, params
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, model_validator
+
+
+class EngineRoute(APIRoute):
+    """A route of the engine. It refuses a query name it does not declare: ``query_names`` are the names
+    it declares, read from its handler and its dependencies."""
+
+    query_names: frozenset[str]
+
+    def __init__(
+        self,
+        path: str,
+        endpoint: Callable[..., Any],
+        *,
+        dependencies: Sequence[params.Depends] | None = None,
+        **rest: Any,
+    ) -> None:
+        declared: set[str] = set()  # filled below: the route's parameters are known once it is built
+        check = _declared_names_only(declared)
+        super().__init__(path, endpoint, dependencies=[*(dependencies or []), Depends(check)], **rest)
+        declared.update(_query_names(self.dependant, check))
+        self.query_names = frozenset(declared)
+
+
+def engine_routes[**P](
+    mount: Callable[Concatenate[FastAPI, P], None],
+) -> Callable[Concatenate[FastAPI, P], None]:
+    """Mark ``mount(app, ...)`` as a function that adds routes of the engine to ``app``: each route it
+    adds is an ``EngineRoute``. A route added to the app before or after is what its app makes it."""
+
+    @functools.wraps(mount)
+    def mounting(app: FastAPI, /, *args: P.args, **kwargs: P.kwargs) -> None:
+        router = app.router
+        before, router.route_class = router.route_class, EngineRoute
+        try:
+            mount(app, *args, **kwargs)
+        finally:
+            router.route_class = before
+
+    return mounting
+
+
+def _declared_names_only(declared: set[str]) -> Callable[..., None]:
+    """A dependency that refuses every query name but those in ``declared``. FastAPI hands a query
+    parameter model every name the request sent, and the model forbids each one it has no field for:
+    it has no field, and is shown the request without the declared names."""
+
+    class DeclaredNamesOnly(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        @model_validator(mode="before")
+        @classmethod
+        def _undeclared(cls, sent: dict[str, Any]) -> dict[str, Any]:
+            return {name: value for name, value in sent.items() if name not in declared}
+
+    def check(_: Annotated[DeclaredNamesOnly, Query()]) -> None:
+        """Nothing to do: a request that reaches here sent no unknown name."""
+
+    return check
+
+
+def _query_names(dependant: Dependant, check: Callable[..., None]) -> Iterator[str]:
+    """Every query name ``dependant`` and its dependencies read, but for the check's own parameter."""
+    if dependant.call is check:
+        return
+    yield from (field.alias for field in dependant.query_params)
+    for dependency in dependant.dependencies:
+        yield from _query_names(dependency, check)

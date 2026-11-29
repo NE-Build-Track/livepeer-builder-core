@@ -47,6 +47,7 @@ from livepeer_builder.errors import (
 )
 from livepeer_builder.http.limits import DEFAULT_MAX_REQUEST_BYTES, install_request_limit
 from livepeer_builder.http.listeners import ListenerName, delivers_allocation_keys, mount_listener_routes
+from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import JOB_ID_HEADER
 from livepeer_builder.http.unprocessable import install_unprocessable_handler
 
@@ -119,7 +120,12 @@ def shared_app(
     app = FastAPI(title="livepeer-builder", version=engine.health().version, lifespan=lifespan)
     _install_error_handlers(app, engine)
     install_request_limit(app, max_request_bytes)  # 413 before a body is held in memory (D59)
+    _health_routes(app, engine)
+    return app
 
+
+@engine_routes
+def _health_routes(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:
     @app.get("/livez", include_in_schema=False)
     async def livez() -> dict[str, str]:
         return {"status": "ok"}
@@ -129,8 +135,6 @@ def shared_app(
         health = engine.health()
         response.status_code = 200 if health.ready else 503
         return health
-
-    return app
 
 
 def _install_error_handlers(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:

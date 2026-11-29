@@ -505,6 +505,36 @@ checks stop that:
   whole row it had read: a pause during a rotation put back the old key, which the rotation had just
   revoked, and any of them could put a revoked actor back to `active`.
 
+  **A top-up acts only on the allocation it began on** (Mike, 29 November 2026; #158). Its record
+  notes the actor as the top-up read it when the record begins, before any provider call (`began_as`
+  in its context: the actor's whole record, as JSON). An actor revoked and allotted again holds
+  another allocation, and a top-up that began before that never reaches it:
+
+  | The revoke and the new allotment finished | What the top-up does |
+  | --- | --- |
+  | between an interrupted run and its resume | The resume makes no provider call. It answers with the actor its record notes, `revoked` |
+  | while the top-up was at the provider | The top-up was sent for the allocation it began on. Its write finds another allocation's row and writes nothing, and it answers with the actor it read, `revoked` |
+
+  Either answer names the allocation the top-up began on, with `updated_at` the time of the answer
+  and every other field as the top-up read it: the key and the secret reference are the ones the
+  actor held then, on an allocation that has ended. It is the command's recorded result, so every
+  later repeat gets it again. It is never the new allocation, whose row is not changed and which got
+  none of the amount: that one is read with the actor's allocation route, and topped up under a new
+  reference. What an interrupted run sent is unknown, as for any resume. If the provider applied it,
+  the amount went to the allocation the top-up began on, and a revoke that followed returned what
+  was not spent to the grant. If not, the amount was added nowhere. Before, the resume topped up the new
+  allocation, under an idempotency key the provider had not seen, and in both cases the answer was
+  the new allocation's row.
+
+  A record written before the actor was noted, by a release before this one, does not say where
+  the top-up began. Its resume begins on the allocation the actor holds now: it notes that actor
+  before its provider call and tops that allocation up, under the idempotency key that names it.
+  When the first run was sent for an allocation revoked since, that is another key, and the provider
+  applies it as a new top-up.
+
+  A top-up repeated while its actor is revoked and not allotted again is refused as before: 404, as
+  for any actor with no allocation, before the record is read. The record stays `started`.
+
   **An allotment that another command overtook.** Allotment is the one command that writes the
   whole row, so it writes only where the actor is still as it read it. Two allotments of one actor
   under two references send the same provider operation (its idempotency key is derived from the
@@ -853,6 +883,10 @@ left unfinished; a replay of a finished command is not a resume.
   reference is recorded before the actor points at it, so a resume reuses that copy. A rotation that
   another rotation of the same actor overtook, or that is resumed on an allocation allotted since
   it began, is refused and keeps its reference ([two rotations](#allotment)).
+- **Topping up an allocation** records the actor when it begins, and acts only on the allocation
+  that actor held. A resume that finds the actor on another allocation, allotted since, makes no
+  provider call and ends the command with the allocation it began on, `revoked`
+  ([a top-up acts only on the allocation it began on](#allotment)).
 - **A resume that is handed another key drops the copy it replaces (#158).** A resume reuses the
   stored secret its record notes only when the provider hands it the key that secret belongs to. It
   is handed another when an allotment is resumed after its actor was revoked, which allots again, and

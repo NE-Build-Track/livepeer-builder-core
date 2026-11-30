@@ -38,7 +38,7 @@ class SqlDelivery:
                     actor_id=job.actor_id,
                     tenant_id=job.tenant_id,
                     streamed=streamed,
-                    application_confirmation=application,
+                    requires_delivery_mark=application,
                 )
             )
             if not streamed:
@@ -54,7 +54,7 @@ class SqlDelivery:
                 raise NotFound("no tracked request for this tenant")
             streamed, application = (
                 await conn.execute(
-                    select(_requests.c.streamed, _requests.c.application_confirmation).where(scope)
+                    select(_requests.c.streamed, _requests.c.requires_delivery_mark).where(scope)
                 )
             ).one()
             if not application:
@@ -181,7 +181,7 @@ class SqlDelivery:
                 _charges.c.allocation_id == allocation,
                 eligible(now),
                 or_(
-                    and_(_requests.c.application_confirmation.is_(True), _windows.c.due_at <= now),
+                    and_(_requests.c.requires_delivery_mark.is_(True), _windows.c.due_at <= now),
                     and_(
                         or_(_requests.c.streamed.is_(True), t.jobs.c.state == "failed"),
                         _charges.c.cost_class == "failed_after_payment",

@@ -4,15 +4,16 @@ import asyncio
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from livepeer_builder.contracts import ActorAllocation, SecretRef
 from livepeer_builder.contracts.delivery import DeliveryMark
 from livepeer_builder.services.allocation_funding import AllocationFunding
 from livepeer_builder.services.delivery import DeliveryCredits
 from livepeer_builder.services.policy import DefaultPolicy
-from livepeer_builder.store import SqlStore
+from livepeer_builder.store import SqlStore, create_engine, upgrade
 from livepeer_builder.store import schema as t
+from livepeer_builder.store.migrate import downgrade
 from livepeer_builder.testing import FakeAllocationManager
 from tests.store.conftest import make_job
 from tests.unit.test_costs import row
@@ -84,3 +85,31 @@ async def test_two_workers_finish_a_persisted_batch_once(database_url, clock, mo
     finally:
         await first.close()
         await second.close()
+
+
+async def test_existing_confirmations_survive_the_column_rename(database_url):
+    engine = create_engine(database_url)
+    try:
+        await upgrade(engine, "0018")
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO lpb_delivery_requests (job_id, tenant_id, actor_id, streamed, application_confirmation) "
+                    "VALUES (:job, 'tenant', 'actor', false, :marked)"
+                ),
+                [{"job": "app", "marked": True}, {"job": "engine", "marked": False}],
+            )
+        await upgrade(engine)
+        async with engine.connect() as conn:
+            modes = await conn.execute(
+                select(t.delivery_requests.c.job_id, t.delivery_requests.c.requires_delivery_mark)
+            )
+            assert {job: marked for job, marked in modes} == {"app": True, "engine": False}
+        await downgrade(engine, "0018")
+        async with engine.connect() as conn:
+            modes = await conn.execute(
+                text("SELECT job_id, application_confirmation FROM lpb_delivery_requests")
+            )
+            assert {job: bool(marked) for job, marked in modes} == {"app": True, "engine": False}
+    finally:
+        await engine.dispose()

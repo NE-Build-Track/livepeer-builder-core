@@ -144,3 +144,37 @@ async def test_unpaid_signer_can_retry_after_an_owed_timeout(
     assert [attempt.outcome for attempt in retried.job.attempts] == ["payment", "succeeded"]
     assert retried.job.attempts[0].runner_url == retried.job.attempts[1].runner_url
     assert manager.allocations[allocation].granted == Decimal("5.75")
+
+
+async def test_already_applied_refusal_credits_before_the_next_runner(
+    make_engine, alice, transport, usage, manager, monkeypatch
+):
+    engine = await make_engine(
+        delivery_credit_back=True,
+        runners=(
+            runner(url="https://a.example", orchestrator_url="https://oa.example"),
+            runner(url="https://b.example", orchestrator_url="https://ob.example"),
+        ),
+    )
+    await allot(engine, alice)
+    allocation = (await engine.store.get_actor(alice.tenant_id, alice.actor_id)).allocation_id
+    balances = []
+
+    async def call(runner, request, credential, on_signed):
+        balances.append(manager.allocations[allocation].granted)
+        if len(balances) == 1:
+            await on_signed("a")
+            usage.rows = [row("a", "sa", ".1", usd="2", allocation=allocation, manifest="a")]
+            await engine.costs.sync_once()
+            assert manager.allocations[allocation].granted == 5
+            raise RunnerCallError("refused", "full", payment_sent=True, status_code=503, manifest_ids=("a",))
+        await on_signed("b")
+        return transport.ok(manifest_ids=("b",))
+
+    monkeypatch.setattr(transport, "call", call)
+    job = (await engine.jobs.run(alice, JobRequest(app=APP))).job
+    assert balances == [5, 7]
+    usage.rows.append(row("b", "sb", ".1", usd="1", allocation=allocation, manifest="b"))
+    await engine.costs.sync_once()
+    cost = await engine.costs.for_job(alice, job.id)
+    assert (cost.fees.fee_usd, cost.billable.fee_usd, manager.allocations[allocation].granted) == (3, 1, 7)

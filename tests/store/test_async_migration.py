@@ -124,7 +124,7 @@ async def test_the_migration_keeps_every_job_and_a_downgrade_ends_a_queued_one(
             )
 
         await upgrade(engine)
-        assert await current_revision(engine) == head_revision() == "0018"
+        assert await current_revision(engine) == head_revision() == "0019"
         assert await tables(engine) >= NEW_TABLES and await job_columns(engine) >= NEW_COLUMNS
         kept = await store.get_job(before.id)
         assert kept is not None and (kept.state, kept.operation_ref, kept.started_at) == (

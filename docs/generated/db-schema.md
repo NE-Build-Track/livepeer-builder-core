@@ -95,7 +95,7 @@ erDiagram
         string tenant_id
         string actor_id
         boolean streamed
-        boolean application_confirmation
+        boolean requires_delivery_mark
     }
     lpb_delivery_windows {
         string job_id PK
@@ -322,7 +322,7 @@ Indexes:
 | `tenant_id` | VARCHAR(200) | no |  |
 | `actor_id` | VARCHAR(200) | no |  |
 | `streamed` | BOOLEAN | no |  |
-| `application_confirmation` | BOOLEAN | no |  |
+| `requires_delivery_mark` | BOOLEAN | no |  |
 
 ## `lpb_delivery_windows`
 

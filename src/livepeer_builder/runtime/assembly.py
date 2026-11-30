@@ -51,10 +51,9 @@ from livepeer_builder.protocols import (
     TenantUsageSource,
     UsageSource,
 )
-from livepeer_builder.protocols.delivery import DeliveryRepo
+from livepeer_builder.runtime.delivery import delivery_for
 from livepeer_builder.runtime.payment_defaults import payment_defaults
 from livepeer_builder.services.admission import AdmissionLimiter
-from livepeer_builder.services.allocation_funding import AllocationFunding
 from livepeer_builder.services.async_jobs import AsyncJobWorker, AsyncLimits
 from livepeer_builder.services.costs import CostService, CostSyncWorker
 from livepeer_builder.services.delivery import DeliveryCredits
@@ -350,19 +349,7 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         settle_s=settings.stream_settle_s,
         open_grace_s=settings.stream_open_grace_s,
     )
-    delivery = None
-    if runs_jobs and settings.delivery_credit_back:
-        if not isinstance(parts.store, DeliveryRepo) or parts.allocation_manager is None:
-            raise ValueError("delivery credit-back needs a durable delivery store and an allocation manager")
-        funding = AllocationFunding(parts.store, parts.allocation_manager)
-        delivery = DeliveryCredits(
-            parts.store,
-            funding,
-            parts.clock,
-            parts.policy,
-            settings.delivery_timeout_s,
-            application_confirmation=settings.delivery_confirmation == "application",
-        )
+    delivery = delivery_for(settings, parts)
     dispatcher = Dispatcher(  # the paid call, one for every way a job runs
         parts.store,
         discovery,

@@ -178,7 +178,7 @@ async def test_every_row_written_before_the_rename_is_read_under_the_new_names(
     migrated: tuple[AsyncEngine, str], clock: FixedClock
 ) -> None:
     engine, job_id = migrated
-    assert await current_revision(engine) == head_revision() == "0018"
+    assert await current_revision(engine) == head_revision() == "0019"
     store, now = SqlStore(engine), clock.now()
 
     alice = ActorAllocation(

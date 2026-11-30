@@ -161,6 +161,7 @@ BEHIND_THE_PORTS = {
     "EngineStore",
 }
 NOT_PAYMENTS = {
+    "DeliveryCostSnapshot",  # read-only decisions on matched fee windows in the caller's cost snapshot
     "DeliveryRepo",  # decisions, matched evidence and durable batch receipts inside the work engine
     "Clock",
     "Authenticator",

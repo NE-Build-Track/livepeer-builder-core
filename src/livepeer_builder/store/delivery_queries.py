@@ -41,7 +41,7 @@ def eligible(now: datetime) -> ColumnElement[bool]:
     application_failed = or_(
         windows.c.outcome == "failed",
         and_(
-            requests.c.application_confirmation.is_(True),
+            requests.c.requires_delivery_mark.is_(True),
             windows.c.outcome.is_(None),
             windows.c.due_at <= now,
         ),
@@ -65,7 +65,7 @@ async def confirmed_billable(conn: AsyncConnection, costs: Sequence[JobCost]) ->
     sessions, attempts, usage = t.payment_sessions.c, t.attempts.c, t.usage_rows.c
     for batch in chunks(list(classes)):
         owned = select(requests.c.job_id).where(
-            requests.c.job_id.in_(batch), requests.c.application_confirmation.is_(True)
+            requests.c.job_id.in_(batch), requests.c.requires_delivery_mark.is_(True)
         )
         enrolled = list((await conn.execute(owned)).scalars())
         if not enrolled:

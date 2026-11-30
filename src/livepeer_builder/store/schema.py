@@ -297,7 +297,7 @@ delivery_requests = Table(
     Column("tenant_id", String(ID), nullable=False),
     Column("actor_id", String(ID), nullable=False),
     Column("streamed", Boolean, nullable=False),
-    Column("application_confirmation", Boolean, nullable=False, server_default=text("true")),
+    Column("requires_delivery_mark", Boolean, nullable=False, server_default=text("true")),
 )
 delivery_windows = Table(
     "lpb_delivery_windows",

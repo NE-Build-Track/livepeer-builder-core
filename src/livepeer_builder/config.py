@@ -71,6 +71,7 @@ class EngineSettings(Contract):
 
     engine_id: str = Field(default="livepeer-builder", min_length=1)  # namespaces provider idempotency keys
     delivery_credit_back: bool = False
+    delivery_confirmation: Literal["engine", "application"] = "engine"
     delivery_timeout_s: int = Field(default=300, ge=1, le=86400)
     # Which half of the engine this deployment runs (D84, #169): "both" for self-hosted payments, "work"
     # for an enterprise that uses a payment clearinghouse, "clearinghouse" for one, which never runs jobs.

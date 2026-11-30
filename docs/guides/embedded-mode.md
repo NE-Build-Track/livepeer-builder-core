@@ -7,6 +7,33 @@ engine API key (`lpk_`). The REST service (`lpb serve`) is the other mode. Both 
 Retail pricing, customer accounts and billing stay in your application. The engine reports wholesale
 **network** cost.
 
+## Credit failed execution or delivery
+
+Set `LPB_DELIVERY_CREDIT_BACK=true` on the tenant worker to reimburse matched applied fees from its
+grant. The default `engine` confirmation uses M4's execution evidence. A paid failure is reimbursed
+even if a later runner succeeds. Completing a stream, returning an immediate result, or durably
+storing an async result confirms that attempt. An uncertain last attempt remains on hold.
+
+Choose `LPB_DELIVERY_CONFIRMATION=application` if your backend owns the final handoff to the end
+user. Confirm it from the authenticated backend using the same tenant admin context as allocation
+management. The tenant's service-mode adapter is `PUT /v1/jobs/{job_id}/delivery`.
+
+```python
+from livepeer_builder.contracts.delivery import DeliveryMark
+
+await engine.delivery.mark(tenant_admin, job_id, DeliveryMark(outcome="failed"))
+```
+
+Set `window` on a stream mark to the unique signed-ticket event ID from the usage feed, or its usage
+row ID when the event has no ID. An explicit decision is final. After `LPB_DELIVERY_TIMEOUT_S`
+(default 300 seconds), a missing application mark counts as failed. These deadlines apply only to
+work enrolled for application confirmation. A successful ordinary engine-confirmed request needs
+no mark. The equivalent embedded and HTTP cost reads keep gross attempt fees visible. In application
+mode `JobCost.billable` counts only matched wholesale fees for downstream-confirmed delivered
+windows. A confirmed portion of a stream can remain billable when the rest of the attempt fails. A
+failed, awaiting or uncertain window contributes zero. The worker retries
+a pending transfer after a restart or a grant refill on its cost-sync cadence.
+
 ## Install
 
 ```sh

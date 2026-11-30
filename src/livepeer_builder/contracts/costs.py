@@ -181,8 +181,9 @@ class AttemptCost(Contract):
 class JobCost(Contract):
     """``fees`` is everything the job's attempts cost the allocation. ``billable`` is the part an
     enterprise bills its user for: the ``delivered`` attempts only, so a job that failed, or the
-    attempts a job failed over from, are never billable (D52). Both are final once ``status`` is
-    ``observed`` or ``corrected``."""
+    attempts a job failed over from, are never billable (D52). In application confirmation mode
+    ``billable`` counts only the matched fees of windows the tenant has confirmed delivered. A new
+    delivery mark can change this figure after the wholesale cost is observed."""
 
     job_id: UUID
     status: CostStatus

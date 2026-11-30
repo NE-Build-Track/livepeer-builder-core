@@ -40,12 +40,19 @@ async def test_two_workers_finish_a_persisted_batch_once(database_url, clock, mo
             updated_at=now,
         )
         await first.save_actor(owner)
-        await first.begin_delivery(job, False, now + timedelta(minutes=5))
+        await first.begin_delivery(job, False, now + timedelta(minutes=5), True)
         await first.mark_delivery(job.tenant_id, job.id, DeliveryMark(outcome="failed"), now)
         await first.delivery_evidence(
-            job.id,
+            job,
             0,
-            [row("x", "session", "0.1", usd="0.123456789012345678", allocation="original", manifest="m")],
+            [
+                (
+                    row(
+                        "x", "session", "0.1", usd="0.123456789012345678", allocation="original", manifest="m"
+                    ),
+                    "delivered",
+                )
+            ],
             now,
         )
         entered = asyncio.Event()
@@ -62,12 +69,12 @@ async def test_two_workers_finish_a_persisted_batch_once(database_url, clock, mo
             DeliveryCredits(db, AllocationFunding(db, manager), clock, DefaultPolicy(), 300)
             for db in (first, second)
         ]
-        task = asyncio.create_task(workers[0].reconcile(job, "original", now))
+        task = asyncio.create_task(workers[0].recover(job.id))
         await asyncio.wait_for(entered.wait(), 5)
         other = asyncio.create_task(workers[1].reconcile(job, "original", now))
         await asyncio.sleep(0)
         release.set()
-        assert await asyncio.gather(task, other) == [True, True]
+        assert await asyncio.gather(task, other) == [None, True]
         assert len(applied) == 1 and applied[0][:2] == ("original", Decimal("0.123456789012345678"))
         async with first.engine.connect() as conn:
             account = (await conn.execute(select(t.credit_accounts))).mappings().one()

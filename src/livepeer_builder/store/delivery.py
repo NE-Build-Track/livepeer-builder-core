@@ -13,13 +13,14 @@ from decimal import Decimal, localcontext
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, select, tuple_, update
+from sqlalchemy import and_, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from livepeer_builder.contracts import ActorAllocation, Job, Money, UsageRow
+from livepeer_builder.contracts import ActorAllocation, CostClass, Job, Money, UsageRow
 from livepeer_builder.contracts.delivery import CreditBatch, DeliveryMark
 from livepeer_builder.errors import InvalidRequest, NotFound, ProviderError
 from livepeer_builder.store import schema as t
+from livepeer_builder.store.delivery_queries import eligible, evidence_rows
 from livepeer_builder.store.rows import insert_once
 
 _requests, _windows = t.delivery_requests, t.delivery_windows
@@ -29,11 +30,15 @@ _charges, _accounts = t.delivery_charges, t.credit_accounts
 class SqlDelivery:
     engine: AsyncEngine
 
-    async def begin_delivery(self, job: Job, streamed: bool, due: datetime) -> None:
+    async def begin_delivery(self, job: Job, streamed: bool, due: datetime, application: bool) -> None:
         async with self.engine.begin() as conn:
             await conn.execute(
                 insert_once(conn, _requests).values(
-                    job_id=str(job.id), actor_id=job.actor_id, tenant_id=job.tenant_id, streamed=streamed
+                    job_id=str(job.id),
+                    actor_id=job.actor_id,
+                    tenant_id=job.tenant_id,
+                    streamed=streamed,
+                    application_confirmation=application,
                 )
             )
             if not streamed:
@@ -47,7 +52,13 @@ class SqlDelivery:
                 await conn.execute(update(_requests).where(scope).values(streamed=_requests.c.streamed))
             ).rowcount:
                 raise NotFound("no tracked request for this tenant")
-            streamed = (await conn.execute(select(_requests.c.streamed).where(scope))).scalar_one()
+            streamed, application = (
+                await conn.execute(
+                    select(_requests.c.streamed, _requests.c.application_confirmation).where(scope)
+                )
+            ).one()
+            if not application:
+                raise InvalidRequest("this job uses engine delivery confirmation")
             if streamed != bool(mark.window):
                 raise InvalidRequest(
                     "a streamed request needs a signed-ticket window; an immediate request omits it"
@@ -72,16 +83,24 @@ class SqlDelivery:
             await conn.execute(update(_windows).where(row).values(outcome=mark.outcome))
 
     async def delivery_evidence(
-        self, job_id: UUID, version: int, rows: Sequence[UsageRow], due: datetime
+        self, job: Job, version: int, rows: Sequence[tuple[UsageRow, CostClass]], due: datetime
     ) -> None:
-        key = str(job_id)
+        key = str(job.id)
         async with self.engine.begin() as conn:
+            current_job = select(t.jobs.c.id).where(
+                t.jobs.c.id == key, t.jobs.c.state == job.state, t.jobs.c.evidence_version == version
+            )
             tracked = (
-                await conn.execute(select(_requests.c.streamed).where(_requests.c.job_id == key))
+                await conn.execute(
+                    update(_requests)
+                    .where(_requests.c.job_id.in_(current_job))
+                    .values(streamed=_requests.c.streamed)
+                    .returning(_requests.c.streamed)
+                )
             ).scalar()
-            if tracked is None:
+            if tracked is None:  # old snapshot, or a job never enrolled by this tenant
                 return
-            for row in rows:
+            for row, classification in rows:
                 # event_id is the published signer ticket; a cached provider row ID is also a stable window.
                 window = (row.event_id or row.id) if tracked else ""
                 if tracked:
@@ -91,6 +110,7 @@ class SqlDelivery:
                     window=window,
                     allocation_id=row.allocation_id,
                     version=version,
+                    cost_class=classification,
                     fee_usd=_amount(row.computed_fee_usd),
                     fee_eth=_amount(row.computed_fee_eth),
                 )
@@ -101,13 +121,51 @@ class SqlDelivery:
                         _charges.c.usage_id == row.id,
                         _charges.c.job_id == key,
                         _charges.c.batch.is_(None),
-                        _charges.c.version < version,
+                        _charges.c.version <= version,
                     )
                     .values(**values)
                 )
 
+    async def unobserved_streams(self) -> set[UUID]:
+        # The usage cursor may have committed just before the prior worker exited. Running jobs have
+        # no stored projection; discover missing or stale evidence without needing another provider row.
+        sessions, usage = t.payment_sessions, t.usage_rows
+        query = (
+            select(_requests.c.job_id)
+            .join(t.jobs, t.jobs.c.id == _requests.c.job_id)
+            .join(sessions, sessions.c.job_id == _requests.c.job_id)
+            .join(usage, usage.c.payment_session_id == sessions.c.payment_session_id)
+            .outerjoin(_charges, _charges.c.usage_id == usage.c.id)
+            .where(
+                t.jobs.c.state == "running",
+                sessions.c.match_status == "matched",
+                sessions.c.payment_state == "paid",
+                usage.c.status == "applied",
+                or_(_charges.c.cost_class.is_(None), _charges.c.version != t.jobs.c.evidence_version),
+            )
+            .distinct()
+        )
+        async with self.engine.connect() as conn:
+            return {UUID(key) for key in (await conn.execute(query)).scalars()}
+
+    async def credit_candidates(self, now: datetime, job_id: UUID | None) -> list[tuple[str, str, str]]:
+        # A frozen batch is owed even after a lost reply or a grant shortfall. New work must still
+        # match current evidence. Read only the candidate owners before locking a given allocation.
+        query = (
+            evidence_rows(_requests.c.tenant_id, _requests.c.actor_id, _charges.c.allocation_id)
+            .outerjoin(_accounts, _accounts.c.allocation_id == _charges.c.allocation_id)
+            .where(or_(eligible(now), _accounts.c.batch == _charges.c.batch))
+        )
+        if job_id is not None:
+            query = query.where(_requests.c.job_id == str(job_id))
+        async with self.engine.connect() as conn:
+            return [
+                (tenant, actor, allocation)
+                for tenant, actor, allocation in await conn.execute(query.distinct())
+            ]
+
     async def prepare_credit(
-        self, owner: ActorAllocation, now: datetime, rejected_since: datetime
+        self, owner: ActorAllocation, now: datetime, rejected_since: datetime | None
     ) -> CreditBatch | bool:
         async with self.engine.begin() as conn:
             allocation = owner.allocation_id
@@ -118,40 +176,35 @@ class SqlDelivery:
             scope = and_(_requests.c.tenant_id == owner.tenant_id, _requests.c.actor_id == owner.actor_id)
             # Seal expired windows before claiming their money. A mark racing the deadline either
             # commits first, or reads the final failure, even when its caller observed an earlier clock.
-            outstanding = (
-                select(_charges.c.job_id, _charges.c.window)
-                .join(_requests, _requests.c.job_id == _charges.c.job_id)
-                .where(scope, _charges.c.allocation_id == allocation, _charges.c.batch.is_(None))
+            outstanding = evidence_rows(_charges.c.job_id, _charges.c.window).where(
+                scope,
+                _charges.c.allocation_id == allocation,
+                eligible(now),
+                or_(
+                    and_(_requests.c.application_confirmation.is_(True), _windows.c.due_at <= now),
+                    and_(
+                        or_(_requests.c.streamed.is_(True), t.jobs.c.state == "failed"),
+                        _charges.c.cost_class == "failed_after_payment",
+                    ),
+                ),
             )
             await conn.execute(
                 update(_windows)
                 .where(
                     tuple_(_windows.c.job_id, _windows.c.window).in_(outstanding),
                     _windows.c.outcome.is_(None),
-                    _windows.c.due_at <= now,
                 )
                 .values(outcome="failed")
             )
             fee = _charges.c.fee_usd if owner.currency == "USD" else _charges.c.fee_eth
-            eligible = (
-                select(_charges.c.usage_id)
-                .join(_requests, _requests.c.job_id == _charges.c.job_id)
-                .join(
-                    _windows,
-                    and_(_windows.c.job_id == _charges.c.job_id, _windows.c.window == _charges.c.window),
-                )
-                .join(t.jobs, t.jobs.c.id == _charges.c.job_id)
-                .where(
-                    scope,
-                    _windows.c.outcome == "failed",
-                    _charges.c.batch.is_(None),
-                    fee.is_not(None),
-                    _charges.c.allocation_id == allocation,
-                    _charges.c.version == t.jobs.c.evidence_version,
-                )
+            fees_owed = evidence_rows(_charges.c.usage_id).where(
+                scope,
+                eligible(now),
+                fee.is_not(None),
+                _charges.c.allocation_id == allocation,
             )
             ref = str(uuid4())
-            await conn.execute(update(_charges).where(_charges.c.usage_id.in_(eligible)).values(batch=ref))
+            await conn.execute(update(_charges).where(_charges.c.usage_id.in_(fees_owed)).values(batch=ref))
             membership = and_(_charges.c.allocation_id == allocation, _charges.c.batch == ref)
             # SQLite SUM casts decimal strings to binary floats. Group identical fees once in SQL and
             # sum their exact multiplicities, with ample precision for the stored 64-character amounts.
@@ -162,7 +215,11 @@ class SqlDelivery:
             if total <= 0:
                 # Keep a correction with the next positive fees. No transfer consumes a non-positive sum.
                 await conn.execute(update(_charges).where(membership).values(batch=None))
-                return account["credited_at"] is not None and account["credited_at"] >= rejected_since
+                return (
+                    rejected_since is not None
+                    and account["credited_at"] is not None
+                    and account["credited_at"] >= rejected_since
+                )
             await conn.execute(
                 update(_accounts)
                 .where(_accounts.c.allocation_id == allocation)

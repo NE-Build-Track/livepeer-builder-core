@@ -1,4 +1,4 @@
-"""Bind grant and funding calls to the actor's rejected allocation, through M4 payment ports."""
+"""Bind grant and funding calls to the actor's charged allocation, through M4 payment ports."""
 
 from livepeer_builder.contracts import ActorAllocation, Money, TenantGrant
 from livepeer_builder.contracts.delivery import CreditBatch

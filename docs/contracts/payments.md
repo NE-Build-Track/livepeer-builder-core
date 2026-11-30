@@ -1037,6 +1037,12 @@ failed has `billable` zero, and a job that failed over and then succeeded bills 
 delivered, while its allocation was debited for both (D52). Both are final once the cost status is
 `observed` or `corrected`.
 
+For a worker using application delivery confirmation, the job cost and recent cost reads apply the
+tenant's final delivery decision to each ticket window. `billable` includes matched, confirmed
+windows of a successful attempt and any explicitly delivered portion of a definitively failed stream. It can change when a tenant marks
+a delivery after cost sync. `fees`, attempt classes, summaries by class and reconciliation continue
+to report the provider's gross charge. [Embedded delivery confirmation](../guides/embedded-mode.md#credit-failed-execution-or-delivery)
+
 **Reconciliation:** provider `spent` = `delivered` + `failed_after_payment` + `uncertain` +
 `pending` (fees matched to jobs still running) + `unattributed`. `GET /v1/costs/reconciliation?tenant_id=...` returns each class and `balanced`; the tenant is required (#163 review). Each
 actor has its own allocation, so it balances exactly per user.

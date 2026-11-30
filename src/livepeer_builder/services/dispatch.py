@@ -253,6 +253,8 @@ class Dispatcher:
         if verdict == "failover":
             if paid:
                 candidates.paid_failover(runner)
+                if self._delivery is not None:
+                    await self._delivery.execution_changed(job.id)
             return None
         state: JobState = "uncertain" if verdict == "uncertain" else "failed"
         failure = failure_of(error, any(attempt.payment_sent for attempt in attempts))  # earlier ones too
@@ -464,6 +466,8 @@ class Dispatcher:
                 "the job had already ended; its record is unchanged",
                 extra={"event": "jobs.finish_missed", "job_id": str(job.id), "state": state},
             )
+        elif self._delivery is not None:
+            await self._delivery.execution_changed(job.id)
         return job.model_copy(
             update={
                 "state": state,

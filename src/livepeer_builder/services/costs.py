@@ -58,9 +58,11 @@ from livepeer_builder.protocols import (
     JobRepo,
     UsageSource,
 )
+from livepeer_builder.protocols.delivery import DeliveryCostSnapshot
 from livepeer_builder.services.cost_classes import ENDED as _ENDED
 from livepeer_builder.services.cost_classes import classify as classify  # the names stay importable here
 from livepeer_builder.services.cost_classes import fees_of as fees_of
+from livepeer_builder.services.cost_classes import matched_sessions as _matched_sessions
 from livepeer_builder.services.cost_window import summary_window
 from livepeer_builder.services.delivery import DeliveryCredits
 from livepeer_builder.services.failure_codes import STORE_ERROR, from_source, raised_by_source, source_failure
@@ -186,6 +188,9 @@ class CostService:
                 "cost sync failed", extra={"event": "costs.sync_failed", "code": code, "error": str(exc)}
             )
             raise
+        finally:
+            if self._delivery is not None:
+                await self._delivery.recover()  # includes deadlines and transfers left by a previous process
 
     async def _sync(self, worker: CostSyncWorker) -> SyncReport:
         try:
@@ -199,6 +204,7 @@ class CostService:
         refresh = [job.id for job in jobs]
         if self._delivery is not None:
             # A signed window can time out before a long-running stream ends.
+            affected.update(await self._delivery.unobserved_streams())
             refresh.extend(sorted(affected.difference(refresh)))
         for job_id in refresh:
             found = await self._store.job_for_projection(job_id)  # reloaded with its evidence version
@@ -217,6 +223,8 @@ class CostService:
             if self._worker is not None:
                 with contextlib.suppress(Exception):  # keep syncing: sync_once noted the failure
                     await self.sync_once()
+            elif self._delivery is not None:
+                await self._delivery.recover()  # cached charges can be owed while the usage source is absent
             try:
                 await asyncio.wait_for(stop.wait(), timeout=self._interval_s)
             except TimeoutError:
@@ -264,8 +272,10 @@ class CostService:
             owner = _resource(job.tenant_id, job.actor_id)
             check_owner(self._policy, actor, Operation.COSTS_READ, owner, f"job {job_id} not found")
             if projection is not None and _covered(projection, job):
-                return projection
-            return (await _compute_all([job], reads))[0]  # running, or ended since sync stored it (#33)
+                costs = [projection]
+            else:
+                costs = await _compute_all([job], reads)  # running, or ended since sync stored it (#33)
+            return (await _billable(reads, costs))[0]
 
     async def recent(self, actor: ActorContext, limit: int = 25) -> list[JobCost]:
         target = None if sees_every_actor(actor) else actor.actor_id
@@ -274,9 +284,10 @@ class CostService:
             recent = await reads.recent_with_projections(actor.tenant_id, target, limit)
             due = [job for job, cost in recent if not _covered(cost, job)]
             computed = {cost.job_id: cost for cost in await _compute_all(due, reads)}
-        return [
-            cost if cost is not None and _covered(cost, job) else computed[job.id] for job, cost in recent
-        ]
+            costs = [
+                cost if cost is not None and _covered(cost, job) else computed[job.id] for job, cost in recent
+            ]
+            return await _billable(reads, costs)
 
     async def summary(
         self,
@@ -338,6 +349,16 @@ class _UsageReads(Protocol):
     async def usage_for_payment_sessions(self, payment_session_ids: Sequence[str]) -> list[UsageRow]: ...
 
 
+async def _billable(reads: CostSnapshot, costs: list[JobCost]) -> list[JobCost]:
+    if not isinstance(reads, DeliveryCostSnapshot):
+        return costs
+    confirmed = await reads.confirmed_billable(costs)
+    return [
+        cost.model_copy(update={"billable": confirmed[cost.job_id]}) if cost.job_id in confirmed else cost
+        for cost in costs
+    ]
+
+
 async def _rollup(
     reads: CostSnapshot, tenant_id: str, actor_id: str | None, start: datetime, end: datetime
 ) -> list[tuple[str, JobCost]]:
@@ -359,15 +380,6 @@ async def _compute_all(jobs: Sequence[Job], reads: _UsageReads) -> list[JobCost]
         classify(job, [row for row in rows if row.payment_session_id in _matched_sessions(job)])
         for job in jobs
     ]
-
-
-def _matched_sessions(job: Job) -> set[str]:
-    return {
-        session.payment_session_id
-        for attempt in job.attempts
-        for session in attempt.sessions
-        if session.match == "matched" and session.payment_session_id
-    }
 
 
 def _covered(cost: JobCost | None, job: Job) -> bool:

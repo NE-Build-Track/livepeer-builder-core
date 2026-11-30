@@ -17,8 +17,34 @@ from livepeer_builder.contracts import (
     add_fees,
     billable_fees,
 )
+from livepeer_builder.services.failover import attempt_verdict
 
 ENDED: frozenset[str] = frozenset({"succeeded", "failed", "uncertain"})  # store.matching.ENDED
+
+
+def matched_sessions(job: Job) -> set[str]:
+    return {
+        session.payment_session_id
+        for attempt in job.attempts
+        for session in attempt.sessions
+        if session.match == "matched" and session.payment_session_id
+    }
+
+
+def credit_class(
+    job: Job, attempt: Attempt, classification: CostClass, rows: Sequence[UsageRow]
+) -> CostClass:
+    # The job's reported cost stays pending while another runner is being tried. A paid refusal from
+    # the first runner has already ended definitively. Apply the same waiting and ambiguity rules.
+    if (
+        job.state == "running"
+        and attempt.ended_at is not None
+        and attempt.payment_sent
+        and attempt_verdict(attempt.outcome, attempt.status_code, True) == "failover"
+    ):
+        sessions = tuple(session for session in attempt.sessions if session.payment_state != "unpaid")
+        return _ended_class(job, attempt, sessions, rows)
+    return classification
 
 
 def classify(job: Job, rows: Sequence[UsageRow]) -> JobCost:

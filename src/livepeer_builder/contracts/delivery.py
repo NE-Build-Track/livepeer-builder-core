@@ -1,4 +1,4 @@
-"""Tenant delivery decisions and the immutable transfer reserved for a signer rejection."""
+"""Tenant delivery decisions and the immutable transfer for confirmed failed work."""
 
 from typing import Annotated, Literal
 

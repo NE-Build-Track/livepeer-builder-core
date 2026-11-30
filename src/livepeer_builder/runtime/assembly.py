@@ -356,7 +356,12 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
             raise ValueError("delivery credit-back needs a durable delivery store and an allocation manager")
         funding = AllocationFunding(parts.store, parts.allocation_manager)
         delivery = DeliveryCredits(
-            parts.store, funding, parts.clock, parts.policy, settings.delivery_timeout_s
+            parts.store,
+            funding,
+            parts.clock,
+            parts.policy,
+            settings.delivery_timeout_s,
+            application_confirmation=settings.delivery_confirmation == "application",
         )
     dispatcher = Dispatcher(  # the paid call, one for every way a job runs
         parts.store,

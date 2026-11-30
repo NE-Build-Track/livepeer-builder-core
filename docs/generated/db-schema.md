@@ -85,6 +85,7 @@ erDiagram
         string window
         string allocation_id
         integer version
+        string cost_class
         string fee_usd
         string fee_eth
         string batch
@@ -94,6 +95,7 @@ erDiagram
         string tenant_id
         string actor_id
         boolean streamed
+        boolean application_confirmation
     }
     lpb_delivery_windows {
         string job_id PK
@@ -303,6 +305,7 @@ the cost service (a matched `payment_session_id` joins a session-log entry to us
 | `window` | VARCHAR(200) | no |  |
 | `allocation_id` | VARCHAR(200) | no |  |
 | `version` | INTEGER | no |  |
+| `cost_class` | VARCHAR(24) | yes |  |
 | `fee_usd` | VARCHAR(64) | yes |  |
 | `fee_eth` | VARCHAR(64) | yes |  |
 | `batch` | VARCHAR(36) | yes |  |
@@ -319,6 +322,7 @@ Indexes:
 | `tenant_id` | VARCHAR(200) | no |  |
 | `actor_id` | VARCHAR(200) | no |  |
 | `streamed` | BOOLEAN | no |  |
+| `application_confirmation` | BOOLEAN | no |  |
 
 ## `lpb_delivery_windows`
 

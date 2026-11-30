@@ -20,8 +20,9 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlalchemy.pool import StaticPool
 
-from livepeer_builder.contracts import Job, JobCost, UsageRow
+from livepeer_builder.contracts import Fees, Job, JobCost, UsageRow
 from livepeer_builder.store import schema as t
+from livepeer_builder.store.delivery_queries import confirmed_billable
 from livepeer_builder.store.matching import in_window, jobs_not_covered, projection_current
 from livepeer_builder.store.rows import chunks, load_jobs, projection, usage_row
 
@@ -110,6 +111,9 @@ class SqlCostSnapshot:
 
     async def usage_for_payment_sessions(self, payment_session_ids: Sequence[str]) -> list[UsageRow]:
         return await usage_for_payment_sessions(self._conn, payment_session_ids)
+
+    async def confirmed_billable(self, costs: Sequence[JobCost]) -> dict[UUID, Fees]:
+        return await confirmed_billable(self._conn, costs)
 
     async def unattributed_usage(self, allocation_id: str) -> list[UsageRow]:
         return await unattributed_usage(self._conn, allocation_id)

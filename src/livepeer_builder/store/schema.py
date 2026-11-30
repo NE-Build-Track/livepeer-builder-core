@@ -297,6 +297,7 @@ delivery_requests = Table(
     Column("tenant_id", String(ID), nullable=False),
     Column("actor_id", String(ID), nullable=False),
     Column("streamed", Boolean, nullable=False),
+    Column("application_confirmation", Boolean, nullable=False, server_default=text("true")),
 )
 delivery_windows = Table(
     "lpb_delivery_windows",
@@ -314,6 +315,7 @@ delivery_charges = Table(
     Column("window", String(ID), nullable=False),
     Column("allocation_id", String(ID), nullable=False),
     Column("version", Integer, nullable=False),
+    Column("cost_class", String(24), nullable=True),
     Column("fee_usd", String(AMOUNT), nullable=True),
     Column("fee_eth", String(AMOUNT), nullable=True),
     Column("batch", String(36), nullable=True),

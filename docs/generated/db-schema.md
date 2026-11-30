@@ -70,6 +70,37 @@ erDiagram
         datetime updated_at
         integer evidence_version
     }
+    lpb_credit_accounts {
+        string allocation_id PK
+        integer watermark
+        datetime credited_at
+        string batch
+        string amount
+        string currency
+        boolean authorized
+    }
+    lpb_delivery_charges {
+        string usage_id PK
+        string job_id
+        string window
+        string allocation_id
+        integer version
+        string fee_usd
+        string fee_eth
+        string batch
+    }
+    lpb_delivery_requests {
+        string job_id PK
+        string tenant_id
+        string actor_id
+        boolean streamed
+    }
+    lpb_delivery_windows {
+        string job_id PK
+        string window PK
+        datetime due_at
+        string outcome
+    }
     lpb_job_requests {
         string job_id PK
         json request
@@ -250,6 +281,53 @@ the cost service (a matched `payment_session_id` joins a session-log entry to us
 | `first_observed_at` | DATETIME | yes |  |
 | `updated_at` | DATETIME | no |  |
 | `evidence_version` | INTEGER | no |  |
+
+## `lpb_credit_accounts`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `allocation_id` | VARCHAR(200) | no | PK |
+| `watermark` | INTEGER | no |  |
+| `credited_at` | DATETIME | yes |  |
+| `batch` | VARCHAR(36) | yes |  |
+| `amount` | VARCHAR(64) | yes |  |
+| `currency` | VARCHAR(3) | yes |  |
+| `authorized` | BOOLEAN | no |  |
+
+## `lpb_delivery_charges`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `usage_id` | VARCHAR(200) | no | PK |
+| `job_id` | VARCHAR(36) | no |  |
+| `window` | VARCHAR(200) | no |  |
+| `allocation_id` | VARCHAR(200) | no |  |
+| `version` | INTEGER | no |  |
+| `fee_usd` | VARCHAR(64) | yes |  |
+| `fee_eth` | VARCHAR(64) | yes |  |
+| `batch` | VARCHAR(36) | yes |  |
+
+Indexes:
+
+- `lpb_delivery_pending` (allocation_id, batch)
+
+## `lpb_delivery_requests`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `job_id` | VARCHAR(36) | no | PK |
+| `tenant_id` | VARCHAR(200) | no |  |
+| `actor_id` | VARCHAR(200) | no |  |
+| `streamed` | BOOLEAN | no |  |
+
+## `lpb_delivery_windows`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `job_id` | VARCHAR(36) | no | PK |
+| `window` | VARCHAR(200) | no | PK |
+| `due_at` | DATETIME | no |  |
+| `outcome` | VARCHAR(12) | yes |  |
 
 ## `lpb_job_requests`
 

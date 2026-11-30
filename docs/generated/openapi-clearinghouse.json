@@ -251,6 +251,40 @@
         "title": "AllocationRead",
         "type": "object"
       },
+      "AllocationTopUpRequest": {
+        "additionalProperties": false,
+        "description": "An allocation-specific transfer may bind the immutable provider allocation before it sends funds.",
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money-Input"
+          },
+          "expected_allocation_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Allocation Id"
+          },
+          "operation_ref": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operation Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "operation_ref"
+        ],
+        "title": "AllocationTopUpRequest",
+        "type": "object"
+      },
       "AllotBody": {
         "additionalProperties": false,
         "properties": {
@@ -1848,7 +1882,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TopUpRequest"
+                "$ref": "#/components/schemas/AllocationTopUpRequest"
               }
             }
           },
@@ -2705,7 +2739,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TopUpRequest"
+                "$ref": "#/components/schemas/AllocationTopUpRequest"
               }
             }
           },

@@ -288,3 +288,45 @@ job_results = Table(
 Index("lpb_job_results_expires", job_results.c.expires_at)
 
 VERSION_TABLE = "lpb_alembic_version"
+
+# Delivery decisions and financial receipts survive retention independently of transient job results.
+delivery_requests = Table(
+    "lpb_delivery_requests",
+    metadata,
+    Column("job_id", String(36), primary_key=True),
+    Column("tenant_id", String(ID), nullable=False),
+    Column("actor_id", String(ID), nullable=False),
+    Column("streamed", Boolean, nullable=False),
+)
+delivery_windows = Table(
+    "lpb_delivery_windows",
+    metadata,
+    Column("job_id", String(36), primary_key=True),
+    Column("window", String(ID), primary_key=True),
+    Column("due_at", UTCDateTime, nullable=False),
+    Column("outcome", String(12), nullable=True),
+)
+delivery_charges = Table(
+    "lpb_delivery_charges",
+    metadata,
+    Column("usage_id", String(ID), primary_key=True),
+    Column("job_id", String(36), nullable=False),
+    Column("window", String(ID), nullable=False),
+    Column("allocation_id", String(ID), nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("fee_usd", String(AMOUNT), nullable=True),
+    Column("fee_eth", String(AMOUNT), nullable=True),
+    Column("batch", String(36), nullable=True),
+)
+Index("lpb_delivery_pending", delivery_charges.c.allocation_id, delivery_charges.c.batch)
+credit_accounts = Table(
+    "lpb_credit_accounts",
+    metadata,
+    Column("allocation_id", String(ID), primary_key=True),
+    Column("watermark", Integer, nullable=False, server_default=text("0")),
+    Column("credited_at", UTCDateTime, nullable=True),
+    Column("batch", String(36), nullable=True),
+    Column("amount", String(AMOUNT), nullable=True),
+    Column("currency", String(3), nullable=True),
+    Column("authorized", Boolean, nullable=False, server_default=text("false")),
+)

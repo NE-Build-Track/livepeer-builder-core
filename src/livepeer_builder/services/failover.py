@@ -209,6 +209,7 @@ class Candidates:
         self._excluded: set[str] = set()
         self.paid_failovers = 0
         self._tried = 0
+        self.credit_retried = False
         self._at = -1  # the index of the runner yielded last
 
     @property
@@ -224,7 +225,11 @@ class Candidates:
                 continue
             self._tried += 1
             self._at = index
+            before = self.credit_retried
             yield runner
+            if self.credit_retried and not before:
+                # The signer proved the first call unpaid; retry the same runner once after credit.
+                yield runner
 
     def more_after(self, runner: Runner, paid: bool) -> bool:
         """Whether another runner would be tried if ``runner``, the current one, failed over now."""

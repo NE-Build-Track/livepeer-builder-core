@@ -32,6 +32,7 @@ from livepeer_builder.contracts import (
     SyncReport,
 )
 from livepeer_builder.contracts.common import StoredText
+from livepeer_builder.contracts.delivery import DeliveryMark
 from livepeer_builder.errors import InvalidRequest
 from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.bodies import IssueKeyBody, JobRequest, RotateKeyBody, UsageBody
@@ -113,6 +114,13 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
         return job
 
     add_job_handle_routes(app, engine)  # the stored result, and the cancel of a queued job
+
+    if (delivery := engine.delivery) is not None:
+
+        @app.put("/v1/jobs/{job_id}/delivery", status_code=204)
+        async def confirm_delivery(actor: Actor, job_id: UUID, body: DeliveryMark) -> Response:
+            await delivery.mark(actor, job_id, body)
+            return Response(status_code=204)
 
     @app.post("/v1/jobs/{job_id}/usage", response_model=Job)
     async def report_usage(actor: Actor, job_id: UUID, body: UsageBody) -> Job:

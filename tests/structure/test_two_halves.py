@@ -51,7 +51,7 @@ from livepeer_builder import EngineSettings, api, protocols
 from livepeer_builder.http import listeners
 from livepeer_builder.http.clearinghouse import mount_clearinghouse_routes
 from livepeer_builder.http.work import mount_work_routes
-from livepeer_builder.protocols import clearinghouse, conditional_writes, persistence
+from livepeer_builder.protocols import clearinghouse, conditional_writes, delivery, persistence
 from livepeer_builder.runtime import payment_defaults
 from livepeer_builder.services.costs import CostService, CostSyncWorker
 from livepeer_builder.services.dispatch import Dispatcher
@@ -68,6 +68,7 @@ WORK = {
     "services/cost_classes.py",  # the cost class of each attempt, a pure function
     "services/cost_window.py",
     "services/costs.py",
+    "services/delivery.py",
     "services/discovery.py",
     "services/dispatch.py",  # the paid call, which every way of running a job goes through (ISS-26)
     "services/evidence.py",
@@ -103,6 +104,7 @@ CLEARINGHOUSE = {
 # What both halves use: access (policy, access keys, who signed in), the operation ledger, and the app
 # that mounts the sets. A shared module may be imported by either half.
 SHARED = {
+    "services/allocation_funding.py",  # scoped access through AllocationManager
     "services/__init__.py",
     "services/arguments.py",  # an in-process argument checked by the REST body's rule (#106 review)
     "services/keys.py",
@@ -144,6 +146,7 @@ PORTS = SIGNING_INSIDE | {"CredentialResolver", "AllocationManager", "AllowanceR
 # record is begun (#165): at a clearinghouse, whose tenant admin key the engine holds. PaymentsService
 # awaits it on the manager it already holds, and it reaches nothing new.
 BEHIND_THE_PORTS = {
+    "ConditionalAllocationFund",  # an allocation manager with a compare-and-fund precondition
     "SecretStore",
     "WritableSecretStore",
     "SecretRepo",
@@ -158,6 +161,7 @@ BEHIND_THE_PORTS = {
     "EngineStore",
 }
 NOT_PAYMENTS = {
+    "DeliveryRepo",  # decisions, matched evidence and durable batch receipts inside the work engine
     "Clock",
     "Authenticator",
     "AccessPolicy",
@@ -256,7 +260,7 @@ def protocol_names(relative: str) -> set[str]:
 def declared_protocols() -> set[str]:
     return {
         name
-        for module in (protocols, clearinghouse, conditional_writes, persistence)
+        for module in (protocols, clearinghouse, conditional_writes, delivery, persistence)
         for name, value in vars(module).items()
         if isinstance(value, type)
         and getattr(value, "_is_protocol", False)

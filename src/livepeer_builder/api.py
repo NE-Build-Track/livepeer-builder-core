@@ -61,6 +61,7 @@ from livepeer_builder.contracts import (
     UsagePage,
     WalletReport,
 )
+from livepeer_builder.contracts.delivery import DeliveryMark
 from livepeer_builder.protocols import Authenticator, EventFeed, SessionManager
 
 # -- the actor API -------------------------------------------------------------------------------
@@ -201,12 +202,18 @@ class EngineCostsApi(CostsApi, CostsAdminApi, Protocol):
     pass
 
 
+class DeliveryApi(Protocol):
+    async def mark(self, caller: ActorContext, job_id: UUID, mark: DeliveryMark) -> None: ...
+
+
 class WorkApi(ActorApi, Protocol):
     """The work half: jobs, runners, streaming and the cost of each job, with the engine's own access
     keys, reconciliation and cost sync. Of payments it offers the allowance read alone."""
 
     @property
     def costs(self) -> EngineCostsApi: ...
+    @property
+    def delivery(self) -> DeliveryApi | None: ...
     @property
     def keys(self) -> KeysApi | None: ...
     @property
@@ -343,6 +350,7 @@ __all__ = [
     "ClearinghouseApi",
     "CostsAdminApi",
     "CostsApi",
+    "DeliveryApi",
     "DiscoveryApi",
     "EngineApi",
     "EngineCostsApi",

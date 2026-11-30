@@ -251,6 +251,40 @@
         "title": "AllocationRead",
         "type": "object"
       },
+      "AllocationTopUpRequest": {
+        "additionalProperties": false,
+        "description": "An allocation-specific transfer may bind the immutable provider allocation before it sends funds.",
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money-Input"
+          },
+          "expected_allocation_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Allocation Id"
+          },
+          "operation_ref": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operation Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "operation_ref"
+        ],
+        "title": "AllocationTopUpRequest",
+        "type": "object"
+      },
       "AllotBody": {
         "additionalProperties": false,
         "properties": {
@@ -592,6 +626,37 @@
           "jobs_pending"
         ],
         "title": "CostSummary",
+        "type": "object"
+      },
+      "DeliveryMark": {
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "enum": [
+              "delivered",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "DeliveryMark",
         "type": "object"
       },
       "EngineEvent": {
@@ -3238,7 +3303,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TopUpRequest"
+                "$ref": "#/components/schemas/AllocationTopUpRequest"
               }
             }
           },
@@ -4095,7 +4160,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TopUpRequest"
+                "$ref": "#/components/schemas/AllocationTopUpRequest"
               }
             }
           },
@@ -5205,6 +5270,57 @@
           }
         ],
         "summary": "Job Cost",
+        "tags": [
+          "work half"
+        ]
+      }
+    },
+    "/v1/jobs/{job_id}/delivery": {
+      "put": {
+        "operationId": "confirm_delivery_v1_jobs__job_id__delivery_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryMark"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm Delivery",
         "tags": [
           "work half"
         ]

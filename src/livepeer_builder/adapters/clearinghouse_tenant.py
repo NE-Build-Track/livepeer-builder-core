@@ -42,6 +42,8 @@ goes through ``TenantWire``, which holds the engine to one tenant:
 """
 
 import asyncio
+import base64
+import hashlib
 from collections.abc import Mapping
 from typing import Any
 
@@ -52,6 +54,13 @@ from livepeer_builder.adapters.clean_errors import bare, raised
 from livepeer_builder.adapters.clearinghouse_wire import ClearinghouseWire
 from livepeer_builder.contracts import TenantGrant
 from livepeer_builder.errors import ProviderError, ProviderOutcomeUnknown
+
+
+def fold_ref(*parts: str) -> str:
+    """The tenant command reference, folded to the same 43-character form as an engine reference."""
+    digest = hashlib.sha256(":".join(parts).encode()).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
 
 OWN_TENANT = "/v1/clearinghouse"  # the tenant's own routes: no tenant in the path, the key's is used
 GRANT_PATH = OWN_TENANT + "/grant"

@@ -65,5 +65,6 @@ left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m
 | --- | --- | --- |
 | ISS-31 The payment clearinghouse (P1 to P8, #162 to #169) | [completed/iss-31-payment-clearinghouse.md](exec-plans/completed/iss-31-payment-clearinghouse.md) | Mike |
 | ISS-26 Asynchronous jobs and durable recovery handles | [completed/iss-26-async-jobs.md](exec-plans/completed/iss-26-async-jobs.md) | John (Mike reviews) |
+| Delivery confirmation and failed-job credits | [Prototype plan](exec-plans/active/delivery-credit-back.md) | Draft for engine maintainers |
 
 Nothing closes without Mike's review. Josh reviews engine code.

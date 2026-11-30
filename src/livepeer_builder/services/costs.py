@@ -62,6 +62,7 @@ from livepeer_builder.services.cost_classes import ENDED as _ENDED
 from livepeer_builder.services.cost_classes import classify as classify  # the names stay importable here
 from livepeer_builder.services.cost_classes import fees_of as fees_of
 from livepeer_builder.services.cost_window import summary_window
+from livepeer_builder.services.delivery import DeliveryCredits
 from livepeer_builder.services.failure_codes import STORE_ERROR, from_source, raised_by_source, source_failure
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
 from livepeer_builder.services.reconciliation import PaidAttempts, current_allocation
@@ -158,6 +159,7 @@ class CostService:
         worker: CostSyncWorker | None = None,
         allowances: AllowanceReader | None = None,
         interval_s: float = 30.0,
+        delivery: DeliveryCredits | None = None,
     ) -> None:
         self._store = store
         self._policy = policy
@@ -165,6 +167,7 @@ class CostService:
         self._worker = worker
         self._allowances = allowances
         self._interval_s = interval_s
+        self._delivery = delivery
         self.last_synced_at: datetime | None = None
         self.last_error: FailureCode | None = None
         self.set_aside_rows: int | None = None  # every usage row left out so far, as of the last sync
@@ -222,7 +225,9 @@ class CostService:
         return await self._refresh_projection(*found)
 
     async def _refresh_projection(self, job: Job, evidence_version: int) -> JobCost:
-        computed = await self._compute(job)
+        sessions = sorted(_matched_sessions(job))
+        rows = await self._store.usage_for_payment_sessions(sessions) if sessions else []
+        computed = classify(job, rows)
         if job.state not in _ENDED:
             return computed  # it may still pay: never stored, computed on each read instead
         previous = await self._store.get_projection(job.id)
@@ -239,6 +244,9 @@ class CostService:
         projection = computed.model_copy(
             update={"status": status, "first_observed_at": first, "updated_at": self._clock.now()}
         )
+        if self._delivery is not None:
+            # Before the projection is marked current, so a failed evidence write is retried next sync.
+            await self._delivery.observe(job, projection, rows, evidence_version)
         await self._store.save_projection(projection, evidence_version=evidence_version)
         return projection
 
@@ -320,9 +328,6 @@ class CostService:
             unattributed=unattributed,
             balanced=_balanced(spent, [*by_class.values(), unattributed]),
         )
-
-    async def _compute(self, job: Job) -> JobCost:
-        return (await _compute_all([job], self._store))[0]
 
 
 class _UsageReads(Protocol):

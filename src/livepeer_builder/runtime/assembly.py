@@ -51,10 +51,13 @@ from livepeer_builder.protocols import (
     TenantUsageSource,
     UsageSource,
 )
+from livepeer_builder.protocols.delivery import DeliveryRepo
 from livepeer_builder.runtime.payment_defaults import payment_defaults
 from livepeer_builder.services.admission import AdmissionLimiter
+from livepeer_builder.services.allocation_funding import AllocationFunding
 from livepeer_builder.services.async_jobs import AsyncJobWorker, AsyncLimits
 from livepeer_builder.services.costs import CostService, CostSyncWorker
+from livepeer_builder.services.delivery import DeliveryCredits
 from livepeer_builder.services.discovery import DiscoveryService, MostCapacityFirst
 from livepeer_builder.services.dispatch import Dispatcher
 from livepeer_builder.services.jobs import JobService
@@ -281,6 +284,7 @@ class EngineServices:
     jobs: JobService
     payments: PaymentsService
     costs: CostService
+    delivery: DeliveryCredits | None
     keys: KeyService | None
     runner_list: RunnerList | None  # None: the discovery source holds no document to serve (#166)
     admission: AdmissionLimiter
@@ -346,6 +350,14 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         settle_s=settings.stream_settle_s,
         open_grace_s=settings.stream_open_grace_s,
     )
+    delivery = None
+    if runs_jobs and settings.delivery_credit_back:
+        if not isinstance(parts.store, DeliveryRepo) or parts.allocation_manager is None:
+            raise ValueError("delivery credit-back needs a durable delivery store and an allocation manager")
+        funding = AllocationFunding(parts.store, parts.allocation_manager)
+        delivery = DeliveryCredits(
+            parts.store, funding, parts.clock, parts.policy, settings.delivery_timeout_s
+        )
     dispatcher = Dispatcher(  # the paid call, one for every way a job runs
         parts.store,
         discovery,
@@ -355,6 +367,7 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         parts.clock,
         stream_limits,
         max_paid_attempts=settings.max_paid_attempts,
+        delivery=delivery,
     )
     worker = AsyncJobWorker(  # one, built here: the job service queues for it and the engine starts it
         parts.store,
@@ -378,7 +391,7 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
     source = parts.usage_source if runs_jobs else None
     cost_sync = CostSyncWorker(source, parts.store) if source is not None else None
     costs = CostService(
-        parts.store, parts.policy, parts.clock, cost_sync, payments, settings.cost_sync_interval_s
+        parts.store, parts.policy, parts.clock, cost_sync, payments, settings.cost_sync_interval_s, delivery
     )
     return EngineServices(
         store=parts.store,
@@ -389,6 +402,7 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         jobs=jobs,
         payments=payments,
         costs=costs,
+        delivery=delivery,
         keys=keys,
         runner_list=runner_list,
         admission=admission,

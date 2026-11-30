@@ -28,12 +28,16 @@ async def render_openapi(role: PublishedRole = "both") -> str:
     from livepeer_builder.http.app import create_app
     from livepeer_builder.http.listeners import delivers_allocation_keys
     from livepeer_builder.runtime.assembly import EngineSupply
-    from livepeer_builder.testing import FakeAllocationManager, FakeUsageSource
+    from livepeer_builder.testing import FakeAllocationManager, FakeUsageSource, MemorySecretStore
 
     # Every optional capability on (API keys by default; the tenant desk needs a grants manager),
     # so the committed spec documents the whole API. A deployment without one lacks those routes.
-    values: dict[str, Any] = {}
-    supply = EngineSupply(grants_manager=FakeAllocationManager())
+    values: dict[str, Any] = {"delivery_credit_back": True}
+    supply = EngineSupply(
+        grants_manager=FakeAllocationManager(),
+        allocation_manager=FakeAllocationManager(),
+        secret_store=MemorySecretStore(),
+    )
     standalone = delivers_allocation_keys(role)
     if standalone:  # a clearinghouse has two listeners, allots, and serves each tenant's usage
         provider = FakeAllocationManager()

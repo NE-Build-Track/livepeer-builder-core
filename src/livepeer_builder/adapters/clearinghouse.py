@@ -10,29 +10,28 @@ the tenant admin key, through ``TenantWire``, which sends nothing for or with th
 - ``ClearinghouseAllowances`` is the ``AllowanceReader``.
 - ``ClearinghouseUsage`` is the ``UsageSource``: the tenant's own payment records and no other's.
 
-The other two are the engine's own, as with self-hosted payments (D85 point 1, D87 point 1, as amended).
-``CredentialResolver`` is ``PaymentsService``: an allotment or a payment key rotation at the clearinghouse
-answers the allocation's own Batteries key once, the manager here returns it as the port's new key, and
-the engine's ordinary command stores it in its own secret store. Signing is the runner transport at
-``LPB_SIGNER_URL``, the clearinghouse's published signer, with that key.
+The engine stores the Batteries key handed over at allotment or rotation. Its runner transport uses
+that key at the clearinghouse's signer (``LPB_SIGNER_URL``, D85 and D87).
 
-**A key is handed over once.** The clearinghouse stores none, so an answer that carries no key
-(``replayed``: it finished that command before) leaves the engine with nothing to store, unless the
-engine's own record shows it already stored the key of that answer. It is never a success here: the
-admin is told what replaces the key (``_ActorAllocation._handed``).
+The clearinghouse hands a key over once. On replay, ``_ActorAllocation._handed`` checks the engine's own
+receipt and tells the admin how to replace a key that never arrived.
 
 The mapping, member by member, is in docs/contracts/payments.md#the-remote-adapters.
 """
 
-import base64
-import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import NoReturn
 
 from pydantic import SecretStr
 
-from livepeer_builder.adapters.clearinghouse_tenant import USAGE_PATH, TenantWire, allocation_path, own_tenant
+from livepeer_builder.adapters.clearinghouse_tenant import (
+    USAGE_PATH,
+    TenantWire,
+    allocation_path,
+    fold_ref,
+    own_tenant,
+)
 from livepeer_builder.adapters.clearinghouse_wire import ClearinghouseWire
 from livepeer_builder.contracts import (
     ActorAllocation,
@@ -259,7 +258,7 @@ class _ActorAllocation(ClearinghouseAllocations):
         repeat of one reference is the repeat of one command."""
         if self._operation_ref is None:
             return idempotency_key
-        return _digest(idempotency_key, self._operation_ref)
+        return fold_ref(idempotency_key, self._operation_ref)
 
     async def top_up_allocation(self, allocation_id: str, amount: Money, idempotency_key: str) -> None:
         await self._held(allocation_id)
@@ -271,6 +270,13 @@ class _ActorAllocation(ClearinghouseAllocations):
             "The amount is on that allocation now: revoking that allocation at the clearinghouse returns "
             "what it has not spent to the grant",
         )
+
+    async def top_up_if_held(self, allocation_id: str, amount: Money, reference: str) -> None:
+        """The clearinghouse binds the provider mutation to this allocation and replays its receipt."""
+        body = {"amount": _money(amount), "operation_ref": reference, "expected_allocation_id": allocation_id}
+        answer = await self._wire.write_as(ActorAllocation, self._path("/top-up"), body)
+        if answer.allocation_id != allocation_id:
+            raise ProviderError(502, "the clearinghouse receipt names a different allocation")
 
     async def set_allocation_status(self, allocation_id: str, status: str) -> None:
         await self._held(allocation_id)
@@ -440,12 +446,6 @@ async def read_allowance(wire: TenantWire, tenant_id: str, actor_id: str, alloca
     if read.allowance is None:
         raise ProviderUnavailable("the clearinghouse could not read the allowance at its payment provider")
     return read.allowance
-
-
-def _digest(*parts: str) -> str:
-    """base64url(sha256(parts joined by ``:``)): 43 characters, as the engine's idempotency keys are."""
-    digest = hashlib.sha256(":".join(parts).encode()).digest()
-    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
 def _never_arrived(actor_id: str, allocation_id: str, *, rotation: bool) -> InvalidRequest:

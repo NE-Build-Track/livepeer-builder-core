@@ -48,6 +48,7 @@ class BuilderEngine:
         self.jobs = services.jobs
         self.payments = services.payments
         self.costs = services.costs
+        self.delivery = services.delivery
         self.keys = services.keys
         self.runner_list = services.runner_list
         self.admission = services.admission

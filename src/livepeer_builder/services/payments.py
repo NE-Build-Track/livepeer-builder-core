@@ -31,6 +31,7 @@ from livepeer_builder.contracts import (
     ResourceRef,
     TopUpRequest,
 )
+from livepeer_builder.contracts.payments import AllocationTopUpRequest
 from livepeer_builder.errors import (
     AlreadyAllotted,
     InvalidRequest,
@@ -317,12 +318,15 @@ class PaymentsService:
         self, admin: ActorContext, tenant_id: str, actor_id: str, request: TopUpRequest
     ) -> ActorAllocation:
         self._policy.check(admin, Operation.ADMIN_ALLOCATIONS, _allocation(tenant_id, actor_id))
-        actor = await self._require_actor(tenant_id, actor_id)
-        if request.amount.currency != actor.currency or request.amount.amount <= 0:
-            raise InvalidRequest(f"a top-up must be a positive amount in {actor.currency}")
+        expected = request.expected_allocation_id if isinstance(request, AllocationTopUpRequest) else None
         manager = await self._manager_for(tenant_id, actor_id)
 
         async def steps(_: RunningOperation) -> ActorAllocation:
+            actor = await self._require_actor(tenant_id, actor_id)
+            if expected is not None and expected != actor.allocation_id:
+                raise InvalidRequest("the actor no longer holds the expected allocation")
+            if request.amount.currency != actor.currency or request.amount.amount <= 0:
+                raise InvalidRequest(f"a top-up must be a positive amount in {actor.currency}")
             await manager.top_up_allocation(
                 actor.allocation_id,
                 request.amount,
@@ -330,9 +334,12 @@ class PaymentsService:
                     self._engine_id, f"fund:{actor.allocation_id}:{request.operation_ref}", "fund"
                 ),
             )
-            return await self._writes.topped_up(actor)  # exhausted becomes active; nothing else (#115, C4)
+            current = await self._writes.topped_up(actor)
+            return actor if expected and current.allocation_id != expected else current
 
         target = {"tenant_id": tenant_id, "actor_id": actor_id, "amount": request.amount}
+        if expected is not None:
+            target["expected_allocation_id"] = expected
         return await self._ledger.run(admin, "top_up", request.operation_ref, target, steps, _ACTOR)
 
     async def top_up_grant(self, admin: ActorContext, tenant_id: str, request: TopUpRequest) -> None:
@@ -484,9 +491,7 @@ class PaymentsService:
     async def _manager_for(
         self, tenant_id: str, actor_id: str, operation_ref: str | None = None
     ) -> AllocationManager:
-        """The manager for a command about one actor's allocation, made ready for it. Awaited before the
-        command's record is begun: what the manager must first learn of its provider spends none of the
-        ledger's budget, and its refusal leaves no record (``manager_for_command``, #165)."""
+        """Confirm the actor's provider before opening the command ledger (#165)."""
         return await manager_for_command(self._require_manager(), tenant_id, actor_id, operation_ref)
 
 

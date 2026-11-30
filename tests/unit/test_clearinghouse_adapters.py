@@ -293,6 +293,19 @@ def acted_elsewhere(error: ProviderError, named: str, acted_on: str) -> None:
     assert "Nothing of it is recorded here" in error.message
 
 
+async def test_conditional_credit_cannot_land_on_a_concurrent_replacement(
+    ports: Ports, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = await ports.engine.payments.allot(ports.admin, allot_request(ports))
+    remote = ports.manager.for_actor(ports.tenant_id, "alice")
+    replaced = reallotted_meanwhile(ports, monkeypatch, "/top-up")
+    with pytest.raises(ProviderError, match="expected allocation"):
+        await remote.top_up_if_held(mine.allocation_id, usd(3), "credit-for-original")
+    [new] = replaced
+    assert ports.provider.allocations[new.allocation_id].granted == Decimal("9")
+    assert bodies(ports, ALLOCATION + "/top-up")[-1]["expected_allocation_id"] == mine.allocation_id
+
+
 async def test_a_top_up_the_clearinghouse_added_to_another_allocation_is_no_success_and_records_nothing(
     ports: Ports, monkeypatch: pytest.MonkeyPatch
 ) -> None:

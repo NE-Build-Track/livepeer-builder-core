@@ -68,6 +68,7 @@ from livepeer_builder.contracts import (
     WalletReport,
 )
 from livepeer_builder.contracts.common import GrantId
+from livepeer_builder.contracts.payments import AllocationTopUpRequest
 from livepeer_builder.errors import AccessDenied
 from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.bodies import (
@@ -354,7 +355,7 @@ def _mount_tenant_scoped(
 
     @app.post(prefix + ALLOCATION + "/top-up")
     async def top_up(
-        scope: Scope, actor_id: PathId, body: TopUpRequest, response: Response
+        scope: Scope, actor_id: PathId, body: AllocationTopUpRequest, response: Response
     ) -> ActorAllocation:
         return replay(response, await engine.payments.top_up(scope.actor, scope.tenant_id, actor_id, body))
 

@@ -73,6 +73,8 @@ from livepeer_builder.contracts import (
     UsageRow,
     WalletReport,
 )
+from livepeer_builder.contracts.delivery import DeliveryMark
+from livepeer_builder.contracts.payments import AllocationTopUpRequest
 from livepeer_builder.errors import (
     AccessDenied,
     AlreadyAllotted,
@@ -108,6 +110,7 @@ __all__ = [
     "ActorApi",
     "ActorContext",
     "AllocationRead",
+    "AllocationTopUpRequest",
     "AllotRequest",
     "Allowance",
     "AlreadyAllotted",
@@ -123,6 +126,7 @@ __all__ = [
     "CursorMismatch",
     "Decorate",
     "DeliveredAllocation",
+    "DeliveryMark",
     "EngineApi",
     "EngineError",
     "EngineEvent",

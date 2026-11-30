@@ -58,6 +58,7 @@ from livepeer_builder.protocols import (
     SelectionPolicy,
     StreamingRunnerTransport,
 )
+from livepeer_builder.services.delivery import DeliveryCredits
 from livepeer_builder.services.discovery import DiscoveryService
 from livepeer_builder.services.evidence import SignedSessionRecorder, store_evidence, with_evidence
 from livepeer_builder.services.failover import (
@@ -99,11 +100,13 @@ class Dispatcher:
         clock: Clock,
         stream_limits: StreamLimits | None = None,
         max_paid_attempts: int = 2,
+        delivery: DeliveryCredits | None = None,
     ) -> None:
         self._store = store
         self._transport = transport
         self._credentials = credentials
         self._clock = clock
+        self._delivery = delivery
         self._stream_limits = stream_limits or StreamLimits()
         self._runners = JobRunners(discovery, transport, selection, credentials, max_paid_attempts)
         # Decided once, as streaming is (D33): only a transport with call_bounded reads with a bound.
@@ -231,6 +234,21 @@ class Dispatcher:
         )
         await self._store.finish_attempt(attempts[-1])
         paid = attempts[-1].payment_sent
+        attempt = attempts[-1]
+        if (
+            self._delivery is not None
+            and not candidates.credit_retried
+            and not paid
+            and not error.payment_unknown
+            and error.kind == "payment"
+            and error.reason == "allowance_exhausted"
+            and error.status_code == 402
+            and attempt.allocation_id
+            and all(s.payment_state == "unpaid" for s in attempt.sessions)
+            and await self._delivery.reconcile(job, attempt.allocation_id, attempt.started_at)
+        ):
+            candidates.credit_retried = True
+            return None
         verdict = attempt_verdict(error.kind, error.status_code, paid, payment_unknown=error.payment_unknown)
         if verdict == "failover":
             if paid:
@@ -269,6 +287,8 @@ class Dispatcher:
         most of a reply ``keep`` has a use for: a transport that can (``BoundedRunnerTransport``) then
         holds no more of it. ``claim`` is the number of the claim an async job runs under: every write
         then checks it (``ClaimLost``), and a job nobody can take now is ``NotNow``."""
+        if self._delivery is not None:
+            await self._delivery.begin(job, streamed=False)
         candidates, credential = await self._candidates(job, actor, request, attempts, claim)
         last: RunnerCallError | None = None
         for number, runner in enumerate(candidates, start=1):
@@ -328,6 +348,8 @@ class Dispatcher:
     ) -> tuple[RunnerStream, float]:
         """Like ``dispatch`` up to the runner's answer. Returns the stream and the first-byte time left."""
         loop = asyncio.get_running_loop()
+        if self._delivery is not None:
+            await self._delivery.begin(job, streamed=True)
         candidates, credential = await self._candidates(job, actor, request, attempts)
         last: RunnerCallError | None = None
         for number, runner in enumerate(candidates, start=1):

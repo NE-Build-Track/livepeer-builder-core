@@ -16,7 +16,7 @@ Both default to keeping everything.
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, exists, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from livepeer_builder.contracts import PurgeReport
@@ -33,7 +33,9 @@ async def purge(
         if jobs_days is not None:
             cutoff = now - timedelta(days=jobs_days)
             expired = select(t.jobs.c.id).where(
-                t.jobs.c.state.in_(("succeeded", "failed")), t.jobs.c.completed_at < cutoff
+                t.jobs.c.state.in_(("succeeded", "failed")),
+                t.jobs.c.completed_at < cutoff,
+                ~exists().where(t.delivery_requests.c.job_id == t.jobs.c.id),
             )
             ids = list((await conn.execute(expired)).scalars())
             for start in range(0, len(ids), 500):
@@ -47,7 +49,27 @@ async def purge(
             jobs_deleted = len(ids)
         if usage_days is not None:
             cutoff = now - timedelta(days=usage_days)
-            result = await conn.execute(delete(t.usage_rows).where(t.usage_rows.c.created_at < cutoff))
+            # Delivery decisions can precede delayed tickets. Keep the signed evidence of enrolled jobs
+            # through both retention passes so a late cost can still be matched to the right allocation.
+            tracked = (
+                select(t.payment_sessions.c.job_id)
+                .join(t.delivery_requests, t.delivery_requests.c.job_id == t.payment_sessions.c.job_id)
+                .join(
+                    t.attempts,
+                    and_(
+                        t.attempts.c.job_id == t.payment_sessions.c.job_id,
+                        t.attempts.c.number == t.payment_sessions.c.attempt_number,
+                    ),
+                )
+                .where(
+                    t.payment_sessions.c.manifest_id == t.usage_rows.c.manifest_id,
+                    t.attempts.c.allocation_id == t.usage_rows.c.allocation_id,
+                )
+                .exists()
+            )
+            result = await conn.execute(
+                delete(t.usage_rows).where(t.usage_rows.c.created_at < cutoff, ~tracked)
+            )
             usage_deleted = result.rowcount
     return PurgeReport(
         jobs_deleted=jobs_deleted, usage_rows_deleted=usage_deleted, results_deleted=results_deleted

@@ -196,8 +196,12 @@ class CostService:
         self.set_aside_rows = await count_set_aside(self._store, self.set_aside_rows)  # before a later step
         affected = await self._store.match_sessions(new_rows)
         jobs = await self._store.jobs_for_projection(list(affected))
-        for job in jobs:
-            found = await self._store.job_for_projection(job.id)  # reloaded with its evidence version
+        refresh = [job.id for job in jobs]
+        if self._delivery is not None:
+            # A signed window can time out before a long-running stream ends.
+            refresh.extend(sorted(affected.difference(refresh)))
+        for job_id in refresh:
+            found = await self._store.job_for_projection(job_id)  # reloaded with its evidence version
             if found is not None:
                 await self._refresh_projection(*found)
         self.last_synced_at, self.last_error = self._clock.now(), None
@@ -228,6 +232,9 @@ class CostService:
         sessions = sorted(_matched_sessions(job))
         rows = await self._store.usage_for_payment_sessions(sessions) if sessions else []
         computed = classify(job, rows)
+        if self._delivery is not None:
+            # A matched applied ticket already charged, even while the stream's final cost class is pending.
+            await self._delivery.observe(job, computed, rows, evidence_version)
         if job.state not in _ENDED:
             return computed  # it may still pay: never stored, computed on each read instead
         previous = await self._store.get_projection(job.id)
@@ -244,9 +251,6 @@ class CostService:
         projection = computed.model_copy(
             update={"status": status, "first_observed_at": first, "updated_at": self._clock.now()}
         )
-        if self._delivery is not None:
-            # Before the projection is marked current, so a failed evidence write is retried next sync.
-            await self._delivery.observe(job, projection, rows, evidence_version)
         await self._store.save_projection(projection, evidence_version=evidence_version)
         return projection
 

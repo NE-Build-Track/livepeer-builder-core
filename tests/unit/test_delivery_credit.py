@@ -82,10 +82,12 @@ async def test_failed_or_timed_out_request_retries_only_on_an_unpaid_402(
     assert retried.job.attempts[0].runner_url == retried.job.attempts[1].runner_url
     assert manager.allocations[allocation].granted == Decimal("5.75")
     assert manager.calls.count("top_up_allocation") == 1
+    if not explicit:
+        clock.advance(-5)  # a caller that read its clock before expiry cannot reverse the committed timeout
     with pytest.raises(ProviderError, match="final"):
         await marks.mark(admin, job.id, DeliveryMark(outcome="delivered"))
 
-    clock.advance(1)
+    clock.advance(10)
     transport.steps = [rejection()]
     with pytest.raises(JobFailed):
         await engine.jobs.run(alice, JobRequest(app=APP))
@@ -231,3 +233,23 @@ async def test_conditional_fund_survives_replacement_and_replay(make_engine, man
             admin, "default", "alice", first.model_copy(update={"operation_ref": "credit-b"})
         )
     assert manager.allocations[replacement.allocation_id].granted == 5
+
+
+async def test_unmarked_window_times_out_while_the_stream_is_still_open(
+    make_engine, alice, transport, usage, manager, clock
+):
+    engine = await make_engine(delivery_credit_back=True, delivery_timeout_s=5)
+    await allot(engine, alice)
+    transport.opens = [StreamScript(events=[b"part", 30.0], manifest_ids=("open-stream",))]
+    stream = await engine.jobs.streaming.stream(alice, JobRequest(app=APP))
+    try:
+        allocation = (await engine.jobs.get(alice, stream.job.id)).attempts[0].allocation_id
+        usage.rows = [row("open", "session", "1", usd=".314", manifest="open-stream", allocation=allocation)]
+        await engine.costs.sync_once()
+        clock.advance(6)
+        transport.steps = [rejection(), transport.ok(manifest_ids=())]
+        await engine.jobs.run(alice, JobRequest(app=APP))
+        assert manager.allocations[allocation].granted == Decimal("5.314")
+        assert (await engine.jobs.get(alice, stream.job.id)).state == "running"
+    finally:
+        await stream.aclose()

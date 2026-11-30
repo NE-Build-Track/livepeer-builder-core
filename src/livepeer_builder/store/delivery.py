@@ -13,7 +13,7 @@ from decimal import Decimal, localcontext
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from livepeer_builder.contracts import ActorAllocation, Job, Money, UsageRow
@@ -116,8 +116,21 @@ class SqlDelivery:
             if account["batch"]:
                 return _batch(account)
             scope = and_(_requests.c.tenant_id == owner.tenant_id, _requests.c.actor_id == owner.actor_id)
-            due = or_(
-                _windows.c.outcome == "failed", and_(_windows.c.outcome.is_(None), _windows.c.due_at <= now)
+            # Seal expired windows before claiming their money. A mark racing the deadline either
+            # commits first, or reads the final failure, even when its caller observed an earlier clock.
+            outstanding = (
+                select(_charges.c.job_id, _charges.c.window)
+                .join(_requests, _requests.c.job_id == _charges.c.job_id)
+                .where(scope, _charges.c.allocation_id == allocation, _charges.c.batch.is_(None))
+            )
+            await conn.execute(
+                update(_windows)
+                .where(
+                    tuple_(_windows.c.job_id, _windows.c.window).in_(outstanding),
+                    _windows.c.outcome.is_(None),
+                    _windows.c.due_at <= now,
+                )
+                .values(outcome="failed")
             )
             fee = _charges.c.fee_usd if owner.currency == "USD" else _charges.c.fee_eth
             eligible = (
@@ -130,7 +143,7 @@ class SqlDelivery:
                 .join(t.jobs, t.jobs.c.id == _charges.c.job_id)
                 .where(
                     scope,
-                    due,
+                    _windows.c.outcome == "failed",
                     _charges.c.batch.is_(None),
                     fee.is_not(None),
                     _charges.c.allocation_id == allocation,
@@ -139,15 +152,16 @@ class SqlDelivery:
             )
             ref = str(uuid4())
             await conn.execute(update(_charges).where(_charges.c.usage_id.in_(eligible)).values(batch=ref))
+            membership = and_(_charges.c.allocation_id == allocation, _charges.c.batch == ref)
             # SQLite SUM casts decimal strings to binary floats. Group identical fees once in SQL and
             # sum their exact multiplicities, with ample precision for the stored 64-character amounts.
-            amounts = await conn.execute(
-                select(fee, func.count()).where(_charges.c.batch == ref).group_by(fee)
-            )
+            amounts = await conn.execute(select(fee, func.count()).where(membership).group_by(fee))
             with localcontext() as context:
                 context.prec = 90
                 total = sum((Decimal(value) * count for value, count in amounts), Decimal(0))
-            if not total:
+            if total <= 0:
+                # Keep a correction with the next positive fees. No transfer consumes a non-positive sum.
+                await conn.execute(update(_charges).where(membership).values(batch=None))
                 return account["credited_at"] is not None and account["credited_at"] >= rejected_since
             await conn.execute(
                 update(_accounts)
@@ -164,11 +178,13 @@ class SqlDelivery:
             if account["batch"] == batch.reference and not account["authorized"]:
                 await check()
                 await conn.execute(
-                    update(_accounts).where(_accounts.c.batch == batch.reference).values(authorized=True)
+                    update(_accounts)
+                    .where(_accounts.c.allocation_id == batch.allocation_id)
+                    .values(authorized=True)
                 )
 
     @asynccontextmanager
-    async def transfer_credit(self, batch: CreditBatch, now: datetime) -> AsyncIterator[bool]:
+    async def transfer_credit(self, batch: CreditBatch, now: Callable[[], datetime]) -> AsyncIterator[bool]:
         async with self.engine.begin() as conn:
             account = await _lock_account(conn, batch.allocation_id)
             if account["batch"] != batch.reference:
@@ -179,10 +195,10 @@ class SqlDelivery:
             yield True
             await conn.execute(
                 update(_accounts)
-                .where(_accounts.c.batch == batch.reference)
+                .where(_accounts.c.allocation_id == batch.allocation_id)
                 .values(
                     watermark=_accounts.c.watermark + 1,
-                    credited_at=now,
+                    credited_at=now(),
                     batch=None,
                     amount=None,
                     currency=None,
@@ -192,7 +208,7 @@ class SqlDelivery:
 
 
 def _amount(value: Decimal | None) -> str | None:
-    return str(value) if value is not None and value > 0 else None
+    return str(value) if value is not None else None
 
 
 def _batch(account: Any) -> CreditBatch:

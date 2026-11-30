@@ -38,6 +38,7 @@ SAMPLE_BODIES: dict[str, dict[str, Any]] = {
     "RotateKeyBody": {"operation_ref": "sweep"},
     "AllotBody": {"amount": USD, "operation_ref": "sweep"},
     "TopUpRequest": {"amount": USD, "operation_ref": "sweep"},
+    "AllocationTopUpRequest": {"amount": USD, "operation_ref": "sweep", "expected_allocation_id": "bound"},
     "OnboardBody": {"name": "sweep", "amount": USD, "operation_ref": "sweep"},
     "TenantStatusBody": {"status": "paused", "operation_ref": "sweep"},
     "TenantKeyBody": {"actor_id": "mallory", "operation_ref": "sweep"},

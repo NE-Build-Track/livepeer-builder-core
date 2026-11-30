@@ -1,6 +1,6 @@
 """Bind grant and funding calls to the actor's rejected allocation, through M4 payment ports."""
 
-from livepeer_builder.contracts import ActorAllocation, TenantGrant
+from livepeer_builder.contracts import ActorAllocation, Money, TenantGrant
 from livepeer_builder.contracts.delivery import CreditBatch
 from livepeer_builder.errors import ProviderUnavailable
 from livepeer_builder.protocols import ActorRepo, AllocationManager, AllocationsByActor, ReadyBeforeCommands
@@ -18,6 +18,23 @@ async def manager_for_command(
     return manager
 
 
+async def top_up_target(
+    provider: AllocationManager | None,
+    manager: AllocationManager,
+    allocation: str,
+    amount: Money,
+    reference: str,
+    *,
+    conditional: bool,
+) -> None:
+    if conditional and isinstance(manager, ConditionalAllocationFund):
+        await manager.top_up_if_held(allocation, amount, reference)
+    elif conditional and isinstance(provider, AllocationsByActor):
+        raise ProviderUnavailable("actor-addressed credit requires a conditional allocation top-up")
+    else:
+        await manager.top_up_allocation(allocation, amount, reference)
+
+
 class AllocationFunding:
     def __init__(self, actors: ActorRepo, manager: AllocationManager) -> None:
         self._actors = actors
@@ -32,11 +49,8 @@ class AllocationFunding:
     async def grant(self, owner: ActorAllocation) -> TenantGrant:
         return await self._manager.read_grant(owner.grant_id)
 
-    async def fund(self, owner: ActorAllocation, batch: CreditBatch) -> None:
+    async def top_up(self, owner: ActorAllocation, batch: CreditBatch) -> None:
         manager = await manager_for_command(self._manager, owner.tenant_id, owner.actor_id)
-        if isinstance(manager, ConditionalAllocationFund):
-            await manager.top_up_if_held(batch.allocation_id, batch.amount, batch.reference)
-        elif isinstance(self._manager, AllocationsByActor):
-            raise ProviderUnavailable("actor-addressed credit requires a conditional allocation fund")
-        else:
-            await manager.top_up_allocation(batch.allocation_id, batch.amount, batch.reference)
+        await top_up_target(
+            self._manager, manager, batch.allocation_id, batch.amount, batch.reference, conditional=True
+        )

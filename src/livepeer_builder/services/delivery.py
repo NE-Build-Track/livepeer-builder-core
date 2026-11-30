@@ -43,7 +43,9 @@ class DeliveryCredits:
 
     async def observe(self, job: Job, cost: JobCost, rows: Sequence[UsageRow], version: int) -> None:
         # Reuse M4's classification and session matcher. A cost class alone never identifies a charge.
-        reportable = {a.attempt_number for a in cost.attempts if a.cost_class != "pending"}
+        reportable = {
+            a.attempt_number for a in cost.attempts if a.cost_class != "pending" or job.state == "running"
+        }
         owned = {
             (a.allocation_id, s.payment_session_id, s.manifest_id)
             for a in job.attempts
@@ -111,7 +113,7 @@ class DeliveryCredits:
                 raise InvalidRequest("the grant cannot cover the entire credit batch")
 
         await self._records.authorize_credit(batch, check_funding)
-        async with self._records.transfer_credit(batch, self._clock.now()) as send:
+        async with self._records.transfer_credit(batch, self._clock.now) as send:
             if send:
-                await self._funding.fund(owner, batch)
+                await self._funding.top_up(owner, batch)
         return await self._funding.owner(job.tenant_id, job.actor_id, allocation_id) is not None

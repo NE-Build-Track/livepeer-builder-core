@@ -1,15 +1,8 @@
 """Payments: explicit allotment and the signer credential (docs/contracts/payments.md).
 
-Each actor has its own allocation and key (``per_actor``, the only allocation mode: D82), created only
-by an explicit admin command. An actor with no allocation fails *before payment* with NotProvisioned. There
-is no shared key to fall back to and no automatic allotment.
-
-An allocation is allotted from its tenant's grant, and a tenant's id is its grant's id (D83, #165): no
-command takes a separate grant id. Every command names the tenant it acts on to the access policy, so a
-tenant admin is confined to its own tenant there, before any lookup or provider call.
-
-Every provider write that moves money carries an idempotency key derived from
-(engine_id, operation, step), so a retried command never applies twice.
+Each actor's allocation and key require explicit allotment from its tenant's grant (D82, D83).
+Policy checks tenant ownership before provider access. Money moves carry a key derived from
+(engine_id, operation, step). Conditional top-ups also bind the immutable target allocation.
 """
 
 from typing import Any
@@ -49,6 +42,7 @@ from livepeer_builder.protocols import (
 )
 from livepeer_builder.services.actor_writes import ActorWrites
 from livepeer_builder.services.allocation_delivery import DeliverySecrets, delivered
+from livepeer_builder.services.allocation_funding import top_up_target
 from livepeer_builder.services.allocation_read import for_a_builder, known, with_allowance
 from livepeer_builder.services.grants import allotted_from_grant, idempotency_key, manager_for_command
 from livepeer_builder.services.ledger import OperationLedger, RunningOperation
@@ -327,12 +321,16 @@ class PaymentsService:
                 raise InvalidRequest("the actor no longer holds the expected allocation")
             if request.amount.currency != actor.currency or request.amount.amount <= 0:
                 raise InvalidRequest(f"a top-up must be a positive amount in {actor.currency}")
-            await manager.top_up_allocation(
+            ref = idempotency_key(
+                self._engine_id, f"fund:{actor.allocation_id}:{request.operation_ref}", "fund"
+            )
+            await top_up_target(
+                self._manager,
+                manager,
                 actor.allocation_id,
                 request.amount,
-                idempotency_key(
-                    self._engine_id, f"fund:{actor.allocation_id}:{request.operation_ref}", "fund"
-                ),
+                ref,
+                conditional=expected is not None,
             )
             current = await self._writes.topped_up(actor)
             return actor if expected and current.allocation_id != expected else current

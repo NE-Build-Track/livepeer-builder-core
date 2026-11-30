@@ -297,10 +297,14 @@ async def test_conditional_credit_cannot_land_on_a_concurrent_replacement(
     ports: Ports, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mine = await ports.engine.payments.allot(ports.admin, allot_request(ports))
-    remote = ports.manager.for_actor(ports.tenant_id, "alice")
     replaced = reallotted_meanwhile(ports, monkeypatch, "/top-up")
+    from livepeer_builder import AllocationTopUpRequest
+
+    credit = AllocationTopUpRequest(
+        amount=usd(3), operation_ref="credit-for-original", expected_allocation_id=mine.allocation_id
+    )
     with pytest.raises(ProviderError, match="expected allocation"):
-        await remote.top_up_if_held(mine.allocation_id, usd(3), "credit-for-original")
+        await ports.engine.payments.top_up(ports.admin, ports.tenant_id, "alice", credit)
     [new] = replaced
     assert ports.provider.allocations[new.allocation_id].granted == Decimal("9")
     assert bodies(ports, ALLOCATION + "/top-up")[-1]["expected_allocation_id"] == mine.allocation_id

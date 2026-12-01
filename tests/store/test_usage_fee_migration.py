@@ -404,6 +404,9 @@ async def test_a_projection_that_outlived_its_usage_rows_with_such_a_fee_is_dele
         line, columns = lines[str(jobs[name].id)], t.cost_projections.c.keys()
         assert json.loads(line.raw) == json.loads(json.dumps(dict(zip(columns, held[name], strict=True)), default=str))  # type: ignore[arg-type]  # fmt: skip
         assert line.raw in line.getMessage() and line.levelno == logging.WARNING
+        # The line says what a read does in each case, since it is all that is left of these projections.
+        assert "is pending with no fee" in line.getMessage()
+        assert "computed again from its usage rows:" not in line.getMessage()
 
 
 async def test_projections_past_one_page_are_all_read_and_only_the_refused_ones_are_removed(

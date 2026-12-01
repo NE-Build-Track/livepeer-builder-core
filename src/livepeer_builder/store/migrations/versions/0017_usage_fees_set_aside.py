@@ -225,11 +225,14 @@ def _set_aside(bind: sa.Connection, refused: Mapping[str, str], at: datetime) ->
 
 
 def _delete_projections(bind: sa.Connection, projections: Sequence[sa.RowMapping], why: str) -> None:
-    """Log each of ``projections`` with every column it holds, then delete them."""
+    """Log each of ``projections`` with every column it holds, then delete them. The line says what a
+    cost read answers afterwards in either case, since the run's output is the only copy."""
     for stored in projections:
         held = _content(stored)
         _LOG.warning(
-            "a cost projection %s was deleted; the job's cost is computed again from its usage rows: %s",
+            "a cost projection %s was deleted. Where the job's usage rows are still stored, its cost is "
+            "computed again from them; where retention has deleted them, the job is pending with no fee, "
+            "and this line is all that is left of the projection: %s",
             why,
             held,
             extra={"event": "costs.projection_removed", "job_id": stored["job_id"], "raw": held},

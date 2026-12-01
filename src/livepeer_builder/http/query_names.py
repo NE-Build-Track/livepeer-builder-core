@@ -37,7 +37,7 @@ would have its fields refused here: this module reads a model's own name, not it
 """
 
 import functools
-from collections.abc import Callable, Coroutine, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
 from typing import Annotated, Any, Concatenate
 
 from fastapi import Depends, FastAPI, Query, Request, Response, params
@@ -120,7 +120,7 @@ def engine_routes[**P](
     return mounting
 
 
-def _declared_names_only(declared: set[str]) -> Callable[..., None]:
+def _declared_names_only(declared: set[str]) -> Callable[..., Awaitable[None]]:
     """A dependency that refuses every query name but those in ``declared``. FastAPI hands a query
     parameter model every name the request sent, and the model forbids each one it has no field for:
     it has no field, and is shown the request without the declared names."""
@@ -133,15 +133,16 @@ def _declared_names_only(declared: set[str]) -> Callable[..., None]:
         def _undeclared(cls, sent: dict[str, Any]) -> dict[str, Any]:
             return {name: value for name, value in sent.items() if name not in declared}
 
-    def check(_: Annotated[DeclaredNamesOnly, Query(include_in_schema=False)]) -> None:
-        """Nothing to do: a request that reaches here sent no unknown name. The parameter is the check's
-        own and no input of the route, so it is hidden from the schema: FastAPI before 0.157 published
-        it, a required ``_``, on every operation that declares another query parameter."""
+    async def check(_: Annotated[DeclaredNamesOnly, Query(include_in_schema=False)]) -> None:
+        """Nothing to do: a request that reaches here sent no unknown name. It is ``async`` so that
+        FastAPI calls it where it is, and a health probe waits for no worker thread. The parameter is
+        the check's own and no input of the route, so it is hidden from the schema: FastAPI before
+        0.157 published it, a required ``_``, on every operation that declares another query parameter."""
 
     return check
 
 
-def _query_names(dependant: Dependant, check: Callable[..., None]) -> Iterator[str]:
+def _query_names(dependant: Dependant, check: Callable[..., Awaitable[None]]) -> Iterator[str]:
     """Every query name ``dependant`` and its dependencies read, but for the check's own parameter."""
     if dependant.call is check:
         return

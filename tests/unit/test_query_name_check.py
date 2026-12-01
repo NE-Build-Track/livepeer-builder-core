@@ -8,6 +8,7 @@ never waits for a worker thread.
 ``tests/unit/test_unknown_query_names.py`` says what the refusal answers.
 """
 
+import inspect
 from typing import Annotated, Any
 
 import httpx
@@ -137,3 +138,18 @@ async def test_the_check_is_no_parameter_of_any_published_operation(make_engine:
         assert len(published) >= 3  # the operations that declare a parameter were read
         assert [found for found in published if found[2] == "_"] == []
     assert checked >= 100  # the routes of the three roles today; fewer means the walk missed some
+
+
+async def test_the_check_never_waits_for_a_worker_thread(make_engine: EngineFactory) -> None:
+    """FastAPI runs a dependency that is a plain function on the worker pool, and an ``async`` one on
+    the event loop. The check has nothing to do when it runs, so it is ``async``: ``/livez`` and
+    ``/readyz`` answer while every worker thread is held by something slow."""
+    checked = 0
+    for app in await engine_apps(make_engine):
+        for route in app.routes:
+            if isinstance(route, EngineRoute):
+                checked += 1
+                assert inspect.iscoroutinefunction(check_of(route).call), (
+                    f"{sorted(route.methods)} {route.path}"
+                )
+    assert checked >= 100

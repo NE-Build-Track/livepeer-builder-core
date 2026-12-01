@@ -1053,7 +1053,7 @@ records it and moves the cursor:
 | `unreadable_created_at` | has no `created_at_ms`, or one that is not a JSON number (a string of digits and `true` are not) or that no clock holds |
 | `unreadable_fee` | states a `computed_fee_eth` or `computed_fee_usd` that is not a decimal string as Batteries writes one: digits, then a point and digits when the fee has a fraction, after a minus sign when it is negative (`"0.000000039"`, `"7"`, `"-0.25"`). So not `NaN` or `Infinity`, not something that is no number at all (`"abc"`, `"0,5"`, `true`, an object), and not a form only Python's decimal reader takes (#158): an exponent (`"1e999999"`, `"3.9e-8"`), a digit separator (`"1_000"`), digits of another script, padded text, a plus sign, `".5"` or `"5."`. A JSON number (`0.1`, `5`) is no fee either: a fee is text, and the engine turns no number into text. `null`, `""` and `"[error]"` state no fee: Batteries serves them for a fee it has not or could not convert, and such a row is stored with no fee |
 | `unreadable_row` | is one the JSON decoder's own limits refuse: an integer of more than 4300 digits, or a field nested deeper than the decoder reads (#158). Nothing of such a row is read, its id and its fees included: it is recorded under a digest of its text, with no fee, and the log line carries the start of that text. The page's other rows are stored and the cursor moves. Also a row that passes the checks above and is still refused by the usage row's own type (a backstop: no known row reaches it), and the code for another `UsageSource` whose row fits no other reason |
-| `unstorable_<field>` | has in `<field>` a value the store's column cannot keep: one that is not text (a number, `true`, a list or an object in a text field; `null` and `""` are no value), or a text longer than the column (200 characters for an id, 64 for a fee, 8 for `currency`), with a NUL, or with a lone surrogate. A fee is measured by its digits written out with no exponent, as Batteries writes one, whatever form its source gave it (#158): `0.000000039` is eleven characters however it is written, and `9E+999999`, which another `UsageSource` can deliver (a supplied one, or a clearinghouse's usage page read by an engine in its `work` role), is a million and is set aside. So no applied fee has more than 64 digits, or more than 62 decimal places, and two applied fees can always be added. Checked before the store is asked, so SQLite and PostgreSQL do the same, whatever the `UsageSource` |
+| `unstorable_<field>` | has in `<field>` a value the store's column cannot keep: one that is not text (a number, `true`, a list or an object in a text field; `null` and `""` are no value), or a text longer than the column (200 characters for an id, 64 for a fee, 8 for `currency`), with a NUL, or with a lone surrogate. A fee is measured by its digits written out with no exponent, as Batteries writes one, whatever form its source gave it (#158): `0.000000039` is eleven characters however it is written, and `9E+999999`, which another `UsageSource` can deliver (a supplied one, or a clearinghouse's usage page read by an engine in its `work` role), is a million and is set aside. So no applied fee has more than 64 digits, or more than 62 decimal places, and two applied fees can always be added. For a row stored before this rule, migration 0017 makes it true ([rows an earlier release stored](#rows-an-earlier-release-stored)). Checked before the store is asked, so SQLite and PostgreSQL do the same, whatever the `UsageSource` |
 
 Each value is judged as it was received, and that value is the one stored: apart from a whole-number
 `id`, the engine turns no number, list or object into text.
@@ -1071,6 +1071,37 @@ delivered as a `UsageRow` and the store cannot keep, the row as that source read
 `SyncReport.rows_set_aside` counts the rows a sync recorded, and `EngineHealth.cost_sync_set_aside`
 (`GET /readyz`) the rows left out in all, as of the last sync, including one that failed after it set
 rows aside.
+
+### Rows an earlier release stored
+
+Until #158 a fee was measured as Python writes it, and Python writes `9E+999999` in nine characters, so
+a row with such a fee from a usage source other than Batteries was stored. Two of them, `applied`,
+cannot be added: a job's cost, the summary and the reconciliation raised `decimal.Overflow` and
+answered 500 for as long as the rows were there. Setting the row aside when its page is read again
+does not remove the stored copy, because a stored row id is never replaced.
+
+Migration 0017 removes them ([persistence.md](persistence.md#migrations)). It holds every stored row
+to the rule above, in both fee columns and whatever the row's status, and leaves the database as it
+would be had the rule always been applied:
+
+- The row is deleted from `lpb_usage_rows` and recorded in `lpb_usage_set_aside` with the reason
+  `unstorable_computed_fee_eth` or `unstorable_computed_fee_usd` and the refused fee as `null`. A
+  record a later sync already wrote for that id is kept, and no second one is written.
+- The row's content goes to the log, as for any row set aside: one WARNING `costs.usage_set_aside`
+  for each row, with every column as it was stored, in the line's `raw` field and in its message.
+  `lpb migrate` configures no log format, so the message is what it prints (on standard error). That
+  output is the only copy: keep it.
+- The projection of each job that had a payment session matched to such an `applied` row is deleted,
+  and logged (WARNING `costs.projection_removed`, with what it held). Every cost read computes a job
+  that has no projection from its rows, and the next cost sync stores it again, so the job's cost,
+  the summary and the reconciliation answer as soon as the migration has run, without those fees. The
+  job is then `observed` anew, with a new `first_observed_at`, and not `corrected`: such a fee was
+  never a charge (Mike, 1 December 2026), so a figure that held one was no observation. A job with
+  no applied row left on a session it paid is `pending`, as a job whose row was set aside on arrival is.
+
+A row whose fees pass the rule, its job's projection, the session log and the sync cursor are not
+touched. A page read again after the upgrade sets the same rows aside again and finds each recorded:
+nothing is written. A downgrade to 0016 changes no row and brings none back.
 
 Recording the rows is optional for a store (`UsageSetAsideRepo` in `protocols`). The packaged SQL
 store has it. A supplied store without it still syncs: such a row is left out and logged once per

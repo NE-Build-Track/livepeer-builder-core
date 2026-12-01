@@ -141,6 +141,24 @@ like a source checkout. Version table: `lpb_alembic_version`.
   were in its contracts already. The run is one transaction on SQLite and on PostgreSQL, in both
   directions, so a run that dies changes no table, no column and no document
   (`tests/store/test_async_migration.py`).
+- **0017, usage fees set aside (#158):** it adds no table and no column. It deletes from
+  `lpb_usage_rows` every row with a fee a new row may not have (a `computed_fee_eth` or
+  `computed_fee_usd` whose digits written out with no exponent are more than 64 characters, such as
+  `9E+999999`), whatever the row's status, records each in `lpb_usage_set_aside` unless a record for
+  its id is there, and deletes from `lpb_cost_projections` the projection of each job that had a
+  payment session matched to such an `applied` row. Two such applied rows could not be added, and
+  every cost read that summed them answered 500; after the migration each of those reads answers
+  ([payments.md](payments.md#rows-an-earlier-release-stored)). Each deleted row and projection is
+  logged at WARNING with all it held (`costs.usage_set_aside`, `costs.projection_removed`), in the
+  message itself, which is what `lpb migrate` prints on standard error: the table keeps a row's id,
+  reason and fees and not its content, so that output is the content's only copy. Every other row is
+  kept as it is. The migration states the rule itself, as each one states what it needs, and
+  `tests/store/test_usage_fee_migration.py` fails when it and `contracts.costs.storable_fee` give
+  different answers. Rows are read 500 at a time by id and judged in Python, so a large
+  `lpb_usage_rows` takes a pass over the table. The run is one transaction on SQLite and on
+  PostgreSQL: one that dies before its commit changes nothing, and has logged rows it did not
+  remove. A downgrade changes nothing and brings no row back; the release at 0016 reads the
+  database as it is, and its cost sync stores such a row again when it reads the row's page again.
 - **Drift:** `tests/store/test_durability.py::test_migrations_match_the_schema` fails if `schema.py`
   and the migrations disagree.
 - **Retained records:** `test_upgrade_preserves_records_written_at_each_revision` writes rows at

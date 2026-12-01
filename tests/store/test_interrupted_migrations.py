@@ -231,7 +231,7 @@ async def test_a_migrate_with_nothing_to_do_on_sqlite_takes_no_lock(tmp_path: Pa
         async with other.connect() as writer:
             await writer.exec_driver_sql("BEGIN IMMEDIATE")
             await upgrade(engine)
-            await upgrade(engine, "0016")
+            await upgrade(engine, "0017")
             await writer.exec_driver_sql("ROLLBACK")
     finally:
         await engine.dispose()

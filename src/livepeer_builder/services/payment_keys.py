@@ -383,8 +383,9 @@ class PaymentKeys:
             if actor.secret_ref.ref == run.context.get("new_secret_ref"):
                 # The answer the first run never gave still carries the key, which the provider replayed.
                 self._redeliver(HeldSecret(actor.secret_ref, actor.credential_custody), key)
-        if SUPERSEDED in run.context and run.context[SUPERSEDED] != actor.secret_ref.ref:
+        if run.context.get(SUPERSEDED) not in (None, actor.secret_ref.ref, run.context.get(REPLACED)):
             # The ended key this rotation replaced on the actor, noted before that write: its secret goes.
+            # One the record also notes as the replaced copy went above, or is its own key's secret.
             ended = SecretRef(ref=run.context[SUPERSEDED])
             await self._drop(HeldSecret(ended, custody_of(run.context, SUPERSEDED_CUSTODY)))
         # The key this rotation began from is revoked in either case, unless the actor holds it: when this

@@ -53,19 +53,22 @@ def stored(ports: Ports) -> dict[str, str]:
     return dict(ports.secrets.values)
 
 
-def delete_fails_for(ports: Ports, monkeypatch: pytest.MonkeyPatch) -> set[str]:
-    """The engine's secret store fails the delete of every reference in the set this returns."""
+def delete_fails_for(ports: Ports, monkeypatch: pytest.MonkeyPatch) -> tuple[set[str], list[str]]:
+    """The engine's secret store fails the delete of every reference in the set this returns, and
+    lists each delete it made in the list."""
     assert ports.secrets is not None
     stuck: set[str] = set()
+    deleted: list[str] = []
     delete = ports.secrets.delete
 
     async def sealed(ref: SecretRef) -> None:
         if ref.ref in stuck:
             raise ConnectionError("the vault is sealed")
+        deleted.append(ref.ref)
         await delete(ref)
 
     monkeypatch.setattr(ports.secrets, "delete", sealed)
-    return stuck
+    return stuck, deleted
 
 
 def under_another_engine_id(ports: Ports) -> None:
@@ -98,7 +101,7 @@ async def test_a_resumed_rotation_whose_delete_fails_has_pointed_the_actor_at_th
     assert await stored_key(ports) == old and await ports.pays_for(old) is None  # ended there
 
     under_another_engine_id(ports)
-    stuck = delete_fails_for(ports, monkeypatch)
+    stuck, deleted = delete_fails_for(ports, monkeypatch)
     stuck.add(copy_2)
     later(ports)
     with pytest.raises(ConnectionError, match="the vault is sealed"):
@@ -119,6 +122,7 @@ async def test_a_resumed_rotation_whose_delete_fails_has_pointed_the_actor_at_th
     rotated = await rotate(ports, "rotate-1")
 
     assert rotated == held and len(ports.requests) == sent  # finished from the engine's own copy
+    assert deleted == [copy_2, first.secret_ref.ref]
     assert stored(ports) == {held.secret_ref.ref: taken} and live_keys(ports) == {taken}
     assert await named(ports, "rotate-1") == ("done", names)
     assert await stored_key(ports) == taken and ports.provider.calls.count("create_key") == 2
@@ -236,7 +240,7 @@ async def test_a_rotation_resumed_under_another_engine_id_after_the_actor_was_po
     assert await ports.pays_for(paid_with) == first.allocation_id
 
     under_another_engine_id(ports)
-    stuck = delete_fails_for(ports, monkeypatch)
+    stuck, deleted = delete_fails_for(ports, monkeypatch)
     stuck.add(copy_2)
     later(ports)
     with pytest.raises(ConnectionError, match="the vault is sealed"):
@@ -264,6 +268,7 @@ async def test_a_rotation_resumed_under_another_engine_id_after_the_actor_was_po
     assert len(ports.requests) == sent and ports.provider.calls.count("create_key") == 2
     assert stored(ports) == {held.secret_ref.ref: taken} and live_keys(ports) == {taken}
     assert await named(ports, "rotate-1") == ("done", names)
+    assert deleted == [copy_2, first.secret_ref.ref]  # each once, though the record names one twice
 
 
 # -- a rotation refused because the actor was revoked and allotted again ----------------------------------

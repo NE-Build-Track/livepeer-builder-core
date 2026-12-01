@@ -25,7 +25,9 @@ request whose query is indexed in one pass (``_IndexedQuery``). FastAPI asks for
 distinct name, and Starlette walked the whole query for each (16,000 names: 4.9 s).
 
 **Which routes.** ``engine_routes`` marks a function that adds the engine's routes to an app: while it
-runs, the app's routes are made ``EngineRoute``s, and afterwards they are what they were. So the routes
+runs, the app's routes are made ``EngineRoute``s, and afterwards they are what they were. An app that
+has a route class of its own keeps it on the engine's routes: they are a class that is both, so what the
+application does in ``get_route_handler`` is done for them too. So the routes
 an application adds to the same app (``extend``, or ``@app.get`` on what ``create_app`` answers) are not
 the engine's: one that reads its query freely still does. FastAPI's own schema and docs pages are not
 added by the engine either, and its sign-in redirect page reads a query of its own.
@@ -106,18 +108,36 @@ def engine_routes[**P](
     mount: Callable[Concatenate[FastAPI, P], None],
 ) -> Callable[Concatenate[FastAPI, P], None]:
     """Mark ``mount(app, ...)`` as a function that adds routes of the engine to ``app``: each route it
-    adds is an ``EngineRoute``. A route added to the app before or after is what its app makes it."""
+    adds is an ``EngineRoute``, and of the app's own route class too where it has set one. A route
+    added to the app before or after is what its app makes it."""
 
     @functools.wraps(mount)
     def mounting(app: FastAPI, /, *args: P.args, **kwargs: P.kwargs) -> None:
         router = app.router
-        before, router.route_class = router.route_class, EngineRoute
+        before, router.route_class = router.route_class, _engine_class(router.route_class)
         try:
             mount(app, *args, **kwargs)
         finally:
             router.route_class = before
 
     return mounting
+
+
+_BOTH: dict[type[APIRoute], type[APIRoute]] = {}  # an application's route class: the engine's class on it
+
+
+def _engine_class(base: type[APIRoute]) -> type[APIRoute]:
+    """The class of the engine's routes on an app whose routes are ``base``s. An application may have
+    set a route class of its own, to audit each request in ``get_route_handler`` for one: the engine's
+    routes there are both, ``EngineRoute`` first, so the check is added to what ``base`` builds and the
+    application's handler still runs, around the route's own."""
+    if issubclass(base, EngineRoute):
+        return base
+    if issubclass(EngineRoute, base):  # FastAPI's own class: nothing of the application's to keep
+        return EngineRoute
+    if base not in _BOTH:
+        _BOTH[base] = type(f"Engine{base.__name__}", (EngineRoute, base), {})
+    return _BOTH[base]
 
 
 def _declared_names_only(declared: set[str]) -> Callable[..., Awaitable[None]]:

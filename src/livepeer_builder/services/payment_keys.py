@@ -228,8 +228,10 @@ class PaymentKeys:
         """Before a resumed allotment is refused because ``actor`` holds a key that is not this
         command's: the secret an earlier run of the command stored, which the record notes, is dropped.
         The refusal frees the reference, so nothing would name that copy again, and nothing points at it:
-        the actor was written by another command, with a copy of its own. A reference the actor does hold
-        (a supplied store may issue one for an actor's name) is kept."""
+        the actor was written by another command, with a copy of its own. A reference the actor's row
+        holds is never deleted here: it names the live key's secret. No ``SecretStore`` that keeps its
+        rule returns that reference for this command's copy too, so the check protects the row from a
+        store that breaks the rule, and does not make such a store supported."""
         if "new_secret_ref" in run.context and recorded_secret(run).ref != actor.secret_ref:
             await self._drop(recorded_secret(run))
 

@@ -631,6 +631,21 @@ checks stop that:
   under a reference nothing names. A key
   handed to an enterprise's engine goes into no store: the actor then holds a receipt in place of a
   store handle, and `credential_custody` says which it is ([payment keys](#payment-keys)).
+- **A reference names one secret, for good (#158).** Every `put` of a `SecretStore` returns a
+  reference that no earlier `put` returned: for the same name too, and whether or not the earlier
+  secret was deleted since. The engine deletes a secret by its reference (the key a rotation
+  replaced, the copy of a command that lost to another, the copy of a resume that is refused), and a
+  command's record may name a reference long after its secret was stored. A supplied store that
+  keeps one reference for an actor's name, one path for an actor, is not supported. Each of its
+  `put`s writes over the secret the actor's row names, before the row moves, and a command that
+  then deletes its own copy deletes the secret of the key the actor holds: the row names a secret
+  the store no longer has, and the engine cannot read the actor's key until it is rotated. No delete
+  can tell whose secret such a reference names. The built-in stores return a new reference for
+  every `put` (`tests/unit/test_adapter_edges.py`). Some of the engine's deletes first check that
+  the reference is not the one the actor's row holds: a refused resume's, the copy of an allotment
+  that shares its key, the secret of the key a rotation replaced. The checks stay, as protection of
+  the row. Not every delete makes one, and they do not make a store that returns a reference twice
+  safe.
 - **Which grant.** The tenant's: a tenant's id is its grant's id ([Tenants](#tenants)), and no request
   names a grant. Before #165 the request named it, or the grant of the caller's own allocation was used;
   the caller's allocation chooses nothing now. Batteries still applies `grants.fund` to every grant on the
@@ -918,10 +933,11 @@ left unfinished; a replay of a finished command is not a resume.
   resume that never got that far or an actor revoked and allotted again under another reference,
   it is refused the same way and the reference is freed. A secret its earlier run stored is deleted
   before that refusal (#158): the actor points at another command's copy, and once the reference is
-  freed no record names this one. A reference the actor itself holds is kept, as a supplied store may
-  issue one reference for an actor's name. When the delete fails the command is not refused yet: the
-  record stays `started`, and a repeat deletes it. A second allotment after a revoke is a new
-  command: it needs a new reference.
+  freed no record names this one. A reference the actor's row holds is never deleted here: it names
+  the live key's secret. A store that keeps [its rule](#allotment) returns no reference twice, so
+  the check only protects the row from a store that breaks it. When the delete fails the command is
+  not refused yet: the record stays `started`, and a repeat deletes it. A second allotment after a
+  revoke is a new command: it needs a new reference.
 - **Onboarding a tenant** is two steps on one record: create the grant, then issue the tenant's first
   admin key.
   - **Its scope.** The record is scoped to the caller and the reference, as every command's is, so it

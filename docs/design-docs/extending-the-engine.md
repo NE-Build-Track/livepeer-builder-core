@@ -312,6 +312,14 @@ named here show each one.
 | `ActorCommandRepo` (optional, on the store) | One statement per call. `set_actor_status` writes `status` and `updated_at`; `set_actor_key` writes `api_key_id`, `secret_ref`, `credential_custody` (a keyword the engine always passes: who holds the key, #166) and `updated_at`; neither writes any other column. Write only where the actor still holds the given `allocation_id` and is not `revoked` (and, with `only_from`, has that status), and return the actor as stored after the write, or `None` with nothing written. The condition belongs in the write itself: a read followed by a write is what the engine already does for a store without this protocol, and it leaves two commands on one actor able to overwrite each other (#115, C4; `tests/store/test_actor_commands.py`) |
 | `ActorCommandRepo`: two rotations, and allotment (#115, C4) | `set_actor_key` takes one more argument, `only_from`, the key the rotation began from: write only where the stored `api_key_id` is that key or already the new one, so two rotations never undo each other. `allot_actor(actor, replacing=...)` writes the whole row of a newly allotted actor and returns whether it did: with `replacing=None`, insert only where the actor has no row; otherwise replace only the row that is `revoked` and holds the allocation `replacing`. Implement all three writes or none: the engine uses them only together |
 
+**A `SecretStore` returns a new reference for every `put`** (#158): one that no earlier `put` returned,
+for the same name too, and whether or not the earlier secret was deleted since. The engine deletes a
+secret by its reference, so a vault that keeps one path for an actor is not supported: name a new
+path, or one version of the secret, in each reference
+([contract](../contracts/payments.md#allotment)). The check is `new_reference_for_every_put` in
+`tests/unit/test_adapter_edges.py`, which runs over the built-in stores and over
+`AuditedVaultSecretStore`; copy it to test a store of your own.
+
 ## Testing your implementation
 
 - **Unit test** it against the protocol with the shipped fakes: `livepeer_builder.testing` provides

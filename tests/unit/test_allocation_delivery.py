@@ -10,6 +10,7 @@ import ast
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from secrets import token_hex
 from typing import Any
 
 import httpx
@@ -95,7 +96,7 @@ class DeliveredLookingVault(MemorySecretStore):
     """A supplied store whose opaque handles happen to begin with ``delivered:``: allowed by SecretRef."""
 
     async def put(self, name: str, secret: str) -> SecretRef:
-        ref = SecretRef(ref=f"delivered:{name}")
+        ref = SecretRef(ref=f"delivered:{name}:{token_hex(4)}")  # a new one for every put (#158)
         self.values[ref.ref] = secret
         return ref
 

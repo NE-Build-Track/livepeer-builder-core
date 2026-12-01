@@ -66,6 +66,17 @@ address to start, as it did before ([discovery.md](discovery.md#what-the-engine-
   `{"error": ..., "code": "secret_reference_not_kept"}`. SQLite used to store such a reference, and
   PostgreSQL refused the actor's row after the key was minted. The error's text says what to do next,
   and the command's reference stays held ([payments.md](payments.md#allotment)).
+- **A supplied `SecretStore` returns a new reference for every `put`** (#158). A store that returns
+  the same reference for an actor each time, one path for an actor, must return one that no earlier
+  `put` returned, for the same name too. The allowance for one reference for an actor's name is
+  withdrawn. With such a store today, each `put` writes over the secret the actor's row names before
+  the row moves, and a command that then deletes its own copy by its reference deletes the secret of
+  the key the actor holds. Ordinary admin commands are enough: an allotment that is still at the
+  provider while another allotment of the actor and then a rotation finish stores the first key's
+  secret over the rotation's, and deletes it as it is refused. The actor's row then names a secret
+  the store no longer has, and the engine cannot read the actor's payment key until that key is
+  rotated. The built-in stores are not affected, and the engine is unchanged
+  ([payments.md](payments.md#allotment)).
 
 ## Upgrading to the domain-language names
 

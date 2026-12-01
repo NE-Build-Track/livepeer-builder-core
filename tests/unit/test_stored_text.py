@@ -9,6 +9,7 @@ An actor's secret reference is the exception: opaque text of any length (migrati
 
 import json
 from decimal import Decimal
+from secrets import token_hex
 from typing import Any
 
 import httpx
@@ -113,7 +114,7 @@ class VaultSecretStore(MemorySecretStore):
     """A supplied SecretStore whose reference is a long path, as an external vault's can be."""
 
     async def put(self, name: str, secret: str) -> SecretRef:
-        ref = f"vault:{name}/{'p' * 300}"
+        ref = f"vault:{name}/{'p' * 300}/{token_hex(4)}"  # a new one for every put (#158)
         self.values[ref] = secret
         return SecretRef(ref=ref)
 

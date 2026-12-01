@@ -22,6 +22,7 @@ The two engines share nothing: each has a store and a secret store of its own (`
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -43,7 +44,10 @@ from livepeer_builder.errors import (
     ProviderError,
     ProviderOutcomeUnknown,
     ProviderUnavailable,
+    SecretReferenceNotKept,
 )
+from livepeer_builder.http.app import shared_app
+from livepeer_builder.http.clearinghouse import mount_named_tenant_routes
 from livepeer_builder.services.ledger import definite_refusal
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store import schema as t
@@ -1211,10 +1215,10 @@ def names_a_secret_by_a_nul(ports: Ports, monkeypatch: pytest.MonkeyPatch) -> Ca
     return lambda: monkeypatch.setattr(ports.secrets, "put", stores)
 
 
-def says_the_key_is_gone(failed: pytest.ExceptionInfo[ValueError], *way_out: str) -> None:
+def says_the_key_is_gone(failed: pytest.ExceptionInfo[SecretReferenceNotKept] | str, *way_out: str) -> None:
     """The store's fault, at an engine whose clearinghouse handed the key over once: the error says the
     key is lost and names the way out, never a repeat of the same reference, and quotes no reference."""
-    message = str(failed.value)
+    message = failed if isinstance(failed, str) else str(failed.value)
     assert "the secret store returned a reference" in message and "vault:" not in message
     assert "handed that key over once" in message and "no repeat of this operation_ref can finish" in message
     assert all(words in message for words in way_out), message
@@ -1232,7 +1236,7 @@ async def test_a_handed_key_the_engine_s_own_store_names_by_a_reference_no_datab
     assert ports.secrets is not None
     values = ports.secrets.values
     put_right = names_a_secret_by_a_nul(ports, monkeypatch)
-    with pytest.raises(ValueError, match="the secret store returned a reference") as failed:
+    with pytest.raises(SecretReferenceNotKept, match="the secret store returned a reference") as failed:
         await allot(ports)
     says_the_key_is_gone(
         failed, "revoke the allocation at the clearinghouse", "allot again here under a new operation_ref"
@@ -1276,7 +1280,7 @@ async def test_a_rotated_key_the_engine_s_own_store_names_by_such_a_reference_is
     old = await stored_key(ports)
     put_right = names_a_secret_by_a_nul(ports, monkeypatch)
 
-    with pytest.raises(ValueError, match="the secret store returned a reference") as failed:
+    with pytest.raises(SecretReferenceNotKept, match="the secret store returned a reference") as failed:
         await rotate(ports, "r-1")
 
     says_the_key_is_gone(failed, "rotate the payment key again, under a new operation_ref")
@@ -1303,3 +1307,53 @@ async def test_a_rotated_key_the_engine_s_own_store_names_by_such_a_reference_is
     assert list(values.values()) == [new]
     held = await record_of(ports, "r-1")  # the first rotation's record never finishes, as a lost one's
     assert held is not None and held.state == "started"
+
+
+@contextlib.asynccontextmanager
+async def allotment_routes_over(engine: BuilderEngine) -> AsyncIterator[httpx.AsyncClient]:
+    """An engine that uses a clearinghouse is in its ``work`` role and serves no allotment route: its
+    application allots and rotates in process. The routes are mounted here as an application serving
+    them would mount them, on the app that carries the service's error answers, and called as the
+    engine's own admin."""
+    app = shared_app(engine, manage_lifecycle=False)
+    mount_named_tenant_routes(app, engine, deliver_allocation_keys=False)
+    assert engine.keys is not None
+    headers = {"Authorization": f"Bearer {(await engine.keys.bootstrap_admin()).token}"}
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://engine", headers=headers) as http:
+        yield http
+
+
+@pytest.mark.parametrize("command", ["an allotment", "a rotation"])
+async def test_over_rest_a_handed_key_lost_to_such_a_reference_is_a_500_whose_body_says_the_way_out(
+    ports: Ports, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """The error's text is the caller's only account of what happened: the clearinghouse has applied
+    the command, the key is lost, and a repeat of the reference cannot finish. An unhandled error is
+    the bare text ``Internal Server Error``, so the caller read none of it."""
+    assert ports.secrets is not None
+    values = ports.secrets.values
+    path = f"/v1/clearinghouse/tenants/{ports.tenant_id}{ALLOCATION}"
+    body: dict[str, Any] = {"amount": {"amount": "5", "currency": "USD"}, "operation_ref": "allot-alice"}
+    way_out = ("revoke the allocation at the clearinghouse", "allot again here under a new operation_ref")
+    quoted, kept = ["vault:", "\\u0000", "allot-alice"], 0
+    if command == "a rotation":
+        allotted = await allot(ports)
+        path, body = path + "/rotate-payment-key", {"operation_ref": "r-1"}
+        way_out = ("rotate the payment key again, under a new operation_ref", "ended at the clearinghouse")
+        quoted, kept = ["vault:", "\\u0000", "r-1", allotted.allocation_id, allotted.api_key_id], 1
+    names_a_secret_by_a_nul(ports, monkeypatch)
+    async with allotment_routes_over(ports.engine) as http:
+        failed = await http.post(path, json=body)
+
+    assert failed.status_code == 500 and failed.headers["content-type"] == "application/json"
+    answer = failed.json()
+    assert sorted(answer) == ["code", "error"] and answer["code"] == "secret_reference_not_kept"
+    says_the_key_is_gone(answer["error"], *way_out)
+    [answered] = handed(ports, path.removeprefix(f"/v1/clearinghouse/tenants/{ports.tenant_id}"))
+    quoted += [answered["allocation_id"], answered["api_key_id"], answered["allocation_api_key"]]
+    assert not [text for text in quoted if text in failed.text]  # no reference, no id and no key
+    assert len(values) == kept  # the copy under that reference is deleted again
+    held = await record_of(ports, body["operation_ref"])
+    assert held is not None and held.state == "started"  # no refusal: the reference stays held
+    assert not [name for name in held.context if name.startswith("new_secret")]

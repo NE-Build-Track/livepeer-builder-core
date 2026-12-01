@@ -35,7 +35,13 @@ from livepeer_builder.contracts import (
     SecretRef,
 )
 from livepeer_builder.contracts.costs import storable_text
-from livepeer_builder.errors import AlreadyAllotted, InvalidRequest, NotFound, OperationConflict
+from livepeer_builder.errors import (
+    AlreadyAllotted,
+    InvalidRequest,
+    NotFound,
+    OperationConflict,
+    SecretReferenceNotKept,
+)
 from livepeer_builder.protocols import (
     AllocationManager,
     OneKeyPerAllocation,
@@ -435,11 +441,12 @@ def _secret_name(tenant_id: str, actor_id: str) -> str:
     return f"lpg/{tenant_id}/{actor_id}"
 
 
-def _reference_no_database_keeps(command: str, handed_once: bool) -> ValueError:
+def _reference_no_database_keeps(command: str, handed_once: bool) -> SecretReferenceNotKept:
     """What a supplied ``SecretStore`` whose ``put`` returned a reference with a NUL or a lone surrogate
-    comes to. No engine error, as when a supplied store raises one of its own or a stored record cannot
-    be read (``_custody``): HTTP 500, and to the ledger an unknown outcome, never a refusal, since the
-    provider has minted the key. The reference is not quoted, and no id is.
+    comes to: HTTP 500, as when a supplied store raises an error of its own, and to the ledger an
+    unknown outcome, never a refusal, since the provider has minted the key. An error of its own kind
+    (Mike, 1 December 2026; it was a plain ``ValueError``), so that the REST service answers its text,
+    which is the caller's only account of what to do next. The reference is not quoted, and no id is.
 
     The copy is deleted, so what comes next depends on the provider. Batteries replays the key to the
     repeat of the call that minted it: the same reference finishes once the store returns text. A
@@ -452,7 +459,7 @@ def _reference_no_database_keeps(command: str, handed_once: bool) -> ValueError:
         "again and nothing is noted"
     )
     if not handed_once:
-        return ValueError(
+        return SecretReferenceNotKept(
             f"{failed}. The payment provider has minted the key and replays it to a repeat: repeat this "
             "request, under the same operation_ref, once the store returns a reference that is text"
         )
@@ -461,11 +468,11 @@ def _reference_no_database_keeps(command: str, handed_once: bool) -> ValueError:
         "no repeat of this operation_ref can finish. Once the store returns a reference that is text, "
     )
     if command == "rotate_payment_key":
-        return ValueError(
+        return SecretReferenceNotKept(
             f"{lost}rotate the payment key again, under a new operation_ref: the key this engine holds "
             "is ended at the clearinghouse"
         )
-    return ValueError(
+    return SecretReferenceNotKept(
         f"{lost}revoke the allocation at the clearinghouse, which returns what it has not spent to the "
         "grant, then allot again here under a new operation_ref"
     )

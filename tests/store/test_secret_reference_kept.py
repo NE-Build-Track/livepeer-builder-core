@@ -7,8 +7,13 @@ the NUL, and PostgreSQL refused the actor's row with the reference already noted
 record, so every resume took that reference up again and no repeat could finish. The engine now checks
 the reference where ``put`` returns it: it deletes the copy from the store again and fails the command
 with nothing noted, so a repeat finishes once the store returns text.
+
+The failure is ``SecretReferenceNotKept``, and the REST service answers it 500 with a JSON body. Its text
+says what to do next, which the caller of a bare "Internal Server Error" never read (Mike, 1 December
+2026; it was a plain ``ValueError``, which no handler answers).
 """
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from decimal import Decimal
@@ -21,7 +26,7 @@ from sqlalchemy import select
 from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.config import generate_secret_key
 from livepeer_builder.contracts import ActorContext, AllotRequest, Money, SecretRef
-from livepeer_builder.errors import EngineError, OperationInProgress
+from livepeer_builder.errors import OperationInProgress, SecretReferenceNotKept
 from livepeer_builder.http import create_app
 from livepeer_builder.services.ledger import definite_refusal
 from livepeer_builder.store import schema as t
@@ -79,13 +84,12 @@ async def noted(engine: BuilderEngine, operation_ref: str) -> tuple[str, list[st
     return state, sorted(context)
 
 
-def is_the_stores_fault(failed: pytest.ExceptionInfo[ValueError], ref: str) -> None:
-    """No engine error, so no refusal and HTTP 500, as when a supplied store raises; the reference is
-    not quoted. This provider replays a key to the repeat of the call that minted it, as Batteries
-    does, so the error says to repeat the same reference, and names no way out that is a
-    clearinghouse's."""
+def is_the_stores_fault(failed: pytest.ExceptionInfo[SecretReferenceNotKept], ref: str) -> None:
+    """No refusal, and HTTP 500; the reference is not quoted. This provider replays a key to the repeat
+    of the call that minted it, as Batteries does, so the error says to repeat the same reference, and
+    names no way out that is a clearinghouse's."""
     message = str(failed.value)
-    assert not isinstance(failed.value, EngineError) and not definite_refusal(failed.value)
+    assert not definite_refusal(failed.value)
     assert ref not in message and repr(ref)[1:-1] not in message
     assert "replays it" in message and "repeat this request, under the same operation_ref" in message
     assert "clearinghouse" not in message and "new operation_ref" not in message
@@ -98,7 +102,7 @@ async def test_an_allotment_whose_secret_reference_no_database_keeps_notes_nothi
     vault = Vault()
     async with engine_with(vault, database_url, clock) as (engine, provider):
         vault.names = NOT_KEPT[why]
-        with pytest.raises(ValueError, match="the secret store returned a reference") as failed:
+        with pytest.raises(SecretReferenceNotKept, match="the secret store returned a reference") as failed:
             await engine.payments.allot(ADMIN, ALLOT)
         is_the_stores_fault(failed, NOT_KEPT[why])
         assert vault.values == {}  # the copy under that reference is deleted again
@@ -125,7 +129,7 @@ async def test_a_rotation_whose_secret_reference_no_database_keeps_leaves_the_ac
     async with engine_with(vault, database_url, clock) as (engine, provider):
         before = await engine.payments.allot(ADMIN, ALLOT)
         vault.names = NOT_KEPT[why]
-        with pytest.raises(ValueError, match="the secret store returned a reference") as failed:
+        with pytest.raises(SecretReferenceNotKept, match="the secret store returned a reference") as failed:
             await engine.payments.rotate_payment_key(ADMIN, "default", "alice", "r-1")
         is_the_stores_fault(failed, NOT_KEPT[why])
         assert list(vault.values) == [before.secret_ref.ref]  # only the key the actor holds
@@ -182,10 +186,12 @@ async def test_a_secret_reference_of_any_length_is_kept_through_an_allotment_and
 
 
 async def test_the_rest_service_answers_such_a_reference_with_500_and_the_repeat_with_201(
-    database_url: str, clock: FixedClock
+    database_url: str, clock: FixedClock, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """The 500 is JSON, in the shape of the service's other errors, and its text is the error's: what
+    happened and what to do next. It was the bare text ``Internal Server Error``."""
     vault = Vault()
-    async with engine_with(vault, database_url, clock) as (engine, _):
+    async with engine_with(vault, database_url, clock) as (engine, provider):
         assert engine.keys is not None
         token = (await engine.keys.bootstrap_admin()).token
         transport = httpx.ASGITransport(
@@ -196,10 +202,26 @@ async def test_the_rest_service_answers_such_a_reference_with_500_and_the_repeat
         path = "/v1/clearinghouse/tenants/default/actors/alice/allocation"
         async with httpx.AsyncClient(transport=transport, base_url="http://engine", headers=headers) as http:
             vault.names = NOT_KEPT["a NUL"]
-            failed = await http.post(path, json=body)
+            with caplog.at_level(logging.ERROR):
+                failed = await http.post(path, json=body)
+            assert failed.headers["content-type"] == "application/json"
+            answer = failed.json()
+            assert sorted(answer) == ["code", "error"] and answer["code"] == "secret_reference_not_kept"
+            said = answer["error"]
+            assert said.startswith("the secret store returned a reference the engine's records cannot keep")
+            assert "replays it" in said and "repeat this request, under the same operation_ref" in said
+            assert "clearinghouse" not in said and "new operation_ref" not in said
+            [(key_id, (allocation_id, _, _))] = provider.keys.items()  # the key the provider minted
+            for quoted in ("vault:kv", "\\u0000", "p-1", key_id, allocation_id):
+                assert quoted not in failed.text, quoted  # no reference, and no id
+            assert vault.values == {}  # the copy is deleted again
+            assert await noted(engine, "p-1") == ("started", ["begun_for", "sent_label"])  # held, as begun
+            [line] = [
+                r for r in caplog.records if getattr(r, "event", "") == "payments.secret_reference_not_kept"
+            ]
+            assert (line.levelno, line.error) == (logging.ERROR, said)  # the service's log has it, as it had
             held = await http.post(path, json=body)
             vault.names = None
             clock.advance(STALE_S)
             finished = await http.post(path, json=body)
         assert (failed.status_code, held.status_code, finished.status_code) == (500, 409, 201)
-        assert "vault:kv" not in failed.text

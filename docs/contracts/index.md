@@ -60,6 +60,12 @@ address to start, as it did before ([discovery.md](discovery.md#what-the-engine-
   names a host outside ASCII writes its IDNA name (`xn--`). `observed_at` stays optional. `FakeEngine`
   lists, of the runners a test gives it, the ones an engine keeps
   ([discovery.md](discovery.md#the-rules-hold-for-any-source)).
+- **A supplied `SecretStore` returns references every database keeps** (#158). A reference with a NUL
+  or a lone surrogate, for a new payment key, fails the allotment or the rotation with
+  `SecretReferenceNotKept`, a new error exported from `livepeer_builder`: HTTP 500 with the JSON body
+  `{"error": ..., "code": "secret_reference_not_kept"}`. SQLite used to store such a reference, and
+  PostgreSQL refused the actor's row after the key was minted. The error's text says what to do next,
+  and the command's reference stays held ([payments.md](payments.md#allotment)).
 
 ## Upgrading to the domain-language names
 

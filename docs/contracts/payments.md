@@ -577,8 +577,14 @@ checks stop that:
   notes it (#158): one with a NUL, which PostgreSQL stores in no text, or with a lone surrogate, which
   no database stores, is deleted from the store again, and the allotment or the rotation fails with
   nothing noted and no actor written. That is no refusal: the provider has minted the key, so the
-  command's reference stays held, and the answer is HTTP 500, as when a supplied store raises an
-  error of its own. What follows depends on the provider, and the error says which. Batteries replays
+  command's reference stays held. The error is `SecretReferenceNotKept` (exported from
+  `livepeer_builder`), and over REST it is HTTP 500 with a JSON body in the shape of the service's
+  other errors: `{"error": ..., "code": "secret_reference_not_kept"}`. `error` is the error's own
+  text, which says what was done and what to do next, and quotes no reference and no id; the service
+  logs it at ERROR (`payments.secret_reference_not_kept`). The error has a kind of its own for that
+  body: an error no handler answers is the bare text `Internal Server Error`, and a caller over REST
+  would read none of what to do next (Mike, 1 December 2026). An error a supplied store raises itself
+  is still that bare 500. What follows depends on the provider, and the error says which. Batteries replays
   the key to a repeat, so the same `operation_ref` finishes once the store returns text. A payment
   clearinghouse handed the key over once, so there the key is lost and no repeat of that reference
   finishes: the error names the way out of
@@ -1492,8 +1498,11 @@ before it stores or hands over anything, so the enterprise's engine is answered 
 handed over to be lost.
 
 A handed key is lost the same way when the engine's own secret store names it by a reference no
-database keeps ([allotment](#allotment)): the engine deletes that copy, the error says the key is lost,
-and the same two ways replace it.
+database keeps ([allotment](#allotment)): the engine deletes that copy, the error
+(`SecretReferenceNotKept`) says the key is lost, and the same two ways replace it. An engine in its
+`work` role serves no allotment route, so its application is the caller that catches that error; an
+application that serves the allotment routes itself, on the service's app, answers it as the
+service does, 500 with `code: secret_reference_not_kept` and the text.
 
 **The engine's own resume.** A run of the engine that died before it stored a key repeats the same
 reference at the clearinghouse.

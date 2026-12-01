@@ -164,6 +164,18 @@ class ProviderError(EngineError):
         self.message = message
 
 
+class SecretReferenceNotKept(EngineError):
+    """The secret store returned, for a new payment key, a reference the engine's records cannot keep:
+    one with a NUL or a lone surrogate (500, ``secret_reference_not_kept``; #158). The store's fault,
+    not the caller's, and no refusal: the provider has minted the key, so to the operation ledger the
+    outcome is unknown and the reference stays held, with nothing noted.
+
+    The message says what was done (the copy stored under that reference was deleted again) and what
+    to do next, which depends on the payment provider: repeat the same ``operation_ref`` where the
+    provider replays the key, or replace a key a clearinghouse handed over once. It quotes no
+    reference and no id. The REST service answers it as JSON, so its caller reads that message."""
+
+
 class CursorMismatch(EngineError):
     """The provider rejected a usage cursor for this route or filter set."""
 

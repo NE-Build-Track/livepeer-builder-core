@@ -17,7 +17,9 @@ implements it with SQLAlchemy Core (async) for **SQLite (default)** and **Postgr
 - **Timestamps** are UTC. Lists that are queried (payment sessions) live in child tables.
 - **Payment keys** are not stored. `lpb_actors.secret_ref` holds a `SecretRef`: opaque text of any
   length, in an unbounded `text` column (migration 0013, #115; it was `varchar(200)`, which PostgreSQL
-  enforced after the provider key was funded), so a supplied secret store may return a long path. The
+  enforced after the provider key was funded), so a supplied secret store may return a long path. A
+  reference with a NUL or a lone surrogate is never written: the engine checks it where the store
+  returns it ([payments.md](payments.md#allotment), #158). The
   encrypted-database `SecretStore` keeps Fernet ciphertext in `lpb_secrets`, with the key outside the
   database.
 - **Who holds a payment key** is `lpb_actors.credential_custody` (migration 0015, #166), beside the
@@ -84,7 +86,8 @@ like a source checkout. Version table: `lpb_alembic_version`.
   says another release migrated the database and that release should be started: `lpb migrate`
   from this package cannot change it. Otherwise the engine would start
   ready, pay a runner, then fail to record. It checks at start only: a replica already running keeps
-  running while another one migrates. Only the packaged migrations are checked: a supplied store whose
+  running while another one migrates. Revision 0017 is not applied that way: every process of the
+  earlier release is stopped first (below). Only the packaged migrations are checked: a supplied store whose
   `maintenance` is its own reports revisions of its own schema and is not compared, and neither is one
   with no `maintenance`. A wrapper that keeps the SQL store's `maintenance` is still checked.
 - **Check:** `lpb revision` (exit code 2 when behind).
@@ -139,6 +142,40 @@ like a source checkout. Version table: `lpb_alembic_version`.
   were in its contracts already. The run is one transaction on SQLite and on PostgreSQL, in both
   directions, so a run that dies changes no table, no column and no document
   (`tests/store/test_async_migration.py`).
+- **0017, usage fees set aside (#158):** it adds no table and no column. It deletes from
+  `lpb_usage_rows` every row with a fee a new row may not have (a `computed_fee_eth` or
+  `computed_fee_usd` whose digits written out with no exponent are more than 64 characters, such as
+  `9E+999999`), whatever the row's status, records each in `lpb_usage_set_aside` unless a record for
+  its id is there, and deletes from `lpb_cost_projections` the projection of each job that had a
+  payment session matched to such an `applied` row. It then deletes every projection that holds
+  such a fee itself, in its own `fee_eth` or `fee_usd` or in the fees of an attempt inside
+  `attempts`, judged in Python from the JSON as the driver decodes it: usage retention deletes usage
+  rows and leaves projections, so one can hold the fee with no row left to find it by. Two such
+  applied rows, or two such projections, could not be added, and every cost read that summed them
+  answered 500; after the migration each of those reads answers
+  ([payments.md](payments.md#rows-an-earlier-release-stored)). A job whose usage rows retention
+  deleted cannot be computed again: with its projection deleted it reads `pending`, with no fee. Each deleted row and projection is
+  logged at WARNING with all it held (`costs.usage_set_aside`, `costs.projection_removed`), in the
+  message itself, which is what `lpb migrate` prints on standard error: the table keeps a row's id,
+  reason and fees and not its content, so that output is the content's only copy. Every other row is
+  kept as it is. The migration states the rule itself, as each one states what it needs, and
+  `tests/store/test_usage_fee_migration.py` fails when it and `contracts.costs.storable_fee` give
+  different answers. Usage rows, and then projections, are read 500 at a time by id and judged in
+  Python, so the run takes one pass over each of the two tables. The run is one transaction on SQLite and on
+  PostgreSQL: one that dies before its commit changes nothing, and has logged rows it did not
+  remove. A downgrade changes nothing and brings no row back; the release at 0016 reads the
+  database as it is, and its cost sync stores such a row again when it reads the row's page again.
+
+  **Every process of the release at 0016 is stopped before 0017 is applied.** The revision adds no
+  column and no constraint, so the database refuses nothing that release writes, and the revision
+  runs once: a row its cost sync stores afterwards stays `applied`. A process of that release
+  cannot start against a database at 0017: with `auto_migrate=false` it refuses the revision, and
+  with `auto_migrate=true` its own migration fails on a revision it does not know. One that was
+  started before the migration keeps running, with its cost sync every `LPB_COST_SYNC_INTERVAL_S`:
+  that is the process to stop. If one stored such a row after the migration, stop it, step the
+  database back to 0016 and migrate again: the step back changes no row, and the revision then runs
+  again (`lpb` has no command for the step back;
+  `livepeer_builder.store.migrate.downgrade(engine, "0016")` makes it).
 - **Drift:** `tests/store/test_durability.py::test_migrations_match_the_schema` fails if `schema.py`
   and the migrations disagree.
 - **Retained records:** `test_upgrade_preserves_records_written_at_each_revision` writes rows at

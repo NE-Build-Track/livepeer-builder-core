@@ -15,6 +15,7 @@ The generated schema is committed at docs/generated/openapi.json, with the ``cle
 docs/generated/openapi-clearinghouse.json, and both are checked for drift in CI.
 """
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -44,6 +45,7 @@ from livepeer_builder.errors import (
     ProviderError,
     ProviderUnavailable,
     ResultExpired,
+    SecretReferenceNotKept,
 )
 from livepeer_builder.http.limits import DEFAULT_MAX_REQUEST_BYTES, install_request_limit
 from livepeer_builder.http.listeners import ListenerName, delivers_allocation_keys, mount_listener_routes
@@ -51,6 +53,7 @@ from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import JOB_ID_HEADER
 from livepeer_builder.http.unprocessable import install_unprocessable_handler
 
+_LOG = logging.getLogger(__name__)
 _FAILURE_STATUS = {
     "no_offering": 404,
     "no_capacity": 503,
@@ -205,6 +208,17 @@ def _install_error_handlers(app: FastAPI, engine: WorkApi | ClearinghouseApi) ->
     async def _cursor(_: Request, exc: CursorMismatch) -> Response:
         """A usage cursor the provider refuses for this tenant: the caller's to fix, by reading again."""
         return problem(400, str(exc), code="cursor_mismatch")
+
+    @app.exception_handler(SecretReferenceNotKept)
+    async def _reference_not_kept(_: Request, exc: SecretReferenceNotKept) -> Response:
+        """A 500 that is the engine's own answer: the error's text is what the caller has to do next,
+        and an unhandled error answers the bare text "Internal Server Error". Logged here, since no
+        server logs an error that was answered."""
+        _LOG.error(
+            "the secret store returned a reference the engine's records cannot keep",
+            extra={"event": "payments.secret_reference_not_kept", "error": str(exc)},
+        )
+        return problem(500, str(exc), code="secret_reference_not_kept")
 
     @app.exception_handler(NoCapacity)
     async def _capacity(_: Request, exc: NoCapacity) -> Response:

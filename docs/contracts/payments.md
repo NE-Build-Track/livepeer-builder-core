@@ -824,8 +824,12 @@ left unfinished; a replay of a finished command is not a resume.
   and no tenant admin key. The provider has applied the command by then (a key funded, a grant
   created), so this is an unknown outcome, never a refusal: 502, the reference stays held, and a resume
   that is answered the same id is refused the same way. Such an id is quoted nowhere: not by this error,
-  not by the error of a new grant that was not read back, which otherwise names the grant by its id,
-  and not in a log line or the command's record. What follows when a payment clearinghouse answered it
+  and not in a log line or the command's record. A new grant with such an id is not read back from
+  Batteries either (#158), so the id is in no path and the answer is this 502. Before, it was read
+  back, and when that read failed the engine's 503 carried the provider's words for the failure: a 404
+  that named the grant it was asked for put the id in the answer a caller read. A new grant whose id
+  the engine keeps is read back as before, and when that read fails the 503 names the grant by its id
+  and carries the provider's words. What follows when a payment clearinghouse answered it
   is under [the key an enterprise's engine is handed](#the-key-an-enterprises-engine-is-handed).
   **A grant's id is its tenant's id** (D83), and the routes that act on a tenant's grant (its read, its
   top-up, its status and its usage) read that id as one path segment ([allotment](#allotment), #113, C10). So a grant the engine onboards a tenant

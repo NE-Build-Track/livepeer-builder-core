@@ -9,6 +9,10 @@ lone surrogate. Now such an answer is one the engine cannot use, whatever the da
 ``ProviderError`` before anything is stored, which leaves the outcome unknown and the reference held.
 The engine's own check refuses the long id and the NUL, from any allocation manager; the Batteries
 reader refuses the lone surrogate first, which is no text at all.
+
+A new grant is read back by its id, in the path of a ``GET``. One with an id the engine cannot keep is
+not read back: a provider's error for that read can repeat the id it was asked for, and the engine's
+own error carried the provider's words to the caller.
 """
 
 import json
@@ -25,8 +29,9 @@ from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.adapters.batteries import BatteriesClient
 from livepeer_builder.config import generate_secret_key
 from livepeer_builder.contracts import ActorContext, AllotRequest, GrantRecord, Money
-from livepeer_builder.errors import OperationInProgress, ProviderError, ProviderUnavailable
+from livepeer_builder.errors import OperationInProgress, ProviderError
 from livepeer_builder.http import create_app
+from livepeer_builder.services.grants import stored_id
 from livepeer_builder.services.ledger import definite_refusal
 from livepeer_builder.store import schema as t
 from livepeer_builder.testing import FakeAllocationManager, FixedClock, make_engine
@@ -48,7 +53,7 @@ class Batteries:
     def __init__(self, key: dict[str, Any] | None = None, grant: dict[str, Any] | None = None) -> None:
         self.key, self.grant = key or KEY, grant or GRANT
         self.asked: list[str] = []
-        self.reads_a_grant_with = 200  # the status of a read of one grant
+        self.reads_a_grant_with = 200  # the status of a read of one grant; its error repeats the id asked for
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.asked.append(f"{request.method} {request.url.path}")
@@ -62,7 +67,8 @@ class Batteries:
         if request.url.path == "/v1/allocations":
             return httpx.Response(200, content=b'{"items": []}')
         if self.reads_a_grant_with >= 400:
-            return httpx.Response(self.reads_a_grant_with, content=b'{"error": "overloaded"}')
+            said = {"error": f"no grant {request.url.path.removeprefix('/v1/grants/')} in the catalog"}
+            return httpx.Response(self.reads_a_grant_with, content=json.dumps(said).encode())
         return httpx.Response(200, content=json.dumps(self.grant).encode())
 
 
@@ -163,8 +169,7 @@ async def test_an_onboarding_whose_grant_has_an_id_the_store_cannot_keep_issues_
         unusable(refused, why, "a grant id", "id")
         nothing = {"records": [("o-1", "started", [])], "actors": [], "secrets": 0, "key_tenants": []}
         assert await kept(engine) == nothing
-        # an id that is no text is never put in the path of the read-back
-        assert ("GET /v1/grants/" in " ".join(provider.asked)) is (why != "a lone surrogate")
+        assert provider.asked == ["POST /v1/grants"]  # such an id is never put in the path of a read-back
         clock.advance(STALE_S)
         with pytest.raises(ProviderError):  # the resume finds the grant by its tag, and keeps none of it
             await desk.onboard(ADMIN, "ops", USD, operation_ref="o-1")
@@ -172,31 +177,71 @@ async def test_an_onboarding_whose_grant_has_an_id_the_store_cannot_keep_issues_
         assert provider.asked.count("POST /v1/grants") == 1  # and creates no second grant
 
 
+@asynccontextmanager
+async def onboarding_over_rest(engine: BuilderEngine) -> AsyncIterator[httpx.AsyncClient]:
+    """The REST service as a clearinghouse admin, which ``ONBOARD`` is posted to."""
+    assert engine.keys is not None
+    token = (await engine.keys.bootstrap_admin()).token
+    transport = httpx.ASGITransport(
+        app=create_app(engine, manage_lifecycle=False), raise_app_exceptions=False
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(transport=transport, base_url="http://engine", headers=headers) as http:
+        yield http
+
+
+ONBOARD = {"name": "ops", "amount": {"amount": "5", "currency": "USD"}, "operation_ref": "o-1"}
+
+
 @pytest.mark.parametrize("why", ["201 characters", "a NUL"])
-async def test_a_new_grant_that_is_not_read_back_is_not_named_by_an_id_the_store_cannot_keep(
+async def test_a_new_grant_with_an_id_the_store_cannot_keep_is_not_read_back_and_no_answer_repeats_its_id(
     database_url: str, clock: FixedClock, why: str
 ) -> None:
-    """The create answered the id and the read-back failed: an unknown outcome, whose error names the
-    grant by its id so an operator can find it. An id the engine cannot keep is not repeated there."""
-    provider = Batteries(grant=GRANT | {"id": NOT_KEPT[why]})
-    provider.reads_a_grant_with = 500
+    """The read-back put the id in a path, and the provider's 404 for it named the grant it was asked
+    for. The engine's error left the id out of its own words and added the provider's: the id was in
+    the 503 a caller read. No read is sent now, and the answer is the one such a grant has whenever it
+    is taken as a tenant: 502, in the engine's words only."""
+    grant_id = NOT_KEPT[why]
+    provider = Batteries(grant=GRANT | {"id": grant_id})
+    provider.reads_a_grant_with = 404
     async with engine_over(provider, database_url, clock) as engine:
+        async with onboarding_over_rest(engine) as http:
+            created = await http.post("/v1/clearinghouse/tenants", json=ONBOARD)
+            again = await http.post("/v1/clearinghouse/tenants", json=ONBOARD)
+        said = created.json()["error"]
+        assert grant_id not in said and grant_id not in created.text, "the answer repeats the id"
+        assert "in the catalog" not in said and "404" not in said  # none of the provider's words
+        assert provider.asked == ["POST /v1/grants"]  # no read-back, and the repeat sent nothing
+        with pytest.raises(ProviderError) as as_stored:
+            stored_id(grant_id, "a grant id")
+        assert created.json() == {"error": str(as_stored.value)}  # as when the grant is taken as a tenant
+        assert (created.status_code, again.status_code) == (502, 409)  # unknown, and the reference held
+        stored = await kept(engine)
+        assert stored["records"] == [("o-1", "started", [])]  # the record, with nothing noted
+        assert stored["key_tenants"] == ["default"]  # the admin's own key, and none for a tenant
+
+
+async def test_a_new_grant_whose_id_is_kept_and_whose_read_back_fails_is_still_named_with_the_provider_s_words(
+    database_url: str, clock: FixedClock
+) -> None:
+    """An unknown outcome, whose error names the grant by its id so an operator can find it."""
+    provider = Batteries()
+    provider.reads_a_grant_with = 404
+    async with engine_over(provider, database_url, clock) as engine:
+        async with onboarding_over_rest(engine) as http:
+            created = await http.post("/v1/clearinghouse/tenants", json=ONBOARD)
+            again = await http.post("/v1/clearinghouse/tenants", json=ONBOARD)
+        assert (created.status_code, again.status_code) == (503, 409)
+        assert created.json() == {
+            "error": "grant grant_1 created but not read back: "
+            "provider HTTP 404: no grant grant_1 in the catalog"
+        }
+        assert provider.asked == ["POST /v1/grants", "GET /v1/grants/grant_1"]
+        assert (await kept(engine))["records"] == [("o-1", "started", [])]
         desk = engine.payments.tenants
         assert desk is not None
-        with pytest.raises(ProviderUnavailable) as unknown:
+        with pytest.raises(OperationInProgress):  # and in-process it is the same error as before
             await desk.onboard(ADMIN, "ops", USD, operation_ref="o-1")
-        assert "created but not read back" in str(unknown.value)
-        assert "an id the engine cannot store" in str(unknown.value)
-        assert NOT_KEPT[why] not in str(unknown.value) and repr(NOT_KEPT[why])[1:-1] not in str(unknown.value)
-        nothing = {"records": [("o-1", "started", [])], "actors": [], "secrets": 0, "key_tenants": []}
-        assert await kept(engine) == nothing
-    kept_id = Batteries()  # and one it keeps is still named
-    kept_id.reads_a_grant_with = 500
-    async with engine_over(kept_id, database_url, clock) as engine:
-        desk = engine.payments.tenants
-        assert desk is not None
-        with pytest.raises(ProviderUnavailable, match="grant grant_1 created but not read back"):
-            await desk.onboard(ADMIN, "ops", USD, operation_ref="o-2")
 
 
 NO_SEGMENT = {

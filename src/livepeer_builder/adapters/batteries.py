@@ -53,6 +53,10 @@ from livepeer_builder.utils import BODY_LIMIT, CursorTrail
 
 TOKEN_HEADER = "Livepeer-Clearinghouse-Token"  # noqa: S105 - a header name
 _GRANTS = "/v1/grants"
+_GRANT_ID_NOT_KEPT = (  # the words of ``services.grants.stored_id``, for such a grant of any provider's
+    "the payment provider answered with a grant id the engine cannot store: more than 200 "
+    "characters, or with a NUL or a lone surrogate"
+)
 
 
 def batteries_http_client(base_url: str, token: str, *, timeout_s: float) -> httpx.AsyncClient:
@@ -144,13 +148,17 @@ class BatteriesClient:
         if metadata:  # Batteries takes string fields only: the object travels as JSON text
             body["metadata"] = json.dumps(dict(metadata), sort_keys=True)
         grant_id = required(await self._request("POST", _GRANTS, json=body), "id")
-        # Batteries answers the create with the id only; the record is the grant as it stored it. The grant
-        # exists by now, so a failed read is an unknown outcome, never a refusal that frees the reference.
+        # The grant exists by now, so what follows is an unknown outcome, never a refusal that frees the
+        # reference. A grant whose id the engine cannot keep is no tenant, read back or not, and is not
+        # read back (#158): the read would name it in a path, and the provider's error for that read,
+        # which the error below carries to the caller, can repeat it.
+        if not storable_text(grant_id):
+            raise ProviderError(200, _GRANT_ID_NOT_KEPT)
+        # Batteries answers the create with the id only; the record is the grant as it stored it.
         try:
             return grant_from_item(await self._request("GET", f"/v1/grants/{segment(grant_id)}"))
         except ProviderError as exc:
-            named = grant_id if storable_text(grant_id) else "(an id the engine cannot store)"
-            raise ProviderUnavailable(f"grant {named} created but not read back: {exc}") from exc
+            raise ProviderUnavailable(f"grant {grant_id} created but not read back: {exc}") from exc
 
     async def read_grant(self, grant_id: str) -> TenantGrant:
         """The grant, with what is left of it to allot (``tenant_grant``): two reads, the grant first."""

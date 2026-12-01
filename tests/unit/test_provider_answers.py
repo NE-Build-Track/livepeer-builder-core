@@ -524,6 +524,9 @@ NO_GRANT_ID = {
     "a number": {"id": 7},
     "an object": {"id": {"x": 1}},
     "a lone surrogate": {"id": "grant_\ud800"},  # the read-back's path could not hold it (#158)
+    # ids the engine cannot keep: a provider's error for the read-back could repeat one (#158)
+    "201 characters": {"id": "g" * 201},
+    "a NUL": {"id": "grant\x00_1"},
 }
 
 

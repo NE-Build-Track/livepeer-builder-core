@@ -133,8 +133,10 @@ def _declared_names_only(declared: set[str]) -> Callable[..., None]:
         def _undeclared(cls, sent: dict[str, Any]) -> dict[str, Any]:
             return {name: value for name, value in sent.items() if name not in declared}
 
-    def check(_: Annotated[DeclaredNamesOnly, Query()]) -> None:
-        """Nothing to do: a request that reaches here sent no unknown name."""
+    def check(_: Annotated[DeclaredNamesOnly, Query(include_in_schema=False)]) -> None:
+        """Nothing to do: a request that reaches here sent no unknown name. The parameter is the check's
+        own and no input of the route, so it is hidden from the schema: FastAPI before 0.157 published
+        it, a required ``_``, on every operation that declares another query parameter."""
 
     return check
 

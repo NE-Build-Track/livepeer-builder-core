@@ -13,16 +13,34 @@ from typing import Annotated, Any
 import httpx
 import pytest
 from fastapi import FastAPI, Query
+from fastapi.dependencies.models import Dependant
 from pydantic import BaseModel, ConfigDict
 from starlette.datastructures import ImmutableMultiDict
 
 from livepeer_builder.http import create_app
-from livepeer_builder.http.query_names import engine_routes
+from livepeer_builder.http.query_names import EngineRoute, engine_routes
 from tests.conftest import EngineFactory
+from tests.unit.role_engines import ROLES, in_role
 
 
 def client_of(app: FastAPI) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine")
+
+
+async def engine_apps(make_engine: EngineFactory) -> list[FastAPI]:
+    """The app of each role, and of each listener of a clearinghouse."""
+    apps = []
+    for role in ROLES:
+        engine = await in_role(make_engine, role)
+        for listener in ("public", "private") if role == "clearinghouse" else ("only",):
+            apps.append(create_app(engine, manage_lifecycle=False, listener=listener))  # type: ignore[arg-type]
+    return apps
+
+
+def check_of(route: EngineRoute) -> Dependant:
+    """The dependency an ``EngineRoute`` adds to its route: the one whose only parameter is ``_``."""
+    [check] = [d for d in route.dependant.dependencies if [f.name for f in d.query_params] == ["_"]]
+    return check
 
 
 def scans_counted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -96,3 +114,26 @@ async def test_a_declared_name_sent_twice_is_read_with_every_value_in_order() ->
         assert read.json() == {"tag": ["b", "a", "b"], "limit": 2}
         refused = await client.get("/tagged?tag=b&nope=1&tag=a")
         assert [entry["loc"] for entry in refused.json()["detail"]] == [["query", "nope"]]
+
+
+async def test_the_check_is_no_parameter_of_any_published_operation(make_engine: EngineFactory) -> None:
+    """The check reads the query through a parameter of its own, ``_``. FastAPI 0.115 to 0.156 published
+    it as a required query parameter of every operation that declares another one, so a generated
+    client was told to send a name the route refuses. It is declared hidden from the schema, which
+    every version reads; the locked version publishes no parameter for a model with no field."""
+    checked = 0
+    for app in await engine_apps(make_engine):
+        for route in app.routes:
+            if isinstance(route, EngineRoute):
+                checked += 1
+                [own] = check_of(route).query_params
+                assert own.field_info.include_in_schema is False, f"{sorted(route.methods)} {route.path}"
+        published = [
+            (method, path, parameter["name"])
+            for path, item in app.openapi()["paths"].items()
+            for method, operation in item.items()
+            for parameter in operation.get("parameters", [])
+        ]
+        assert len(published) >= 3  # the operations that declare a parameter were read
+        assert [found for found in published if found[2] == "_"] == []
+    assert checked >= 100  # the routes of the three roles today; fewer means the walk missed some

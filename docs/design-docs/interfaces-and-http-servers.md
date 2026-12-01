@@ -800,6 +800,22 @@ add with `extend` use the same one. Each function that adds the engine's routes 
 query name it does not declare with a 422 (#158, [access.md](../contracts/access.md#answers)). The
 routes you add are not.
 
+A mount function adds its routes to an app directly, and takes the app by position or by keyword
+(`mount_work_routes(app=app, engine=engine)`). The app may be your own:
+
+- A dependency you declared on the app before the mount (`FastAPI(dependencies=[Depends(trace)])`) is
+  read when each route is built. Its query parameters are names the engine's routes take: a parameter
+  under the name it has in a query string, a query parameter model (`Annotated[Filters, Query()]`) under
+  each of its fields' names, and an API key that `APIKeyQuery` reads from the query under the scheme's
+  name.
+- A route class you set on the app (`app.router.route_class`) is kept: the engine's routes there are
+  both your class and `EngineRoute`, so what your class does in `get_route_handler()` is done for them.
+- **Not supported:** including the engine's routes under a parent router whose dependencies read a
+  query (`host.include_router(sub.router, dependencies=[Depends(trace)])`). The dependency is added
+  after the routes were built: the schema publishes its query parameter for the engine's routes, and
+  they refuse it with the 422. Declare such a dependency on the app the routes are mounted on. A parent
+  router that reads no query, with or without a prefix, changes nothing.
+
 ### Routes
 
 Each route authenticates, then makes one engine call. Authorization happens in the services. Health and

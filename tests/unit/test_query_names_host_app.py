@@ -210,7 +210,7 @@ async def test_the_fields_of_an_applications_query_model_are_names_the_engines_r
         ]
 
 
-async def trace(trace_id: Annotated[str, Query(validation_alias="x-trace")]) -> None: ...
+async def aliased(trace_id: Annotated[str, Query(validation_alias="x-trace")]) -> None: ...
 
 
 async def test_a_parameter_of_an_applications_dependency_is_taken_under_the_name_fastapi_reads_it_by(
@@ -218,7 +218,7 @@ async def test_a_parameter_of_an_applications_dependency_is_taken_under_the_name
 ) -> None:
     """A parameter with a validation alias is read under it, and published under it, by the locked
     FastAPI. Whatever name the schema publishes for the parameter is the name the route takes."""
-    app = FastAPI(dependencies=[Depends(trace)])
+    app = FastAPI(dependencies=[Depends(aliased)])
     mount_work_routes(app, await make_engine())
     assert taken(app) == published(app) == {"app", "x-trace"}
     async with client_of(app) as client:
@@ -242,3 +242,51 @@ async def test_the_name_of_an_applications_api_key_in_the_query_is_one_the_engin
         assert (await client.get("/v1/offerings?api_key=k")).status_code == 200
         assert (await client.get("/v1/offerings")).status_code in (401, 403)  # the scheme's own refusal
         assert refused_names(await client.get("/v1/offerings?api_key=k&nope=1")) == ["nope"]
+
+
+# -- where the application declares a dependency ---------------------------------------------------------
+
+
+async def trace(trace_id: Annotated[str, Query()]) -> None: ...
+
+
+async def test_a_dependency_declared_on_the_app_before_the_mount_is_read(make_engine: EngineFactory) -> None:
+    """The supported way to give every route of an app a query input: declare the dependency on the app
+    itself, before the engine's routes are added to it. Each route is built with it, so its name is one
+    the route takes."""
+    app = FastAPI(dependencies=[Depends(trace)])
+    mount_work_routes(app, await make_engine())
+    assert taken(app) == published(app) == {"app", "trace_id"}
+    async with client_of(app) as client:
+        assert (await client.get("/v1/offerings?trace_id=t")).status_code == 200
+        assert refused_names(await client.get("/v1/offerings?trace_id=t&nope=1")) == ["nope"]
+        missing = await client.get("/v1/offerings")
+        assert [(entry["type"], entry["loc"]) for entry in missing.json()["detail"]] == [
+            ("missing", ["query", "trace_id"])
+        ]
+
+
+async def test_limit_a_query_input_of_a_parent_routers_dependency_is_refused(
+    make_engine: EngineFactory,
+) -> None:
+    """A stated limit, not a promise (docs/contracts/access.md, "Not the engine's routes"): the engine's
+    routes are mounted on an app directly. Included under a parent router whose dependencies read a
+    query, a route of the engine was built before that dependency was known: the schema publishes the
+    dependency's name for it, and the route refuses the name, so no request to it is answered. This
+    test pins what happens today, so that a change in it is noticed and the documents follow."""
+    inner = FastAPI()
+    mount_work_routes(inner, await make_engine())
+    host = FastAPI()
+    host.include_router(inner.router, dependencies=[Depends(trace)])
+    assert published(host) == {"app", "trace_id"}  # a client is told to send it
+    async with client_of(host) as client:
+        assert refused_names(await client.get("/v1/offerings?trace_id=t")) == ["trace_id"]  # and is refused
+        missing = await client.get("/v1/offerings")
+        assert [(entry["type"], entry["loc"]) for entry in missing.json()["detail"]] == [
+            ("missing", ["query", "trace_id"])
+        ]
+    plain = FastAPI()  # a parent router that reads no query changes nothing
+    plain.include_router(inner.router, prefix="/engine")
+    async with client_of(plain) as client:
+        assert (await client.get("/engine/v1/offerings?app=example/echo")).status_code == 200
+        assert refused_names(await client.get("/engine/v1/offerings?nope=1")) == ["nope"]

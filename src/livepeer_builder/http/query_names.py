@@ -36,11 +36,18 @@ added by the engine either, and its sign-in redirect page reads a query of its o
 ``tests/structure/test_request_names.py`` fails for a route of the engine that is no ``EngineRoute``, and
 ``tests/unit/test_query_name_sweep.py`` calls every route of every role with a name it does not declare.
 
-**An application's own inputs.** The names are read from the whole route, so a dependency the
-application declared on its app before the engine's routes were added is read too. A parameter is taken
-under the name it has in a query string, a query parameter model (``Annotated[Filters, Query()]``) under
-each of its fields' names, and an API key that ``APIKeyQuery`` reads from the query under the scheme's
-name. The engine's own routes declare each query name as a parameter of its own.
+**An application's own inputs.** The engine's routes are mounted on an app directly. The names are read
+from the whole route when it is built, so a dependency the application declared on that app before the
+mount (``FastAPI(dependencies=[...])``) is read too. A parameter is taken under the name it has in a
+query string, a query parameter model (``Annotated[Filters, Query()]``) under each of its fields' names,
+and an API key that ``APIKeyQuery`` reads from the query under the scheme's name. The engine's own
+routes declare each query name as a parameter of its own.
+
+**Not supported: a parent router that reads a query.** Including the engine's routes under another
+router with ``include_router(..., dependencies=[...])`` adds a dependency after the route was built. A
+query parameter of that dependency is published for the engine's route and refused by it. What the
+route answers after the inclusion is kept by FastAPI where only a private name reaches it, so the check
+does not read it (``tests/unit/test_query_names_host_app.py`` pins the limit).
 """
 
 import functools

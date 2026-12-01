@@ -161,6 +161,14 @@ parameters of its operation in the [published schema](../generated/openapi.json)
   and the docs' sign-in redirect page, which reads a query of its own) answer as before. So does a route
   an application adds to the app, with `extend` or on what `create_app` answers: one that reads its
   query freely still does ([extending-the-engine.md](../design-docs/extending-the-engine.md#service-mode)).
+- **On an app of an application's own.** A mount function (`mount_work_routes`, the clearinghouse's)
+  adds the engine's routes to an app directly. A dependency declared on that app before the mount
+  (`FastAPI(dependencies=[...])`) is read: its query parameters, the fields of its query parameter
+  model and the name of its `APIKeyQuery` scheme are names the engine's routes take, and what such a
+  dependency refuses is in the same 422. Including the engine's routes under a parent router whose
+  dependencies read a query (`include_router(..., dependencies=[...])`) is not supported: that
+  parameter is published for the engine's routes and refused by them
+  ([interfaces-and-http-servers.md](../design-docs/interfaces-and-http-servers.md#the-rest-service-http)).
 
 The check is one class, `EngineRoute` (`http/query_names.py`), and no list of names is kept: each
 function that adds the engine's routes to an app is marked `@engine_routes`, which makes the routes it

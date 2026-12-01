@@ -40,6 +40,12 @@ as `?_=1700000000`, or a tracing name) stops adding it to the engine's routes. T
 send declared names only: an engine in its `work` role (`limit` and `cursor` on a tenant's usage),
 `lpb payments check` and `scripts/live_probe.py`.
 
+**An app that mounts the set itself** mounts it on the app directly (`mount_work_routes(app, engine)`,
+`mount_clearinghouse_routes(app, engine, deliver_allocation_keys=...)`). A query input of a dependency
+declared on that app before the mount is a name the engine's routes take. Including the engine's routes
+under a parent router whose dependencies read a query (`include_router(..., dependencies=[...])`) is not
+supported: the engine's routes refuse that parameter ([access.md](access.md#answers)).
+
 ## Upgrading to the discovery address checked at start (#154)
 
 On 21 November 2026 the check that an engine has a discovery address moved from reading settings to

@@ -285,7 +285,9 @@ async def test_limit_a_query_input_of_a_parent_routers_dependency_is_refused(
         assert [(entry["type"], entry["loc"]) for entry in missing.json()["detail"]] == [
             ("missing", ["query", "trace_id"])
         ]
-    plain = FastAPI()  # a parent router that reads no query changes nothing
+    # A parent router that reads no query changes nothing on the locked FastAPI. (One that builds each
+    # route again on inclusion, 0.115 to 0.135 at least, answers each unknown name twice.)
+    plain = FastAPI()
     plain.include_router(inner.router, prefix="/engine")
     async with client_of(plain) as client:
         assert (await client.get("/engine/v1/offerings?app=example/echo")).status_code == 200

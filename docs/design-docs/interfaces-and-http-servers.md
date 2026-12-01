@@ -813,8 +813,7 @@ A mount function adds its routes to an app directly, and takes the app by positi
 - **Not supported:** including the engine's routes under a parent router whose dependencies read a
   query (`host.include_router(sub.router, dependencies=[Depends(trace)])`). The dependency is added
   after the routes were built: the schema publishes its query parameter for the engine's routes, and
-  they refuse it with the 422. Declare such a dependency on the app the routes are mounted on. A parent
-  router that reads no query, with or without a prefix, changes nothing.
+  they refuse it with the 422. Declare such a dependency on the app the routes are mounted on.
 
 ### Routes
 

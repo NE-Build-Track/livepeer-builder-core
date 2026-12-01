@@ -226,6 +226,24 @@ async def test_a_parameter_of_an_applications_dependency_is_taken_under_the_name
         assert refused_names(await client.get("/v1/offerings?x-trace=t&trace_id=t")) == ["trace_id"]
 
 
+async def either(trace_id: Annotated[str, Query(validation_alias=AliasChoices("x-trace", "trace"))]) -> None: ...
+
+
+async def test_a_parameter_read_by_any_of_several_names_is_taken_under_each_and_not_under_its_own(
+    make_engine: EngineFactory,
+) -> None:
+    """A parameter whose validation alias is a choice of names is read by each of them and published
+    under the first. Its own name does not fill it, so it is no name of the route (#205 review)."""
+    app = FastAPI(dependencies=[Depends(either)])
+    mount_work_routes(app, await make_engine())
+    assert published(app) == {"app", "x-trace"}
+    assert taken(app) == {"app", "x-trace", "trace"}
+    async with client_of(app) as client:
+        assert (await client.get("/v1/offerings?x-trace=t")).status_code == 200
+        assert (await client.get("/v1/offerings?trace=t")).status_code == 200
+        assert "trace_id" in refused_names(await client.get("/v1/offerings?x-trace=t&trace_id=t"))
+
+
 async def test_the_name_of_an_applications_api_key_in_the_query_is_one_the_engines_routes_take(
     make_engine: EngineFactory,
 ) -> None:

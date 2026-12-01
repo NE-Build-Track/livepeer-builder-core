@@ -212,10 +212,23 @@ def _query_names(dependant: Dependant, check: Callable[..., Awaitable[None]]) ->
         model = _query_model(field.field_info.annotation)
         if model is not None:
             yield from _model_names(model)
-        else:  # FastAPI reads a parameter by its validation alias where its version knows one
-            yield getattr(field, "validation_alias", None) or field.alias
+        else:
+            yield from _parameter_names(field)
     for dependency in dependant.dependencies:
         yield from _query_names(dependency, check)
+
+
+def _parameter_names(field: Any) -> Iterator[str]:
+    """The names FastAPI reads a query parameter by. One whose validation alias is a choice of names
+    is read by each of them, and not by its own. Otherwise it is read by its validation alias where the
+    installed FastAPI knows one, and by its alias, which is its own name when it has none."""
+    choices = getattr(field.field_info, "validation_alias", None)
+    named = (
+        [name for name in choices.choices if isinstance(name, str)]
+        if isinstance(choices, AliasChoices)
+        else []
+    )
+    yield from named or [getattr(field, "validation_alias", None) or field.alias]
 
 
 def _query_model(annotation: Any) -> type[BaseModel] | None:

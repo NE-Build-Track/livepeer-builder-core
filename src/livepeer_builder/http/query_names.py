@@ -19,6 +19,11 @@ says everything the request got wrong, and the handler is never called. What a d
 comes first, for a query as for a body: no credential is 401, and a credential the listener or the route
 itself refuses is 403. A refusal the service makes (its access policy) comes after the request is read.
 
+**The cost.** The check runs before a credential's permission is asked, and on the routes that ask for
+no credential, so a query is read once however many names it holds: a route of the engine is handed a
+request whose query is indexed in one pass (``_IndexedQuery``). FastAPI asks for the values of each
+distinct name, and Starlette walked the whole query for each (16,000 names: 4.9 s).
+
 **Which routes.** ``engine_routes`` marks a function that adds the engine's routes to an app: while it
 runs, the app's routes are made ``EngineRoute``s, and afterwards they are what they were. So the routes
 an application adds to the same app (``extend``, or ``@app.get`` on what ``create_app`` answers) are not
@@ -32,13 +37,14 @@ would have its fields refused here: this module reads a model's own name, not it
 """
 
 import functools
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Sequence
 from typing import Annotated, Any, Concatenate
 
-from fastapi import Depends, FastAPI, Query, params
+from fastapi import Depends, FastAPI, Query, Request, Response, params
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, model_validator
+from starlette.datastructures import QueryParams
 
 
 class EngineRoute(APIRoute):
@@ -60,6 +66,40 @@ class EngineRoute(APIRoute):
         super().__init__(path, endpoint, dependencies=[*(dependencies or []), Depends(check)], **rest)
         declared.update(_query_names(self.dependant, check))
         self.query_names = frozenset(declared)
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """The route's handler, handed a request whose query is read once (``_IndexedQuery``)."""
+        handler = super().get_route_handler()
+
+        async def read_once(request: Request) -> Response:
+            return await handler(_EngineRequest(request.scope, request.receive))
+
+        return read_once
+
+
+class _IndexedQuery(QueryParams):
+    """A query that finds every value of a name in one step. Starlette's ``getlist`` walks the whole
+    query for one name, and FastAPI calls it for each distinct name a query parameter model is sent: n
+    unknown names were n walks of n, before any credential was asked for. The values are indexed here
+    in one pass, in the order they were sent."""
+
+    @functools.cached_property
+    def values_by_name(self) -> dict[str, list[str]]:
+        index: dict[str, list[str]] = {}
+        for name, value in self.multi_items():
+            index.setdefault(name, []).append(value)
+        return index
+
+    def getlist(self, key: Any) -> list[str]:
+        return list(self.values_by_name.get(key, ()))
+
+
+class _EngineRequest(Request):
+    """The request a route of the engine reads: its query is an ``_IndexedQuery``."""
+
+    @functools.cached_property
+    def query_params(self) -> QueryParams:
+        return _IndexedQuery(self.scope["query_string"])
 
 
 def engine_routes[**P](

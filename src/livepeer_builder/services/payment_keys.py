@@ -22,6 +22,7 @@ which key the engine keeps (``PaymentKeys.overtaken_rotation``).
 """
 
 from collections.abc import Mapping
+from contextlib import suppress
 
 from pydantic import SecretStr
 
@@ -429,9 +430,11 @@ class PaymentKeys:
 
     async def _drop(self, held: HeldSecret) -> None:
         """Forget a secret where it is held: a ``secret_store`` handle on the configured store, which
-        issued it; a ``work_engine`` receipt only in this request's buffer, never on a store."""
+        issued it; a ``work_engine`` receipt only in this request's buffer, never on a store. A store
+        that answers ``NotFound`` has no such secret: an earlier run deleted it, and that is done."""
         if held.custody == "secret_store":
-            await self._retiring.delete(held.ref)
+            with suppress(NotFound):
+                await self._retiring.delete(held.ref)
         elif self._delivery is not None:
             self._delivery.delete(held.ref)
 

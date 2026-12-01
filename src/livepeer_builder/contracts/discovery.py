@@ -107,12 +107,14 @@ def is_callable_url(value: str) -> bool:
     aiohttp, which makes every runner call, reads the URL with yarl. yarl must connect to the host
     ``urlsplit`` names, the one the payment-origin check compares, on a port from 1 to 65535. yarl folds
     a non-ASCII host, so ``①27.0.0.1`` would reach ``127.0.0.1``, and it refuses a backslash in the
-    host: a host that is not ASCII is written by its IDNA name (``xn--``). The URL holds no ASCII space,
-    control character or lone surrogate (``_UNSENDABLE``): it is valid text, and a space would split the
-    request line. Another space character, such as U+00A0 or U+2028, is kept and percent-encoded when
-    sent (``adapters/runner_address.py``). It has no userinfo, query or fragment: the engine appends
-    each request's path to a runner URL, an orchestrator URL is compared with a payment's origin, and
-    error text quotes both.
+    host: a host that is not ASCII is written by its IDNA name (``xn--``). That is asked of the host as
+    the URL writes it, not of the two readings: both lowercase U+212A KELVIN SIGN to ``k``, and so agree
+    on a host the URL does not write (#200 review). A path may hold what is not ASCII. The URL holds no
+    ASCII space, control character or lone surrogate (``_UNSENDABLE``): it is valid text, and a space
+    would split the request line. Another space character, such as U+00A0 or U+2028, is kept and
+    percent-encoded when sent (``adapters/runner_address.py``). It has no userinfo, query or fragment:
+    the engine appends each request's path to a runner URL, an orchestrator URL is compared with a
+    payment's origin, and error text quotes both.
     """
     if not value or _UNSENDABLE.search(value):
         return False
@@ -123,6 +125,8 @@ def is_callable_url(value: str) -> bool:
     except ValueError:
         return False
     if parts.scheme not in HTTP_SCHEMES or not host or "@" in parts.netloc or "?" in value or "#" in value:
+        return False
+    if not parts.netloc.isascii():  # the host as written; ``hostname`` is it lowercased
         return False
     return dialed.raw_host == host and 1 <= (dialed.port or 0) <= 65535
 

@@ -42,6 +42,7 @@ UNCALLABLE = {
     "a port that is no number": "https://orch.example:abc/app",
     "a host that is not ASCII": "https://caf\xe9.example/app",
     "a host aiohttp folds": "https://\u246027.0.0.1/app",
+    "a host that lowercases to ASCII": "https://\u212a.example/app",  # the Kelvin sign (#200 review)
     "a backslash in the host": "https://orch.example\\evil/app",
     "no host": "https:///app",
 }
@@ -51,6 +52,7 @@ CALLABLE = {
     "an IPv6 host": "http://[::1]:8935/app",
     "the last port": "https://orch.example:65535/app",
     "a no-break space in the path": f"{HOST}/my\u00a0app",
+    "a Kelvin sign in the path": f"{HOST}/app\u212a",
 }
 BAD_APPS = {"empty": "", "201 characters": "x" * 201}
 

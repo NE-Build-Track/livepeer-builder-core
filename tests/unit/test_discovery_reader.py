@@ -247,6 +247,10 @@ def test_an_empty_or_metadata_only_document_has_no_runners(body: str) -> None:
         "https://\uff11\uff12\uff17\uff0e\uff10\uff0e\uff10\uff0e\uff11/app",
         "https://127\u30020\u30020\u30021/app",
         "https://ex\xe4mple.com/app",
+        # U+212A KELVIN SIGN lowercases to ASCII k, in urlsplit and in yarl alike: the two agree on a host
+        # the URL does not write (#200 review).
+        "https://\u212a.example/app",
+        "https://orch\u212a.example:8935/app",
     ],
 )
 def test_a_runner_url_the_engine_cannot_send_is_skipped(url: str) -> None:
@@ -267,6 +271,7 @@ def test_an_address_aiohttp_would_connect_to_under_another_name_skips_its_entry(
         "http://[::1]:8935/app",
         "https://orch.example:65535/app",
         "http://orch.example:080/app",
+        "https://orch.example/app\u212a",  # not ASCII in the path is kept: only the host is held to it
     ],
 )
 def test_a_runner_url_aiohttp_reads_as_written_is_kept(url: str) -> None:

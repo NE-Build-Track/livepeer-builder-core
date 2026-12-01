@@ -49,6 +49,23 @@ address to start, as it did before ([discovery.md](discovery.md#what-the-engine-
   `operation_ref: ""` is a 422 that names the field (a `ValidationError` in process), before anything
   is written; it used to count as a reference. A client that sends an empty string for "no retry key"
   leaves the field out instead ([engine.md](engine.md#idempotency)).
+- **A supplied `DiscoverySource` is held to the reader's rules** (#158). An application that installs a
+  discovery source of its own through `decorate` returns a tuple or a list of `Runner` objects, each
+  with a `url` the engine can call (`http` or `https`, an ASCII host, no userinfo, query or fragment),
+  an `orchestrator_url` that is absent or such a URL, and an `app` of 1 to 200 characters. A runner
+  that breaks a rule is skipped and logged (`discovery.inventory_skipped`), where it used to be listed.
+  When none of the runners returned is kept, or the source returns anything that is no collection of
+  runners, the refresh fails with `invalid_answer` and the engine keeps its last good snapshot; the
+  first used to empty the catalog and the second to stop the engine, or its refresh loop. A source that
+  names a host outside ASCII writes its IDNA name (`xn--`). `observed_at` stays optional. `FakeEngine`
+  lists, of the runners a test gives it, the ones an engine keeps
+  ([discovery.md](discovery.md#the-rules-hold-for-any-source)).
+- **A supplied `SecretStore` returns references every database keeps** (#158). A reference with a NUL
+  or a lone surrogate, for a new payment key, fails the allotment or the rotation with
+  `SecretReferenceNotKept`, a new error exported from `livepeer_builder`: HTTP 500 with the JSON body
+  `{"error": ..., "code": "secret_reference_not_kept"}`. SQLite used to store such a reference, and
+  PostgreSQL refused the actor's row after the key was minted. The error's text says what to do next,
+  and the command's reference stays held ([payments.md](payments.md#allotment)).
 
 ## Upgrading to the domain-language names
 
@@ -497,3 +514,56 @@ all its attempts (the row on `timeout_s`).
 - **A test that relied on `FakeEngine` running `mode="async"` at once** calls `jobs.submit` and then
   `jobs.advance()`; one that read an immediate job's result from the fake expects `ResultExpired`.
 - **A client that matched the 501 of `/result` or of `mode="async"`** reads the new answers above.
+
+## Upgrading to usage fees measured by their digits (#158)
+
+A usage row is kept only when each of its fees, written out with no exponent, fits the store's
+64-character column ([payments.md](payments.md#cost-classification)). An earlier release measured a
+fee as Python writes it and stored a row with a fee like `9E+999999`, which a usage source other than
+Batteries can deliver: a supplied `UsageSource`, or a clearinghouse's usage page read by an engine in
+its `work` role. Two such `applied` rows cannot be added, and every cost read that summed them
+answered 500. The database migrates to revision 0017, which removes them, and with them every cost
+projection that holds such a fee ([persistence.md](persistence.md#migrations)). A database that holds
+no such row and no such projection is not changed.
+
+| What | Before | Now |
+| --- | --- | --- |
+| A stored usage row with a fee of more than 64 digits written out, in either fee column, whatever its status | Stored, and counted when `applied` | Deleted, and recorded in `lpb_usage_set_aside` (`unstorable_computed_fee_eth` or `unstorable_computed_fee_usd`). No cost includes it |
+| A job with a payment session matched to such an `applied` row | Its cost, and any summary or reconciliation that counted it, held the fee, or answered 500 once two such fees were summed | Its stored projection is deleted. Its cost is computed from the rows that are left, by each read and then by the next cost sync: `observed` anew, with a new `first_observed_at`, or `pending` when no applied row is left on a session it paid |
+| A stored projection that holds such a fee itself, in its own `fee_eth` or `fee_usd` or in an attempt's fees, whether or not a usage row is left for it (usage retention deletes usage rows and leaves projections) | Served as the job's cost, and added by the summary and the reconciliation, which answered 500 once two such fees were summed | Deleted. Where the job's usage rows are still stored, its cost is computed from them again. Where retention has deleted them, the job cannot be computed again: its cost, the summary, the reconciliation and the list of recent costs answer it `pending`, with no fee and no row, and the next cost sync stores that |
+| `cost_sync_set_aside` in `/readyz` | | Counts the rows the migration set aside too |
+| Schema | Revision 0016 | 0017: no table and no column is added. A downgrade changes nothing and brings no row back |
+| The log | | One WARNING `costs.usage_set_aside` for each row deleted and one `costs.projection_removed` for each projection, each with all the record held, in the message as well as in the line's fields |
+
+**Before you start the new release:**
+
+- **Stop every process of the earlier release before you migrate.** This is not a revision to roll
+  out under running replicas. It adds no column and no constraint, so the database refuses nothing
+  the earlier release writes: that release's cost sync keeps such a fee, reads its last page again
+  on every pass (every `LPB_COST_SYNC_INTERVAL_S`), and stores as `applied` again a row the
+  migration deleted. The revision runs once, so that row stays, and with two of them the cost reads
+  fail as before. An engine of the earlier release cannot start against the migrated database:
+  with `LPB_AUTO_MIGRATE=false` it refuses a revision it does not know, and with
+  `LPB_AUTO_MIGRATE=true` its own migration fails on it. The one that can still write is an engine
+  started before the migration, which checked the schema at its start and not since: a replica
+  left running through a rolling deploy, or an application that embeds the earlier package. If one
+  did store such a row after the migration, see [persistence.md](persistence.md#migrations).
+- **Migrate with `lpb migrate` and keep what it prints on standard error**, or start with
+  `LPB_AUTO_MIGRATE=true` and keep the engine's log of that start. The content of a deleted row or
+  projection is in that output and nowhere else: `lpb_usage_set_aside` keeps a row's id, the reason
+  and the fees it can hold ([payments.md](payments.md#rows-an-earlier-release-stored)). An
+  application that migrates through `SqlStore.connect` gets the lines on the logger
+  `livepeer_builder.store.migrations`.
+- **A job whose usage rows retention has deleted loses its cost when its projection held such a
+  fee.** Nothing is left to compute it from: it reads `pending` with no fee from then on. The log
+  line of the migration (`costs.projection_removed`) carries every column of what was deleted.
+- **A supplied store is not migrated by this package.** A store of your own that implements `CostRepo`
+  holds the usage rows `apply_usage` was given, and the release before this one gave it such rows. Its
+  owner removes every row for which `livepeer_builder.contracts.costs.storable_fee` is false for
+  `computed_fee_eth` or `computed_fee_usd`, records it as set aside if the store keeps that record
+  (`UsageSetAsideRepo`), and removes or recomputes the projection of each job matched to one, and
+  every stored projection that holds such a fee itself or in an attempt's fees. Until
+  then a cost read that sums two such fees raises `decimal.Overflow`. Cost sync hands a
+  supplied store no such row any more.
+- **A usage source of your own** that states a fee with an exponent has the row set aside when the
+  digits written out are more than 64 characters; `3.9E-8` is `0.000000039` and is kept.

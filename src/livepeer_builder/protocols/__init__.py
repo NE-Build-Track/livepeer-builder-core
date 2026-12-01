@@ -234,7 +234,10 @@ class AllocationManager(Protocol):
 
     async def grant_page(self, cursor: str | None) -> GrantPage:
         """One page of grants, oldest first, from ``cursor`` (``None`` for the first): a resumed grant create
-        records the cursor after each page, so the next resume goes on from there (D57)."""
+        records the cursor after each page, so the next resume goes on from there (D57). The engine reads
+        each grant's tag, and checks the id of the one grant it takes. So a grant whose id it could not
+        keep (a lone surrogate, #158) is returned on its page as it is: an error for it fails the search
+        at that page, on every resume."""
         ...
 
     async def create_grant(

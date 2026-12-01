@@ -95,6 +95,7 @@ from livepeer_builder.errors import (
     ProviderUnavailable,
     ResultExpired,
     RunnerCallError,
+    SecretReferenceNotKept,
     UnsupportedForBackend,
 )
 from livepeer_builder.runtime import BuilderEngine, JobStream
@@ -177,6 +178,7 @@ __all__ = [
     "RunnerCallError",
     "RunnerGPU",
     "SecretRef",
+    "SecretReferenceNotKept",
     "Session",
     "SessionRequest",
     "SetAsideUsage",

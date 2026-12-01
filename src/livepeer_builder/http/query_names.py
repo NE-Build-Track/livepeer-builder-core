@@ -39,8 +39,9 @@ would have its fields refused here: this module reads a model's own name, not it
 """
 
 import functools
+import inspect
 from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
-from typing import Annotated, Any, Concatenate
+from typing import Annotated, Any, cast
 
 from fastapi import Depends, FastAPI, Query, Request, Response, params
 from fastapi.dependencies.models import Dependant
@@ -104,23 +105,25 @@ class _EngineRequest(Request):
         return _IndexedQuery(self.scope["query_string"])
 
 
-def engine_routes[**P](
-    mount: Callable[Concatenate[FastAPI, P], None],
-) -> Callable[Concatenate[FastAPI, P], None]:
-    """Mark ``mount(app, ...)`` as a function that adds routes of the engine to ``app``: each route it
-    adds is an ``EngineRoute``, and of the app's own route class too where it has set one. A route
-    added to the app before or after is what its app makes it."""
+def engine_routes[Mount: Callable[..., None]](mount: Mount) -> Mount:
+    """Mark ``mount(app, ...)`` as a function that adds routes of the engine to ``app``, its first
+    parameter: each route it adds is an ``EngineRoute``, and of the app's own route class too where it
+    has set one. A route added to the app before or after is what its app makes it. The marked function
+    is called as it is written, with the app by position or by keyword."""
+    signature = inspect.signature(mount)
+    first = next(iter(signature.parameters))
 
     @functools.wraps(mount)
-    def mounting(app: FastAPI, /, *args: P.args, **kwargs: P.kwargs) -> None:
+    def mounting(*args: Any, **kwargs: Any) -> None:
+        app: FastAPI = signature.bind(*args, **kwargs).arguments[first]  # a TypeError for a wrong call
         router = app.router
         before, router.route_class = router.route_class, _engine_class(router.route_class)
         try:
-            mount(app, *args, **kwargs)
+            mount(*args, **kwargs)
         finally:
             router.route_class = before
 
-    return mounting
+    return cast("Mount", mounting)
 
 
 _BOTH: dict[type[APIRoute], type[APIRoute]] = {}  # an application's route class: the engine's class on it

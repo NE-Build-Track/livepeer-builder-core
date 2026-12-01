@@ -3,7 +3,8 @@ it, and the key it replaces is retired (docs/contracts/payments.md).
 
 Split from ``payments.py`` by responsibility: ``PaymentsService`` decides which provider operation a
 command sends and under which idempotency key; ``PaymentKeys`` keeps the key that comes back, and says
-what a command does when another command wrote the actor first (#115, C4).
+what a command does when another command wrote the actor first (#115, C4). What a record notes of a
+key, the readers of those notes and the texts of two errors are in ``payment_key_records.py``.
 
 Custody (D85 point 1, D87 point 1). A secret is held by the configured ``SecretStore`` or, for a
 delivering command, by the work engine, which gets it once in the command's answer. Every reference is
@@ -21,19 +22,17 @@ which key the engine keeps (``PaymentKeys.overtaken_rotation``).
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Any
 
 from pydantic import SecretStr
 
 from livepeer_builder.contracts import (
-    CREDENTIAL_CUSTODIES,
     ActorAllocation,
     CredentialCustody,
     NewAllocationKey,
     OperationRecord,
     SecretRef,
 )
+from livepeer_builder.contracts.costs import storable_text
 from livepeer_builder.errors import AlreadyAllotted, InvalidRequest, NotFound, OperationConflict
 from livepeer_builder.protocols import (
     AllocationManager,
@@ -43,34 +42,27 @@ from livepeer_builder.protocols import (
 )
 from livepeer_builder.services.actor_writes import ActorWrites
 from livepeer_builder.services.allocation_delivery import DeliverySecrets
+from livepeer_builder.services.grants import stored_id
 from livepeer_builder.services.ledger import RunningOperation, TakenOver
-
-BEGAN_ON = "allocation_id"  # in a rotation's record: the allocation the actor held when it began
-PREVIOUS_CUSTODY = "previous_credential_custody"  # in a rotation's record: who held the key it began from
-_NEW_CUSTODY = "new_secret_custody"  # in a record: who holds the secret ``new_secret_ref`` names
-_LOST_TO = "lost_to_api_key_id"  # in a rotation's record: the key another rotation gave the actor first
-# In a rotation's record, noted before it points the actor at its key over another rotation's ended one:
-# that key's secret and who holds it, so a resume drops it (``PaymentKeys.overtaken_rotation``).
-_SUPERSEDED = "superseded_secret_ref"
-_SUPERSEDED_CUSTODY = "superseded_credential_custody"
-# In a record, noted in the write that notes a new ``new_secret_ref`` over another key's: the copy that
-# write replaced and who holds it, so the run, or a resume, drops it (``PaymentKeys.stored``).
-_REPLACED = "replaced_secret_ref"
-_REPLACED_CUSTODY = "replaced_secret_custody"
-# In a record, from the moment it begins: who the command that began it keeps the key with, which is the
-# kind of command it is. ``secret_store``: ``allot`` or ``rotate_payment_key``. ``work_engine``: their
-# delivering twins.
-BEGUN_FOR = "begun_for"
-_DELIVERING = {"allot": "allot_for_delivery", "rotate_payment_key": "rotate_for_delivery"}
-_KEEPS = {"secret_store": "stores the key in the engine's secret store", "work_engine": "hands the key over"}
-
-
-@dataclass(frozen=True)
-class HeldSecret:
-    """A stored secret's reference and who holds it: the two travel together."""
-
-    ref: SecretRef
-    custody: CredentialCustody
+from livepeer_builder.services.payment_key_records import BEGAN_ON as BEGAN_ON  # "as": stays importable here
+from livepeer_builder.services.payment_key_records import (
+    BEGUN_FOR,
+    KEEPS,
+    LOST_TO,
+    NEW_CUSTODY,
+    REPLACED,
+    REPLACED_CUSTODY,
+    SUPERSEDED,
+    SUPERSEDED_CUSTODY,
+    HeldSecret,
+    command_of,
+    custody_of,
+    lost_rotation,
+    reference_no_database_keeps,
+    replacing,
+)
+from livepeer_builder.services.payment_key_records import PREVIOUS_CUSTODY as PREVIOUS_CUSTODY
+from livepeer_builder.services.payment_key_records import recorded_secret as recorded_secret
 
 
 class PaymentKeys:
@@ -102,12 +94,12 @@ class PaymentKeys:
 
         A record written before the kind was noted is the kind its stored secret's custody implies. One
         that notes neither was begun by an admin command: there was no other kind then."""
-        began = _custody(held.context, BEGUN_FOR if BEGUN_FOR in held.context else _NEW_CUSTODY)
+        began = custody_of(held.context, BEGUN_FOR if BEGUN_FOR in held.context else NEW_CUSTODY)
         if began != self.custody:
-            first, this = _command(held, began), _command(held, self.custody)
+            first, this = command_of(held, began), command_of(held, self.custody)
             raise OperationConflict(
                 held,
-                f"operation_ref {held.operation_ref!r} was begun by {first}, which {_KEEPS[began]}, and "
+                f"operation_ref {held.operation_ref!r} was begun by {first}, which {KEEPS[began]}, and "
                 f"has not finished. Only the command that began it resumes it: repeat {first}, not {this}",
             )
 
@@ -118,6 +110,7 @@ class PaymentKeys:
         actor_id: str,
         key: NewAllocationKey,
         sent_as: str,
+        manager: AllocationManager,
         *,
         holds: SecretRef | None = None,
     ) -> HeldSecret:
@@ -144,7 +137,18 @@ class PaymentKeys:
 
         A resume is the kind of command that began the record (``resumes``), so the custody recorded with
         the reference is its own. A resume that delivers holds the secret the provider replayed under
-        the recorded receipt, so its answer carries the key the first run never answered with."""
+        the recorded receipt, so its answer carries the key the first run never answered with.
+
+        A key whose allocation id or key id the engine's records cannot keep is refused first
+        (``stored_id``): no secret is stored, the record notes nothing and no actor is written.
+
+        The reference the store returns is checked before it is noted (#158): one with a NUL or a lone
+        surrogate is kept by no record on every database, so its copy is deleted from the store again
+        and the command fails (``reference_no_database_keeps``), with nothing noted. What the error
+        says to do depends on ``manager``, the provider that minted ``key``: one that replays the key
+        to a repeat, or one that handed it over once (``OneKeyPerAllocation``)."""
+        stored_id(key.allocation_id, "an allocation id")
+        stored_id(key.api_key_id, "a key id")
         if "new_secret_ref" in run.context and run.context.get("new_secret_key_id") == key.api_key_id:
             recorded = recorded_secret(run)
             await self._drop_replaced(run, holds)
@@ -157,13 +161,16 @@ class PaymentKeys:
         else:
             ref = await self._retiring.put(_secret_name(tenant_id, actor_id), secret)
         held = HeldSecret(ref, self.custody)
+        if not storable_text(ref.ref, limit=len(ref.ref)):  # any length (#115), but text every database keeps
+            await self._drop(held)  # if the store fails this too, its error is the answer and the copy stays
+            raise reference_no_database_keeps(run.record.command, isinstance(manager, OneKeyPerAllocation))
         try:
             await run.remember(
                 new_secret_ref=ref.ref,
                 new_secret_key_id=key.api_key_id,
                 new_secret_sent_as=sent_as,
-                **{_NEW_CUSTODY: held.custody},
-                **_replacing(run),
+                **{NEW_CUSTODY: held.custody},
+                **replacing(run),
             )
         except TakenOver:  # a resume took over: it stores its own copy
             await self._drop(held)
@@ -278,8 +285,8 @@ class PaymentKeys:
 
     def refuse_lost(self, run: RunningOperation, actor_id: str) -> None:
         """A rotation refused before, with everything of it revoked, gets the same answer again."""
-        if _LOST_TO in run.context:
-            raise _lost_rotation(actor_id, run.context[_LOST_TO])
+        if LOST_TO in run.context:
+            raise lost_rotation(actor_id, run.context[LOST_TO])
 
     async def began_on(self, run: RunningOperation, actor: ActorAllocation) -> ActorAllocation:
         """``actor``, when it still holds the allocation the rotation began on. An actor revoked and
@@ -341,7 +348,7 @@ class PaymentKeys:
         ends_keys_itself = isinstance(manager, OneKeyPerAllocation)
         if actor.api_key_id != key.api_key_id:  # not stored yet
             new = await self.stored(
-                run, actor.tenant_id, actor.actor_id, key, sent_as, holds=actor.secret_ref
+                run, actor.tenant_id, actor.actor_id, key, sent_as, manager, holds=actor.secret_ref
             )
             actor = await self._pointed_at(actor, key.api_key_id, new, previous_key)
             if actor.api_key_id != key.api_key_id and isinstance(manager, OneKeyPerAllocation):
@@ -356,24 +363,24 @@ class PaymentKeys:
             # A resume after this rotation pointed the actor at its key: the answer the first run never
             # gave still carries the key, which the provider replayed.
             self._redeliver(HeldSecret(actor.secret_ref, actor.credential_custody), key)
-        if _SUPERSEDED in run.context and run.context[_SUPERSEDED] != actor.secret_ref.ref:
+        if SUPERSEDED in run.context and run.context[SUPERSEDED] != actor.secret_ref.ref:
             # The ended key this rotation replaced on the actor, noted before that write: its secret goes.
-            ended = SecretRef(ref=run.context[_SUPERSEDED])
-            await self._drop(HeldSecret(ended, _custody(run.context, _SUPERSEDED_CUSTODY)))
+            ended = SecretRef(ref=run.context[SUPERSEDED])
+            await self._drop(HeldSecret(ended, custody_of(run.context, SUPERSEDED_CUSTODY)))
         # The key this rotation began from is revoked in either case, unless the actor holds it: when this
         # rotation stored its key, failed here and was then replaced by a newer one, nothing else revokes it.
         # A provider that keeps one key for an allocation ended it when it minted this one.
         if previous_key not in (key.api_key_id, actor.api_key_id) and not ends_keys_itself:  # never live (B1)
             await manager.revoke_key(previous_key)  # repeat-safe upstream
         previous = HeldSecret(
-            SecretRef(ref=run.context["previous_secret_ref"]), _custody(run.context, PREVIOUS_CUSTODY)
+            SecretRef(ref=run.context["previous_secret_ref"]), custody_of(run.context, PREVIOUS_CUSTODY)
         )
         if previous.ref != actor.secret_ref:
             await self._drop(previous)
         if actor.api_key_id != key.api_key_id:
             # Noted, and never freed: under a free reference the provider would replay the revoked key.
-            await run.remember(**{_LOST_TO: actor.api_key_id})
-            raise _lost_rotation(actor.actor_id, actor.api_key_id)
+            await run.remember(**{LOST_TO: actor.api_key_id})
+            raise lost_rotation(actor.actor_id, actor.api_key_id)
         return actor
 
     async def overtaken_rotation(
@@ -397,7 +404,7 @@ class PaymentKeys:
         while actor.api_key_id != key.api_key_id and await provider.holds_key(
             actor.allocation_id, key.api_key_id
         ):
-            ended = {_SUPERSEDED: actor.secret_ref.ref, _SUPERSEDED_CUSTODY: actor.credential_custody}
+            ended = {SUPERSEDED: actor.secret_ref.ref, SUPERSEDED_CUSTODY: actor.credential_custody}
             await run.remember(**ended)
             actor = await self._pointed_at(actor, key.api_key_id, new, actor.api_key_id)
         if actor.api_key_id != key.api_key_id:
@@ -431,52 +438,16 @@ class PaymentKeys:
     async def _drop_replaced(self, run: RunningOperation, holds: SecretRef | None) -> None:
         """Drop the copy the record notes as replaced, unless its reference is the one the record names
         for its key now, or ``holds``, the one the actor's row holds. Safe to repeat."""
-        if _REPLACED in run.context:
-            replaced = SecretRef(ref=run.context[_REPLACED])
+        if REPLACED in run.context:
+            replaced = SecretRef(ref=run.context[REPLACED])
             if replaced not in (recorded_secret(run).ref, holds):
-                await self._drop(HeldSecret(replaced, _custody(run.context, _REPLACED_CUSTODY)))
+                await self._drop(HeldSecret(replaced, custody_of(run.context, REPLACED_CUSTODY)))
 
     def _redeliver(self, held: HeldSecret, key: NewAllocationKey) -> None:
         """A delivering command holds the key the provider gave it under ``held``'s receipt, when that
         receipt is the work engine's: the answer then carries it. Anything else is left as it is."""
         if self._delivery is not None and held.custody == "work_engine":
             self._delivery.hold(held.ref, key.secret.get_secret_value())
-
-
-def recorded_secret(run: RunningOperation) -> HeldSecret:
-    """The secret a run recorded storing, with the custody recorded beside it."""
-    return HeldSecret(SecretRef(ref=run.context["new_secret_ref"]), _custody(run.context, _NEW_CUSTODY))
-
-
-def _replacing(run: RunningOperation) -> dict[str, str]:
-    """What a record notes of the copy a new one replaces: the secret it named until now, and its
-    custody. Nothing for a record that named none."""
-    if "new_secret_ref" not in run.context:
-        return {}
-    return {_REPLACED: run.context["new_secret_ref"], _REPLACED_CUSTODY: _custody(run.context, _NEW_CUSTODY)}
-
-
-def _custody(context: dict[str, Any], name: str) -> CredentialCustody:
-    """A custody recorded in a ledger context. A record written before custody was recorded names none:
-    every secret then was the configured store's."""
-    value = context.get(name, "secret_store")
-    for custody in CREDENTIAL_CUSTODIES:
-        if value == custody:
-            return custody
-    raise ValueError(f"the operation record names an unknown credential custody {value!r}")
-
-
-def _command(held: OperationRecord, custody: CredentialCustody) -> str:
-    """The name of the command of one kind that runs under ``held``'s ledger command."""
-    return _DELIVERING.get(held.command, held.command) if custody == "work_engine" else held.command
-
-
-def _lost_rotation(actor_id: str, held: str) -> InvalidRequest:
-    """The refusal of a rotation that another rotation of the same actor overtook (#115, C4)."""
-    return InvalidRequest(
-        f"another key rotation of actor {actor_id!r} finished after this one began: the actor holds key "
-        f"{held!r} and this rotation's key is revoked. Rotate again under a new reference to replace it"
-    )
 
 
 def _secret_name(tenant_id: str, actor_id: str) -> str:

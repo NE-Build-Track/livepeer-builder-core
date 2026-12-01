@@ -76,12 +76,12 @@ The release is the merge of `releases/m3` into `releases/final`
 
 | Ticket | Milestone | Prepared here |
 | --- | --- | --- |
-| ISS-26 Async jobs and durable recovery handles | M4 | **Built** (in review): `jobs.submit`, a worker, stored results, the cancel of a queued job ([engine.md](../contracts/engine.md#async-jobs)) |
+| ISS-26 Async jobs and durable recovery handles | M4 | **Built**, merged on 25 November 2026 and closed: `jobs.submit`, a worker, stored results, the cancel of a queued job ([engine.md](../contracts/engine.md#async-jobs)) |
 | ISS-27 Persistent application endpoints | M4 | **Defined:** `SessionManager`, engine-proxied (D9) → 501 |
 | ISS-28 Failure classification and recovery across modes | M4 | Failure taxonomy and recovery for immediate jobs (implemented) |
 | ISS-29 REST across all execution modes | M4 | Reserved routes return 501 |
 | ISS-30 The same journey through MCP | M4 | Not started; MCP auth defined in [access.md](../contracts/access.md#modes) |
-| ISS-31 Both payment configurations | M4 | Mode A implemented; Mode B defined as a gap |
+| ISS-31 Both payment configurations | M4 | **Built**, merged on 24 November 2026 and closed, with paid proofs on 26 November: self-hosted payments, and a payment clearinghouse in place of Mode B (D82) ([payments.md](../contracts/payments.md#who-answers-what), [the evidence](../references/evidence/2026-11-26-payment-clearinghouse-proofs.md)) |
 | ISS-32 Embedding, service consumption, enterprise extensions | M4 | Protocols and both integration modes |
 | ISS-33 Replace the reference app's access flow | M4 | `Authenticator` / `AccessPolicy` protocols; JWT bearer implemented (D45, #49) |
 | ISS-34–36 Reference-app coverage, isolation and replay, funded matrix | M4 | Store and cost tests are the foundation |

@@ -913,10 +913,15 @@ left unfinished; a replay of a finished command is not a resume.
 - **A resume that is handed another key drops the copy it replaces (#158).** A resume reuses the
   stored secret its record notes only when the provider hands it the key that secret belongs to. It
   is handed another when an allotment is resumed after its actor was revoked, which allots again, and
-  when an allotment or a rotation is resumed under another `LPB_ENGINE_ID`, which sends a new provider
-  call. The resume stores the new key's secret and notes it in place of the first, and notes the
-  replaced copy beside it in the same write (`replaced_secret_ref`). Then it deletes the replaced
-  copy. The secret a record names for its key is therefore never one that is gone, and every secret
+  when a command is resumed under another `LPB_ENGINE_ID`, which is a new command to the provider.
+  Batteries then funds a second allocation for an allotment and mints a further key for a rotation.
+  A payment clearinghouse mints a further key for a rotation and refuses the allotment, so that
+  resume is handed no key, and an allotment that had saved its actor sends nothing with either
+  ([a resume under another engine id](#a-resume-under-another-engine-id)). The resume stores the
+  new key's secret and notes it in place of the first, and notes the replaced copy beside it in the
+  same write (`replaced_secret_ref`). Then it deletes the replaced copy, a rotation once it has
+  pointed the actor at the new key. The secret a record names for its key is therefore never one
+  that is gone, and every secret
   the command has stored is named by its record, as its key's secret or as the copy that one
   replaced, or by the actor's row.
   - **A delete that fails.** The command answers with the store's error, and the record stays
@@ -944,8 +949,10 @@ left unfinished; a replay of a finished command is not a resume.
     key, which a supplied store that keeps one path for an actor issues again for the next key.
   - **The one secret no record names** is the one a command has just stored and has not yet noted,
     for the first key as for a later one: the reference comes from the store, so the store is
-    written first. A command that dies between the two leaves that copy, and its resume stores the
-    key again.
+    written first. It is left in two ways. A command that dies between the two leaves that copy,
+    and its resume stores the key again. And a reference no database keeps is never noted: the
+    command deletes that copy again, and when the store fails that delete as well, the copy stays
+    under a reference nothing names ([allotment](#allotment)).
   - A command that hands its key over replaces only a receipt of its own, and asks nothing of the
     store.
   - **A resume that stores nothing** ends in one of five ways, and each deletes every secret the
@@ -1042,6 +1049,45 @@ Which commands take a reference:
 | Set a tenant's status | **required**: stops or restarts every payment of a tenant |
 | Issue access key, rotate access key | **required**: creates a live engine credential |
 | Set status, revoke allocation, revoke access key | not accepted: set-to-state or repeat-safe, a repeat cannot apply twice. A repeated set-status sets the same status at the provider again and answers with the actor in that status; after a revoke it is `404`, as for an actor that is not allotted. A repeated revoke answers as the first did: the actor, `revoked`, with no provider call; `204` for a key (D61). An actor or key that never existed keeps its `404` or `400` |
+
+### A resume under another engine id
+
+`LPB_ENGINE_ID` is in every idempotency key the engine sends the payment provider, and in the tag of a
+grant it creates ([RELIABILITY.md](../RELIABILITY.md#configuration)). A command left `started` and
+resumed after the id was changed is therefore a new command to the provider, where its resume under
+the same id would have been a repeat. The rule is not to change the id while such a command is open.
+When it was changed all the same, a resumed top-up adds its amount a second time, with Batteries and
+through a payment clearinghouse, and a resumed onboarding that had not noted its tenant creates a
+second grant. What a resumed allotment or rotation comes to depends on the provider and on where the
+first run stopped (review of #203):
+
+| The first run stopped | Batteries (self-hosted payments) | A payment clearinghouse (an engine in its `work` role) |
+| --- | --- | --- |
+| An allotment, before the actor was saved | A new provider call: a second allocation is funded, and the actor is saved with it. The first stays funded and live at Batteries, and nothing in the engine names it | The clearinghouse's 409 `already_allotted`, passed on ("already has an allocation ...; top it up instead"), on every resume: to it this is a second allotment of an actor that has one. Nothing is applied, and there is one allocation. The engine has no record of the actor, so the actor cannot pay, and its record of the command stays `started` |
+| An allotment, after the actor was saved | No provider call: the saved actor is the answer, and the record is `done`. One allocation | The same: no request is sent |
+| A rotation, before the actor was pointed at the new key | A third key is minted and the actor pointed at it. The first run's key stays live at Batteries, and nothing in the engine names it: two live keys | A second rotation there: a third key is handed over, and the clearinghouse ends the first run's. The actor is pointed at the third: one live key |
+| A rotation, after the actor was pointed and before the key it began from was retired | A third key is minted and revoked again, and the key the rotation began from is revoked. The resume is refused as a rotation another one overtook ([two rotations](#allotment)), and the actor keeps the key it pays with | A second rotation there: the key the actor pays with is ended, and a third handed over. The engine asks which key the allocation takes, points the actor at the third, and the rotation succeeds ([two rotations through a clearinghouse](#two-rotations-of-one-actor-through-a-clearinghouse)) |
+
+**What the engine's secret store holds afterwards.** One secret, that of the key the actor's record
+holds. The engine deletes the others: the first allocation's key's with Batteries, the first run's
+key's where a third key is kept, and the third key's where the resume is refused. A rotation that
+keeps its new key points the actor at it before it deletes any of them, so a store that fails a
+delete leaves the record `started` and an actor that pays
+([a rotation points the actor first](#repeat-safe-commands)). The exception is the allotment a
+clearinghouse refused: there is no actor record, and the first key's secret stays in the store,
+named by the `started` record of the command.
+
+**What to check, and end.**
+
+- **With Batteries**, what is left is at the provider, and the operator's to end there: the first
+  allocation, which is funded (revoking it returns what it has not spent to the grant), or the first
+  run's key, which is live.
+- **At a clearinghouse**, nothing is left there: it holds one allocation and one live key for the
+  actor. What is left is the allotment the engine cannot finish. It is put right as
+  [a lost allotment](#the-key-an-enterprises-engine-is-handed) is: the tenant's admin revokes the
+  allocation at the clearinghouse, and the engine allots again under a new `operation_ref`. The
+  first reference's repeat is then 409 `already_allotted`, which deletes the secret it had stored and
+  frees the reference.
 
 ## Allowance, signer funding and spending guarantees
 

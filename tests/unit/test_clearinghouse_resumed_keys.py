@@ -15,9 +15,10 @@ from collections.abc import AsyncIterator
 import pytest
 
 from livepeer_builder.contracts import SecretRef
-from livepeer_builder.errors import NotFound
-from tests.unit.payment_ports import Ports, open_ports
+from livepeer_builder.errors import AlreadyAllotted, NotFound, NotProvisioned, ProviderError
+from tests.unit.payment_ports import CLEARINGHOUSE_URL, Ports, open_ports
 from tests.unit.test_clearinghouse_handed_keys import (
+    ALLOCATION,
     a_whole_before_b_reaches_the_clearinghouse,
     allot,
     fail_the_call,
@@ -121,6 +122,148 @@ async def test_a_resumed_rotation_whose_delete_fails_has_pointed_the_actor_at_th
     assert stored(ports) == {held.secret_ref.ref: taken} and live_keys(ports) == {taken}
     assert await named(ports, "rotate-1") == ("done", names)
     assert await stored_key(ports) == taken and ports.provider.calls.count("create_key") == 2
+
+
+# -- what a resume under another LPB_ENGINE_ID comes to, by where the first run stopped -------------------
+#
+# docs/contracts/payments.md, "A resume under another engine id": the clearinghouse column of its table.
+# The reference the engine sends the clearinghouse is built from its id, so the resume is a new command
+# there, which the clearinghouse judges by its own record of the actor.
+
+
+async def test_an_allotment_resumed_under_another_engine_id_before_the_actor_was_saved_is_refused_there(
+    ports: Ports, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first run was handed the key, stored it and died before it saved the actor. To the
+    clearinghouse the resume is a second allotment of an actor that has one: 409, and nothing is
+    applied. No second allocation, no actor record here, and the record stays ``started`` naming the
+    stored secret of a key that is live and that no actor points at. Every later resume is the same.
+    The way out is a lost allotment's: the tenant's admin revokes the allocation at the clearinghouse,
+    the engine allots again under a new reference, and the first reference's repeat is then refused
+    as already allotted, which deletes the secret it stored and frees the reference."""
+    lose_once(monkeypatch, ports.engine.store, "allot_actor")
+    with pytest.raises(ConnectionError):
+        await allot(ports)
+    [copy] = stored(ports)
+    under_another_engine_id(ports)
+    for _ in range(2):
+        later(ports)
+        with pytest.raises(ProviderError, match=r"already has an allocation .*top it up instead") as refused:
+            await allot(ports)
+        assert refused.value.status_code == 409
+
+    [taken] = live_keys(ports)
+    assert len(ports.provider.allocations) == 1 and ports.provider.unallocated(ports.tenant_id) == 95
+    assert await ports.engine.store.get_actor(ports.tenant_id, "alice") is None
+    assert stored(ports) == {copy: taken}
+    assert await named(ports, "allot-alice") == ("started", {"new": copy})
+    with pytest.raises(NotProvisioned):
+        await stored_key(ports)
+
+    assert ports.wire is not None
+    revoke = f"{CLEARINGHOUSE_URL}/v1/clearinghouse{ALLOCATION}/revoke"  # the tenant's own route
+    answer = await ports.wire._client.post(revoke, headers={"Authorization": f"Bearer {ports.token}"})
+    assert answer.status_code == 200 and answer.json()["status"] == "revoked"
+    anew = await allot(ports, ref="allot-alice-again")
+    later(ports)
+    with pytest.raises(AlreadyAllotted):
+        await allot(ports)
+
+    [taken] = live_keys(ports)
+    assert stored(ports) == {anew.secret_ref.ref: taken} and await stored_key(ports) == taken
+    assert await record_of(ports, "allot-alice") is None
+    assert ports.provider.unallocated(ports.tenant_id) == 95
+
+
+async def test_an_allotment_resumed_under_another_engine_id_after_the_actor_was_saved_sends_nothing(
+    ports: Ports, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lose_once(monkeypatch, ports.engine.store, "complete_operation")
+    with pytest.raises(ConnectionError):
+        await allot(ports)
+    saved = await ports.engine.store.get_actor(ports.tenant_id, "alice")
+    assert saved is not None
+    under_another_engine_id(ports)
+    later(ports)
+    sent = len(ports.requests)
+
+    assert await allot(ports) == saved
+
+    [taken] = live_keys(ports)
+    assert len(ports.requests) == sent and len(ports.provider.allocations) == 1
+    assert stored(ports) == {saved.secret_ref.ref: taken} and await stored_key(ports) == taken
+    assert await named(ports, "allot-alice") == ("done", {"new": saved.secret_ref.ref})
+
+
+async def test_a_rotation_resumed_under_another_engine_id_before_the_actor_was_pointed_keeps_a_third_key(
+    ports: Ports, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The resume is a second rotation at the clearinghouse, which ends the first run's key as it
+    mints a third. The engine points the actor at the third and deletes the first run's secret."""
+    first = await allot(ports)
+    lose_once(monkeypatch, ports.engine.store, "set_actor_key")
+    with pytest.raises(ConnectionError):
+        await rotate(ports, "rotate-1")
+    [copy_2] = set(stored(ports)) - {first.secret_ref.ref}
+    under_another_engine_id(ports)
+    later(ports)
+
+    rotated = await rotate(ports, "rotate-1")
+
+    [taken] = live_keys(ports)
+    assert await stored_key(ports) == taken and await ports.pays_for(taken) == first.allocation_id
+    assert stored(ports) == {rotated.secret_ref.ref: taken}
+    names = {"previous": first.secret_ref.ref, "new": rotated.secret_ref.ref, "replaced": copy_2}
+    assert await named(ports, "rotate-1") == ("done", names)
+    assert ports.provider.calls.count("create_key") == 2 and len(ports.provider.keys) == 3
+
+
+async def test_a_rotation_resumed_under_another_engine_id_after_the_actor_was_pointed_replaces_its_key(
+    ports: Ports, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first run pointed the actor at its key and died before it deleted the old key's secret. The
+    resume is a second rotation at the clearinghouse: the key the actor paid with is ended, and a third
+    is handed over. The engine asks which key the allocation takes, points the actor at the third over
+    the ended one, and only then deletes: when the delete of the ended key's secret fails, the actor
+    already pays with the third key. The repeat sends nothing and deletes what is left."""
+    first = await allot(ports)
+    assert ports.secrets is not None
+    lose_once(monkeypatch, ports.secrets, "delete")  # the first run's last step
+    with pytest.raises(ConnectionError):
+        await rotate(ports, "rotate-1")
+    paid_with = await stored_key(ports)
+    [copy_2] = set(stored(ports)) - {first.secret_ref.ref}
+    assert await ports.pays_for(paid_with) == first.allocation_id
+
+    under_another_engine_id(ports)
+    stuck = delete_fails_for(ports, monkeypatch)
+    stuck.add(copy_2)
+    later(ports)
+    with pytest.raises(ConnectionError, match="the vault is sealed"):
+        await rotate(ports, "rotate-1")
+
+    [taken] = live_keys(ports)
+    assert taken != paid_with and await ports.pays_for(paid_with) is None
+    assert await stored_key(ports) == taken and await ports.pays_for(taken) == first.allocation_id
+    held = await ports.engine.store.get_actor(ports.tenant_id, "alice")
+    assert held is not None
+    names = {
+        "previous": first.secret_ref.ref,
+        "new": held.secret_ref.ref,
+        "replaced": copy_2,
+        "superseded": copy_2,
+    }
+    assert await named(ports, "rotate-1") == ("started", names)
+    assert set(stored(ports)) == set(names.values())
+
+    stuck.clear()
+    later(ports)
+    sent = len(ports.requests)
+    assert await rotate(ports, "rotate-1") == held
+
+    assert len(ports.requests) == sent and ports.provider.calls.count("create_key") == 2
+    assert stored(ports) == {held.secret_ref.ref: taken} and live_keys(ports) == {taken}
+    assert await named(ports, "rotate-1") == ("done", names)
 
 
 # -- a rotation refused because the actor was revoked and allotted again ----------------------------------

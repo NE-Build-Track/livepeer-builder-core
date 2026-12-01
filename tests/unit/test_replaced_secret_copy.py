@@ -770,6 +770,74 @@ async def test_a_second_key_change_of_a_rotation_keeps_the_replaced_copy_the_act
     assert (await third.payments.credential(alice)).token == manager.keys[held.api_key_id][1]
 
 
+# -- what a resume under another LPB_ENGINE_ID leaves at Batteries ----------------------------------------
+#
+# docs/contracts/payments.md, "A resume under another engine id": the Batteries column of its table.
+
+
+@pytest.mark.parametrize("saved", [False, True])
+async def test_an_allotment_resumed_under_another_engine_id_allots_again_unless_its_actor_was_saved(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+    saved: bool,
+) -> None:
+    """Died before the actor was saved: the resume sends Batteries a new call, which funds a second
+    allocation, and the first stays live there with no record. Died after: the actor is the answer,
+    and Batteries is not called."""
+    engine = await make_engine()
+    loses_the_actor_write(store, monkeypatch, "complete_operation" if saved else "allot_actor")
+    with pytest.raises(ConnectionError):
+        await engine.payments.allot(admin, allot_request(ref="p-b"))
+    other = await make_engine(engine_id=ANOTHER_ENGINE)
+    clock.advance(120)
+    calls = len(manager.calls)
+    again = await other.payments.allot(admin, allot_request(ref="p-b"))
+
+    assert manager.calls[calls:] == ([] if saved else ["create_key_for_grant"])
+    assert [held.status for held in manager.allocations.values()] == ["active"] * (1 if saved else 2)
+    assert len(live_keys(manager)) == (1 if saved else 2) and again.api_key_id == live_keys(manager)[-1]
+    assert await built_in_refs(store) == {again.secret_ref.ref}
+
+
+@pytest.mark.parametrize("pointed", [False, True])
+async def test_a_rotation_resumed_under_another_engine_id_leaves_one_key_more_live_or_is_refused(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+    pointed: bool,
+) -> None:
+    """Died before the actor was pointed: the resume mints a third key and keeps it, and the first
+    run's key stays live at Batteries, which nothing in the engine names. Died after: the third key
+    is revoked again, the resume is refused as overtaken, and the actor keeps the key it pays with."""
+    engine = await make_engine()
+    before = await engine.payments.allot(admin, allot_request())
+    await rotation_cut_short(engine, admin, store, manager, monkeypatch, pointed=pointed)
+    [first_runs_key] = set(manager.keys) - {before.api_key_id}
+    other = await make_engine(engine_id=ANOTHER_ENGINE)
+    clock.advance(120)
+    if pointed:
+        with pytest.raises(InvalidRequest, match="another key rotation"):
+            await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+    else:
+        await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+
+    held = await other.payments.get_actor(admin, "default", "alice")
+    assert len(manager.keys) == 3 and manager.keys[before.api_key_id][2] is True
+    if pointed:
+        assert held.api_key_id == first_runs_key and live_keys(manager) == [first_runs_key]
+    else:
+        assert held.api_key_id not in (before.api_key_id, first_runs_key)
+        assert live_keys(manager) == [first_runs_key, held.api_key_id]
+    assert await built_in_refs(store) == {held.secret_ref.ref}
+
+
 # -- a rotation whose key the actor already holds, saved by another admin under the same reference --------
 #
 # The ledger keeps a record for each caller of a reference. The provider operation of a rotation names the

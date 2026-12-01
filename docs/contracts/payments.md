@@ -919,9 +919,18 @@ left unfinished; a replay of a finished command is not a resume.
   copy. The secret a record names for its key is therefore never one that is gone, and every secret
   the command has stored is named by its record, as its key's secret or as the copy that one
   replaced, or by the actor's row.
-  - **A delete that fails.** The command answers with the store's error before the actor is written.
-    The record stays `started`, naming both copies, and the repeat, which is handed the same key
-    again, stores nothing more, deletes the replaced copy and goes on.
+  - **A delete that fails.** The command answers with the store's error, and the record stays
+    `started`, naming both copies. An allotment has not written the actor by then: the repeat, which
+    is handed the same key again, stores nothing more, deletes the replaced copy and goes on.
+  - **A rotation points the actor first** (review of #203). It notes the new key's secret and the
+    copy that one replaces, points the actor at the new key, and only then deletes the replaced
+    copy, with Batteries and with a payment clearinghouse alike. So when that delete fails, the
+    actor's row already holds the new key and the actor pays with it; the answer is still the
+    store's error and the record still `started`. The repeat finds the actor holding the rotation's
+    key, deletes the replaced copy and retires the key the rotation began from. Before, the delete
+    came first, and a rotation whose delete failed left the actor on the key it had. Batteries keeps
+    that key live until the rotation revokes it; a clearinghouse had ended it when it minted the
+    new one, so the actor could not pay until a repeat got past the delete.
   - **Another key before that delete is finished.** A record has one field for a replaced copy. A
     resume that is handed yet another key while a replaced copy is still noted (the actor was
     allotted and revoked once more, or the engine's id changed again) deletes that copy first,

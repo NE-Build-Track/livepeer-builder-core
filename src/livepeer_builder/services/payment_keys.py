@@ -137,6 +137,11 @@ class PaymentKeys:
         now. A rotation passes it; an allotment stores a key only for an actor with no row or a revoked
         one, whose secret is already deleted.
 
+        An allotment drops the replaced copy here, after the note. A rotation (``holds`` is given) only
+        notes it: ``rotated`` drops it once the actor is pointed at the key, so a drop that fails never
+        leaves the actor on a key the provider has ended (#158). Only the drop of a copy still noted
+        from an earlier resume comes first, here, for both.
+
         A resume is the kind of command that began the record (``resumes``), so the custody recorded with
         the reference is its own. A resume that delivers holds the secret the provider replayed under
         the recorded receipt, so its answer carries the key the first run never answered with.
@@ -153,7 +158,8 @@ class PaymentKeys:
         stored_id(key.api_key_id, "a key id")
         if "new_secret_ref" in run.context and run.context.get("new_secret_key_id") == key.api_key_id:
             recorded = recorded_secret(run)
-            await self._drop_replaced(run, holds)
+            if holds is None:  # an allotment: a rotation drops it once the actor is pointed (``rotated``)
+                await self._drop_replaced(run, None)
             self._redeliver(recorded, key)
             return recorded
         await self._drop_replaced(run, holds)  # before anything is stored, or the note is written over
@@ -177,7 +183,8 @@ class PaymentKeys:
         except TakenOver:  # a resume took over: it stores its own copy
             await self._drop(held)
             raise
-        await self._drop_replaced(run, holds)
+        if holds is None:  # an allotment, as above
+            await self._drop_replaced(run, None)
         return held
 
     async def require_writable(
@@ -345,17 +352,24 @@ class PaymentKeys:
         only over that old key: when another rotation gave the actor a key meanwhile, this one writes
         nothing, revokes its own key and is refused, ``InvalidRequest``. With a provider that keeps one
         key for an allocation, its order decides instead (``overtaken_rotation``), and no key is revoked
-        by its id."""
+        by its id.
+
+        The actor's row is written before any secret is deleted (#158): a copy the stored key's secret
+        replaced (``stored``) is dropped only once the actor is settled, never the one its row holds.
+        A drop that fails is the command's answer and the record stays ``started``, with the actor
+        already holding the key; the repeat comes to the branch below for an actor that holds it."""
         previous_key = run.context["previous_api_key_id"]
         ends_keys_itself = isinstance(manager, OneKeyPerAllocation)
         if actor.api_key_id != key.api_key_id:  # not stored yet
             new = await self.stored(
                 run, actor.tenant_id, actor.actor_id, key, sent_as, manager, holds=actor.secret_ref
             )
-            actor = await self._pointed_at(actor, key.api_key_id, new, previous_key)
+            actor = await self._pointed_at(run, actor, key.api_key_id, new, previous_key)
             if actor.api_key_id != key.api_key_id and isinstance(manager, OneKeyPerAllocation):
                 actor = await self.overtaken_rotation(run, manager, actor, key, new)
-            elif actor.api_key_id != key.api_key_id:
+            else:
+                await self._drop_replaced(run, actor.secret_ref)
+            if actor.api_key_id != key.api_key_id and not ends_keys_itself:
                 # Another rotation's key: this one wrote nothing, so its own key must not stay live. The
                 # revoke comes first: a key still live keeps its secret stored, and a revoke that fails
                 # leaves the record open for a repeat, which gets the same key replayed and comes back here.
@@ -406,29 +420,38 @@ class PaymentKeys:
         That key's secret is noted first, so a resume drops it (``rotated``). A third rotation that wrote
         the actor in between is asked about again. When the allocation does not take this key, the
         provider ended it: nothing is live to keep, and its secret is dropped. Nothing is ever minted
-        or revoked here, and every step is safe to repeat."""
+        or revoked here, and every step is safe to repeat. A copy ``new`` replaced is dropped once the
+        actor is settled either way, and before ``new`` when that one goes too."""
         while actor.api_key_id != key.api_key_id and await provider.holds_key(
             actor.allocation_id, key.api_key_id
         ):
             ended = {SUPERSEDED: actor.secret_ref.ref, SUPERSEDED_CUSTODY: actor.credential_custody}
             await run.remember(**ended)
-            actor = await self._pointed_at(actor, key.api_key_id, new, actor.api_key_id)
+            actor = await self._pointed_at(run, actor, key.api_key_id, new, actor.api_key_id)
+        await self._drop_replaced(run, actor.secret_ref)
         if actor.api_key_id != key.api_key_id:
             await self._drop(new)
         return actor
 
     async def _pointed_at(
-        self, actor: ActorAllocation, api_key_id: str, new: HeldSecret, previous_key: str
+        self,
+        run: RunningOperation,
+        actor: ActorAllocation,
+        api_key_id: str,
+        new: HeldSecret,
+        previous_key: str,
     ) -> ActorAllocation:
         """The actor after the rotation's key write: only those columns are written, so a status another
         command set meanwhile stays (#115, C4). An actor revoked meanwhile stays revoked: the new key is on
-        a revoked allocation, so its secret is dropped. The write applies only over ``previous_key``, the
-        key the rotation began from: an actor that holds another key got it from a rotation that finished
-        first, and is returned as stored, holding that key, with nothing written."""
+        a revoked allocation, so its secret is dropped, after a copy it replaced. The write applies only
+        over ``previous_key``, the key the rotation began from: an actor that holds another key got it
+        from a rotation that finished first, and is returned as stored, holding that key, with nothing
+        written."""
         current = await self._writes.key(
             actor, api_key_id, new.ref, credential_custody=new.custody, only_from=previous_key
         )
         if current is None:
+            await self._drop_replaced(run, actor.secret_ref)
             await self._drop(new)
             raise NotFound(f"actor {actor.actor_id!r} has no allocation")
         return current

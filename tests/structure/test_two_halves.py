@@ -91,6 +91,7 @@ CLEARINGHOUSE = {
     "services/allocation_read.py",  # an allocation with its amounts, for a tenant's admin (#168)
     "services/allocation_delivery.py",
     "services/grants.py",
+    "services/payment_key_records.py",  # what a payment-key command's record notes, and its readers (#158)
     "services/payment_keys.py",
     "services/payments.py",
     "services/runner_list.py",  # the list a clearinghouse publishes: it reaches no work module

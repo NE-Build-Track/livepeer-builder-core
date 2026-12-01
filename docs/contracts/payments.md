@@ -939,7 +939,7 @@ left unfinished; a replay of a finished command is not a resume.
     key again.
   - A command that hands its key over replaces only a receipt of its own, and asks nothing of the
     store.
-  - **A resume that stores nothing** ends in one of four ways, and each deletes every secret the
+  - **A resume that stores nothing** ends in one of five ways, and each deletes every secret the
     record names, the one for its key and a replaced copy still noted, before it ends. A rotation's
     record names two more, and the refused rotation deletes them too (review of #203): the secret of
     the key it began from (`previous_secret_ref`) and that of an ended key it wrote over
@@ -955,6 +955,16 @@ left unfinished; a replay of a finished command is not a resume.
     | of an allotment whose actor another reference saved with the same key | The actor, as its own result | `done` |
     | of an allotment whose actor has a revoked record from another grant ([records from before](#records-from-before-a-tenants-id-was-its-grants-id)) | 400, for every resume | Stays `started` |
     | of a rotation whose actor was revoked and allotted again | 404, for every resume | Stays `started` |
+    | of a rotation whose actor already holds the rotation's key | The actor, as its own result, once the key the rotation began from is retired | `done` |
+
+    The last of these is a rotation resumed after it pointed the actor at its key, which then holds
+    the secret the record names, and also one whose key another caller saved first (review of #203).
+    The ledger keeps a record for each caller of a reference, and the provider operation of a
+    rotation names the allocation and the reference and no caller: two admins who rotate one actor
+    under one reference are handed one key by Batteries, and each stores a copy of its secret.
+    Whichever points the actor at the key first, the other's resume finds the actor holding it under
+    a copy that is not its own, and deletes the copies its own record names. Before, it ended `done`
+    with them still stored.
 
   - **What is not deleted.** A noted secret is deleted only by a run of its own command. A command
     that is never repeated keeps every secret its record names: the one for its key, a replaced

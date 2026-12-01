@@ -361,10 +361,14 @@ class PaymentKeys:
                 # leaves the record open for a repeat, which gets the same key replayed and comes back here.
                 await manager.revoke_key(key.api_key_id)
                 await self._drop(new)
-        elif actor.secret_ref.ref == run.context.get("new_secret_ref"):
-            # A resume after this rotation pointed the actor at its key: the answer the first run never
-            # gave still carries the key, which the provider replayed.
-            self._redeliver(HeldSecret(actor.secret_ref, actor.credential_custody), key)
+        else:
+            # The actor holds this rotation's key already: an earlier run pointed it there, or another
+            # caller's rotation under the same reference, handed the same key, saved a copy of its own.
+            # Every copy this record notes that is not the actor's goes before the record can end (#158).
+            await self._drop_noted(run, actor.secret_ref)
+            if actor.secret_ref.ref == run.context.get("new_secret_ref"):
+                # The answer the first run never gave still carries the key, which the provider replayed.
+                self._redeliver(HeldSecret(actor.secret_ref, actor.credential_custody), key)
         if SUPERSEDED in run.context and run.context[SUPERSEDED] != actor.secret_ref.ref:
             # The ended key this rotation replaced on the actor, noted before that write: its secret goes.
             ended = SecretRef(ref=run.context[SUPERSEDED])

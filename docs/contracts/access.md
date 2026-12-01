@@ -164,8 +164,8 @@ parameters of its operation in the [published schema](../generated/openapi.json)
   422 with one entry, `json_invalid` at `["body", <offset>]`, with any credential or with none: before
   the 401, and without the unknown query names or anything else the request got wrong. This was so
   before #158. A client that gets `json_invalid` mends its body and is then answered in the order
-  above. A body that is not sent as JSON is not decoded at that point, and the credential is asked for
-  first.
+  above. A body sent under another content type, such as `text/plain`, is not decoded at that point,
+  and the credential is asked for first.
 - **Not the engine's routes.** FastAPI's own schema and docs pages (`/openapi.json`, `/docs`, `/redoc`
   and the docs' sign-in redirect page, which reads a query of its own) answer as before. So does a route
   an application adds to the app, with `extend` or on what `create_app` answers: one that reads its

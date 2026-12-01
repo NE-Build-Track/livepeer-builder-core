@@ -26,13 +26,13 @@ no credential, so a query is read once however many names it holds: a route of t
 request whose query is indexed in one pass (``_IndexedQuery``). FastAPI asks for the values of each
 distinct name, and Starlette walked the whole query for each (16,000 names: 4.9 s).
 
-**Which routes.** ``engine_routes`` marks a function that adds the engine's routes to an app: while it
-runs, the app's routes are made ``EngineRoute``s, and afterwards they are what they were. An app that
-has a route class of its own keeps it on the engine's routes: they are a class that is both, so what the
-application does in ``get_route_handler`` is done for them too. So the routes
-an application adds to the same app (``extend``, or ``@app.get`` on what ``create_app`` answers) are not
-the engine's: one that reads its query freely still does. FastAPI's own schema and docs pages are not
-added by the engine either, and its sign-in redirect page reads a query of its own.
+**Which routes.** ``engine_routes`` marks a function that adds the engine's routes to an app, and is
+the engine's own: while it runs, the app's routes are made ``EngineRoute``s, and afterwards they are
+what they were. An app that has a route class of its own keeps it on the engine's routes: they are a
+class that is both, so what the application does in ``get_route_handler`` is done for them too. So the
+routes an application adds to the same app (``extend``, or ``@app.get`` on what ``create_app`` answers)
+are not the engine's: one that reads its query freely still does. FastAPI's own schema and docs pages
+are not added by the engine either, and its sign-in redirect page reads a query of its own.
 ``tests/structure/test_request_names.py`` fails for a route of the engine that is no ``EngineRoute``, and
 ``tests/unit/test_query_name_sweep.py`` calls every route of every role with a name it does not declare.
 
@@ -133,7 +133,12 @@ def engine_routes[Mount: Callable[..., None]](mount: Mount) -> Mount:
     """Mark ``mount(app, ...)`` as a function that adds routes of the engine to ``app``, its first
     parameter: each route it adds is an ``EngineRoute``, and of the app's own route class too where it
     has set one. A route added to the app before or after is what its app makes it. The marked function
-    is called as it is written, with the app by position or by keyword."""
+    is called as it is written, with the app by position or by keyword.
+
+    The mark is the engine's own, and no application's. It reaches a route the function adds to the app
+    itself (``@app.get``). A route added through an ``APIRouter`` and ``include_router`` is a plain
+    route and is not checked: no function of the engine adds one so, and
+    ``tests/structure/test_request_names.py`` fails if one does."""
     signature = inspect.signature(mount)
     first = next(iter(signature.parameters))
 

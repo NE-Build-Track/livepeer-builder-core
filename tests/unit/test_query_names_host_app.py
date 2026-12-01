@@ -12,12 +12,14 @@ import importlib
 import inspect
 import pkgutil
 from collections.abc import Callable, Coroutine
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 import pytest
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Query, Request, Response, Security
 from fastapi.routing import APIRoute
+from fastapi.security import APIKeyQuery
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 import livepeer_builder.http
 from livepeer_builder.http.query_names import EngineRoute
@@ -29,6 +31,19 @@ from tests.unit.test_query_name_check import scans_counted
 
 def client_of(app: FastAPI) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine")
+
+
+def published(app: FastAPI, path: str = "/v1/offerings") -> set[str]:
+    """The query names the app's schema publishes for ``GET path``."""
+    parameters = app.openapi()["paths"][path]["get"].get("parameters", [])
+    return {parameter["name"] for parameter in parameters if parameter["in"] == "query"}
+
+
+def taken(app: FastAPI, path: str = "/v1/offerings") -> frozenset[str]:
+    """The query names the engine's route at ``GET path`` takes."""
+    route = served(app)["GET", path]
+    assert isinstance(route, EngineRoute)
+    return route.query_names
 
 
 def refused_names(answer: httpx.Response) -> list[str]:
@@ -150,3 +165,80 @@ async def test_a_mount_function_called_without_an_app_is_the_type_error_of_the_f
     with pytest.raises(TypeError, match="unexpected keyword argument 'nope'"):
         mount_work_routes(app, engine, nope=1)  # type: ignore[call-arg]
     assert served(app) == {} and app.router.route_class is APIRoute  # refused before a route is added
+
+
+# -- the application's own dependencies -----------------------------------------------------------------
+
+
+class Filters(BaseModel):
+    region: str | None = None
+    top: int | None = Field(None, alias="max-items")
+    zone: str | None = Field(None, validation_alias=AliasChoices("zone", "az"))
+
+
+class Paging(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    page_size: int | None = Field(None, alias="pageSize")
+
+
+async def filters(asked: Annotated[Filters, Query()]) -> None: ...
+
+
+async def paging(asked: Annotated[Paging | None, Query()] = None) -> None: ...
+
+
+async def test_the_fields_of_an_applications_query_model_are_names_the_engines_routes_take(
+    make_engine: EngineFactory,
+) -> None:
+    """An application's dependency may read its query through a model (``Annotated[Filters, Query()]``).
+    The check read the parameter's own name and not the model's fields, so every name the schema
+    published for it was refused. A field is taken under each name FastAPI reads it by."""
+    app = FastAPI(dependencies=[Depends(filters), Depends(paging)])
+    mount_work_routes(app, await make_engine())
+    assert published(app) == {"app", "region", "max-items", "zone", "pageSize"}
+    assert taken(app) == published(app) | {"az", "page_size"}  # and the other names a field is read by
+    assert not {"asked", "top"} & taken(app)  # not the parameter's name, nor a field's behind its alias
+    async with client_of(app) as client:
+        for query in ("region=eu&max-items=2&zone=a&pageSize=5", "az=b&page_size=5", "app=example/echo"):
+            assert (await client.get(f"/v1/offerings?{query}")).status_code == 200, query
+        assert refused_names(await client.get("/v1/offerings?region=eu&nope=1&top=2")) == ["nope", "top"]
+        wrong = await client.get("/v1/offerings?max-items=many&nope=1")  # the model's own refusal beside it
+        assert sorted((entry["type"], entry["loc"]) for entry in wrong.json()["detail"]) == [
+            ("extra_forbidden", ["query", "nope"]),
+            ("int_parsing", ["query", "max-items"]),
+        ]
+
+
+async def trace(trace_id: Annotated[str, Query(validation_alias="x-trace")]) -> None: ...
+
+
+async def test_a_parameter_of_an_applications_dependency_is_taken_under_the_name_fastapi_reads_it_by(
+    make_engine: EngineFactory,
+) -> None:
+    """A parameter with a validation alias is read under it, and published under it, by the locked
+    FastAPI. Whatever name the schema publishes for the parameter is the name the route takes."""
+    app = FastAPI(dependencies=[Depends(trace)])
+    mount_work_routes(app, await make_engine())
+    assert taken(app) == published(app) == {"app", "x-trace"}
+    async with client_of(app) as client:
+        assert (await client.get("/v1/offerings?x-trace=t")).status_code == 200
+        assert refused_names(await client.get("/v1/offerings?x-trace=t&trace_id=t")) == ["trace_id"]
+
+
+async def test_the_name_of_an_applications_api_key_in_the_query_is_one_the_engines_routes_take(
+    make_engine: EngineFactory,
+) -> None:
+    """``APIKeyQuery`` reads its key from the request itself, under the name the scheme was given, and
+    declares no query parameter. It is a name of the route all the same: the schema tells a client to
+    send it."""
+    app = FastAPI(dependencies=[Security(APIKeyQuery(name="api_key"))])
+    mount_work_routes(app, await make_engine())
+    schemes = app.openapi()["components"]["securitySchemes"]
+    keys = [scheme for scheme in schemes.values() if scheme["type"] == "apiKey"]
+    assert [(scheme["in"], scheme["name"]) for scheme in keys] == [("query", "api_key")]
+    assert taken(app) == {"app", "api_key"}
+    async with client_of(app) as client:
+        assert (await client.get("/v1/offerings?api_key=k")).status_code == 200
+        assert (await client.get("/v1/offerings")).status_code in (401, 403)  # the scheme's own refusal
+        assert refused_names(await client.get("/v1/offerings?api_key=k&nope=1")) == ["nope"]

@@ -34,19 +34,24 @@ added by the engine either, and its sign-in redirect page reads a query of its o
 ``tests/structure/test_request_names.py`` fails for a route of the engine that is no ``EngineRoute``, and
 ``tests/unit/test_query_name_sweep.py`` calls every route of every role with a name it does not declare.
 
-A route declares each query name as a parameter of its own. One that declared a query parameter model
-would have its fields refused here: this module reads a model's own name, not its fields.
+**An application's own inputs.** The names are read from the whole route, so a dependency the
+application declared on its app before the engine's routes were added is read too. A parameter is taken
+under the name it has in a query string, a query parameter model (``Annotated[Filters, Query()]``) under
+each of its fields' names, and an API key that ``APIKeyQuery`` reads from the query under the scheme's
+name. The engine's own routes declare each query name as a parameter of its own.
 """
 
 import functools
 import inspect
 from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
-from typing import Annotated, Any, cast
+from types import NoneType, UnionType
+from typing import Annotated, Any, Union, cast, get_args, get_origin
 
 from fastapi import Depends, FastAPI, Query, Request, Response, params
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, model_validator
+from fastapi.security import APIKeyQuery
+from pydantic import AliasChoices, BaseModel, ConfigDict, model_validator
 from starlette.datastructures import QueryParams
 
 
@@ -166,9 +171,40 @@ def _declared_names_only(declared: set[str]) -> Callable[..., Awaitable[None]]:
 
 
 def _query_names(dependant: Dependant, check: Callable[..., Awaitable[None]]) -> Iterator[str]:
-    """Every query name ``dependant`` and its dependencies read, but for the check's own parameter."""
+    """Every query name ``dependant`` and its dependencies read, but for the check's own parameter: a
+    parameter under the name it has in a query string, a query parameter model under each of its
+    fields' names, and an API key a security scheme reads from the query under the scheme's name."""
     if dependant.call is check:
         return
-    yield from (field.alias for field in dependant.query_params)
+    if isinstance(dependant.call, APIKeyQuery):  # it reads the request itself, and declares no parameter
+        yield dependant.call.model.name
+    for field in dependant.query_params:
+        model = _query_model(field.field_info.annotation)
+        if model is not None:
+            yield from _model_names(model)
+        else:  # FastAPI reads a parameter by its validation alias where its version knows one
+            yield getattr(field, "validation_alias", None) or field.alias
     for dependency in dependant.dependencies:
         yield from _query_names(dependency, check)
+
+
+def _query_model(annotation: Any) -> type[BaseModel] | None:
+    """The model a query parameter is declared as, ``Filters`` or ``Filters | None``, where it is one."""
+    if get_origin(annotation) in (Union, UnionType):
+        options = [option for option in get_args(annotation) if option is not NoneType]
+        annotation = options[0] if len(options) == 1 else None
+    return annotation if isinstance(annotation, type) and issubclass(annotation, BaseModel) else None
+
+
+def _model_names(model: type[BaseModel]) -> Iterator[str]:
+    """The names a query parameter model is read by: each field's aliases, and the field's own name
+    where it has no alias or the model is also read by name."""
+    config = model.model_config
+    by_name = config.get("validate_by_name", config.get("populate_by_name", False))
+    for name, info in model.model_fields.items():
+        choices = info.validation_alias
+        aliases = choices.choices if isinstance(choices, AliasChoices) else [choices, info.alias]
+        named = [alias for alias in aliases if isinstance(alias, str)]
+        yield from named
+        if by_name or not named:
+            yield name

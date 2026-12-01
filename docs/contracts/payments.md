@@ -811,6 +811,11 @@ left unfinished; a replay of a finished command is not a resume.
   `allocation_id: "None"`), and an answer that lacked the key answered 500. Each of those values must
   also be Unicode text: one with a lone surrogate is the same `ProviderError` (#158), so no such id is
   put in the path of a later call, the read-back of a new grant included.
+  One id is read as the provider served it: that of a grant on a page a resumed onboarding searches
+  for its tag. A grant there whose id has a lone surrogate is read past like any other grant without
+  the tag (#158). Before, it failed its page on every resume: the tagged grant on that page was never
+  found, and the search never recorded a cursor past it. The id of the grant the search takes is
+  checked then, as a new grant's is, before a record or a path names it.
   **An id the engine keeps** has to fit its records as well: a new key's `allocation_id` and `id`, and
   the `id` of a tenant's grant, are each at most 200 characters, with no NUL. A key or a grant with any
   other id is the same `ProviderError` ("an allocation id the engine cannot store"), whoever answered it:

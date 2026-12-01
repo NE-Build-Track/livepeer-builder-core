@@ -129,10 +129,13 @@ class BatteriesClient:
         return [grant_from_item(item) for item in await self._pages(_GRANTS, {})]
 
     async def grant_page(self, cursor: str | None) -> GrantPage:
-        """One page, oldest first: a resumed grant create looks for its tag page by page (D57)."""
+        """One page, oldest first: a resumed grant create looks for its tag page by page (D57). A grant
+        whose id has a lone surrogate is on the page as the provider named it (#158): the search goes on
+        past it, and the id of the grant it takes is checked there."""
         params = {"limit": "1000"} | ({"cursor": cursor} if cursor else {})  # Batteries' largest page
         items, following = list_page(await self._request("GET", _GRANTS, params=params))
-        return GrantPage(grants=tuple(grant_from_item(item) for item in items), next_cursor=following or None)
+        grants = tuple(grant_from_item(item, on_a_page=True) for item in items)
+        return GrantPage(grants=grants, next_cursor=following or None)
 
     async def create_grant(
         self, name: str, amount: Money, metadata: Mapping[str, str] | None = None

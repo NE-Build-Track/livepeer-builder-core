@@ -120,7 +120,11 @@ async def tagged_grant(manager: AllocationManager, run: RunningOperation, tag: s
     later is always on a later page (Batteries lists oldest first). A page that names a cursor the
     search was already at (the one it was asked with, or an earlier one) fails the search as an unknown
     outcome: following it would never end. The trail that finds such a cursor is recorded with the
-    cursor, so a search that every resume cuts short after a page or two still finds it."""
+    cursor, so a search that every resume cuts short after a page or two still finds it.
+
+    Only the tag is read here. A page may hold a grant whose id is no text (a lone surrogate, #158), and
+    the grant found may be that one: its id is the caller's to check before a record, a path or an
+    answer names it (``tenant_id_of``)."""
     cursor = run.context.get("grant_list_cursor")
     trail = CursorTrail(cursor, run.context.get("grant_list_trail"))
     while True:

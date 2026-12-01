@@ -28,15 +28,20 @@ Held = tuple[Decimal, Decimal, Decimal]  # of a grant's allocations: allotted, s
 NOTHING_HELD: Held = (Decimal(0), Decimal(0), Decimal(0))  # a grant with no allocation
 
 
-def grant_from_item(item: dict[str, Any]) -> GrantRecord:
+def grant_from_item(item: dict[str, Any], *, on_a_page: bool = False) -> GrantRecord:
     """A grant as Batteries serves it, in a list or alone: ``id`` a non-empty string, and ``name``,
     ``status``, ``currency``, the total and ``metadata`` strings where present. Any other object is an
     answer the engine cannot read (#114, C21), never a grant with no tag: a resumed create would read
-    "no such grant" and create a second one."""
+    "no such grant" and create a second one.
+
+    ``on_a_page`` is for a page that is read to find one grant by its tag (``grant_page``, #158). There
+    an id with a lone surrogate is served as it is: refused, one such grant, of anyone's, failed its
+    page for every search, and the tagged grant on that page was never found. The engine checks the id
+    of the grant it takes (``services.grants.tenant_id_of``) before a record or a path names it."""
     currency = _optional(item, "currency").lower()
     total_key = "total_usd" if currency == "usd" else "total_eth"
     return GrantRecord(
-        id=required(item, "id"),
+        id=required(item, "id", text=not on_a_page),
         name=_optional(item, "name"),
         status=_optional(item, "status"),
         currency=currency.upper() or "USD",
@@ -83,13 +88,16 @@ def amount_of(item: dict[str, Any], name: str) -> Decimal:
     return amount
 
 
-def required(body: dict[str, Any], key: str) -> str:
+def required(body: dict[str, Any], key: str, *, text: bool = True) -> str:
     """A value the answer has to carry: a non-empty string, as Batteries serves every id and a new key's
     secret. Anything else, a missing key included, is an answer the engine cannot read (#114, C21): a
     ``ProviderError`` that is no refusal and quotes no value. So is a string with a lone surrogate
-    (#158): it is no Unicode text, and no URL path, secret store or database takes it."""
+    (#158): it is no Unicode text, and no URL path, secret store or database takes it. ``text=False``
+    takes such a string, for the one value that goes to none of them as it is read: the id of a grant
+    on a page that is searched for a tag (``grant_from_item``)."""
     value = body.get(key)
-    if not isinstance(value, str) or not value or value.encode("utf-8", "ignore").decode() != value:
+    is_text = isinstance(value, str) and (not text or value.encode("utf-8", "ignore").decode() == value)
+    if not isinstance(value, str) or not value or not is_text:
         raise ProviderError(200, f"Batteries answered with no usable {key}")
     return value
 

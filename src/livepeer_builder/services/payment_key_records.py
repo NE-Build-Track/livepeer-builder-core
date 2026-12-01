@@ -56,6 +56,18 @@ def replacing(run: RunningOperation) -> dict[str, str]:
     return {REPLACED: run.context["new_secret_ref"], REPLACED_CUSTODY: custody_of(run.context, NEW_CUSTODY)}
 
 
+def noted_secrets(run: RunningOperation) -> list[HeldSecret]:
+    """Every secret a record notes for the keys its command stored, each reference once: the copy a
+    new one replaced, then its key's. A reference noted as both is its key's."""
+    names = ((REPLACED, REPLACED_CUSTODY), ("new_secret_ref", NEW_CUSTODY))
+    noted = {
+        run.context[name]: HeldSecret(SecretRef(ref=run.context[name]), custody_of(run.context, custody))
+        for name, custody in names
+        if name in run.context
+    }
+    return list(noted.values())
+
+
 def custody_of(context: dict[str, Any], name: str) -> CredentialCustody:
     """A custody recorded in a ledger context. A record written before custody was recorded names none:
     every secret then was the configured store's."""

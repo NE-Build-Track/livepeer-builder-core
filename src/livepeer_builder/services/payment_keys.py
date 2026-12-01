@@ -59,6 +59,7 @@ from livepeer_builder.services.payment_key_records import (
     command_of,
     custody_of,
     lost_rotation,
+    noted_secrets,
     reference_no_database_keeps,
     replacing,
 )
@@ -252,9 +253,7 @@ class PaymentKeys:
         as the actor was written by another command with a copy of its own. A reference ``actor``'s row
         does hold (a supplied store may issue one for an actor's name) is kept. A drop that fails is
         raised in place of the refusal: the record stays as it is, and the repeat comes here again."""
-        await self._drop_replaced(run, actor.secret_ref)
-        if "new_secret_ref" in run.context and recorded_secret(run).ref != actor.secret_ref:
-            await self._drop(recorded_secret(run))
+        await self._drop_noted(run, actor.secret_ref)
 
     def delivers(self, actor: ActorAllocation) -> bool:
         """Whether this command hands ``actor``'s key over in its answer: it delivers, and the work engine
@@ -437,6 +436,13 @@ class PaymentKeys:
                 await self._retiring.delete(held.ref)
         elif self._delivery is not None:
             self._delivery.delete(held.ref)
+
+    async def _drop_noted(self, run: RunningOperation, keeps: SecretRef) -> None:
+        """Drop every secret the record notes (``noted_secrets``), the replaced copy first, but
+        ``keeps``: the reference the actor's row holds. Safe to repeat."""
+        for held in noted_secrets(run):
+            if held.ref != keeps:
+                await self._drop(held)
 
     async def _drop_replaced(self, run: RunningOperation, holds: SecretRef | None) -> None:
         """Drop the copy the record notes as replaced, unless its reference is the one the record names

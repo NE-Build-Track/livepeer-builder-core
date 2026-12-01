@@ -14,10 +14,12 @@ query string (``Query(alias="app")`` is ``app``). No list of names is kept, here
 
 **The answer** is FastAPI's 422 for such a name: one entry for each unknown name, ``extra_forbidden`` at
 ``["query", name]``, as an unknown body field is ``extra_forbidden`` at ``["body", name]``. A name sent
-twice is one entry. FastAPI reads the model with the route's other parameters and its body, so one 422
-says everything the request got wrong, and the handler is never called. What a dependency raises still
-comes first, for a query as for a body: no credential is 401, and a credential the listener or the route
-itself refuses is 403. A refusal the service makes (its access policy) comes after the request is read.
+twice is one entry, whose ``input`` is the list of its values on every FastAPI this package allows: the
+check takes them from the query itself. FastAPI reads the model with the route's other parameters and
+its body, so one 422 says everything the request got wrong, and the handler is never called. What a
+dependency raises still comes first, for a query as for a body: no credential is 401, and a credential
+the listener or the route itself refuses is 403. A refusal the service makes (its access policy) comes
+after the request is read.
 
 **The cost.** The check runs before a credential's permission is asked, and on the routes that ask for
 no credential, so a query is read once however many names it holds: a route of the engine is handed a
@@ -44,6 +46,7 @@ name. The engine's own routes declare each query name as a parameter of its own.
 import functools
 import inspect
 from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
+from contextvars import ContextVar
 from types import NoneType, UnionType
 from typing import Annotated, Any, Union, cast, get_args, get_origin
 
@@ -80,9 +83,18 @@ class EngineRoute(APIRoute):
         handler = super().get_route_handler()
 
         async def read_once(request: Request) -> Response:
-            return await handler(_EngineRequest(request.scope, request.receive))
+            indexed = _EngineRequest(request.scope, request.receive)
+            sent = _SENT.set(indexed.query_params.values_by_name)
+            try:
+                return await handler(indexed)
+            finally:
+                _SENT.reset(sent)
 
         return read_once
+
+
+# The values of each query name of the request being answered, in the order the names were first sent.
+_SENT: ContextVar[dict[str, list[str]]] = ContextVar("livepeer_builder_query_sent")
 
 
 class _IndexedQuery(QueryParams):
@@ -106,7 +118,7 @@ class _EngineRequest(Request):
     """The request a route of the engine reads: its query is an ``_IndexedQuery``."""
 
     @functools.cached_property
-    def query_params(self) -> QueryParams:
+    def query_params(self) -> _IndexedQuery:
         return _IndexedQuery(self.scope["query_string"])
 
 
@@ -149,17 +161,23 @@ def _engine_class(base: type[APIRoute]) -> type[APIRoute]:
 
 
 def _declared_names_only(declared: set[str]) -> Callable[..., Awaitable[None]]:
-    """A dependency that refuses every query name but those in ``declared``. FastAPI hands a query
-    parameter model every name the request sent, and the model forbids each one it has no field for:
-    it has no field, and is shown the request without the declared names."""
+    """A dependency that refuses every query name but those in ``declared``. FastAPI validates a query
+    parameter model with the route's other inputs, and the model forbids each name it has no field for:
+    it has no field, and is shown the request's query without the declared names. The values are the
+    query's own (``_SENT``) and not what FastAPI collected for the model: 0.115 to 0.123.1 collect the
+    last value of a name sent twice, and the contract answers them all."""
 
     class DeclaredNamesOnly(BaseModel):
         model_config = ConfigDict(extra="forbid")
 
         @model_validator(mode="before")
         @classmethod
-        def _undeclared(cls, sent: dict[str, Any]) -> dict[str, Any]:
-            return {name: value for name, value in sent.items() if name not in declared}
+        def _undeclared(cls, _: object) -> dict[str, str | list[str]]:
+            return {
+                name: values[0] if len(values) == 1 else values
+                for name, values in _SENT.get().items()
+                if name not in declared
+            }
 
     async def check(_: Annotated[DeclaredNamesOnly, Query(include_in_schema=False)]) -> None:
         """Nothing to do: a request that reaches here sent no unknown name. It is ``async`` so that

@@ -8,15 +8,18 @@ never waits for a worker thread.
 ``tests/unit/test_unknown_query_names.py`` says what the refusal answers.
 """
 
+import functools
 import inspect
+from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
 import httpx
 import pytest
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request, Response
 from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
-from starlette.datastructures import ImmutableMultiDict
+from starlette.datastructures import ImmutableMultiDict, QueryParams
 
 from livepeer_builder.http import create_app
 from livepeer_builder.http.query_names import EngineRoute, engine_routes
@@ -78,8 +81,10 @@ async def test_a_query_is_read_once_however_many_names_it_holds(
 
 
 async def test_the_entries_are_fastapis_own_for_the_same_query(make_engine: EngineFactory) -> None:
-    """Reading the query once changes no answer: the entries, their order and what a name sent twice
-    is answered are those of a plain FastAPI route whose query parameter model forbids every name."""
+    """Reading the query once changes no answer. On the locked FastAPI the entries, their order and
+    what a name sent twice is answered are those of a plain FastAPI route whose query parameter model
+    forbids every name. (FastAPI before 0.123.2 answers such a route the last value of a repeated name;
+    the engine answers them all there too, as the next test says.)"""
 
     class Nothing(BaseModel):
         model_config = ConfigDict(extra="forbid")
@@ -99,6 +104,50 @@ async def test_the_entries_are_fastapis_own_for_the_same_query(make_engine: Engi
     assert engine_answer.json() == fastapi_answer.json()
     named = [entry["loc"][1] for entry in engine_answer.json()["detail"]]
     assert named == ["zeta", "alpha", "beta", "gamma", "é"]  # each once, in the order first sent
+
+
+async def test_a_name_sent_twice_is_answered_with_every_value_whatever_fastapi_collects() -> None:
+    """The contract says a name sent twice is one entry whose ``input`` is the list of its values.
+    FastAPI 0.115 to 0.123.1 hand a query parameter model the last value alone, so the engine answered
+    ``"3"`` there and ``["1", "3"]`` on the lock. The check takes the values from the query itself and
+    not from what FastAPI collected. Here FastAPI is handed a query that answers the last value alone,
+    as those versions read it, through a request an application's route class put in place."""
+
+    class LastValueOnly(QueryParams):
+        def getlist(self, key: Any) -> list[str]:
+            return [self[key]] if key in self else []
+
+    class LastValueRequest(Request):
+        @functools.cached_property
+        def query_params(self) -> QueryParams:
+            return LastValueOnly(self.scope["query_string"])
+
+    class LastValueRoute(APIRoute):
+        def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+            inner = super().get_route_handler()
+
+            async def handler(request: Request) -> Response:
+                return await inner(LastValueRequest(request.scope, request.receive))
+
+            return handler
+
+    @engine_routes
+    def mount(app: FastAPI) -> None:
+        @app.get("/items")
+        async def items(limit: int = 1) -> dict[str, int]:
+            return {"limit": limit}
+
+    app = FastAPI()
+    app.router.route_class = LastValueRoute
+    mount(app)
+    async with client_of(app) as client:
+        refused = await client.get("/items?zeta=1&alpha=&zeta=3&limit=2&limit=5&beta=x&zeta=1")
+    assert refused.status_code == 422, refused.text
+    assert [(entry["loc"], entry["input"]) for entry in refused.json()["detail"]] == [
+        (["query", "zeta"], ["1", "3", "1"]),
+        (["query", "alpha"], ""),
+        (["query", "beta"], "x"),
+    ]
 
 
 async def test_a_declared_name_sent_twice_is_read_with_every_value_in_order() -> None:

@@ -773,3 +773,45 @@ async def test_a_rotation_refused_on_another_allocation_keeps_the_reference_the_
 
     assert vault.values == {again.secret_ref.ref: manager.keys[again.api_key_id][1]}
     assert (await engine.payments.credential(alice)).token == manager.keys[again.api_key_id][1]
+
+
+async def test_a_rotation_refused_on_another_allocation_deletes_the_secret_of_the_key_it_began_from(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    alice: ActorContext,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rotation pointed the actor at its new key and failed to revoke the old one: its record
+    still names the old key's secret, which only a later run of the rotation deletes. The actor is
+    then revoked, which deletes the secret it holds, and allotted again, so every resume is refused.
+    The old key's secret stayed stored, named by a record no resume finishes (review of #203). The
+    refusal deletes it now: the key is the revoked allocation's. When that delete fails the command
+    answers with the store's error, and the repeat deletes it and refuses."""
+    vault = Vault()
+    engine = await make_engine(supply=EngineSupply(secret_store=vault))
+    before = await engine.payments.allot(admin, allot_request())
+    await rotation_cut_short(engine, admin, store, manager, monkeypatch, pointed=True)
+    held = await engine.payments.get_actor(admin, "default", "alice")
+    names = {"previous": before.secret_ref.ref, "new": held.secret_ref.ref}
+    assert await record_row(store, "rotate-1") == ("started", names)
+    await engine.payments.revoke(admin, "default", "alice")
+    again = await engine.payments.allot(admin, allot_request(ref="allot-again"))
+    assert set(vault.values) == {before.secret_ref.ref, again.secret_ref.ref}
+
+    clock.advance(120)
+    vault.stuck = {before.secret_ref.ref}
+    with pytest.raises(ConnectionError, match="the vault is sealed"):
+        await engine.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+    assert await record_row(store, "rotate-1") == ("started", names)
+    assert set(vault.values) == {before.secret_ref.ref, again.secret_ref.ref}
+
+    vault.stuck = set()
+    clock.advance(120)
+    with pytest.raises(NotFound, match="revoked and allotted again"):
+        await engine.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+    assert vault.values == {again.secret_ref.ref: manager.keys[again.api_key_id][1]}
+    assert await record_row(store, "rotate-1") == ("started", names)
+    assert (await engine.payments.credential(alice)).token == manager.keys[again.api_key_id][1]

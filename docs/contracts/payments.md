@@ -940,7 +940,11 @@ left unfinished; a replay of a finished command is not a resume.
   - A command that hands its key over replaces only a receipt of its own, and asks nothing of the
     store.
   - **A resume that stores nothing** ends in one of four ways, and each deletes every secret the
-    record names, the one for its key and a replaced copy still noted, before it ends. The reference
+    record names, the one for its key and a replaced copy still noted, before it ends. A rotation's
+    record names two more, and the refused rotation deletes them too (review of #203): the secret of
+    the key it began from (`previous_secret_ref`) and that of an ended key it wrote over
+    (`superseded_secret_ref`). A later step of the rotation would have deleted them, and no resume
+    reaches it; both keys are the revoked allocation's, so neither pays. The reference
     the actor's row holds is never deleted. A delete that fails is the command's answer in place of
     the end: the record stays `started`, keeps its reference and its notes, and the repeat comes to
     the same end.
@@ -953,10 +957,12 @@ left unfinished; a replay of a finished command is not a resume.
     | of a rotation whose actor was revoked and allotted again | 404, for every resume | Stays `started` |
 
   - **What is not deleted.** A noted secret is deleted only by a run of its own command. A command
-    that is never repeated keeps the copy its record names. So does a rotation whose actor was
-    revoked and not allotted again: its repeat is 404 before the record is read, as for any actor
-    with no allocation, and the copy stays, named by the record, until the actor is allotted again
-    and the rotation is repeated once more.
+    that is never repeated keeps every secret its record names: the one for its key, a replaced
+    copy, and for a rotation the one of the key it began from and of an ended key it wrote over. So
+    does a rotation whose actor was revoked and not allotted again: its repeat is 404 before the
+    record is read, as for any actor with no allocation. The revoke deleted the secret the actor
+    held; the others stay, named by the record, until the actor is allotted again and the rotation
+    is repeated once more, which deletes them as it is refused.
 - **Allotting** to an actor that already has an allocation (not revoked) under a new reference is refused:
   409 `code: already_allotted` with the actor, and nothing is applied, the amount included (top it up
   instead). The refusal frees the reference. A resumed run answers with the actor only if the actor

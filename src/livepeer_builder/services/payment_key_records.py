@@ -56,10 +56,14 @@ def replacing(run: RunningOperation) -> dict[str, str]:
     return {REPLACED: run.context["new_secret_ref"], REPLACED_CUSTODY: custody_of(run.context, NEW_CUSTODY)}
 
 
-def noted_secrets(run: RunningOperation) -> list[HeldSecret]:
+def noted_secrets(run: RunningOperation, *, ended: bool = False) -> list[HeldSecret]:
     """Every secret a record notes for the keys its command stored, each reference once: the copy a
-    new one replaced, then its key's. A reference noted as both is its key's."""
-    names = ((REPLACED, REPLACED_CUSTODY), ("new_secret_ref", NEW_CUSTODY))
+    new one replaced, then its key's. A reference noted as both is its key's. With ``ended``, also the
+    secrets a rotation's record notes for the keys it took the actor from: the ended one it wrote
+    over (``superseded_secret_ref``), and the one it began from (``previous_secret_ref``)."""
+    names = [(REPLACED, REPLACED_CUSTODY), ("new_secret_ref", NEW_CUSTODY)]
+    if ended:
+        names += [(SUPERSEDED, SUPERSEDED_CUSTODY), ("previous_secret_ref", PREVIOUS_CUSTODY)]
     noted = {
         run.context[name]: HeldSecret(SecretRef(ref=run.context[name]), custody_of(run.context, custody))
         for name, custody in names

@@ -245,14 +245,14 @@ class PaymentKeys:
         return actor
 
     async def refused(self, run: RunningOperation, actor: ActorAllocation) -> None:
-        """Before a resumed command is refused in a way no resume gets past: an allotment whose actor
-        holds a key that is not this command's, or was allotted from another grant, and a rotation whose
-        actor holds another allocation. Every secret the record notes is dropped first, the one it names
-        for its key and a replaced copy still noted: the refusal frees the reference, or every later
-        resume is refused here again, so nothing would drop them afterwards, and nothing points at them,
-        as the actor was written by another command with a copy of its own. A reference ``actor``'s row
-        does hold (a supplied store may issue one for an actor's name) is kept. A drop that fails is
-        raised in place of the refusal: the record stays as it is, and the repeat comes here again."""
+        """Before a resumed allotment is refused in a way no resume gets past: its actor holds a key
+        that is not this command's, or was allotted from another grant. Every secret the record notes is
+        dropped first, the one it names for its key and a replaced copy still noted: the refusal frees
+        the reference, or every later resume is refused here again, so nothing would drop them
+        afterwards, and nothing points at them, as the actor was written by another command with a copy
+        of its own. A reference ``actor``'s row does hold (a supplied store may issue one for an actor's
+        name) is kept. A drop that fails is raised in place of the refusal: the record stays as it is,
+        and the repeat comes here again. A rotation refused for good drops these and more (``began_on``)."""
         await self._drop_noted(run, actor.secret_ref)
 
     def delivers(self, actor: ActorAllocation) -> bool:
@@ -292,13 +292,15 @@ class PaymentKeys:
         """``actor``, when it still holds the allocation the rotation began on. An actor revoked and
         allotted again holds another: the old key the record names is not that allocation's, so a
         rotation resumed there would mint a key on it and leave the key it had live. It is refused
-        before any provider call, and the secrets it stored for the revoked allocation's keys are
-        dropped (``refused``), never the reference the actor holds now. A record written before the
-        allocation was noted is not checked."""
+        before any provider call. Every resume is refused here again, so every secret the record
+        notes is dropped first, as in ``refused``: the ones it stored, and those of the key it began
+        from and of an ended key it wrote over, which only a later step of the rotation would have
+        dropped (#158). All are the revoked allocation's keys. The reference the actor holds now is
+        never dropped. A record written before the allocation was noted is not checked."""
         began_on = run.context.get(BEGAN_ON, actor.allocation_id)
         if began_on == actor.allocation_id:
             return actor
-        await self.refused(run, actor)
+        await self._drop_noted(run, actor.secret_ref, ended=True)
         raise NotFound(
             f"this rotation began on allocation {began_on!r}, which actor {actor.actor_id!r} no longer "
             f"holds: it was revoked and allotted again (allocation {actor.allocation_id!r}). Rotate "
@@ -437,10 +439,10 @@ class PaymentKeys:
         elif self._delivery is not None:
             self._delivery.delete(held.ref)
 
-    async def _drop_noted(self, run: RunningOperation, keeps: SecretRef) -> None:
+    async def _drop_noted(self, run: RunningOperation, keeps: SecretRef, *, ended: bool = False) -> None:
         """Drop every secret the record notes (``noted_secrets``), the replaced copy first, but
         ``keeps``: the reference the actor's row holds. Safe to repeat."""
-        for held in noted_secrets(run):
+        for held in noted_secrets(run, ended=ended):
             if held.ref != keeps:
                 await self._drop(held)
 

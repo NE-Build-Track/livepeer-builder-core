@@ -1104,10 +1104,29 @@ would be had the rule always been applied:
   job is then `observed` anew, with a new `first_observed_at`, and not `corrected`: such a fee was
   never a charge (Mike, 1 December 2026), so a figure that held one was no observation. A job with
   no applied row left on a session it paid is `pending`, as a job whose row was set aside on arrival is.
+- A projection that holds such a fee itself is deleted and logged the same way, whether or not a
+  usage row is left for it. A projection outlives its rows: usage retention
+  (`LPB_RETENTION_USAGE_DAYS`) deletes usage rows by age and leaves projections, so the pass over
+  the rows reaches none of those. Every fee a projection stores is held to the rule: its own
+  `fee_eth` and `fee_usd`, and the two fees of each attempt, which are the ones a summary and a
+  reconciliation add. A sum writes one such fee in 37 characters
+  (`9.000000000000000000000000000E+999999`), which the column kept, and two projections that held
+  one could not be added: the summary and the reconciliation answered 500 with no usage row left.
+  **A job whose usage rows retention has deleted cannot be computed again.** After the upgrade it
+  has no cost on record: its cost, the summary, the reconciliation and the list of recent costs
+  answer it `pending`, with no fee and no row, and the next cost sync stores that. The WARNING of
+  the run that migrated carries every column of the projection that was deleted, and nothing else
+  does.
 
-A row whose fees pass the rule, its job's projection, the session log and the sync cursor are not
-touched. A page read again after the upgrade sets the same rows aside again and finds each recorded:
-nothing is written. A downgrade to 0016 changes no row and brings none back.
+A row whose fees pass the rule, a projection none of whose fees fails it (one whose usage rows are
+gone included), the session log and the sync cursor are not touched. A page read again after the
+upgrade sets the same rows aside again and finds each recorded: nothing is written. A downgrade to
+0016 changes no row and brings none back.
+
+**Every process of the earlier release is stopped before the migration runs**
+([upgrade notes](index.md#upgrading-to-usage-fees-measured-by-their-digits-158)). Nothing in the
+database refuses what that release writes: its cost sync keeps such a fee and stores the row again
+as `applied`, and the migration runs once.
 
 Recording the rows is optional for a store (`UsageSetAsideRepo` in `protocols`). The packaged SQL
 store has it. A supplied store without it still syncs: such a row is left out and logged once per

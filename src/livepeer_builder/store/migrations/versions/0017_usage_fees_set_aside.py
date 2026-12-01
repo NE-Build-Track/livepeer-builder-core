@@ -31,13 +31,28 @@ row's status, and makes the database what it would be had the rule always been a
   fees. What is not kept is the projection's history: the job is ``observed`` anew, with a new
   ``first_observed_at``, never ``corrected``, and stays ``pending`` when no applied row is left on a
   session it paid, as a job whose row was set aside on arrival does. Each projection deleted is logged
-  too (WARNING ``costs.projection_removed``, with what it held). Bumping the job's evidence version
-  would have kept the stored row with its fee until a sync replaced it; nothing reads such a row but
-  the sync that replaces it, and that read must not depend on a fee no cost may hold.
+  too (WARNING ``costs.projection_removed``, with every column it held). Bumping the job's evidence
+  version would have kept the stored row with its fee until a sync replaced it; nothing reads such a
+  row but the sync that replaces it, and that read must not depend on a fee no cost may hold.
+- A cost projection that holds such a fee itself is deleted too, and logged the same way, whether or
+  not a usage row is left for it. A projection outlives its rows: usage retention deletes usage rows
+  by age and leaves projections, so the pass over the rows reaches none of those. Every stored fee of
+  a projection is judged by the rule: its own ``fee_eth`` and ``fee_usd``, and the two fees of each
+  attempt in ``attempts``, which are the ones a read adds (the billable fees when a projection is
+  loaded, each class's total in a summary and in a reconciliation). A sum writes one such fee in 37
+  characters (``9.000000000000000000000000000E+999999``), so the column held it, and two such
+  projections could not be added either.
 
-Nothing else is touched: a row whose fees pass the rule, its projection, the session log and the sync
-cursor stay as they are. A payment session matched to a deleted row stays matched; cost sync matches it
-again when a row arrives for its manifest.
+  **A job whose usage rows retention has deleted cannot be computed again.** With its projection
+  deleted, the job has no cost on record: every cost read answers it ``pending`` with no fee and no
+  row (its attempt paid, and no usage row says what), and the next cost sync stores that. The log
+  line of this run, which carries every column of the deleted projection, is all that is left of the
+  figure, and that figure held a fee that was never a charge.
+
+Nothing else is touched: a row whose fees pass the rule, a projection none of whose fees fails it (one
+whose usage rows are gone included), the session log and the sync cursor stay as they are. A payment
+session matched to a deleted row stays matched; cost sync matches it again when a row arrives for its
+manifest.
 
 The rule is stated here and not imported, as every revision since 0013 states what it needs: a
 migration that has run does not change when the package's rule does.
@@ -45,19 +60,29 @@ migration that has run does not change when the package's rule does.
 that is no decimal at all, which no release wrote, is set aside as well: no cost read could load its row.
 
 Every statement is a row write, so the run is one transaction on SQLite and on PostgreSQL: one that
-dies before its commit changes nothing, and logs rows it did not remove. Rows are read a page at a time
-by id and the fees are judged in Python, so the verdict is the same on both.
+dies before its commit changes nothing, and logs rows it did not remove. Usage rows and then
+projections are read a page at a time by id and their fees are judged in Python, so the verdict is the
+same on both: the JSON of ``attempts`` is read as the driver's own decoder returns it.
+
+**Stop every process of the release at 0016 before this revision is applied.** The revision adds no
+column and no constraint, so nothing in the database refuses what that release writes: its cost sync
+keeps such a fee, reads its last page again on every pass, and stores the row again as ``applied``. This
+revision runs once, so nothing removes that row afterwards, short of a step back to 0016, which
+changes no row, and this upgrade again. A process of that release cannot start against a database at
+0017 (it refuses the revision, or fails to migrate it); one that was started before the migration
+keeps running, and that is the one to stop.
 
 A downgrade changes nothing: the revision adds no table and no column, and the deleted rows cannot be
-brought back (their content is in the upgrade's log). The release at 0016 reads the database as it is.
-Its cost sync keeps such a fee, so a page it reads again stores the row again.
+brought back (their content is in the upgrade's log). The release at 0016 reads the database as it is,
+and stores such a row again as said above.
 """
 
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -145,6 +170,26 @@ def _refused_fee(*stored: str | None) -> str | None:
     return next((name for name, text in zip(_FEES, stored, strict=True) if not _kept(text)), None)
 
 
+def _stored_fees(projection: Mapping[Any, Any]) -> Iterator[object]:
+    """Every fee a stored projection holds: its own two, then the two of each attempt, as the store
+    wrote them (``AttemptCost`` as JSON: ``{"attempt_number", "cost_class", "fees": {"fee_eth",
+    "fee_usd", "row_count"}}``, each fee as text or null). Anything of another shape holds no fee."""
+    yield projection["fee_eth"]
+    yield projection["fee_usd"]
+    attempts = projection["attempts"]
+    for attempt in attempts if isinstance(attempts, list) else ():
+        fees = attempt.get("fees") if isinstance(attempt, dict) else None
+        if isinstance(fees, dict):
+            yield fees.get("fee_eth")
+            yield fees.get("fee_usd")
+
+
+def _projection_kept(projection: Mapping[Any, Any]) -> bool:
+    """Whether every fee the projection holds is one a new usage row may have. A fee is judged as text,
+    the form it is stored in; a JSON number is judged as the text Python writes for it."""
+    return all(_kept(None if fee is None else str(fee)) for fee in _stored_fees(projection))
+
+
 def _content(row: sa.RowMapping) -> str:
     """Every column of a stored row, as JSON: what the log keeps of a row that is deleted."""
     return json.dumps(dict(row), sort_keys=True, default=str)
@@ -179,22 +224,44 @@ def _set_aside(bind: sa.Connection, refused: Mapping[str, str], at: datetime) ->
     return {row["payment_session_id"] for row in rows if row["status"] == "applied"} - {None}
 
 
-def _remove_projections(bind: sa.Connection, sessions: Sequence[str]) -> None:
-    """Delete the projection of each job with a payment session in ``sessions``, logging what it held."""
+def _delete_projections(bind: sa.Connection, projections: Sequence[sa.RowMapping], why: str) -> None:
+    """Log each of ``projections`` with every column it holds, then delete them."""
+    for stored in projections:
+        held = _content(stored)
+        _LOG.warning(
+            "a cost projection %s was deleted; the job's cost is computed again from its usage rows: %s",
+            why,
+            held,
+            extra={"event": "costs.projection_removed", "job_id": stored["job_id"], "raw": held},
+        )
+    if projections:
+        ids = [stored["job_id"] for stored in projections]
+        bind.execute(sa.delete(_PROJECTIONS).where(_PROJECTIONS.c.job_id.in_(ids)))
+
+
+def _remove_projections_of(bind: sa.Connection, sessions: Sequence[str]) -> None:
+    """Delete the projection of each job with a payment session in ``sessions``."""
     for start in range(0, len(sessions), _PAGE):
         paid = sa.select(_SESSIONS.c.job_id).where(
             _SESSIONS.c.payment_session_id.in_(sessions[start : start + _PAGE])
         )
-        computed = _PROJECTIONS.c.job_id.in_(paid)
-        for stored in bind.execute(sa.select(_PROJECTIONS).where(computed)).mappings():
-            held = _content(stored)
-            _LOG.warning(
-                "a cost projection computed from a usage row that was set aside was deleted; "
-                "the job's cost is computed again from its rows: %s",
-                held,
-                extra={"event": "costs.projection_removed", "job_id": stored["job_id"], "raw": held},
-            )
-        bind.execute(sa.delete(_PROJECTIONS).where(computed))
+        computed = bind.execute(sa.select(_PROJECTIONS).where(_PROJECTIONS.c.job_id.in_(paid)))
+        _delete_projections(bind, computed.mappings().all(), "computed from a usage row that was set aside")
+
+
+def _remove_projections_with_such_a_fee(bind: sa.Connection) -> None:
+    """Delete every projection that holds a fee the rule refuses, read a page at a time by job id: one
+    whose usage rows are gone is reached only here."""
+    page = sa.select(_PROJECTIONS).order_by(_PROJECTIONS.c.job_id).limit(_PAGE)
+    last: str | None = None
+    while True:
+        stored = bind.execute(page if last is None else page.where(_PROJECTIONS.c.job_id > last))
+        projections = stored.mappings().all()
+        if not projections:
+            return
+        refused = [projection for projection in projections if not _projection_kept(projection)]
+        _delete_projections(bind, refused, "that holds a fee no usage row may have")
+        last = projections[-1]["job_id"]
 
 
 def upgrade() -> None:
@@ -213,7 +280,8 @@ def upgrade() -> None:
         if named:
             sessions |= _set_aside(bind, named, at)
         last = rows[-1][0]
-    _remove_projections(bind, sorted(sessions))
+    _remove_projections_of(bind, sorted(sessions))
+    _remove_projections_with_such_a_fee(bind)
 
 
 def downgrade() -> None:

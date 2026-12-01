@@ -7,6 +7,10 @@ summary and the reconciliation raised ``decimal.Overflow`` on every read. Cost s
 aside when it arrives, and a row already stored is never replaced, so only a migration removes the
 stored copies. It holds them to the rule new rows are held to (``contracts.costs.storable_fee``), which
 it states itself, as every migration states what it needs: the last tests fail when the two differ.
+
+A projection can outlive the rows it was computed from: usage retention deletes usage rows and leaves
+projections. So the migration also judges each stored projection by the fees it holds itself, its own
+and each attempt's, which are the ones a summary and a reconciliation add.
 """
 
 import asyncio
@@ -17,6 +21,7 @@ import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
@@ -25,7 +30,7 @@ from typing import Any
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from livepeer_builder import BuilderEngine, EngineSupply
@@ -40,7 +45,7 @@ from livepeer_builder.contracts import (
 )
 from livepeer_builder.contracts.costs import USAGE_ROW_LIMITS, storable_fee, unstorable_field
 from livepeer_builder.services.cost_classes import classify
-from livepeer_builder.store import SqlStore, create_engine, current_revision, head_revision, upgrade
+from livepeer_builder.store import SqlStore, create_engine, current_revision, head_revision, purge, upgrade
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import MIGRATIONS_DIR, downgrade
 from livepeer_builder.testing import FakeUsageSource, FixedClock, make_engine
@@ -270,6 +275,26 @@ async def test_a_downgrade_changes_no_row_and_a_second_upgrade_finds_nothing_to_
     assert [await table(database, each) for each in tables] == at_head
 
 
+async def test_a_row_an_earlier_release_stores_after_the_upgrade_stays_until_the_revision_runs_again(
+    database: AsyncEngine, clock: FixedClock
+) -> None:
+    """Why every process of the earlier release is stopped first. The revision adds no column and no
+    constraint, so the database takes the row that release's cost sync stores, and a database at 0017
+    is not migrated again. The way back is one step down, which changes no row, and the upgrade again."""
+    await as_the_earlier_release_left_it(database, clock)
+    await upgrade(database)
+    still_running = SqlStore(database)  # its rule keeps the fee: it hands the store the row
+    assert (
+        await still_running.apply_usage(ON_THE_JOB[:1], SyncCheckpoint(resume_cursor=None)) == ON_THE_JOB[:1]
+    )
+    await upgrade(database)  # at the head already: nothing runs
+    assert "u1" in [row[0] for row in await table(database, t.usage_rows)]
+    await downgrade(database, BEFORE)
+    await upgrade(database)
+    assert [row[0] for row in await table(database, t.usage_rows)] == ["u3", "u7"]
+    assert await set_aside(database) == REFUSED  # and u1 is recorded once, as before
+
+
 async def test_a_run_that_dies_before_its_commit_changes_nothing(
     database: AsyncEngine, clock: FixedClock
 ) -> None:
@@ -280,6 +305,162 @@ async def test_a_run_that_dies_before_its_commit_changes_nothing(
     await interrupted(database, "up", "head")
     assert await current_revision(database) == BEFORE
     assert [await table(database, each) for each in tables] == before
+
+
+SUM_OF_ONE = "9.000000000000000000000000000E+999999"  # 0 + 9E+999999, as a sum writes it: 37 characters
+PROJECTED = "costs.projection_removed"
+
+
+async def projected_from(sql: SqlStore, clock: FixedClock, n: int, *fees: str) -> Job:
+    """A job that ended, with the projection cost sync stored from its usage rows, one for each fee."""
+    job = await paid_job(sql, clock, f"m-{n}")
+    rows = [usage_row(f"p{n}-{i}", f"ps-{n}", fee, manifest_id=f"m-{n}") for i, fee in enumerate(fees)]
+    await sql.apply_usage(rows, SyncCheckpoint(resume_cursor=None))
+    assert await sql.match_sessions(rows) == {job.id}
+    await project(sql, job, clock)
+    return job
+
+
+def one_attempt(fee_eth: Any, fee_usd: Any = None) -> list[dict[str, Any]]:
+    """A projection's ``attempts`` as the store writes it: each attempt's class and its fees, as text."""
+    fees = {"fee_eth": fee_eth, "fee_usd": fee_usd, "row_count": 1}
+    return [{"attempt_number": 1, "cost_class": "delivered", "fees": fees}]
+
+
+async def after_retention_took_the_usage_rows(engine: AsyncEngine, clock: FixedClock) -> dict[str, Job]:
+    """A database at revision 0016 where usage retention has deleted every usage row, and four jobs
+    keep the projection that was computed from theirs. Three hold a fee past any amount: as a sum
+    writes it, as Python writes the fee itself, and in an attempt's fees alone."""
+    await upgrade(engine, BEFORE)
+    sql = SqlStore(engine)
+    jobs = {
+        "a sum": await projected_from(sql, clock, 1, PAST_ANY_AMOUNT, "1"),
+        "bare": await projected_from(sql, clock, 2, PAST_ANY_AMOUNT),
+        "an attempt only": await projected_from(sql, clock, 3, "0.25"),
+        "ordinary": await projected_from(sql, clock, 4, "0.5"),
+    }
+    assert (await projection_row(engine, jobs["a sum"]))[2] == SUM_OF_ONE  # type: ignore[index]
+    rewritten = {
+        "bare": {"fee_eth": PAST_ANY_AMOUNT, "attempts": one_attempt(PAST_ANY_AMOUNT)},
+        "an attempt only": {"attempts": one_attempt("0.25", PAST_ANY_AMOUNT)},  # its own fees stay 0.25
+    }
+    async with engine.begin() as conn:
+        for name, values in rewritten.items():
+            mine = t.cost_projections.c.job_id == str(jobs[name].id)
+            await conn.execute(update(t.cost_projections).where(mine).values(values))
+    report = await purge(engine, clock.now() + timedelta(days=1), None, 0)
+    assert report.usage_rows_deleted == 5 and await table(engine, t.usage_rows) == []
+    return jobs
+
+
+async def test_a_projection_that_outlived_its_usage_rows_with_such_a_fee_is_deleted_and_cost_reads_answer(
+    database: AsyncEngine, database_url: str, clock: FixedClock, admin: ActorContext, alice: ActorContext,
+    caplog: pytest.LogCaptureFixture,
+) -> None:  # fmt: skip
+    """The pass over usage rows finds none here, so it reaches no projection. The summary and the
+    reconciliation add the fees the projections hold, and two of those could not be added."""
+    jobs = await after_retention_took_the_usage_rows(database, clock)
+    held = {name: await projection_row(database, job) for name, job in jobs.items()}
+    untouched = held["ordinary"], await table(database, t.jobs)
+
+    with caplog.at_level(logging.WARNING):
+        await upgrade(database)
+    clock.advance(60)  # a summary's window ends before now
+
+    async with over(database_url, clock, FakeUsageSource()) as engine:
+        await allotted(engine, admin)
+        summary = await engine.costs.summary(alice)  # decimal.Overflow, before
+        report = await engine.costs.reconcile(admin, "default", "alice")  # and here
+        gone = [name for name in jobs if name != "ordinary"]
+        assert [await projection_row(database, jobs[name]) for name in gone] == [None, None, None]
+        assert (await projection_row(database, jobs["ordinary"]), await table(database, t.jobs)) == untouched
+        assert await table(database, t.usage_set_aside) == []  # no usage row was left to set aside
+
+        # What is left of a job whose rows are gone: paid, and no row that says what it cost.
+        for name in gone:
+            cost = await engine.costs.for_job(alice, jobs[name].id)
+            assert (cost.status, cost.fees.fee_eth, cost.fees.row_count) == ("pending", 0, 0), name
+            assert [attempt.cost_class for attempt in cost.attempts] == ["pending"]
+        kept = await engine.costs.for_job(alice, jobs["ordinary"].id)
+        assert (kept.status, kept.fees.fee_eth) == ("observed", Decimal("0.5"))
+        assert (summary.jobs_with_cost, summary.jobs_pending) == (1, 3)
+        assert summary.by_class["delivered"] == kept.fees
+        assert (summary.by_class["pending"].fee_eth, summary.by_class["pending"].row_count) == (0, 0)
+        assert report.by_class["delivered"].fee_eth == Decimal("0.5")
+        assert (report.by_class["pending"].fee_eth, report.unattributed.row_count) == (0, 0)
+        recent = {cost.job_id: cost.status for cost in await engine.costs.recent(alice)}
+        assert recent == {
+            job.id: "observed" if name == "ordinary" else "pending" for name, job in jobs.items()
+        }
+
+        await engine.costs.sync_once()  # the next sync stores what a read computes: pending, with no fee
+        stored = await SqlStore(database).get_projection(jobs["bare"].id)
+        assert stored is not None and (stored.status, stored.fees.fee_eth, stored.first_observed_at) == ("pending", 0, None)  # fmt: skip
+        assert await projection_row(database, jobs["ordinary"]) == untouched[0]
+
+    lines = {record.job_id: record for record in caplog.records if getattr(record, "event", "") == PROJECTED}
+    assert sorted(lines) == sorted(str(jobs[name].id) for name in gone)
+    for name in gone:  # every column of what was deleted, in the message too: nothing else keeps it
+        line, columns = lines[str(jobs[name].id)], t.cost_projections.c.keys()
+        assert json.loads(line.raw) == json.loads(json.dumps(dict(zip(columns, held[name], strict=True)), default=str))  # type: ignore[arg-type]  # fmt: skip
+        assert line.raw in line.getMessage() and line.levelno == logging.WARNING
+
+
+async def test_projections_past_one_page_are_all_read_and_only_the_refused_ones_are_removed(
+    database: AsyncEngine, clock: FixedClock
+) -> None:
+    await upgrade(database, BEFORE)
+    jobs = [make_job(clock) for _ in range(1100)]
+    ids = sorted(str(job.id) for job in jobs)
+    refused = {job_id for n, job_id in enumerate(ids) if n % 100 == 7}
+    now = clock.now()
+    stored_jobs = [
+        {"id": job_id, "tenant_id": "default", "actor_id": "alice", "mode": "immediate", "app": "a/b",
+         "state": "succeeded", "created_at": now, "completed_at": now}
+        for job_id in ids
+    ]  # fmt: skip
+    projections = [
+        {"job_id": job_id, "status": "observed", "fee_eth": SUM_OF_ONE if job_id in refused else "0.25",
+         "fee_usd": None, "row_count": 1, "attempts": one_attempt("0.25"), "updated_at": now}
+        for job_id in ids
+    ]  # fmt: skip
+    async with database.begin() as conn:
+        await conn.execute(insert(t.jobs), stored_jobs)
+        await conn.execute(insert(t.cost_projections), projections)
+    await upgrade(database)
+    left = [row[0] for row in await table(database, t.cost_projections, t.cost_projections.c.job_id)]
+    assert sorted(left) == [job_id for job_id in ids if job_id not in refused] and len(left) == 1089
+
+
+def stored_projection(fee_eth: Any, fee_usd: Any, attempts: Any) -> dict[str, Any]:
+    return {"job_id": "j", "fee_eth": fee_eth, "fee_usd": fee_usd, "attempts": attempts}
+
+
+STORED_PROJECTIONS: dict[str, tuple[dict[str, Any], bool]] = {
+    "ordinary": (stored_projection("0.5", "1.5", one_attempt("0.5", "1.5")), True),
+    "with no USD price": (stored_projection("0.5", None, one_attempt("0.5")), True),
+    "of a job that paid nothing": (stored_projection("0", "0", []), True),
+    "a fee Python writes with an exponent": (stored_projection("3.9E-8", None, one_attempt("3.9E-8")), True),
+    "an attempt's fee as a JSON number": (stored_projection("0.5", None, one_attempt(0.5, 2)), True),
+    "its fee_eth": (stored_projection(PAST_ANY_AMOUNT, None, []), False),
+    "its fee_usd": (stored_projection("0.5", PAST_ANY_AMOUNT, one_attempt("0.5")), False),
+    "the sum of one such fee": (stored_projection(SUM_OF_ONE, None, one_attempt("0.5")), False),
+    "an attempt's fee_eth": (stored_projection("0", "0", one_attempt("0.5") + one_attempt(PAST_ANY_AMOUNT)), False),
+    "an attempt's fee_usd": (stored_projection("0.5", None, one_attempt("0.5", PAST_ANY_AMOUNT)), False),
+    "an attempt's fee as a number past any float": (stored_projection("0", "0", one_attempt(float("inf"))), False),
+    "an attempt's fee that is no number": (stored_projection("0", "0", one_attempt("abc")), False),
+    # No release wrote these. They hold no fee to judge, so the migration leaves them as they are.
+    "an attempt with no fees": (stored_projection("0.5", None, [{"attempt_number": 1}]), True),
+    "attempts that are no list": (stored_projection("0.5", None, {"1": "x"}), True),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("which", STORED_PROJECTIONS)
+def test_a_stored_projection_is_judged_by_each_fee_it_holds(which: str) -> None:
+    """Its own two fees and each attempt's two: ``projection()`` adds the attempts' on load
+    (``billable_fees``), and a summary and a reconciliation add them across jobs."""
+    stored, kept = STORED_PROJECTIONS[which]
+    assert migration()._projection_kept(stored) is kept
 
 
 async def stored_at_0016(url: str) -> None:

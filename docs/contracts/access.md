@@ -126,7 +126,8 @@ characters and no NUL, as every record keeps it. A longer one, or one holding a 
 request is parsed, after authentication (401) and before the permission check and any query, as a job id
 that is not a UUID already was. Such a lookup used to answer 404 (an empty 200 for a list filter or the
 catalog, 400 for a key's rotate or revoke), and a NUL was a 500 on PostgreSQL. `tests/structure/test_route_params.py` fails when a
-route declares a plain string path or query parameter.
+route declares a plain string path or query parameter. A JSON body that cannot be decoded is a 422 of
+its own, before authentication (see "The order" below).
 
 A time in a query string (`before` on `GET /v1/jobs`, `start` and `end` on `GET /v1/costs/summary`) is
 converted to UTC when the request is parsed. One that UTC cannot hold, because its offset puts it before
@@ -148,7 +149,8 @@ parameters of its operation in the [published schema](../generated/openapi.json)
   An unknown body field is the same entry at `["body", "<name>"]`. A name sent twice is one entry, whose
   `input` is the list of the values sent.
 - **Everything the request got wrong is in one 422**, as for a body: the unknown query names first, then
-  whatever else was refused, such as a declared name with a bad value or a body field.
+  whatever else was refused, such as a declared name with a bad value or a body field. This is for a
+  request whose body, if it has one, can be decoded.
 - **The order.** On a route that asks for a credential, a request with none, or a bad one, is 401
   before its query is read, and a credential the listener or the route itself refuses is 403 ([Listeners](#listeners); a tenant's own
   routes and the paths that name a tenant each take their own kinds). Then the 422, when the request is
@@ -157,6 +159,13 @@ parameters of its operation in the [published schema](../generated/openapi.json)
   `GET /v1/keys` is its 403. A route that asks for no credential, such as `GET /v1/offerings` and the
   two health routes, has only the 422 to answer. This is the order for an unknown body field. A body over the request limit
   is 413 before any of it.
+- **A JSON body that cannot be decoded is outside that order.** FastAPI decodes a body sent as JSON
+  before it asks for a credential or reads the query. So a request whose JSON is malformed is answered
+  422 with one entry, `json_invalid` at `["body", <offset>]`, with any credential or with none: before
+  the 401, and without the unknown query names or anything else the request got wrong. This was so
+  before #158. A client that gets `json_invalid` mends its body and is then answered in the order
+  above. A body that is not sent as JSON is not decoded at that point, and the credential is asked for
+  first.
 - **Not the engine's routes.** FastAPI's own schema and docs pages (`/openapi.json`, `/docs`, `/redoc`
   and the docs' sign-in redirect page, which reads a query of its own) answer as before. So does a route
   an application adds to the app, with `extend` or on what `create_app` answers: one that reads its

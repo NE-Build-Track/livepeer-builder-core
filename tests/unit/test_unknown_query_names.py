@@ -194,6 +194,34 @@ async def test_a_credential_is_asked_for_before_the_query_is_read_as_before_the_
     assert len(await desk.engine.store.list_access_keys(None)) == 3  # no key was issued by any of them
 
 
+async def test_a_json_body_that_cannot_be_decoded_is_answered_alone_before_a_credential_is_asked_for(
+    desk: Desk,
+) -> None:
+    """The order above is for a body that can be decoded. FastAPI decodes a JSON body before it asks any
+    dependency, so one that is no JSON is a 422 of its own: before the 401, whatever the credential, and
+    without the unknown query name. It was so before #158, and an unknown body field was never in it."""
+    as_json = {"Content-Type": "application/json"}
+    bad = {"Authorization": "Bearer lpk_no-such-key"}
+    for caller in ({}, bad, desk.alice, desk.admin):
+        cut = await desk.client.post("/v1/jobs?nope=1", content=b'{"app": ', headers={**as_json, **caller})
+        assert cut.status_code == 422, cut.text
+        assert [(entry["type"], entry["loc"][0]) for entry in cut.json()["detail"]] == [
+            ("json_invalid", "body")
+        ]
+    # the same request with a body that decodes is in the order: the credential, then one 422 with all of it
+    wrong = {**JOB, "nope": 1}
+    assert (await desk.client.post("/v1/jobs?nope=1", json=wrong)).status_code == 401
+    assert (await desk.client.post("/v1/jobs?nope=1", json=wrong, headers=bad)).status_code == 401
+    told = await desk.client.post("/v1/jobs?nope=1", json=wrong, headers=desk.alice)
+    assert [entry["loc"] for entry in told.json()["detail"]] == [["query", "nope"], ["body", "nope"]]
+    # and a body that is not sent as JSON is not decoded, so the credential is asked for first
+    plain = await desk.client.post(
+        "/v1/jobs?nope=1", content=b'{"app": ', headers={"Content-Type": "text/plain"}
+    )
+    assert plain.status_code == 401
+    assert (await desk.client.get("/v1/jobs", headers=desk.alice)).json() == []  # no job started
+
+
 async def test_a_listener_refuses_a_credential_it_does_not_take_before_the_query_is_read(desk: Desk) -> None:
     async with client_of(create_app(desk.engine, manage_lifecycle=False, listener="public")) as public:
         assert (await public.get("/v1/keys?nope=1", headers=desk.admin)).status_code == 403

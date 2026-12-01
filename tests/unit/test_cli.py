@@ -79,7 +79,9 @@ def test_bootstrap_admin_is_one_time(db: Path, capsys: pytest.CaptureFixture[str
 
 def test_gen_secret_key_smoke_and_purge(db: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run("gen-secret-key") == 0
-    assert len(capsys.readouterr().out.strip()) == 44  # a Fernet key
+    generated = capsys.readouterr()
+    assert generated.err == ""  # the key is the command's stdout, never the log stream
+    assert len(generated.out.strip()) == 44  # a Fernet key
     assert run("smoke") == 0
     smoke = output(capsys)
     assert smoke["ok"] is True and smoke["schema_revision"] == "0016"

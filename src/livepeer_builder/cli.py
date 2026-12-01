@@ -173,6 +173,9 @@ async def _bootstrap(args: argparse.Namespace) -> None:
 
 
 async def _gen_secret_key(_: argparse.Namespace) -> None:
+    """Print a new ``LPB_SECRET_KEY`` once. Stdout is that key, so it can go straight into the secret
+    manager. Nothing else is written: the logging handler is stderr, and this command does not log."""
+    # codeql[py/clear-text-logging-sensitive-data] stdout is the one-time key, not a log line
     print(generate_secret_key())
 
 

@@ -554,24 +554,57 @@ checks stop that:
   status at the provider, stores it, and then reads the allocation back at the provider
   (`read_allocation`: `GET /v1/allocations/{id}` at Batteries, the actor's allocation route through a
   clearinghouse). When the provider reports the other of the two statuses, another status command
-  reached it later: the command stores the provider's status and reads again. Its write always comes
-  before its read, so the command that writes the record last has read the provider after that write
-  and found what it wrote. Whichever command the provider took last, the stored status ends as the
-  provider's: in the engine's record and, through a clearinghouse, in the clearinghouse's own.
+  reached it later: the command stores the provider's status and reads again, three reads at most.
+
+  With two status commands on one actor at the same moment, the stored status ends as the
+  provider's, whichever of the two the provider took last: in the engine's record and, through a
+  clearinghouse, in the clearinghouse's own. A command's write comes before its read. The command
+  the provider took last reads back the status it set. The other one reads the provider either
+  before that command reached it, and then its one write came before that command's, or after, and
+  then it stores that command's status. More commands than two end the same way up to the limit
+  below.
 
   | The read-back | The command stores |
   | --- | --- |
   | reports the status the command set | Nothing more. This is the ordinary command: one read |
-  | reports the other of `active` and `paused` | The provider's status, and the provider is read again: three reads at most |
+  | reports the other of `active` and `paused` | The provider's status. After the first and the second read the provider is read again. What the third read reports is stored and not read again (the limit below) |
   | reports `exhausted`, `revoked` or anything else | Nothing more: the report is not stored. `revoked` is a revoke's to store, with the key it deletes, and the engine's record does not follow an allocation that the provider calls `exhausted` because it has nothing left |
   | fails: the provider is down or answers an error, or a clearinghouse could not read its own provider | Nothing more. The provider took the status, so the command is done and is not failed for the read. The failure is logged (`payments.status_read_back_failed`) and the read is not tried again, so after that one command the two statuses can still end opposite: send the status again |
   | is not made, because the actor was revoked before the command's write | Nothing |
 
+  **The limit: what the third read reports is stored and not checked.** A read of the provider is
+  out of date once another status command reaches the provider. A command stores what a read
+  reports whenever that is the other status than it stored last, over whatever was written
+  meanwhile, the status of a command that has finished included. After its first and its second
+  read the command reads the provider again, and that read puts the record right. After its third
+  it does not. So five or more status commands on one actor at the same moment can leave the stored
+  status the opposite of the provider's. Each of one command's three reads has to report the other
+  status than that command stored last, which takes another command at the provider before each of
+  them, and one more command has to finish while the third read is on its way back: the third
+  read's status is then stored over that command's.
+
+  Each of those commands answers 200 with the row as it is stored then, and nothing is logged. What
+  an operator sees afterwards is an actor whose record says `active` while the provider holds its
+  allocation `paused`, or the reverse. Payments follow the provider
+  ([who answers what](#who-answers-what)): the jobs of an actor that reads `active` are refused
+  (`payment` / `not_authorized`), or an actor that reads `paused` still pays. The actor's
+  allocation route answers both statuses, the record's in `status` and the provider's in
+  `allowance.status` ([allowance](#allowance)). They stay opposite until the next status command
+  on that actor. **What to do:** send the status again. That command sets it at the provider and
+  reads the provider back. Closing the limit needs a version on the actor's row that the write of a
+  read's status is conditional on, so that a row written since the provider was read is left as it
+  is: a migration, and a change for supplied stores. It is not built
+  (`tests/unit/test_status_read_back.py`).
+
   **The answer is the actor's row as it is stored when the command ends,** on every row of the table:
   the command reads the row once more after its last read of the provider and answers with that,
   never with one of its own writes. Another command can finish while a read of the provider is on
-  its way back, and what that read reports is never written over it. So a pause that an activate
-  overtook answers `active`, wherever the activate landed; a rotation that finished meanwhile is in
+  its way back. A read that reports the status this command stored last writes nothing, and that
+  command's row stays. A read that reports the other status is stored over that command's status:
+  this command's next read of the provider then puts the status right, except after its third
+  read, which has no next (the limit above), and when the next read fails. So a pause that an
+  activate overtook answers `active`, wherever the activate landed; a rotation that finished
+  meanwhile is in
   the answer with its key and its secret reference; and a revoke that finished at any point after
   the command read the actor is 404, as for an actor that has no allocation, and so is an actor
   revoked and allotted again by then. The same holds for a supplied store without the conditional

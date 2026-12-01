@@ -138,9 +138,9 @@ class PaymentKeys:
         one, whose secret is already deleted.
 
         An allotment drops the replaced copy here, after the note. A rotation (``holds`` is given) only
-        notes it: ``rotated`` drops it once the actor is pointed at the key, so a drop that fails never
-        leaves the actor on a key the provider has ended (#158). Only the drop of a copy still noted
-        from an earlier resume comes first, here, for both.
+        notes it: ``rotated`` drops it once the actor is pointed at the key, so that drop, when it
+        fails, leaves the actor on the new key and not on one the provider has ended (#158). Only the
+        drop of a copy still noted from an earlier resume comes first, here, for both.
 
         A resume is the kind of command that began the record (``resumes``), so the custody recorded with
         the reference is its own. A resume that delivers holds the secret the provider replayed under

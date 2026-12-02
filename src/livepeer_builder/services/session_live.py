@@ -99,6 +99,11 @@ class LiveSession:
     def connections(self) -> int:
         return self._connections
 
+    def in_flight(self) -> bool:
+        """Whether a request or socket is open through the proxy now, which holds the session at the
+        orchestrator by itself: what the engine's keepalive asks."""
+        return self._connections > 0
+
     # -- ending ---------------------------------------------------------------------------------------------
 
     def end(self, ending: SessionEnding) -> "asyncio.Task[None]":

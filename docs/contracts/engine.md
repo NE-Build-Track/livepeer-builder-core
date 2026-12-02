@@ -925,6 +925,9 @@ engine proxies all traffic**: HTTP, SSE and WebSocket go through `Session.proxy_
 authenticated on every request. Clients never receive the runner's `app_url`. Each session is a job
 whose cost grows while it is open (the same payment session, many signings), so its cost reaches
 `corrected`. Limits: `max_duration_s`, `idle_timeout_s`, and concurrent sessions per actor.
+`idle_timeout_s` (default 30 s, livepeer/node's own; proposed on 2 December 2026, pending Mike) counts
+the caller's activity only: a request or socket open through the proxy, or a relayed request. The
+engine's own keepalives to the runner do not count.
 Funding lives in the engine process, so an engine restart lets the session lapse. Persistent
 sessions are distinct from continuous media streaming, which is stretch scope. Today
 `POST /v1/sessions` answers 501.

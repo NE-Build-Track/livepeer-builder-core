@@ -16,9 +16,11 @@ from livepeer_builder.contracts.common import Contract, StoredText
 from livepeer_builder.contracts.operations import OperationRef
 
 # The longest a session may stay open, and the longest it may go without caller activity, unless the
-# request asks for less. ``IDLE_TIMEOUT_S`` is the one place the idle default is set.
+# request asks for less. ``IDLE_TIMEOUT_S`` is the one place the idle default is set: 30 s, livepeer/node's
+# own idle timeout (John's proposal of 2 December 2026, pending Mike; the guide had 300). Caller activity
+# only: a request or socket open through the proxy, or a relayed request; never the engine's keepalives.
 MAX_DURATION_S: Final = 3600
-IDLE_TIMEOUT_S: Final = 300
+IDLE_TIMEOUT_S: Final = 30
 
 
 class SessionRequest(Contract):

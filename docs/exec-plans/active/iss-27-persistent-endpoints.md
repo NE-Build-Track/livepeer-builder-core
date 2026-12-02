@@ -51,6 +51,14 @@ From ISS-27, as amended on 13 November 2026.
   first one's stop, and a caller cancelled while it waits (the drain, the finishing deadline) no longer
   cancels it, which before left the session unstopped and unstoppable. A 404 to the stop is a session
   already released. Shown by `tests/unit/test_reservation_stop.py`, whose signer answers 482.
+- [x] **2 December 2026, delta (c) on our session core: the idle limit counts caller activity**
+  (`tasks/ja/iss27-idle`, pending Mike). `LiveSession` already counts only the caller: a request or
+  socket held open through the proxy (`connection()`) and a relayed request (`touch()`); the engine's
+  keepalive never calls either. `IDLE_TIMEOUT_S` (`contracts/sessions.py`) is now 30, livepeer/node's own
+  idle timeout, in place of 300, and `LiveSession.in_flight()` is what the keepalive asks. Shown by
+  `tests/unit/test_sessions.py`. No heartbeat route on the session API is built: a caller whose media
+  bypasses the engine (a browser's WebRTC call) has no caller activity to send, and is ended `idle` after
+  30 s; whether to add one is pending John and Mike.
 - [ ] Slice 2: `adapters/reservation.py`, the engine-owned reserve over the paid call, reading the SDK
   loop's result.
 - [ ] Slice 3: `SessionService`, the store, limits, endings, recovery, the embedded `SessionManager` and
@@ -79,3 +87,8 @@ From ISS-27, as amended on 13 November 2026.
   reservation, which cancels the loop and then posts the stop, tolerating its 404. John's decision named
   the SDK's `stop_runner_session`; the engine's own `stop_reserved` sends the same request without
   following a redirect, which meets it. Source: John, pending Mike.
+- **2 December 2026, the idle limit (John's proposal).** `idle_timeout_s` counts the caller's activity
+  only: an open socket or request through the proxy, or a relayed request. The engine's own keepalives do
+  not count, so they never hold a session nobody uses. The default is 30 seconds, livepeer/node's own idle
+  timeout, in place of the guide's 300, set in one constant (`IDLE_TIMEOUT_S`). It changes the published
+  `SessionRequest` default. Source: John, pending Mike.

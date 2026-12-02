@@ -17,6 +17,7 @@ from livepeer_gateway import remote_signer
 from livepeer_builder import EngineSupply
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
 from livepeer_builder.contracts import OPERATION_REPLAYED, ActorContext, Session, SessionRequest
+from livepeer_builder.contracts.sessions import IDLE_TIMEOUT_S
 from livepeer_builder.errors import JobFailed, NoCapacity, NotFound, OperationConflict
 from livepeer_builder.runtime import BuilderEngine
 from tests.conftest import EngineFactory, allot
@@ -219,6 +220,24 @@ async def test_an_idle_session_ends_idle_and_one_in_use_does_not(
     assert (await engine.sessions.get(alice, session.id)).state == "open"
     done = await ended(engine, alice, session)
     assert done.ending == "idle" and net.stops() == ["stop session_1"]
+
+
+async def test_the_idle_default_is_the_nodes_and_an_open_connection_is_in_flight(
+    make_engine: EngineFactory, net: SessionNet, alice: ActorContext
+) -> None:
+    """ISS-27 delta (c), pending Mike: 30 s by default, livepeer/node's own idle timeout, and a request or
+    socket held open through the proxy is what the engine's keepalive sees as in flight."""
+    engine = await session_engine(make_engine, net, alice)
+    session = await engine.sessions.open(alice, SessionRequest(app=APP))
+    assert session.idle_timeout_s == IDLE_TIMEOUT_S == 30
+    own = engine._own_sessions
+    assert own is not None
+    live = own._live[session.id]
+    assert not live.in_flight()
+    with live.connection():
+        assert live.in_flight()
+    assert not live.in_flight()
+    await engine.sessions.close(alice, session.id)
 
 
 async def test_a_session_ends_at_its_max_duration(

@@ -38,6 +38,7 @@ from livepeer_builder.errors import (
     ProviderUnavailable,
     ResultExpired,
     SecretReferenceNotKept,
+    SessionAppUnavailable,
 )
 
 PROBLEM_CONTENT_TYPE = "application/problem+json"
@@ -86,6 +87,7 @@ _TITLES = {
     "cursor_mismatch": "Cursor refused",
     "secret_reference_not_kept": "Secret reference not kept",
     "no_capacity": "No capacity",
+    "session_app_unavailable": "Session app unavailable",
     "not_implemented": "Not implemented",
     "internal": "Internal error",
 }
@@ -97,6 +99,7 @@ _SIMPLE: tuple[tuple[type[EngineError], int, str], ...] = (
     (InvalidRequest, 400, "invalid_request"),
     (NotProvisioned, 402, "not_provisioned"),
     (ProviderUnavailable, 503, "provider_unavailable"),
+    (SessionAppUnavailable, 502, "session_app_unavailable"),
 )
 # What an error with no job record says to do next (ISS-28): the same two words a job carries.
 BOUNDARY: dict[str, tuple[FailureCategory, Recovery]] = {
@@ -108,6 +111,7 @@ BOUNDARY: dict[str, tuple[FailureCategory, Recovery]] = {
     "validation_failed": ("validation", "fix_request"),
     "not_provisioned": ("payment", "admin"),
     "no_capacity": ("capacity", "retry"),
+    "session_app_unavailable": ("execution", "retry"),
 }
 # The errors about one job, answered with the job and a code of their own (ISS-26).
 _ABOUT_A_JOB: tuple[tuple[type[JobNotFinished | JobNotQueued | ResultExpired], int, str], ...] = (

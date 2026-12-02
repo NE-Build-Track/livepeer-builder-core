@@ -64,7 +64,14 @@ WORK = {
     ("POST", "/v1/costs/sync"),
     ("GET", "/v1/allowance"),
     ("GET", "/v1/events"),
-    ("POST", "/v1/sessions"),
+    ("POST", "/v1/sessions"),  # persistent sessions and their proxy (ISS-27)
+    ("GET", "/v1/sessions"),
+    ("GET", "/v1/sessions/{session_id}"),
+    ("POST", "/v1/sessions/{session_id}/close"),
+    *(
+        (method, "/v1/sessions/{session_id}/app/{path:path}")
+        for method in ("GET", "POST", "PUT", "PATCH", "DELETE")
+    ),
 }
 KEYS = {  # the engine's own access keys: in the work set, and only when engine API keys are on
     ("POST", "/v1/keys"),

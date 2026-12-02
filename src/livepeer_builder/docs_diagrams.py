@@ -21,7 +21,7 @@ from livepeer_builder.adapters.clearinghouse import (
 )
 from livepeer_builder.adapters.clock import SystemClock
 from livepeer_builder.adapters.jwt import JwtBearerAuthenticator
-from livepeer_builder.adapters.reservation import SdkReservation
+from livepeer_builder.adapters.reservation import SdkProxiedReply, SdkReservation
 from livepeer_builder.adapters.runner_call import SdkRunnerStream
 from livepeer_builder.adapters.sdk import HttpDiscoverySource, SdkRunnerTransport
 from livepeer_builder.adapters.secrets import EncryptedDbSecretStore, RoutingSecretStore
@@ -92,6 +92,7 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "SessionAddresses": (StoredSessionAddresses,),
     "ReservationTransport": (SdkRunnerTransport,),
     "Reservation": (SdkReservation,),
+    "ProxiedReply": (SdkProxiedReply,),
     "CostSnapshot": (SqlCostSnapshot,),
     "AllocationCostSnapshot": (SqlCostSnapshot,),
     "Clock": (SystemClock,),

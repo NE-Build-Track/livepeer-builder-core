@@ -1,12 +1,13 @@
-"""The work half's routes: the catalog, runners, jobs and their costs, the allowance read, the reserved
-events and sessions, and what an admin of the engine does there (its own access keys, reconciliation and
-cost sync).
+"""The work half's routes: the catalog, runners, jobs and their costs, the allowance read, persistent
+sessions, the reserved events, and what an admin of the engine does there (its own access keys,
+reconciliation and cost sync).
 
 One unit, mounted by itself or beside the clearinghouse set (D84). It is typed against ``WorkApi``, so it
 cannot call a clearinghouse command. Routes are thin: each authenticates, then makes one engine call, and
-authorization lives in the services' AccessPolicy checks. ``GET /v1/offerings`` is public. Reserved
-contracts (sessions, events) answer 501. The result route and the cancel route of an async job are in
-``http/job_handles.py``, mounted here with the rest.
+authorization lives in the services' AccessPolicy checks. ``GET /v1/offerings`` is public. The reserved
+events feed answers 501. The result route and the cancel route of an async job are in
+``http/job_handles.py``, and the session routes and their proxy in ``http/sessions.py``, mounted here with
+the rest.
 """
 
 from typing import Annotated
@@ -27,8 +28,6 @@ from livepeer_builder.contracts import (
     Offering,
     Reconciliation,
     Runner,
-    Session,
-    SessionRequest,
     SyncReport,
 )
 from livepeer_builder.contracts.common import StoredText
@@ -41,6 +40,7 @@ from livepeer_builder.http.paging import QueryCursor, link_next
 from livepeer_builder.http.params import PathId, QueryId, QueryInstant, QueryTime
 from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import JOB_ID_HEADER, replay
+from livepeer_builder.http.sessions import add_session_routes
 from livepeer_builder.http.streaming import stream_response
 
 
@@ -181,9 +181,7 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
     ) -> EventPage:
         return await engine.events.after(actor, after, limit)
 
-    @app.post("/v1/sessions", response_model=Session)
-    async def open_session(actor: Actor, body: SessionRequest) -> Session:
-        return await engine.sessions.open(actor, body)
+    add_session_routes(app, engine)  # persistent sessions and their proxy (ISS-27)
 
     if engine.keys is not None:  # API keys off: the key routes do not exist (decision 2)
         keys = engine.keys

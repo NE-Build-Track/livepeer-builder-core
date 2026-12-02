@@ -14,7 +14,7 @@
   dependency order, each based on the one before it: P1 (`tasks/m4/iss-27-p1-persistent-runners`, on
   `releases/m4`), then the reservation adapter, the session service, the routes and the WebSocket relay.
 - **Progress:** slices 1 (defect P1), 2 (the reservation adapter), 3 (the session service) and 4a (P2
-  redaction) of 5 are built.
+  redaction) and 4b (sessions served) of 5 are built.
 
 ## Goal
 
@@ -75,11 +75,28 @@ From ISS-27, as amended on 13 November 2026.
   reads, and the job a refusal or a problem body carries, through one decorator on the job and session
   services' public methods. The store keeps it raw. D9's wording is amended. Shown by
   `tests/unit/test_session_redaction.py`.
-- [ ] Slice 4b: the REST routes, the HTTP and SSE proxy, `engine.sessions` served, the embedded
-  `SessionManager` with `get` and `list_sessions`, the FakeEngine's parity, the documents.
+- [x] **2 December 2026, slice 4b: sessions served.** `engine.sessions` is the service when the engine
+  can hold sessions; `ActorApi` has `sessions`, and `SessionManager` gains `get`, `list_sessions` (paged)
+  and `forward`. The routes are `http/sessions.py`: open (201, or 200 replayed), list, read, close, and
+  the proxy `{proxy_path}/{path}` for GET, POST, PUT, PATCH and DELETE, which reads its path as written,
+  passes its query on (`passes_its_query`), and streams the app's answer back through
+  `Reservation.forward` (`adapters/reservation.py`, its own client, no redirect, no decompression). The
+  header rules are `contracts/sessions.py` (`to_app`, `from_app`). No idle ending while an answer
+  streams. An app the engine cannot reach is 502 `session_app_unavailable`. The FakeEngine's sessions
+  (`testing.FakeSessions`) answer as the engine's, checked by one walk run on both. Shown by
+  `tests/unit/test_session_routes.py`, `test_session_proxy_adapter.py` (a real app on loopback),
+  `test_fake_engine_sessions.py` and `test_sessions.py`.
 - [ ] Slice 5: the WebSocket relay, `websockets` in `[server]`, and the live evidence.
 
 ## Decision log
+
+- **2 December 2026, slice 4b.** The proxy reads a request body whole, under the `/v1/` body limit, and
+  streams only the answer: the limit already covers the path, and a streamed upload can come with the
+  relay if a runner needs it. Using a session is `jobs.run`, as opening and closing it are (D70 point 3
+  names no permission for traffic). A session that is not open is `not_found` on its proxy, as another
+  actor's is. The app's own 3xx is passed on without its `Location`, which may name the runner. `sessions`
+  moved from `WorkApi` to `ActorApi`, so an embedded application has the `SessionManager` the guide
+  names. Source: this pull request, for Mike's review.
 
 - **2 December 2026, slice 4a (Q6).** "Non-admin" is read as "not a credential that reads every actor's
   records": an auditor reads the manifest raw, as the admins do. An auditor does every admin read, the

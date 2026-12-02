@@ -148,6 +148,12 @@ class AlreadyAllotted(EngineError):
         self.actor = actor
 
 
+class SessionAppUnavailable(EngineError):
+    """A session's app could not be reached through its proxy (502, ``session_app_unavailable``; ISS-27):
+    no connection, or the connection broke before its answer began. The session stays open: send again,
+    or close it."""
+
+
 class ProviderUnavailable(EngineError):
     """The payment provider or its usage feed cannot be reached or is not configured (503)."""
 

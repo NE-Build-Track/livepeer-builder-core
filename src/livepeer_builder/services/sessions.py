@@ -19,7 +19,9 @@ its stored address, best effort, and ends ``interrupted``; its job is resolved a
 
 import asyncio
 import contextlib
+import functools
 import logging
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
@@ -31,18 +33,21 @@ from livepeer_builder.contracts import (
     Job,
     JobRequest,
     Operation,
+    ProxiedRequest,
     ResourceRef,
     SecretRef,
     Session,
     SessionEnding,
     SessionRequest,
 )
+from livepeer_builder.contracts.paging import SESSIONS
 from livepeer_builder.contracts.sessions import proxy_path
 from livepeer_builder.errors import InvalidRequest, JobFailed, NotFound, OperationConflict
 from livepeer_builder.protocols import (
     AccessPolicy,
     Clock,
     JobRepo,
+    ProxiedReply,
     Reservation,
     ReservationTransport,
     SessionAddresses,
@@ -52,6 +57,7 @@ from livepeer_builder.services.admission import AdmissionLimiter
 from livepeer_builder.services.dispatch import Dispatcher
 from livepeer_builder.services.operations import claim_operation, never_reached_a_runner
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
+from livepeer_builder.services.paging import after_job
 from livepeer_builder.services.redaction import ManifestRedaction, shown_to_reader
 from livepeer_builder.services.request_identity import request_fingerprint
 from livepeer_builder.utils import run_shielded
@@ -80,6 +86,7 @@ class _Live:
     attempts: list[Attempt]
     last_activity: float  # on the event loop's clock: when it opened, then its latest traffic
     opened: float = 0.0  # when it opened, on the event loop's clock: max_duration_s counts from here
+    in_flight: int = 0  # proxied requests whose answers have not ended: no idle while one streams
     closing: asyncio.Event = field(default_factory=asyncio.Event)
     ending: SessionEnding = "closed"  # what a close means: the owner's, or the engine's stop
     watcher: "asyncio.Task[Session] | None" = None
@@ -118,8 +125,9 @@ class SessionService:
     async def open(self, actor: ActorContext, request: SessionRequest) -> Session:
         """Reserve and fund a session; the existing one for a repeated ``operation_ref``."""
         self._policy.check(actor, Operation.JOBS_RUN, ResourceRef(kind="job", tenant_id=actor.tenant_id))
+        OPERATION_REPLAYED.set(False)  # set again below for a repeat, as jobs.submit marks one
         self._within_ceilings(request)
-        job_request = _as_job(request)
+        job_request = session_job_request(request)
         fingerprint = request_fingerprint(job_request)
         retrying, existing = await self._repeat(actor, request, fingerprint)
         if existing is not None:
@@ -130,7 +138,7 @@ class SessionService:
             await slot.enter_async_context(self._admission.admit(f"{actor.tenant_id}/{actor.actor_id}"))
             job = self._new_job(actor, job_request)
             await claim_operation(self._store, job, fingerprint, retrying)
-            session = _opening(job, request)
+            session = opening_session(job, request)
             await self._sessions.create_session(session)
             attempts: list[Attempt] = []
             try:
@@ -158,18 +166,43 @@ class SessionService:
     async def get(self, actor: ActorContext, session_id: UUID) -> Session:
         return await self._owned(actor, Operation.JOBS_READ, session_id)
 
-    async def list_sessions(self, actor: ActorContext, limit: int = 50) -> list[Session]:
-        """Newest first: the caller's own; an admin's or an auditor's, every actor's in its tenant."""
+    async def list_sessions(
+        self, actor: ActorContext, *, limit: int = 50, cursor: str | None = None
+    ) -> list[Session]:
+        """Newest first: the caller's own; an admin's or an auditor's, every actor's in its tenant.
+        ``cursor`` continues after a page's last session (ISS-29)."""
         target = None if sees_every_actor(actor) else actor.actor_id
         resource = ResourceRef(kind="job", tenant_id=actor.tenant_id, owner_actor_id=target)
         self._policy.check(actor, Operation.JOBS_READ, resource)
-        return await self._sessions.list_sessions(actor.tenant_id, target, limit)
+        after = after_job(cursor, SESSIONS)
+        return await self._sessions.list_sessions(actor.tenant_id, target, limit, after)
+
+    async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> ProxiedReply:
+        """One request to the session's app, its answer streamed back. The idle timer does not run while
+        an answer streams, and starts again when the last one ends."""
+        session = await self._owned(actor, Operation.JOBS_RUN, session_id)
+        live = self._live.get(session.id)
+        if live is None:  # opening, ended, or held by an engine that is gone
+            raise NotFound(f"session {session_id} is not open")
+        live.in_flight += 1
+        self.touch(session.id)
+        try:
+            reply = await live.reservation.forward(request)
+        except BaseException:
+            self._quiet(live)
+            raise
+        return _Streaming(reply, functools.partial(self._quiet, live))
 
     def touch(self, session_id: UUID) -> None:
         """Traffic through the proxy: the idle timer starts again."""
         live = self._live.get(session_id)
         if live is not None:
             live.last_activity = asyncio.get_running_loop().time()
+
+    def _quiet(self, live: _Live) -> None:
+        """One proxied request ended: when it was the last, the idle timer counts from now."""
+        live.in_flight -= 1
+        live.last_activity = asyncio.get_running_loop().time()
 
     # -- the engine's lifecycle ------------------------------------------------------------------------
 
@@ -290,7 +323,9 @@ class SessionService:
         closing: asyncio.Future[Any] = asyncio.ensure_future(live.closing.wait())
         try:
             while True:
-                idle_at = live.last_activity + live.session.idle_timeout_s
+                idle = live.session.idle_timeout_s
+                # while an answer streams, look again an idle period later: it may have ended by then
+                idle_at = loop.time() + idle if live.in_flight else live.last_activity + idle
                 wait = max(0.0, min(ends_at, idle_at) - loop.time())
                 await asyncio.wait({funding, closing}, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
                 if closing.done():
@@ -300,7 +335,7 @@ class SessionService:
                 now = loop.time()
                 if now >= ends_at:
                     return "max_duration"
-                if now >= live.last_activity + live.session.idle_timeout_s:
+                if not live.in_flight and now >= live.last_activity + idle:
                     return "idle"
                 if funding.done():  # an unfunded runner's: nothing more to wait for there
                     funding = asyncio.ensure_future(asyncio.Event().wait())
@@ -333,7 +368,7 @@ class SessionService:
         return session
 
 
-def _as_job(request: SessionRequest) -> JobRequest:
+def session_job_request(request: SessionRequest) -> JobRequest:
     """The session's job request: what the job records, and what a repeat is compared by. The reserve
     sends the runner an empty object; the limits ride along, so a repeat with others is a conflict."""
     limits = {"max_duration_s": request.max_duration_s, "idle_timeout_s": request.idle_timeout_s}
@@ -346,9 +381,37 @@ def _as_job(request: SessionRequest) -> JobRequest:
     )
 
 
-def _opening(job: Job, request: SessionRequest) -> Session:
+def opening_session(job: Job, request: SessionRequest) -> Session:
     return Session(
         id=job.id, job_id=job.id, tenant_id=job.tenant_id, actor_id=job.actor_id, app=request.app,
         state="opening", proxy_path=proxy_path(job.id), created_at=job.created_at, opened_at=None,
         closed_at=None, max_duration_s=request.max_duration_s, idle_timeout_s=request.idle_timeout_s,
     )  # fmt: skip
+
+
+class _Streaming:
+    """A proxied answer whose end, however it comes, tells the session its request is done."""
+
+    def __init__(self, reply: ProxiedReply, done: Callable[[], None]) -> None:
+        self.status_code = reply.status_code
+        self.headers = reply.headers
+        self._reply = reply
+        self._done: Callable[[], None] | None = done
+
+    async def chunks(self) -> AsyncIterator[bytes]:
+        try:
+            async for chunk in self._reply.chunks():
+                yield chunk
+        finally:
+            self._finish()
+
+    async def aclose(self) -> None:
+        try:
+            await self._reply.aclose()
+        finally:
+            self._finish()
+
+    def _finish(self) -> None:
+        done, self._done = self._done, None
+        if done is not None:
+            done()

@@ -520,6 +520,7 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `not_provisioned` | 402 | The actor has no allocation |
 | `already_allotted` | 409 | An allotment for an actor that has an allocation |
 | `no_capacity` | 503 + `Retry-After` | The engine's own admission limits are full |
+| `session_app_unavailable` | 502 | A session's app could not be reached through its proxy; the session stays open ([persistent sessions](#persistent-sessions)) |
 | `cursor_mismatch` | 400 | A usage cursor the provider refuses for this tenant |
 | `provider_unavailable` | 503 | The payment provider could not be reached, or its outcome is unknown |
 | `provider_rejected` | the provider's 400, 404, 409 or 422 | The payment provider refused the request |
@@ -1042,12 +1043,19 @@ reserves it, keeps it funded, proxies its traffic and ends it; a caller holds th
 `proxy_path`, never the runner's `app_url` or `control_url` (D9, P2). Persistent sessions are distinct
 from continuous media streaming, which is stretch scope.
 
-**Built, not yet served.** The engine builds its session service (`services/sessions.py`) when it runs
-jobs, its transport reserves persistent runners and its store keeps sessions; it ends what a restart left
-open and closes what is open when it stops. Until the session routes and their proxy land (ISS-27's next
-slice), `engine.sessions.open` and `POST /v1/sessions` still answer 501, after the caller's `jobs.run`
-permission is checked (ISS-29; without it, 403): a session opened there could be neither used nor closed
-over HTTP. What follows is what the service does, and what those calls will do.
+| Mode | How a caller runs it | What it holds | Ends |
+| --- | --- | --- | --- |
+| Immediate (`jobs.run`) | One request, one answer | Nothing after the answer | When the runner answers |
+| Streamed (`jobs.streaming.stream`, D29) | One request, an answer as it arrives | The open response | When the stream ends |
+| Async (`jobs.submit`, ISS-26) | Queued; the result is read back by id | A stored result | When a worker has run it |
+| Session (`sessions.open`, ISS-27) | Many requests to one app, through `proxy_path` | One paid reservation, funded while open | At its first ending, below |
+| Continuous media | Stretch scope | | |
+
+The engine builds its session service (`services/sessions.py`) when it runs jobs, its transport reserves
+persistent runners and its store keeps sessions; otherwise `sessions` answers 501 after the permission
+(an engine in its `clearinghouse` role, or one with a supplied transport or store that cannot). It is on
+the facade every application has (`ActorApi.sessions`), and the FakeEngine has it too, with the same
+rules (`testing.FakeSessions`).
 
 **Opening.** `sessions.open(actor, SessionRequest)` needs `jobs.run`. Before anything is written or paid,
 it refuses a `max_duration_s` past `LPB_SESSION_MAX_DURATION_S` and an `idle_timeout_s` past
@@ -1075,7 +1083,28 @@ ends its job `succeeded`: the session was open and paid for. One that never open
 `open_failed`, and its job says why. Funding lives in the engine process: a restart ends every session
 it finds open `interrupted`, after a best-effort stop from its kept address, and resolves its job as
 any job left running (`uncertain` when anything may have paid). `get` and `list_sessions` read them back
-(another actor's is `not_found`; an admin of the engine lists every actor's). Its cost is the job's.
+(another actor's is `not_found`; an admin of the engine lists every actor's; the list pages as the jobs
+list does). Its cost is the job's.
+
+**Over REST** ([rest.md](rest.md)). `POST /v1/sessions` is 201 with the session, `Location` and
+`Livepeer-Job-Id`, or 200 with `Idempotent-Replayed: true` for a repeat. `GET /v1/sessions` and
+`GET /v1/sessions/{session_id}` read them (`jobs.read`); `POST /v1/sessions/{session_id}/close` closes one
+(`jobs.run`) and answers it as it ended.
+
+**The proxy.** `{proxy_path}/{path}` takes GET, POST, PUT, PATCH and DELETE (`jobs.run`, the session's own
+actor; `sessions.forward` in-process), authenticated on every request, so a key revoked mid-session is
+refused at once. The app receives `{app_url}{path}`, with the path as the caller wrote it and normal as a
+job's path must be, the query as written (it is the app's: the route reads no query name of its own and
+refuses none), the body (bounded by `LPB_HTTP_MAX_REQUEST_BYTES`, as every `/v1/` body), and the caller's
+headers less its credentials (`Authorization`, `Cookie`, API keys), the connection's framing,
+`Forwarded`, `X-Forwarded-*` and `Livepeer-*`. The caller receives the app's own status, its headers less
+framing, `Set-Cookie`, `Server` and any that may name an address (`Location`, `Content-Location`,
+`Link`, `Refresh`; P2), and its body as it arrives, an event stream included; nothing is decompressed and
+no redirect is followed. The engine answers for itself only before the app does: 404 for a session that is
+not the caller's or not open, 400 for a path that is not normal, 502 `session_app_unavailable` for an app
+it cannot connect to (the session stays open). Traffic restarts the idle timer, and no idle ending comes
+while an answer streams: the timer counts from the end of the last one. When the session ends, an answer
+still streaming ends there. WebSocket traffic is ISS-27's next slice.
 
 **What a reader sees of a session job (defect P2; D70 point 6).** A session is named by the manifest its
 reserve was paid with, so a raw `manifest_id` is a handle on a session that runs. An actor, the job's own

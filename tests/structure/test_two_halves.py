@@ -84,6 +84,7 @@ WORK = {
     "services/usage_intake.py",
     "services/usage_reports.py",
     "http/job_handles.py",  # an async job's result and its cancel (ISS-26)
+    "http/sessions.py",  # persistent sessions and their proxy (ISS-27)
     "http/streaming.py",
     "http/work.py",
 }
@@ -174,6 +175,7 @@ BEHIND_THE_PORTS = {
 NOT_PAYMENTS = {
     "SessionRepo",  # sessions and the reference to their stop address (ISS-27); no key, no allocation
     "SessionAddresses",  # a session's stop address, kept apart from payment keys (ISS-27, D84)
+    "ProxiedReply",  # a session app's answer, streamed back through the proxy (ISS-27)
     "Clock",
     "Authenticator",
     "AccessPolicy",

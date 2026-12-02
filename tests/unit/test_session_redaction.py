@@ -33,8 +33,7 @@ def manifests(job_attempts: object) -> list[str]:
 
 async def opened(make_engine: EngineFactory, **settings: object) -> tuple[BuilderEngine, object]:
     engine, _ = await session_engine(make_engine, [ScriptedReservation()], **settings)
-    assert engine.session_service is not None
-    return engine, await engine.session_service.open(ALICE, SessionRequest(app=APP, operation_ref="live"))
+    return engine, await engine.sessions.open(ALICE, SessionRequest(app=APP, operation_ref="live"))
 
 
 async def test_the_owner_reads_a_keyed_hash_and_an_admin_or_an_auditor_the_manifest(
@@ -87,8 +86,7 @@ async def test_errors_that_carry_a_session_job_carry_it_redacted(make_engine: En
 async def test_a_session_that_fails_after_payment_raises_its_job_redacted(make_engine: EngineFactory) -> None:
     refused = RunnerCallError("refused", "HTTP 503", payment_sent=True, manifest_ids=(RAW,), status_code=503)
     engine, _ = await session_engine(make_engine, [refused])
-    assert engine.session_service is not None
     with pytest.raises(JobFailed) as failed:
-        await engine.session_service.open(ALICE, SessionRequest(app=APP))
+        await engine.sessions.open(ALICE, SessionRequest(app=APP))
     assert RAW not in failed.value.job.model_dump_json()
     assert manifests(failed.value.job.attempts)[0].startswith(HASHED)

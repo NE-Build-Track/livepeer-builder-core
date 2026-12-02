@@ -87,7 +87,8 @@ def query_for(route: APIRoute) -> dict[str, str]:
 
 def path_of(route: APIRoute, job_id: str) -> str:
     """The route's path with an id that parses: the job's for ``{job_id}``, a name for any other."""
-    return re.sub(r"\{(\w+)\}", lambda name: job_id if name[1] == "job_id" else "sweep", route.path)
+    ids = ("job_id", "session_id")  # a session's id is its job's (ISS-27)
+    return re.sub(r"\{(\w+)(?::path)?\}", lambda name: job_id if name[1] in ids else "sweep", route.path)
 
 
 @pytest.fixture

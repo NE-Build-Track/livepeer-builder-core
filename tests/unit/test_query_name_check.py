@@ -176,7 +176,7 @@ async def test_the_check_is_no_parameter_of_any_published_operation(make_engine:
     checked = 0
     for app in await engine_apps(make_engine):
         for route in app.routes:
-            if isinstance(route, EngineRoute):
+            if isinstance(route, EngineRoute) and not route.passes_query:  # the session proxy has no check
                 checked += 1
                 [own] = check_of(route).query_params
                 assert own.field_info.include_in_schema is False, f"{sorted(route.methods)} {route.path}"
@@ -198,7 +198,7 @@ async def test_the_check_never_waits_for_a_worker_thread(make_engine: EngineFact
     checked = 0
     for app in await engine_apps(make_engine):
         for route in app.routes:
-            if isinstance(route, EngineRoute):
+            if isinstance(route, EngineRoute) and not route.passes_query:  # the session proxy has no check
                 checked += 1
                 assert inspect.iscoroutinefunction(check_of(route).call), (
                     f"{sorted(route.methods)} {route.path}"

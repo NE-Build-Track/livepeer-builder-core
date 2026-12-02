@@ -54,6 +54,7 @@ from livepeer_builder.contracts import (
     PaymentCheck,
     PaymentProbe,
     PriceInfo,
+    ProxiedRequest,
     PurgeReport,
     Reconciliation,
     ResultRef,
@@ -98,6 +99,7 @@ from livepeer_builder.errors import (
     ResultExpired,
     RunnerCallError,
     SecretReferenceNotKept,
+    SessionAppUnavailable,
     UnsupportedForBackend,
 )
 from livepeer_builder.runtime import BuilderEngine, JobStream
@@ -174,6 +176,7 @@ __all__ = [
     "ProviderError",
     "ProviderOutcomeUnknown",
     "ProviderUnavailable",
+    "ProxiedRequest",
     "PurgeReport",
     "Reconciliation",
     "ResultExpired",
@@ -184,6 +187,7 @@ __all__ = [
     "SecretRef",
     "SecretReferenceNotKept",
     "Session",
+    "SessionAppUnavailable",
     "SessionRequest",
     "SetAsideUsage",
     "SignedSession",

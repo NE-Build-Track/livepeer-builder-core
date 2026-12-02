@@ -108,7 +108,13 @@ from livepeer_builder.contracts.payments import (
 )
 from livepeer_builder.contracts.problems import ProblemBody
 from livepeer_builder.contracts.reserved import EngineEvent, EventPage
-from livepeer_builder.contracts.sessions import Session, SessionEnding, SessionRequest, SessionState
+from livepeer_builder.contracts.sessions import (
+    ProxiedRequest,
+    Session,
+    SessionEnding,
+    SessionRequest,
+    SessionState,
+)
 
 __all__ = [
     "CREDENTIAL_CUSTODIES",
@@ -179,6 +185,7 @@ __all__ = [
     "PriceInfo",
     "ProbeOutcome",
     "ProblemBody",
+    "ProxiedRequest",
     "PurgeReport",
     "Reconciliation",
     "Recovery",

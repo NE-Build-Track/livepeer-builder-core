@@ -9,7 +9,13 @@ from livepeer_builder.testing.clock import FixedClock
 from livepeer_builder.testing.discovery import FAKE_DISCOVERY_URL, FakeDiscoveryService, serve
 from livepeer_builder.testing.engine import make_engine
 from livepeer_builder.testing.fake_engine import FakeEngine
-from livepeer_builder.testing.fake_reservations import ScriptedReservation, ScriptedReservations
+from livepeer_builder.testing.fake_reservations import (
+    ScriptedProxiedReply,
+    ScriptedReply,
+    ScriptedReservation,
+    ScriptedReservations,
+)
+from livepeer_builder.testing.fake_sessions import FakeSessions
 from livepeer_builder.testing.fake_stream import FakeJobStream
 from livepeer_builder.testing.fakes import (
     FakeAllocationManager,
@@ -30,11 +36,14 @@ __all__ = [
     "FakeDiscoveryService",
     "FakeEngine",
     "FakeJobStream",
+    "FakeSessions",
     "FakeUsageSource",
     "FixedClock",
     "MemorySecretStore",
     "Raises",
     "Reply",
+    "ScriptedProxiedReply",
+    "ScriptedReply",
     "ScriptedReservation",
     "ScriptedReservations",
     "ScriptedStream",

@@ -24,6 +24,7 @@ from livepeer_builder.contracts import (
     NewAllocationKey,
     Operation,
     PaymentKey,
+    ProxiedRequest,
     ResourceRef,
     Runner,
     RunnerReply,
@@ -217,6 +218,24 @@ class Reservation(Protocol):
     async def stop(self) -> None:
         """End the funding and tell the orchestrator, once. Never raises."""
         ...
+
+    async def forward(self, request: ProxiedRequest) -> "ProxiedReply":
+        """``request`` to the app at ``app_url``, no redirect followed. An app that cannot be reached is
+        ``SessionAppUnavailable``; once the reservation is stopped, a reply still streaming ends."""
+        ...
+
+
+class ProxiedReply(Protocol):
+    """A session app's answer, streamed: its status, its headers as ``from_app`` passes them, its body."""
+
+    status_code: int
+    headers: tuple[tuple[str, str], ...]
+
+    def chunks(self) -> AsyncIterator[bytes]:
+        """The body as it arrives; it ends early, without an error, when the session ends under it."""
+        ...
+
+    async def aclose(self) -> None: ...
 
 
 class SessionAddresses(Protocol):
@@ -420,8 +439,22 @@ class EventFeed(Protocol):
 
 
 class SessionManager(Protocol):
-    """Persistent runner sessions, proxied by the engine (M4, ISS-27)."""
+    """Persistent runner sessions, proxied by the engine (M4, ISS-27). ``jobs.run`` opens, closes and uses
+    a session, and ``jobs.read`` reads one (D70 point 3); another actor's is ``NotFound``."""
 
     async def open(self, actor: ActorContext, request: SessionRequest) -> Session: ...
 
     async def close(self, actor: ActorContext, session_id: UUID) -> Session: ...
+
+    async def get(self, actor: ActorContext, session_id: UUID) -> Session: ...
+
+    async def list_sessions(
+        self, actor: ActorContext, *, limit: int = 50, cursor: str | None = None
+    ) -> Sequence[Session]:
+        """Newest first; ``cursor`` continues after a page's last session (ISS-29)."""
+        ...
+
+    async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> "ProxiedReply":
+        """One request to an open session's app, its answer streamed back. The traffic restarts the idle
+        timer, and a session that is not open is ``NotFound``."""
+        ...

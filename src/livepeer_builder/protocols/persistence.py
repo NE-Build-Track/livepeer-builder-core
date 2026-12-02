@@ -290,8 +290,11 @@ class SessionRepo(Protocol):
 
     async def get_session(self, session_id: UUID) -> Session | None: ...
 
-    async def list_sessions(self, tenant_id: str, actor_id: str | None, limit: int = 50) -> list[Session]:
-        """Newest first: a tenant's, or one actor's."""
+    async def list_sessions(
+        self, tenant_id: str, actor_id: str | None, limit: int = 50, after: UUID | None = None
+    ) -> list[Session]:
+        """Newest first by ``(created_at, id)``: a tenant's, or one actor's. ``after`` continues after that
+        session; one the list does not hold is ``InvalidCursor``."""
         ...
 
     async def save_session(self, session: Session, control_secret_ref: SecretRef | None) -> None:

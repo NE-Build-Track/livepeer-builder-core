@@ -439,6 +439,14 @@ class SdkRunnerStream:
     def timings(self) -> CallTimings:
         return self._events.timer.timings
 
+    @property
+    def released(self) -> bool:
+        """The payment loop ended on its own with ``True``: a renewal answered 404 (T17)."""
+        funding = self._funding
+        if funding is None or not funding.done() or funding.cancelled() or funding.exception() is not None:
+            return False
+        return funding.result() is True
+
     def __aiter__(self) -> AsyncIterator[bytes]:
         return self._iterate()
 

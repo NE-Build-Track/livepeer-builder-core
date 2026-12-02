@@ -76,6 +76,7 @@ class _Ending:
 _SUCCEEDED = _Ending("succeeded")
 _STOPPED = "the caller stopped reading the stream"
 _DISCONNECTED = "the client disconnected"
+_RELEASED = "the orchestrator released the session that paid for the stream while it ran"
 
 
 class _Timeout(Exception):
@@ -383,6 +384,11 @@ class JobStream:
             ending = _Ending(
                 "refused" if status == 503 else "http", "Runner returned HTTP error", status_code=status
             )
+        # read before the runner stream closes, which stops its funding (T17): a stream whose paying session
+        # the orchestrator released may not have run to its end, however cleanly the runner ended it
+        released = ending.outcome == "succeeded" and self._stream.released
+        if released:
+            ending = _Ending("abandoned", _RELEASED)
         await self._stop_runner()
         await self._store_attempt(ending.outcome, ending.status_code)
         if ending.outcome == "succeeded":
@@ -403,6 +409,7 @@ class JobStream:
                 status_code=ending.status_code,
                 body=ending.body[:BODY_LIMIT] if ending.body else None,
                 payment_sent=any_paid,
+                reason="released" if released else None,
             )
             if self._returned_http_error:  # a paid 502 or 504 may still be running behind the proxy (D52)
                 # recorded as a raised runner error would be: a 404 or 409 that ends a job is ``refused``

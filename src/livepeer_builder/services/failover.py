@@ -88,7 +88,7 @@ async def recover_interrupted(store: JobRepo, clock: Clock) -> int:
         if unstarted and await store.requeue_unstarted(job.id, MAX_CLAIMS):
             requeued += 1
             continue
-        state, failure = interrupted_end(job.attempts)
+        state, failure = interrupted_end(job.attempts, session=job.mode == "session")
         await store.finish_job(job.id, state, failure, None, clock.now())
         recovered += 1
     if recovered or requeued:
@@ -99,16 +99,18 @@ async def recover_interrupted(store: JobRepo, clock: Clock) -> int:
     return recovered
 
 
-def interrupted_end(attempts: Sequence[Attempt]) -> tuple[JobState, Failure]:
+def interrupted_end(attempts: Sequence[Attempt], *, session: bool = False) -> tuple[JobState, Failure]:
     """How a job ends that the engine stopped running and will not run again: ``uncertain`` if it may
     hold a payment for work with an unknown outcome. A restart ends a ``running`` job so, and the async
     worker ends so a job it stopped before its first attempt that cannot go back to the queue.
 
     The reason says which (ISS-28, D71): ``final_save_failed`` when the last attempt had succeeded, so the
     runner answered and the engine lost the job's end (G3), and ``restart`` otherwise. A failed final save
-    is never ``succeeded``: the caller may never have had the answer."""
+    is never ``succeeded``: the caller may never have had the answer. A ``session`` job's succeeded attempt
+    is its reservation, not an answer: the session was open when the engine stopped, so it is ``restart``,
+    ``uncertain`` when it was paid (ISS-27, ISS-28)."""
     last = max(attempts, key=lambda attempt: attempt.number, default=None)
-    answered = last is not None and last.outcome == "succeeded"
+    answered = not session and last is not None and last.outcome == "succeeded"
     failure = Failure(
         kind="interrupted",
         message=(

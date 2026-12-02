@@ -87,6 +87,7 @@ CLASSIFICATION: list[tuple[str, Job, str | None, str | None]] = [
     ("engine error, paid", job("uncertain", "runner_error", attempt(1, "in_flight", paid=True)), "execution", "check"),
     ("stream abandoned, unpaid", job("failed", "abandoned", attempt(1, "abandoned")), "execution", "final"),
     ("stream abandoned, paid", job("uncertain", "abandoned", attempt(1, "abandoned", paid=True)), "execution", "check"),
+    ("stream released by the orchestrator (T17)", job("uncertain", "abandoned", attempt(1, "abandoned", paid=True), reason="released"), "execution", "check"),
     ("cancelled while queued", job("failed", "abandoned", reason="cancelled", mode="async"), "execution", "final"),
     ("restart, unpaid", job("failed", "interrupted", attempt(1, "in_flight"), reason="restart"), "execution", "final"),
     ("restart, paid", job("uncertain", "interrupted", attempt(1, "in_flight", paid=True), reason="restart"), "execution", "check"),

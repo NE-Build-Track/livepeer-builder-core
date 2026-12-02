@@ -180,6 +180,13 @@ class RunnerStream(Protocol):
     @property
     def payment_sent(self) -> bool: ...
 
+    @property
+    def released(self) -> bool:
+        """The orchestrator released the session that paid for the stream while it ran: a metered
+        stream's renewal answered 404 (T17). The work may not have run to its end, whatever the runner
+        then sent. Read before ``aclose``, which stops the funding."""
+        ...
+
     def __aiter__(self) -> AsyncIterator[bytes]: ...
 
     async def aclose(self) -> None: ...

@@ -196,9 +196,9 @@ that fails `finish_job` once (failed final save); `FixedClock`; the SDK's `PAYME
 [ ] usage confirming an unknown session leaves an uncertain job uncertain (no success from payment)
 [ ] finish_job on an ended job changes nothing (store, both backends)
 [ ] stream: each D34–D40 end gives the documented category and recovery
-[ ] T17: a metered stream released by the orchestrator, then ended cleanly → uncertain / released
+[x] T17: a metered stream released by the orchestrator, then ended cleanly → uncertain / released
 [ ] async: queued job across a restart → resume; result_not_stored → reporting / check   (ISS-26)
-[ ] persistent: each #73 session end → the row above                            [?] blocked on ISS-27
+[x] persistent: each session end → its row (ISS-27; a released session is succeeded, see the plan)
 [ ] a same-ref retry re-dispatches only when recovery == retry (ISS-14)
 [x] boundary errors: 400/401/403/422/503 bodies carry category and recovery
 [x] REST: every recovery == retry answer has Retry-After; no check or operator answer has one

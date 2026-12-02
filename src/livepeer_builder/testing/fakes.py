@@ -124,6 +124,7 @@ class StreamScript:
     manifest_ids: tuple[str, ...] = ("manifest-1",)
     payment_sent: bool = True
     timings: CallTimings | None = None
+    released: bool = False  # the orchestrator released the paying session while the stream ran (T17)
     open_delay_s: float = 0.0
     honors_deadline: bool = True
 
@@ -157,6 +158,10 @@ class ScriptedStream:
     @property
     def payment_sent(self) -> bool:
         return self._script.payment_sent
+
+    @property
+    def released(self) -> bool:
+        return self._script.released
 
     def __aiter__(self) -> AsyncIterator[bytes]:
         return self._iterate()

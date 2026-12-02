@@ -107,7 +107,8 @@ from livepeer_builder.contracts.payments import (
     WalletReport,
 )
 from livepeer_builder.contracts.problems import ProblemBody
-from livepeer_builder.contracts.reserved import EngineEvent, EventPage, Session, SessionRequest
+from livepeer_builder.contracts.reserved import EngineEvent, EventPage
+from livepeer_builder.contracts.sessions import Session, SessionEnding, SessionRequest, SessionState
 
 __all__ = [
     "CREDENTIAL_CUSTODIES",
@@ -190,8 +191,10 @@ __all__ = [
     "SecretRef",
     "SeenActor",
     "Session",
+    "SessionEnding",
     "SessionMatch",
     "SessionRequest",
+    "SessionState",
     "SetAsideReason",
     "SetAsideUsage",
     "SignedSession",

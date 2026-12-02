@@ -53,6 +53,8 @@ from livepeer_builder.protocols import (
     Clock,
     CredentialResolver,
     JobRepo,
+    Reservation,
+    ReservationTransport,
     RunnerStream,
     RunnerTransport,
     SelectionPolicy,
@@ -125,11 +127,13 @@ class Dispatcher:
         request: JobRequest,
         attempts: list[Attempt],
         claim: int | None = None,
+        persistent: bool = False,
     ) -> tuple[Candidates, PaymentKey]:
         """Who could run this, and with which credential. Fails the job (before payment) when nobody
         can. An async job (``claim``) is not failed for what may pass: that is ``NotNow``."""
         try:
-            return await self._runners.choose(job.id, actor, request, queued=claim is not None)
+            queued = claim is not None
+            return await self._runners.choose(job.id, actor, request, queued=queued, persistent=persistent)
         except Nobody as nobody:
             failed = await self.fail(job, attempts, nobody.kind, str(nobody), claim=claim)
             raise failed from nobody
@@ -366,6 +370,40 @@ class Dispatcher:
                 await run_shielded(self._discard_opened(opened, attempts[-1]))
                 raise
             return opened, request.first_byte_timeout_s - (loop.time() - started)
+        raise await self._exhausted(job, attempts, cast(RunnerCallError, last))
+
+    async def reserve(
+        self,
+        job: Job,
+        actor: ActorContext,
+        request: JobRequest,
+        attempts: list[Attempt],
+        via: ReservationTransport,
+    ) -> Reservation:
+        """A session's reservation (ISS-27): ``open``, for a persistent runner, with the same failover."""
+        candidates, credential = await self._candidates(job, actor, request, attempts, persistent=True)
+        last: RunnerCallError | None = None
+        for number, runner in enumerate(candidates, start=1):
+            await self._start_attempt(job, number, runner, credential, attempts)
+            recorder = SignedSessionRecorder(self._store, attempts)
+            try:
+                held = await via.reserve(runner, credential.token, recorder, timeout_s=request.timeout_s)
+            except RunnerCallError as error:
+                failed = await self._attempt_failed(job, attempts, error, runner, candidates)
+                if failed is not None:
+                    raise failed from error
+                last = error
+                continue
+            paid = with_evidence(attempts[-1], held.manifest_ids, held.payment_sent)
+            attempts[-1] = paid.model_copy(
+                update={"outcome": "succeeded", "status_code": 200, "ended_at": self._clock.now()}
+            )
+            try:
+                await self._store.finish_attempt(attempts[-1])
+            except BaseException:
+                await run_shielded(held.stop())
+                raise
+            return held
         raise await self._exhausted(job, attempts, cast(RunnerCallError, last))
 
     async def _discard_opened(self, opened: RunnerStream, attempt: Attempt) -> None:

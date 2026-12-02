@@ -287,4 +287,29 @@ job_results = Table(
 )
 Index("lpb_job_results_expires", job_results.c.expires_at)
 
+# -- 0020: persistent sessions (ISS-27, D70) -------------------------------------------------------------
+
+# One row per session; its job is the job row with mode "session". ``control_secret_ref`` names the
+# SecretStore entry that holds the session's stop address (P2: never on a record), for a stop after a
+# restart, and is cleared when the session ends.
+sessions = Table(
+    "lpb_sessions",
+    metadata,
+    Column("id", String(36), primary_key=True),
+    Column("job_id", String(36), ForeignKey(JOB_ID, ondelete="CASCADE"), nullable=False),
+    Column("tenant_id", String(ID), nullable=False),
+    Column("actor_id", String(ID), nullable=False),
+    Column("app", String(ID), nullable=False),
+    Column("state", String(16), nullable=False),
+    Column("ending", String(16), nullable=True),
+    Column("max_duration_s", Integer, nullable=False),
+    Column("idle_timeout_s", Integer, nullable=False),
+    Column("control_secret_ref", Text, nullable=True),
+    Column("created_at", UTCDateTime, nullable=False),
+    Column("opened_at", UTCDateTime, nullable=True),
+    Column("closed_at", UTCDateTime, nullable=True),
+)
+Index("lpb_sessions_owner", sessions.c.tenant_id, sessions.c.actor_id, sessions.c.created_at)
+Index("lpb_sessions_state", sessions.c.state)
+
 VERSION_TABLE = "lpb_alembic_version"

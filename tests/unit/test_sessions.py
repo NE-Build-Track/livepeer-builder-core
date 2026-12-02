@@ -1,0 +1,279 @@
+"""ISS-27, slice 3: a session is a job that holds one paid reservation (``services/sessions.py``, D70).
+
+The engine opens a session on a persistent runner through the paid call's failover, holds its stop address
+in the SecretStore, and ends it at the first of its owner's close, its idle and total limits, the end of
+its funding, and the engine's stop. Its job (mode ``session``) carries the attempts and the payment
+evidence as any job does, and ends ``succeeded`` once the session it held ends.
+"""
+
+import asyncio
+from collections.abc import Sequence
+from uuid import uuid4
+
+import pytest
+
+from livepeer_builder import EngineSupply
+from livepeer_builder.contracts import (
+    OPERATION_REPLAYED,
+    ActorContext,
+    JobRequest,
+    Runner,
+    SecretRef,
+    SessionRequest,
+)
+from livepeer_builder.errors import (
+    InvalidRequest,
+    JobFailed,
+    NoCapacity,
+    NotFound,
+    NotImplementedInMilestone,
+    OperationConflict,
+    RunnerCallError,
+)
+from livepeer_builder.runtime import BuilderEngine
+from livepeer_builder.runtime.session_parts import StoredSessionAddresses
+from livepeer_builder.services.sessions import SessionService
+from livepeer_builder.testing import (
+    MemorySecretStore,
+    ScriptedReservation,
+    ScriptedReservations,
+    ScriptedTransport,
+    runner,
+)
+from tests.conftest import EngineFactory, allot
+from tests.unit.test_job_deadline import LoopTime, loop_time  # noqa: F401 - loop_time: a fixture
+
+APP = "example/live"
+ALICE = ActorContext(actor_id="alice", permissions=frozenset({"jobs.run", "jobs.read", "costs.read"}))
+BOB = ActorContext(actor_id="bob", permissions=ALICE.permissions)
+ADMIN = ActorContext(actor_id="operator", credential_kind="clearinghouse_admin")
+
+
+def persistent(name: str = "live-1") -> Runner:
+    return runner(
+        app=APP, url=f"https://{name}.example/apps/{name}/session", orchestrator_url=f"https://{name}.example"
+    ).model_copy(update={"mode": "persistent"})
+
+
+async def session_engine(
+    make_engine: EngineFactory,
+    steps: Sequence[ScriptedReservation | RunnerCallError],
+    *runners: Runner,
+    secrets: MemorySecretStore | None = None,
+    **settings: object,
+) -> tuple[BuilderEngine, ScriptedReservations]:
+    transport = ScriptedReservations(reservations=list(steps))
+    supply = EngineSupply(transport=transport, secret_store=secrets or MemorySecretStore())
+    engine = await make_engine(runners or (persistent(),), supply=supply, **settings)
+    await allot(engine, ALICE, BOB)
+    assert isinstance(engine.session_service, SessionService)
+    return engine, transport
+
+
+async def settled() -> None:
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+async def test_a_session_opens_on_a_persistent_runner_and_its_job_holds_the_reservation(
+    make_engine: EngineFactory,
+) -> None:
+    held = ScriptedReservation()
+    engine, transport = await session_engine(make_engine, [held])
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    assert (session.state, session.proxy_path) == ("open", f"/v1/sessions/{session.id}/app")
+    job = await engine.jobs.get(ALICE, session.job_id)
+    assert (job.mode, job.state, [a.outcome for a in job.attempts]) == ("session", "running", ["succeeded"])
+    assert job.attempts[0].sessions[0].manifest_id == "manifest-1"  # the payment evidence, as a job's
+    shown = session.model_dump_json() + job.model_dump_json()
+    assert held.app_url not in shown and held.control_url not in shown  # P2: never on a record
+    assert transport.calls == [(persistent().url, transport.calls[0][1])]
+
+
+async def test_an_app_no_persistent_runner_serves_fails_before_payment(make_engine: EngineFactory) -> None:
+    engine, transport = await session_engine(make_engine, [], runner(app=APP))
+    with pytest.raises(JobFailed, match="no persistent runner") as failed:
+        await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    assert failed.value.job.failure is not None and failed.value.job.failure.kind == "no_offering"
+    assert transport.calls == []
+    (listed,) = await engine.session_service.list_sessions(ALICE)
+    assert (listed.state, listed.ending) == ("failed", "open_failed")
+
+
+async def test_a_reserve_refused_after_signing_fails_over_to_another_orchestrator(
+    make_engine: EngineFactory,
+) -> None:
+    refused = RunnerCallError(
+        "refused", "HTTP 503", payment_sent=True, manifest_ids=("m-refused",), status_code=503
+    )
+    engine, transport = await session_engine(
+        make_engine, [refused, ScriptedReservation()], persistent("live-1"), persistent("live-2")
+    )
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    job = await engine.jobs.get(ALICE, session.job_id)
+    assert [a.outcome for a in job.attempts] == ["refused", "succeeded"]
+    assert len({url for url, _ in transport.calls}) == 2
+
+
+async def test_the_session_limits_refuse_before_any_reserve(make_engine: EngineFactory) -> None:
+    engine, transport = await session_engine(
+        make_engine, [ScriptedReservation(session_id=f"s-{n}") for n in range(3)], max_sessions_per_actor=2
+    )
+    await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    with pytest.raises(NoCapacity, match="actor"):
+        await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    assert len(transport.calls) == 2
+    await engine.session_service.open(BOB, SessionRequest(app=APP))  # another actor has slots of its own
+
+
+async def test_a_request_past_a_ceiling_is_refused(make_engine: EngineFactory) -> None:
+    engine, _ = await session_engine(make_engine, [], session_max_duration_s=60)
+    with pytest.raises(InvalidRequest, match="LPB_SESSION_MAX_DURATION_S"):
+        await engine.session_service.open(ALICE, SessionRequest(app=APP, max_duration_s=61))
+
+
+async def test_a_repeated_open_answers_the_same_session_and_another_request_is_a_conflict(
+    make_engine: EngineFactory,
+) -> None:
+    engine, transport = await session_engine(make_engine, [ScriptedReservation()])
+    first = await engine.session_service.open(ALICE, SessionRequest(app=APP, operation_ref="live-1"))
+    OPERATION_REPLAYED.set(False)
+    again = await engine.session_service.open(ALICE, SessionRequest(app=APP, operation_ref="live-1"))
+    assert again == first and OPERATION_REPLAYED.get() and len(transport.calls) == 1
+    with pytest.raises(OperationConflict):
+        await engine.session_service.open(
+            ALICE, SessionRequest(app=APP, operation_ref="live-1", idle_timeout_s=5)
+        )
+    with pytest.raises(InvalidRequest, match=r"sessions\.open"):
+        await engine.jobs.run(ALICE, JobRequest(app=APP, mode="session"))
+
+
+async def test_a_close_stops_the_reservation_once_and_ends_the_job(make_engine: EngineFactory) -> None:
+    held = ScriptedReservation()
+    engine, _ = await session_engine(
+        make_engine, [held, ScriptedReservation(session_id="s-2")], max_sessions_per_actor=1
+    )
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    closed = await engine.session_service.close(ALICE, session.id)
+    assert (closed.state, closed.ending, held.stops) == ("closed", "closed", 1)
+    assert await engine.session_service.close(ALICE, session.id) == closed  # as it ended
+    assert (await engine.jobs.get(ALICE, session.job_id)).state == "succeeded"
+    await engine.session_service.open(ALICE, SessionRequest(app=APP))  # its slot is free again
+
+
+@pytest.mark.parametrize(
+    ("end", "ending", "stops"), [("release", "released", 0), ("stop_funding", "funding_stopped", 1)]
+)
+async def test_the_end_of_the_funding_ends_the_session(
+    make_engine: EngineFactory, end: str, ending: str, stops: int
+) -> None:
+    held = ScriptedReservation()
+    engine, _ = await session_engine(make_engine, [held])
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    getattr(held, end)()
+    await settled()
+    ended = await engine.session_service.get(ALICE, session.id)
+    assert (ended.state, ended.ending, held.stops) == ("closed", ending, stops)
+
+
+async def test_idle_and_max_duration_end_a_session_on_the_loops_clock(
+    make_engine: EngineFactory,
+    loop_time: LoopTime,  # noqa: F811
+) -> None:
+    idle, long = ScriptedReservation(session_id="s-idle"), ScriptedReservation(session_id="s-long")
+    engine, _ = await session_engine(make_engine, [idle, long])
+    quiet = await engine.session_service.open(
+        ALICE, SessionRequest(app=APP, idle_timeout_s=30, max_duration_s=600)
+    )
+    busy = await engine.session_service.open(
+        BOB, SessionRequest(app=APP, idle_timeout_s=30, max_duration_s=60)
+    )
+    for _ in range(3):  # bob's traffic keeps his session from going idle, until its whole time is up
+        loop_time.advance(25)
+        engine.session_service.touch(busy.id)
+        await settled()
+    assert (await engine.session_service.get(ALICE, quiet.id)).ending == "idle"
+    assert (await engine.session_service.get(BOB, busy.id)).ending == "max_duration"
+
+
+async def test_the_engines_stop_closes_open_sessions(make_engine: EngineFactory) -> None:
+    held = ScriptedReservation()
+    engine, _ = await session_engine(make_engine, [held])
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    await engine.session_service.drain()
+    ended = await engine.session_service.get(ALICE, session.id)
+    assert (ended.ending, held.stops) == ("engine_stopped", 1)
+
+
+async def test_a_restart_stops_what_it_finds_open_from_the_stored_address(make_engine: EngineFactory) -> None:
+    held, secrets = ScriptedReservation(), MemorySecretStore()
+    engine, _ = await session_engine(make_engine, [held], secrets=secrets)
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    # a second engine on the same stores, as after a crash: the first never ended its session
+    later, again = await session_engine(make_engine, [], secrets=secrets)
+    await later.jobs.recover_interrupted()  # as start() does, before the sessions
+    assert await later.session_service.recover() == 1
+    assert again.stopped_addresses == [held.control_url]
+    recovered = await later.session_service.get(ALICE, session.id)
+    assert (recovered.state, recovered.ending) == ("closed", "interrupted")
+    job = await later.jobs.get(ALICE, session.job_id)
+    assert (job.state, job.failure and job.failure.kind) == ("uncertain", "interrupted")  # it had paid
+
+
+async def test_another_actors_session_is_not_found_and_an_admin_lists_every_actors(
+    make_engine: EngineFactory,
+) -> None:
+    engine, _ = await session_engine(make_engine, [ScriptedReservation()])
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    for call in (engine.session_service.get, engine.session_service.close):
+        with pytest.raises(NotFound):
+            await call(BOB, session.id)
+    assert [item.id for item in await engine.session_service.list_sessions(ADMIN)] == [session.id]
+    assert await engine.session_service.list_sessions(BOB) == []
+
+
+async def test_engine_sessions_stays_reserved_until_the_routes_and_proxy_land(
+    make_engine: EngineFactory,
+) -> None:
+    """No session opens through ``engine.sessions`` or ``POST /v1/sessions`` yet: one opened there could be
+    neither used nor closed over HTTP. The engine's own service runs (and recovers and drains) all the same."""
+    engine, transport = await session_engine(make_engine, [ScriptedReservation()])
+    with pytest.raises(NotImplementedInMilestone):
+        await engine.sessions.open(ALICE, SessionRequest(app=APP))
+    assert transport.calls == []
+
+
+class NoKeyStore(MemorySecretStore):
+    """The built-in store without LPB_SECRET_KEY: it stores nothing."""
+
+    async def put(self, name: str, secret: str) -> SecretRef:
+        raise InvalidRequest("storing secrets needs LPB_SECRET_KEY (encrypted database store)")
+
+
+async def test_without_a_secret_key_the_stop_address_is_held_in_memory() -> None:
+    """Refusing the open there would waste the payment already made: the session runs, and only the stop
+    after a restart is lost."""
+    session_id, other = uuid4(), uuid4()
+    addresses = StoredSessionAddresses(NoKeyStore())
+    ref = await addresses.keep(session_id, "https://orch.example/session/s-1/control")
+    assert (
+        "orch.example" not in ref.ref
+        and await addresses.read(ref) == "https://orch.example/session/s-1/control"
+    )
+    await addresses.forget(ref)
+    with pytest.raises(NotFound):  # as after a restart: recovery skips the stop
+        await addresses.read(ref)
+    kept = StoredSessionAddresses(MemorySecretStore())
+    stored = await kept.keep(other, "https://orch.example/control")
+    assert await kept.read(stored) == "https://orch.example/control"
+    await kept.forget(stored)
+
+
+async def test_an_engine_whose_transport_cannot_reserve_builds_no_session_service(
+    make_engine: EngineFactory,
+) -> None:
+    engine = await make_engine((persistent(),), supply=EngineSupply(transport=ScriptedTransport()))
+    assert engine.session_service is None
+    with pytest.raises(NotImplementedInMilestone):
+        await engine.sessions.open(ALICE, SessionRequest(app=APP))

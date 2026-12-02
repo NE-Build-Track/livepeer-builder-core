@@ -1037,16 +1037,45 @@ room for that id without a new table.
 
 ## Persistent sessions
 
-Reserved for M4 (ISS-27). `sessions.open(actor, SessionRequest)` reserves a runner session through
-the SDK (`reserve_session`), and the SDK funds it with time-based payments until it is closed. **The
-engine proxies all traffic**: HTTP, SSE and WebSocket go through `Session.proxy_path`, with the actor
-authenticated on every request. Clients never receive the runner's `app_url`. Each session is a job
-whose cost grows while it is open (the same payment session, many signings), so its cost reaches
-`corrected`. Limits: `max_duration_s`, `idle_timeout_s`, and concurrent sessions per actor.
-Funding lives in the engine process, so an engine restart lets the session lapse. Persistent
-sessions are distinct from continuous media streaming, which is stretch scope. Today
-`POST /v1/sessions` answers 501, after the caller's `jobs.run` permission is checked (ISS-29): a caller
-without it is refused 403.
+A session (ISS-27, D70) is a job that holds one paid reservation of a persistent runner. The engine
+reserves it, keeps it funded, proxies its traffic and ends it; a caller holds the `Session` and its
+`proxy_path`, never the runner's `app_url` or `control_url` (D9, P2). Persistent sessions are distinct
+from continuous media streaming, which is stretch scope.
+
+**Built, not yet served.** The engine builds its session service (`services/sessions.py`) when it runs
+jobs, its transport reserves persistent runners and its store keeps sessions; it ends what a restart left
+open and closes what is open when it stops. Until the session routes and their proxy land (ISS-27's next
+slice), `engine.sessions.open` and `POST /v1/sessions` still answer 501, after the caller's `jobs.run`
+permission is checked (ISS-29; without it, 403): a session opened there could be neither used nor closed
+over HTTP. What follows is what the service does, and what those calls will do.
+
+**Opening.** `sessions.open(actor, SessionRequest)` needs `jobs.run`. Before anything is written or paid,
+it refuses a `max_duration_s` past `LPB_SESSION_MAX_DURATION_S` and an `idle_timeout_s` past
+`LPB_SESSION_MAX_IDLE_S` (400), and a session past `LPB_MAX_SESSIONS` or the actor's
+`LPB_MAX_SESSIONS_PER_ACTOR` (`NoCapacity`, 503). A repeated `operation_ref` answers the session it
+names, in any state (D70 point 5), with `Idempotent-Replayed`; another request under it is
+`operation_conflict`, and one that never reached a runner is superseded (D57). The job is written with
+mode `session` (its id is the session's) and the session `opening`; then the engine reserves one of the
+app's persistent runners through its own paid call (`adapters/reservation.py`): the attempts, the
+payment evidence stored before signing (D54), the refusals that fail over to another orchestrator (D52)
+and the cap on paid failover (D55) are a job's. An app no persistent runner serves fails
+`no_offering`. The session is `open` once its stop address is kept apart from every record
+(`SessionAddresses`: the SecretStore, under the session's name). The built-in store keeps nothing without
+`LPB_SECRET_KEY`: the address is then held in memory, and only the stop after a restart is lost (refusing
+the open there would come after its payment). A job with mode `session` sent to
+`jobs.run` is refused: a session is opened with `sessions.open`.
+
+**Ending.** A session ends at the first of: its owner's `sessions.close`; `idle_timeout_s` with no
+traffic through its proxy; `max_duration_s` after it opened; the orchestrator's release (a renewal
+answered 404: `released`); a renewal refused for good (any other 4xx but 408 and 429:
+`funding_stopped`, D70 point 8); and the engine's stop (`engine_stopped`, after at most
+`LPB_SESSION_DRAIN_TIMEOUT_S`). The engine stops funding it and tells the orchestrator to stop it (not
+after a release), records `state` `closed` with its `ending` and `closed_at`, forgets its stop address and
+ends its job `succeeded`: the session was open and paid for. One that never opened is `failed` /
+`open_failed`, and its job says why. Funding lives in the engine process: a restart ends every session
+it finds open `interrupted`, after a best-effort stop from its kept address, and resolves its job as
+any job left running (`uncertain` when anything may have paid). `get` and `list_sessions` read them back
+(another actor's is `not_found`; an admin of the engine lists every actor's). Its cost is the job's.
 
 **A job never reaches a persistent runner** (ISS-27, defect P1). A persistent runner's `url` is its
 orchestrator's reserve route, so immediate, streamed and queued jobs leave every runner whose `mode` is

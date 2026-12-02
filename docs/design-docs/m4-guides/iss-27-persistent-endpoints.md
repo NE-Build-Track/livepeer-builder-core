@@ -183,7 +183,7 @@ Defects (red first)
 [x] P1 jobs.run on a persistent-only app: no_offering, no request sent, no signing
 [ ] P2 a non-admin job read of a session attempt shows no raw manifest_id
 Open
-[ ] open on a free persistent runner: Session open, job running, proxy_path set, no app_url anywhere
+[x] open on a free persistent runner: Session open, job running, proxy_path set, no app_url anywhere
 [ ] open stores the manifest as unknown before signing; a failed intent write signs nothing (D54)
 [ ] reserve refused after signing (503 capacity) fails over to another orchestrator; failed_after_payment
 [ ] paid failover stops at LPB_MAX_PAID_ATTEMPTS (D55)
@@ -200,12 +200,12 @@ Traffic
 Funding and endings
 [ ] renewals continue while open; no evidence write per renewal
 [ ] renewal 404: ending released, job succeeded, client socket closed with the ending
-[ ] renewal 403/409: ending funding_stopped; stop sent
+[x] renewal 403/409: ending funding_stopped; stop sent
 [ ] renewal 5xx: retried each cycle; the session ends only on release
-[ ] close: funding stopped, POST control_url/stop once, ending closed
-[ ] idle_timeout and max_duration fire on the virtual clock
-[ ] engine.stop closes open sessions after the drain window
-[ ] restart with an open session: job uncertain, best-effort stop from the SecretStore ref
+[x] close: funding stopped, POST control_url/stop once, ending closed
+[x] idle_timeout and max_duration fire on the virtual clock
+[x] engine.stop closes open sessions after the drain window
+[x] restart with an open session: job uncertain, best-effort stop from the SecretStore ref
 [ ] no log line or record contains app_url or control_url (structural scan)
 Cost
 [ ] JobCost pending while open; projected after close

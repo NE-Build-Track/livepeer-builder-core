@@ -51,6 +51,7 @@ from livepeer_builder.contracts import (
     RunnerGPU,
     SecretRef,
 )
+from livepeer_builder.runtime.session_parts import StoredSessionAddresses
 from livepeer_builder.services.discovery import MostCapacityFirst
 from livepeer_builder.services.payments import PaymentsService
 from livepeer_builder.services.policy import DefaultPolicy
@@ -87,6 +88,8 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "ActorCommandRepo": (SqlStore,),
     "UsageOnceRepo": (SqlStore,),
     "UsageSetAsideRepo": (SqlStore,),
+    "SessionRepo": (SqlStore,),
+    "SessionAddresses": (StoredSessionAddresses,),
     "ReservationTransport": (SdkRunnerTransport,),
     "Reservation": (SdkReservation,),
     "CostSnapshot": (SqlCostSnapshot,),

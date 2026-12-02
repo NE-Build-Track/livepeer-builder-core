@@ -13,7 +13,8 @@
 - **Branches:** one pull request per slice of the guide, stacked with ISS-28, ISS-29 and ISS-30 in
   dependency order, each based on the one before it: P1 (`tasks/m4/iss-27-p1-persistent-runners`, on
   `releases/m4`), then the reservation adapter, the session service, the routes and the WebSocket relay.
-- **Progress:** slices 1 (defect P1) and 2 (the reservation adapter) of 5 are built.
+- **Progress:** slices 1 (defect P1), 2 (the reservation adapter) and 3 (the session service) of 5 are
+  built.
 
 ## Goal
 
@@ -54,12 +55,34 @@ From ISS-27, as amended on 13 November 2026.
   protocols are `ReservationTransport` and `Reservation`, signing inside a runner call as a stream's
   `open` is (D84's ports unchanged). Shown by `tests/unit/test_reservation.py`, against the loopback
   harness.
-- [ ] Slice 3: `SessionService`, the store, limits, endings, recovery, the embedded `SessionManager` and
-  the FakeEngine's parity.
-- [ ] Slice 4: the REST routes, the HTTP and SSE proxy, P2 redaction, the documents.
+- [x] **2 December 2026, slice 3: the session service.** `services/sessions.py` opens a session as a job
+  with mode `session` (its id is the session's), through the dispatcher's paid call (`Dispatcher.reserve`:
+  the job's attempts, D54's evidence before signing, D52's failover and D55's cap) on the app's persistent
+  runners alone (`discovery.session_runners`). It refuses a request past `LPB_SESSION_MAX_DURATION_S` or
+  `LPB_SESSION_MAX_IDLE_S` (400) and a session past `LPB_MAX_SESSIONS` or `LPB_MAX_SESSIONS_PER_ACTOR`
+  (503) before anything is written; a repeated `operation_ref` answers the session it names (D70 point
+  5). The stop address is kept through the `SessionAddresses` port (the SecretStore, by the session's
+  name), never on a record. A session ends at the first of its owner's close, `idle_timeout_s` with no
+  traffic, `max_duration_s` (both on the event loop's clock), the orchestrator's release, a renewal
+  refused for good (Q8) and the engine's stop (`LPB_SESSION_DRAIN_TIMEOUT_S`); its job then ends
+  `succeeded`. A restart ends each session it finds open `interrupted`, after a stop from its kept
+  address, once the job recovery resolved its job. The store is `lpb_sessions` (migration 0020). A job
+  request with mode `session` is refused. `engine.sessions` stays reserved until slice 4 (see the
+  decision log). Shown by `tests/unit/test_sessions.py`, with `testing.ScriptedReservations`.
+- [ ] Slice 4: the REST routes, the HTTP and SSE proxy, P2 redaction, `engine.sessions` served, the
+  embedded `SessionManager` with `get` and `list_sessions`, the FakeEngine's parity, the documents.
 - [ ] Slice 5: the WebSocket relay, `websockets` in `[server]`, and the live evidence.
 
 ## Decision log
+
+- **2 December 2026, slice 3.** `engine.sessions` (and so `POST /v1/sessions`) stays the reserved
+  placeholder until the routes and the proxy land: a session opened before them would be paid for and
+  could be neither used nor closed over HTTP. The engine reaches its own service (`session_service`) to
+  recover and drain. A session's stop address is kept through a new port, `SessionAddresses`, and not
+  the SecretStore itself, which holds payment keys and stays behind D84's payment ports. A session that
+  ended after it was open leaves its job `succeeded` whatever ended it: the session was open and paid
+  for, and `ending` says why it ended. The session limits answer `NoCapacity` (503), as the job admission
+  limits do. Source: this pull request, for Mike's review.
 
 - **13 November 2026, D70.** Q1 to Q8: the session core, the HTTP, SSE and WebSocket proxy,
   `realtime-transcription` and the embedded `SessionManager`; engine `start` and `end` frames on a

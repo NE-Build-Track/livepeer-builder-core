@@ -78,9 +78,12 @@ class NotRunners(TypeError):
 
 def _runners(answer: object) -> tuple[Runner, ...]:
     """A source's answer as the runners it holds, or ``NotRunners``. A tuple or a list is what a source
-    returns; any other sized collection of runners reads the same. Text, bytes and a mapping are none,
-    empty ones included: they would read as an empty inventory and replace the snapshot."""
-    if isinstance(answer, str | bytes | bytearray | Mapping) or not isinstance(answer, Collection):
+    returns; any other sized collection of runners reads the same. Text, bytes, a view of bytes and a
+    mapping are none, empty ones included: they would read as an empty inventory and replace the
+    snapshot."""
+    if isinstance(answer, str | bytes | bytearray | memoryview | Mapping) or not isinstance(
+        answer, Collection
+    ):
         raise NotRunners(f"discovery source returned {_kind(answer)}, not a list of runners")
     items = tuple(answer)
     strangers = [item for item in items if not isinstance(item, Runner)]

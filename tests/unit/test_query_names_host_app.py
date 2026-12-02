@@ -269,13 +269,36 @@ async def test_a_parameter_whose_choices_are_not_all_names_is_taken_under_its_ow
 async def test_a_fastapi_that_does_not_read_a_choice_of_names_has_the_parameter_under_its_own(
     make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """FastAPI before 0.157 reads and publishes a parameter with a choice of names under its own name
-    (run by hand on 0.115.14 and 0.156.1). The engine takes the name the installed FastAPI reads, so on
+    """FastAPI before 0.156.3 reads and publishes a parameter with a choice of names under its own name
+    (run by hand on 0.115.14, 0.156.1 and 0.156.2). The engine takes the name the installed FastAPI reads, so on
     those it is the parameter's own. The locked FastAPI reads the choices: this pins the other branch."""
     monkeypatch.setattr(query_names, "_READS_CHOICES", False)
     app = FastAPI(dependencies=[Depends(either)])
     mount_work_routes(app, await make_engine())
     assert taken(app) == {"app", "trace_id"}
+
+
+@pytest.mark.parametrize(
+    ("version", "reads"),
+    [
+        ("0.115.14", False),
+        ("0.156.2", False),  # run by hand: published and filled as the parameter's own name
+        ("0.156.3", True),  # run by hand: the first release that reads the choices
+        ("0.156.8", True),
+        ("0.157.0", True),
+        ("0.163.1", True),
+        ("1.0.0", True),
+        ("0.156.3.dev1", True),
+        ("0.156", False),
+    ],
+)
+def test_the_release_that_first_reads_a_choice_of_names_is_told_by_its_whole_version(
+    version: str, reads: bool
+) -> None:
+    """FastAPI 0.156.3 is the first release that reads a query parameter by a choice of names. The
+    patch number counts: 0.156.2 does not read one, and taking it for 0.157 refused the names 0.156.3
+    to 0.156.8 read (#205 review)."""
+    assert query_names.reads_choices(version) is reads
 
 
 async def test_the_name_of_an_applications_api_key_in_the_query_is_one_the_engines_routes_take(

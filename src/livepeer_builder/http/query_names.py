@@ -52,6 +52,7 @@ does not read it (``tests/unit/test_query_names_host_app.py`` pins the limit).
 
 import functools
 import inspect
+import re
 from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
 from contextvars import ContextVar
 from types import NoneType, UnionType
@@ -219,9 +220,17 @@ def _query_names(dependant: Dependant, check: Callable[..., Awaitable[None]]) ->
         yield from _query_names(dependency, check)
 
 
-# FastAPI reads a query parameter by a choice of names (``AliasChoices``) from 0.157 on. Before that it
-# reads and publishes such a parameter under its own name (run on 0.115.14 and 0.156.1).
-_READS_CHOICES = tuple(int(part) for part in fastapi.__version__.split(".")[:2]) >= (0, 157)
+def reads_choices(version: str) -> bool:
+    """Whether the FastAPI of this ``version`` reads a query parameter by a choice of names
+    (``AliasChoices``). 0.156.3 is the first that does. Before it FastAPI reads and publishes such a
+    parameter under its own name (run on 0.115.14, 0.156.1 and 0.156.2; and 0.156.3 and 0.157.0 for the
+    other side). The patch number counts, and a part that is no number ends the version."""
+    numbered = re.match(r"\d+(?:\.\d+){0,2}", version)
+    numbers = tuple(int(part) for part in numbered[0].split(".")) if numbered else ()
+    return numbers >= (0, 156, 3)
+
+
+_READS_CHOICES = reads_choices(fastapi.__version__)
 
 
 def _parameter_names(field: Any) -> Iterator[str]:

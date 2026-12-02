@@ -45,6 +45,7 @@ from livepeer_builder.contracts.sessions import proxy_path
 from livepeer_builder.errors import InvalidRequest, JobFailed, NotFound, OperationConflict
 from livepeer_builder.protocols import (
     AccessPolicy,
+    AppSocket,
     Clock,
     JobRepo,
     ProxiedReply,
@@ -52,6 +53,7 @@ from livepeer_builder.protocols import (
     ReservationTransport,
     SessionAddresses,
     SessionRepo,
+    SessionSocket,
 )
 from livepeer_builder.services.admission import AdmissionLimiter
 from livepeer_builder.services.dispatch import Dispatcher
@@ -87,6 +89,7 @@ class _Live:
     last_activity: float  # on the event loop's clock: when it opened, then its latest traffic
     opened: float = 0.0  # when it opened, on the event loop's clock: max_duration_s counts from here
     in_flight: int = 0  # proxied requests whose answers have not ended: no idle while one streams
+    ended_as: SessionEnding | None = None  # set as it ends, before its sockets close
     closing: asyncio.Event = field(default_factory=asyncio.Event)
     ending: SessionEnding = "closed"  # what a close means: the owner's, or the engine's stop
     watcher: "asyncio.Task[Session] | None" = None
@@ -192,6 +195,23 @@ class SessionService:
             self._quiet(live)
             raise
         return _Streaming(reply, functools.partial(self._quiet, live))
+
+    async def connect(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> SessionSocket:
+        """A WebSocket to the session's app. Each frame restarts the idle timer, and no idle ending comes
+        while the socket is open; the session's end closes it."""
+        session = await self._owned(actor, Operation.JOBS_RUN, session_id)
+        live = self._live.get(session.id)
+        if live is None:
+            raise NotFound(f"session {session_id} is not open")
+        live.in_flight += 1
+        self.touch(session.id)
+        try:
+            socket = await live.reservation.connect(request)
+        except BaseException:
+            self._quiet(live)
+            raise
+        traffic = functools.partial(self.touch, session.id)
+        return RelayedSocket(socket, functools.partial(self._quiet, live), traffic, lambda: live.ended_as)
 
     def touch(self, session_id: UUID) -> None:
         """Traffic through the proxy: the idle timer starts again."""
@@ -345,6 +365,7 @@ class SessionService:
 
     async def _end(self, live: _Live, ending: SessionEnding) -> Session:
         """Stop the reservation, record the ending, drop the stop address and end the job."""
+        live.ended_as = ending  # first: a relayed socket closes with the stop and says why
         self._live.pop(live.session.id, None)
         if ending != "released":  # one the orchestrator released has no funding left and nothing to stop
             await live.reservation.stop()
@@ -408,6 +429,54 @@ class _Streaming:
     async def aclose(self) -> None:
         try:
             await self._reply.aclose()
+        finally:
+            self._finish()
+
+    def _finish(self) -> None:
+        done, self._done = self._done, None
+        if done is not None:
+            done()
+
+
+class RelayedSocket:
+    """A socket to a session's app that counts as traffic: every frame restarts the idle timer, and its
+    close tells the session that one of its requests is done."""
+
+    def __init__(
+        self,
+        socket: AppSocket,
+        done: Callable[[], None],
+        traffic: Callable[[], None],
+        ending: Callable[[], SessionEnding | None],
+    ) -> None:
+        self._socket = socket
+        self.protocol = socket.protocol
+        self._traffic, self._ending = traffic, ending
+        self._done: Callable[[], None] | None = done
+
+    @property
+    def ending(self) -> SessionEnding | None:
+        return self._ending()
+
+    @property
+    def close_code(self) -> int | None:
+        return self._socket.close_code
+
+    async def receive(self) -> str | bytes | None:
+        frame = await self._socket.receive()
+        if frame is None:
+            self._finish()
+        else:
+            self._traffic()
+        return frame
+
+    async def send(self, frame: str | bytes) -> None:
+        self._traffic()
+        await self._socket.send(frame)
+
+    async def close(self) -> None:
+        try:
+            await self._socket.close()
         finally:
             self._finish()
 

@@ -8,14 +8,13 @@ imported from.
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
-from typing import Literal, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 from livepeer_builder.contracts import (
     ActorContext,
     Allowance,
     AuthRequest,
-    CallTimings,
     EventPage,
     GrantPage,
     GrantRecord,
@@ -52,6 +51,13 @@ from livepeer_builder.protocols.persistence import SecretRepo as SecretRepo
 from livepeer_builder.protocols.persistence import SessionRepo as SessionRepo
 from livepeer_builder.protocols.persistence import StoreMaintenance as StoreMaintenance
 from livepeer_builder.protocols.persistence import UsageSetAsideRepo as UsageSetAsideRepo
+from livepeer_builder.protocols.sessions import AppSocket as AppSocket
+from livepeer_builder.protocols.sessions import FundingEnd as FundingEnd
+from livepeer_builder.protocols.sessions import ProxiedReply as ProxiedReply
+from livepeer_builder.protocols.sessions import Reservation as Reservation
+from livepeer_builder.protocols.sessions import ReservationTransport as ReservationTransport
+from livepeer_builder.protocols.sessions import SessionAddresses as SessionAddresses
+from livepeer_builder.protocols.sessions import SessionSocket as SessionSocket
 
 # -- time -------------------------------------------------------------------------------------------
 
@@ -193,84 +199,6 @@ class StreamingRunnerTransport(RunnerTransport, Protocol):
     async def open(
         self, runner: Runner, request: JobRequest, credential: str | None, on_signed: OnSigned | None = None
     ) -> RunnerStream: ...
-
-
-# How a reservation's funding ended (ISS-27, D70 point 8): the orchestrator released the session (a renewal
-# answered 404), or a renewal was refused for good (any other 4xx but 408 and 429).
-FundingEnd = Literal["released", "funding_stopped"]
-
-
-class Reservation(Protocol):
-    """One paid reservation of a persistent runner, held by the engine (ISS-27). Its addresses never
-    leave the engine (D9, P2): ``control_url`` goes only to the SecretStore, for a stop after a restart."""
-
-    session_id: str
-    app_url: str
-    control_url: str
-    manifest_ids: tuple[str, ...]  # one per signed session, in signing order (D54)
-    payment_sent: bool
-    timings: CallTimings
-
-    async def ended(self) -> FundingEnd | None:
-        """Wait for the funding to end and say how: ``None`` for an unfunded runner or the engine's stop."""
-        ...
-
-    async def stop(self) -> None:
-        """End the funding and tell the orchestrator, once. Never raises."""
-        ...
-
-    async def forward(self, request: ProxiedRequest) -> "ProxiedReply":
-        """``request`` to the app at ``app_url``, no redirect followed. An app that cannot be reached is
-        ``SessionAppUnavailable``; once the reservation is stopped, a reply still streaming ends."""
-        ...
-
-
-class ProxiedReply(Protocol):
-    """A session app's answer, streamed: its status, its headers as ``from_app`` passes them, its body."""
-
-    status_code: int
-    headers: tuple[tuple[str, str], ...]
-
-    def chunks(self) -> AsyncIterator[bytes]:
-        """The body as it arrives; it ends early, without an error, when the session ends under it."""
-        ...
-
-    async def aclose(self) -> None: ...
-
-
-class SessionAddresses(Protocol):
-    """Where the engine keeps a session's stop address (ISS-27, P2), never on a record, for a stop after
-    a restart. The default keeps it in the engine's SecretStore under the session's own name. The work
-    half names this, and not the SecretStore, which holds payment keys (D84)."""
-
-    async def keep(self, session_id: UUID, address: str) -> SecretRef: ...
-
-    async def read(self, ref: SecretRef) -> str: ...
-
-    async def forget(self, ref: SecretRef) -> None: ...
-
-
-@runtime_checkable
-class ReservationTransport(Protocol):
-    """A transport that also reserves persistent runners (ISS-27), as ``StreamingRunnerTransport`` also
-    streams: the engine opens no session without one. ``reserve`` is the paid call to the runner's
-    reserve route (D53, D54, D52's refusals), and the payment loop it starts keeps the reservation
-    funded until it is stopped or released. A paid answer the engine cannot use raises
-    ``RunnerCallError`` with the payment evidence, after stopping what it reserved."""
-
-    async def reserve(
-        self,
-        runner: Runner,
-        credential: str | None,
-        on_signed: OnSigned | None = None,
-        *,
-        timeout_s: float = 30.0,
-    ) -> Reservation: ...
-
-    async def stop_reserved(self, control_url: str) -> None:
-        """Tell the orchestrator to stop a session the engine holds no reservation for any more: one a
-        restart found, by the stop address kept in the SecretStore. Never raises."""
-        ...
 
 
 @runtime_checkable
@@ -457,4 +385,11 @@ class SessionManager(Protocol):
     async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> "ProxiedReply":
         """One request to an open session's app, its answer streamed back. The traffic restarts the idle
         timer, and a session that is not open is ``NotFound``."""
+        ...
+
+    async def connect(
+        self, actor: ActorContext, session_id: UUID, request: ProxiedRequest
+    ) -> "SessionSocket":
+        """A WebSocket to an open session's app, at ``request``'s path and query with its headers (its
+        method and body are not used). No idle ending while it is open; it closes when the session ends."""
         ...

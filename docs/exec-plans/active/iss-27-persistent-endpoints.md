@@ -14,7 +14,8 @@
   dependency order, each based on the one before it: P1 (`tasks/m4/iss-27-p1-persistent-runners`, on
   `releases/m4`), then the reservation adapter, the session service, the routes and the WebSocket relay.
 - **Progress:** slices 1 (defect P1), 2 (the reservation adapter), 3 (the session service) and 4a (P2
-  redaction) and 4b (sessions served) of 5 are built.
+  redaction), 4b (sessions served) and 5a (the WebSocket relay) are built; the live evidence (5b) is
+  left, and needs a dev stack.
 
 ## Goal
 
@@ -86,7 +87,18 @@ From ISS-27, as amended on 13 November 2026.
   (`testing.FakeSessions`) answer as the engine's, checked by one walk run on both. Shown by
   `tests/unit/test_session_routes.py`, `test_session_proxy_adapter.py` (a real app on loopback),
   `test_fake_engine_sessions.py` and `test_sessions.py`.
-- [ ] Slice 5: the WebSocket relay, `websockets` in `[server]`, and the live evidence.
+- [x] **2 December 2026, slice 5a: the WebSocket relay.** `{proxy_path}/{path}` takes a WebSocket
+  (`sessions.connect`): the upgrade is authenticated and owned, a refusal is answered with its problem,
+  and the app is asked at `ws(s)://` with the caller's subprotocols (`Reservation.connect`,
+  `adapters/reservation.py`). The engine's `start` frame comes first and its `end` frame last (Q2), with
+  the session's ending or `app_closed` as the reason, then the app's close code; frames between pass
+  unchanged, text as text, binary as binary, each sent before the next is read. No idle ending while a
+  socket is open. `websockets` joins the `[server]` extra. The session protocols moved to
+  `protocols/sessions.py` (the package module is at its size limit). Shown by
+  `tests/unit/test_session_socket.py` (uvicorn on loopback), `test_session_proxy_adapter.py` (a real
+  app's socket) and `test_fake_engine_sessions.py`.
+- [ ] Slice 5b: the live evidence on `realtime-transcription`, or the agreed CPU-only WebSocket runner
+  (Q4), with the Batteries check (Q7). It needs a funded dev stack and a persistent runner.
 
 ## Decision log
 

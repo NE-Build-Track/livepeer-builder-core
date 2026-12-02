@@ -21,7 +21,7 @@ from livepeer_builder.adapters.clearinghouse import (
 )
 from livepeer_builder.adapters.clock import SystemClock
 from livepeer_builder.adapters.jwt import JwtBearerAuthenticator
-from livepeer_builder.adapters.reservation import SdkProxiedReply, SdkReservation
+from livepeer_builder.adapters.reservation import SdkAppSocket, SdkProxiedReply, SdkReservation
 from livepeer_builder.adapters.runner_call import SdkRunnerStream
 from livepeer_builder.adapters.sdk import HttpDiscoverySource, SdkRunnerTransport
 from livepeer_builder.adapters.secrets import EncryptedDbSecretStore, RoutingSecretStore
@@ -56,6 +56,7 @@ from livepeer_builder.services.discovery import MostCapacityFirst
 from livepeer_builder.services.payments import PaymentsService
 from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
+from livepeer_builder.services.sessions import RelayedSocket
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store.cost_reads import SqlCostSnapshot
 from livepeer_builder.store.maintenance import SqlMaintenance
@@ -93,6 +94,8 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "ReservationTransport": (SdkRunnerTransport,),
     "Reservation": (SdkReservation,),
     "ProxiedReply": (SdkProxiedReply,),
+    "AppSocket": (SdkAppSocket,),
+    "SessionSocket": (RelayedSocket,),
     "CostSnapshot": (SqlCostSnapshot,),
     "AllocationCostSnapshot": (SqlCostSnapshot,),
     "Clock": (SystemClock,),

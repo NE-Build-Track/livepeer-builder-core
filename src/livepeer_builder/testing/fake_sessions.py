@@ -40,14 +40,19 @@ from livepeer_builder.errors import (
     NotFound,
     OperationConflict,
 )
-from livepeer_builder.protocols import ProxiedReply
+from livepeer_builder.protocols import ProxiedReply, SessionSocket
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
 from livepeer_builder.services.paging import after_job
 from livepeer_builder.services.request_identity import request_fingerprint
 from livepeer_builder.services.sessions import SessionLimits, opening_session, session_job_request
 from livepeer_builder.store.sessions import NOT_IN_THE_LIST
 from livepeer_builder.testing.fake_jobs import FakeJobs
-from livepeer_builder.testing.fake_reservations import ScriptedProxiedReply, ScriptedReply, echo
+from livepeer_builder.testing.fake_reservations import (
+    ScriptedProxiedReply,
+    ScriptedReply,
+    ScriptedSocket,
+    echo,
+)
 
 
 class FakeSessions:
@@ -56,6 +61,9 @@ class FakeSessions:
         self.limits = limits or SessionLimits()
         self.replies: dict[str, list[ScriptedReply]] = {}  # by app: what forward answers, in order
         self.forwarded: list[tuple[UUID, ProxiedRequest]] = []
+        self.sockets: dict[str, list[ScriptedSocket]] = {}  # by app: what connect opens, in order
+        self.connected: list[tuple[UUID, ScriptedSocket]] = []
+        self._endings: dict[UUID, asyncio.Event] = {}  # set when a session ends: its sockets close
         self._sessions: dict[UUID, Session] = {}
         self._operations: dict[tuple[str, str, str], tuple[str, UUID]] = {}
         self._never = asyncio.Event()  # a held reply ends when its test sets its own event
@@ -150,15 +158,34 @@ class FakeSessions:
         waiting = self.replies.get(session.app) or []
         return ScriptedProxiedReply(waiting.pop(0) if waiting else echo(request), self._never)
 
+    async def connect(  # NOSONAR - async by protocol (SessionManager); the fake awaits nothing
+        self, actor: ActorContext, session_id: UUID, request: ProxiedRequest
+    ) -> SessionSocket:
+        """An echo socket (``ScriptedSocket``), or the next of ``sockets`` for the session's app."""
+        session = self._owned(actor, Operation.JOBS_RUN, session_id)
+        if session.state != "open":
+            raise NotFound(f"session {session_id} is not open")
+        waiting = self.sockets.get(session.app) or []
+        socket = (waiting.pop(0) if waiting else ScriptedSocket()).opened(request, self._ended(session.id))
+        self.connected.append((session.id, socket))
+        return socket
+
     def end(self, session_id: UUID, ending: SessionEnding) -> Session:
         """End an open session as the engine would: the session closed with ``ending``, its job succeeded."""
         now = datetime.now(UTC)
         update = {"state": "closed", "ending": ending, "closed_at": now}
         ended = self._sessions[session_id].model_copy(update=update)
         self._sessions[session_id] = ended
+        for held_by, socket in self.connected:
+            if held_by == session_id:
+                socket.ending = ending
+        self._ended(session_id).set()
         job = self._jobs.held(session_id)
         self._jobs.keep(job.model_copy(update={"state": "succeeded", "completed_at": now}))
         return ended
+
+    def _ended(self, session_id: UUID) -> asyncio.Event:
+        return self._endings.setdefault(session_id, asyncio.Event())
 
     def _open_of(self, actor: ActorContext) -> list[int]:
         return [

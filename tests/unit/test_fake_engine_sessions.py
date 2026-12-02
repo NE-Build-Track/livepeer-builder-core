@@ -3,7 +3,7 @@
 One walk through ``sessions`` (and the job a session holds) runs against the engine, with its runner
 scripted, and against the FakeEngine; what a caller can observe must be the same: the session, a repeat
 and a conflict, the ceilings and the per-actor limit, ownership, the list, the job and its redacted
-manifest, a proxied request, a close, the proxy after it, a session job refused by ``jobs.run``, and an
+manifest, a proxied request, a socket, a close, the proxy and the socket after it, a session job refused by ``jobs.run``, and an
 app no persistent runner serves.
 """
 
@@ -54,10 +54,16 @@ async def walk(engine: object) -> list[object]:
     sent = ProxiedRequest(method="POST", path="/x", body=b"hi", headers=(("content-type", "text/plain"),))
     reply = await sessions.forward(ALICE, first.id, sent)
     seen.append((reply.status_code, dict(reply.headers), b"".join([chunk async for chunk in reply.chunks()])))
+    socket = await sessions.connect(ALICE, first.id, ProxiedRequest(method="GET", path="/live"))
+    await socket.send("ping")
+    await socket.send(b"\x00")
+    seen.append((await socket.receive(), await socket.receive(), socket.ending))
+    await socket.close()
     closed = await sessions.close(ALICE, first.id)
     seen.append((closed.state, closed.ending, (await jobs.get(ALICE, first.job_id)).state))
     seen.append(await sessions.close(ALICE, first.id) == closed)
     seen.append(type(await caught(sessions.forward(ALICE, first.id, ProxiedRequest(method="GET")))).__name__)
+    seen.append(type(await caught(sessions.connect(ALICE, first.id, ProxiedRequest(method="GET")))).__name__)
     seen.append(type(await caught(jobs.run(ALICE, JobRequest(app=APP, mode="session")))).__name__)
     failed = await caught(sessions.open(BOB, SessionRequest(app="example/none")))
     assert isinstance(failed, JobFailed) and failed.job.failure is not None

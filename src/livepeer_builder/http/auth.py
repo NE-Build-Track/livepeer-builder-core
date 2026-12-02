@@ -6,8 +6,9 @@ Both sets of routes use it, and so do the routes an operator adds through ``exte
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
-from fastapi import Request, Security
+from fastapi import Request, Security, WebSocket
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.requests import HTTPConnection
 
 from livepeer_builder.api import ClearinghouseApi, WorkApi
 from livepeer_builder.contracts import ActorContext, AuthRequest
@@ -50,9 +51,18 @@ def actor_dependency(engine: WorkApi | ClearinghouseApi) -> Callable[..., Corout
     return actor_from_key
 
 
-async def _authenticated(engine: WorkApi | ClearinghouseApi, request: Request) -> ActorContext:
+async def socket_actor(engine: WorkApi | ClearinghouseApi, websocket: WebSocket) -> ActorContext:
+    """The actor of a WebSocket's upgrade request (ISS-27), as every route authenticates its own: the
+    engine's authenticator chain, then the listener's check. A WebSocket route calls it itself, before it
+    accepts, so a refusal is answered as a problem with the upgrade's status."""
+    return await _authenticated(engine, websocket, method="GET")
+
+
+async def _authenticated(
+    engine: WorkApi | ClearinghouseApi, request: HTTPConnection, method: str | None = None
+) -> ActorContext:
     auth = AuthRequest(
-        method=request.method,
+        method=method or request.scope["method"],
         path=request.url.path,
         headers={key.lower(): value for key, value in request.headers.items()},
         client_address=request.client.host if request.client else None,

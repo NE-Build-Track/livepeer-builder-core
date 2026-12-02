@@ -168,6 +168,7 @@ classDiagram
     }
     class Reservation {
         <<interface>>
+        +async connect(request) AppSocket
         +async ended() enum?
         +async forward(request) ProxiedReply
         +async stop() None
@@ -176,6 +177,23 @@ classDiagram
         <<interface>>
         +async aclose() None
         +chunks() AsyncIterator
+    }
+    class AppSocket {
+        <<interface>>
+        +close_code int?
+        +protocol str?
+        +async close() None
+        +async receive() str or bytes?
+        +async send(frame) None
+    }
+    class SessionSocket {
+        <<interface>>
+        +close_code int?
+        +ending enum?
+        +protocol str?
+        +async close() None
+        +async receive() str or bytes?
+        +async send(frame) None
     }
     class CostSnapshot {
         <<interface>>
@@ -205,6 +223,7 @@ classDiagram
     class SessionManager {
         <<interface>>
         +async close(actor, session_id) Session
+        +async connect(actor, session_id, request) SessionSocket
         +async forward(actor, session_id, request) ProxiedReply
         +async get(actor, session_id) Session
         +async list_sessions(actor, limit, cursor) Session[]
@@ -223,9 +242,11 @@ classDiagram
     class JwtBearerAuthenticator
     class MostCapacityFirst
     class PaymentsService
+    class RelayedSocket
     class ReservedEventFeed
     class ReservedSessions
     class RoutingSecretStore
+    class SdkAppSocket
     class SdkProxiedReply
     class SdkReservation
     class SdkRunnerStream
@@ -272,6 +293,8 @@ classDiagram
     ReservationTransport <|.. SdkRunnerTransport
     Reservation <|.. SdkReservation
     ProxiedReply <|.. SdkProxiedReply
+    AppSocket <|.. SdkAppSocket
+    SessionSocket <|.. RelayedSocket
     CostSnapshot <|.. SqlCostSnapshot
     AllocationCostSnapshot <|.. SqlCostSnapshot
     Clock <|.. SystemClock
@@ -320,6 +343,8 @@ classDiagram
 | `ReservationTransport` | `SdkRunnerTransport` | `livepeer_builder.adapters.sdk` |
 | `Reservation` | `SdkReservation` | `livepeer_builder.adapters.reservation` |
 | `ProxiedReply` | `SdkProxiedReply` | `livepeer_builder.adapters.reservation` |
+| `AppSocket` | `SdkAppSocket` | `livepeer_builder.adapters.reservation` |
+| `SessionSocket` | `RelayedSocket` | `livepeer_builder.services.sessions` |
 | `CostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `AllocationCostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `Clock` | `SystemClock` | `livepeer_builder.adapters.clock` |

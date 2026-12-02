@@ -194,8 +194,8 @@ Open
 Traffic
 [x] HTTP call through proxy_path reaches app_url+path; body and allowed headers pass, Livepeer-* do not
 [x] SSE through proxy_path arrives chunk by chunk
-[ ] WebSocket relay: binary and text frames both ways, unchanged; runner close code reaches the client
-[ ] WebSocket relay: the first frame is the engine's start frame and the last is its end frame (Q2)
+[x] WebSocket relay: binary and text frames both ways, unchanged; runner close code reaches the client
+[x] WebSocket relay: the first frame is the engine's start frame and the last is its end frame (Q2)
 [x] another actor's proxy_path is 404; a revoked key mid-session is refused on the next request
 Funding and endings
 [ ] renewals continue while open; no evidence write per renewal

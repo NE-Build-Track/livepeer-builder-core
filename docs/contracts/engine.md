@@ -1104,7 +1104,23 @@ no redirect is followed. The engine answers for itself only before the app does:
 not the caller's or not open, 400 for a path that is not normal, 502 `session_app_unavailable` for an app
 it cannot connect to (the session stays open). Traffic restarts the idle timer, and no idle ending comes
 while an answer streams: the timer counts from the end of the last one. When the session ends, an answer
-still streaming ends there. WebSocket traffic is ISS-27's next slice.
+still streaming ends there.
+
+**The WebSocket relay** (D70 point 2). The same `{proxy_path}/{path}` takes a WebSocket upgrade
+(`sessions.connect` in-process; `jobs.run`, the session's own actor). The upgrade is authenticated as
+any request; one the engine refuses (no credential, another actor's or a closed session, an app that
+refuses or does not answer the socket) is answered with its problem and status, as HTTP would answer it.
+The app is asked at `ws(s)://` for its `app_url` plus the path and query, with the headers the proxy
+passes and the subprotocols the caller offered; the caller's socket takes the one the app chose. The
+first frame the caller receives is the engine's `{"type": "start", "job_id", "session_id"}`; every frame
+after it is the app's, and every frame the caller sends reaches the app, text as text and binary as
+binary, unchanged. Neither side's frames queue in the engine: each is sent before the next is read. When
+the app's side closes, the caller receives the engine's `{"type": "end", "job_id", "reason"}`, with the
+session's ending as the reason when the session ended (`closed`, `idle`, `released`, ...) and
+`app_closed` when the app closed the socket itself, then the close: the app's own code, or 1000 when the
+session ended. A caller that leaves closes the app's socket. Each frame restarts the idle timer, and no
+idle ending comes while a socket is open. Serving it needs a WebSocket library in the server, which the
+`[server]` extra installs (`websockets`).
 
 **What a reader sees of a session job (defect P2; D70 point 6).** A session is named by the manifest its
 reserve was paid with, so a raw `manifest_id` is a handle on a session that runs. An actor, the job's own

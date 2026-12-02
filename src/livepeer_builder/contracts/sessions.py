@@ -90,7 +90,10 @@ _NOT_FROM_APP = _HOP | {"set-cookie", "location", "content-location", "refresh",
 
 
 def _passes(name: str, refused: frozenset[str]) -> bool:
-    return name not in refused and not name.startswith(("livepeer-", "x-forwarded-", "sec-websocket-"))
+    # A socket's own handshake headers are the engine's to send, but the subprotocols its caller offers
+    if name.startswith("sec-websocket-") and name != "sec-websocket-protocol":
+        return False
+    return name not in refused and not name.startswith(("livepeer-", "x-forwarded-"))
 
 
 def to_app(headers: Iterable[tuple[str, str]]) -> tuple[tuple[str, str], ...]:

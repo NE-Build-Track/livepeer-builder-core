@@ -19,6 +19,16 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to the session WebSocket relay (ISS-27)
+
+| What | Before | Now |
+| --- | --- | --- |
+| `{proxy_path}/{path}` | HTTP and SSE | Also a WebSocket, framed by the engine's `start` and `end` frames ([engine.md](engine.md#persistent-sessions)) |
+| `[server]` extra | `fastapi`, `starlette`, `uvicorn` | Also `websockets`, so `lpb serve` accepts the upgrade. A deployment that installs its own server needs a WebSocket library in it |
+| `SessionManager` (a supplied one) | | Also `connect(actor, session_id, ProxiedRequest) -> SessionSocket` |
+| `Reservation` (a supplied transport) | | Also `connect(ProxiedRequest) -> AppSocket` |
+| `livepeer_builder.testing` | | `ScriptedSocket`: an app's socket that echoes, for `ScriptedReservation` and `FakeSessions` |
+
 ## Upgrading to persistent sessions over REST (ISS-27)
 
 The engine now opens sessions, and proxies their traffic ([engine.md](engine.md#persistent-sessions)).

@@ -43,6 +43,7 @@ when its credit runs out.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator, Callable
@@ -61,9 +62,8 @@ from livepeer_builder.protocols import FundingEnd
 _LOG = logging.getLogger(__name__)
 RESERVE_LIMIT = 64 * 1024  # a reserve answer is three addresses; more is not one
 STOP_TIMEOUT_S = 5.0  # the SDK's stop_runner_session default
-PROXY_CONNECT_S = (
-    10.0  # a proxied request's connection to the app; its answer may stream for as long as it lasts
-)
+SOCKET_FRAME_LIMIT = 16 * 1024 * 1024  # the largest frame relayed from an app, as uvicorn's own default
+PROXY_CONNECT_S = 10.0  # connecting to a session's app; its answer then streams for as long as it lasts
 _FIELDS = ("session_id", "app_url", "control_url")
 
 
@@ -117,12 +117,10 @@ class SdkReservation:
         ``SessionAppUnavailable``; the app's own answer, whatever its status, is the reply."""
         if self._stopped:
             raise SessionAppUnavailable("the session has ended")
-        if self._client is None:
-            timeout = aiohttp.ClientTimeout(total=None, sock_connect=PROXY_CONNECT_S)
-            self._client = aiohttp.ClientSession(timeout=timeout, auto_decompress=False)
+        client = self._proxy_client()
         url = self.app_url.rstrip("/") + request.path + (f"?{request.query}" if request.query else "")
         try:
-            response = await self._client.request(
+            response = await client.request(
                 request.method,
                 url,
                 headers=list(request.headers),
@@ -136,6 +134,63 @@ class SdkReservation:
                 f"the session's app could not be reached ({type(error).__name__})"
             ) from None
         return SdkProxiedReply(response, lambda: self._stopped)
+
+    async def connect(self, request: ProxiedRequest) -> "SdkAppSocket":
+        """A WebSocket to the app: ``ws://`` or ``wss://`` for its ``http`` or ``https`` address. Frames are
+        relayed as they are; aiohttp answers pings. The caller's subprotocols are offered to the app."""
+        if self._stopped:
+            raise SessionAppUnavailable("the session has ended")
+        client = self._proxy_client()
+        address = self.app_url.rstrip("/") + request.path + (f"?{request.query}" if request.query else "")
+        url = "ws" + address.removeprefix("http")  # http → ws, https → wss
+        offered = dict(request.headers).get("sec-websocket-protocol", "")
+        protocols = tuple(name.strip() for name in offered.split(",") if name.strip())
+        sent = [(name, value) for name, value in request.headers if name != "sec-websocket-protocol"]
+        try:
+            socket = await client.ws_connect(
+                url, headers=sent, protocols=protocols, max_msg_size=SOCKET_FRAME_LIMIT, autoping=True
+            )
+        except (aiohttp.ClientError, OSError) as error:  # a refused upgrade is a WSServerHandshakeError
+            unreached = f"the session's app refused or did not answer the socket ({type(error).__name__})"
+            raise SessionAppUnavailable(unreached) from None
+        return SdkAppSocket(socket)
+
+    def _proxy_client(self) -> aiohttp.ClientSession:
+        if self._client is None:
+            timeout = aiohttp.ClientTimeout(total=None, sock_connect=PROXY_CONNECT_S)
+            self._client = aiohttp.ClientSession(timeout=timeout, auto_decompress=False)
+        return self._client
+
+
+class SdkAppSocket:
+    """A WebSocket to a session's app, closed with the reservation's client when the session ends."""
+
+    def __init__(self, socket: aiohttp.ClientWebSocketResponse) -> None:
+        self._socket = socket
+        self.protocol: str | None = socket.protocol
+        self.close_code: int | None = None
+
+    async def receive(self) -> str | bytes | None:
+        while True:
+            message = await self._socket.receive()
+            if message.type == aiohttp.WSMsgType.TEXT:
+                return str(message.data)
+            if message.type == aiohttp.WSMsgType.BINARY:
+                return bytes(message.data)
+            if message.type in (aiohttp.WSMsgType.PING, aiohttp.WSMsgType.PONG):
+                continue
+            self.close_code = self._socket.close_code  # CLOSE, CLOSING, CLOSED or ERROR: the socket is done
+            return None
+
+    async def send(self, frame: str | bytes) -> None:
+        with contextlib.suppress(aiohttp.ClientError, ConnectionError, RuntimeError):  # closed meanwhile
+            if isinstance(frame, str):
+                await self._socket.send_str(frame)
+            else:
+                await self._socket.send_bytes(frame)
+
+    async def close(self) -> None:
+        await self._socket.close()
 
 
 class SdkProxiedReply:

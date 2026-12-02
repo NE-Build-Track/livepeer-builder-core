@@ -51,7 +51,7 @@ from livepeer_builder import EngineSettings, api, protocols
 from livepeer_builder.http import listeners
 from livepeer_builder.http.clearinghouse import mount_clearinghouse_routes
 from livepeer_builder.http.work import mount_work_routes
-from livepeer_builder.protocols import clearinghouse, conditional_writes, persistence
+from livepeer_builder.protocols import clearinghouse, conditional_writes, persistence, sessions
 from livepeer_builder.runtime import payment_defaults
 from livepeer_builder.services.costs import CostService, CostSyncWorker
 from livepeer_builder.services.dispatch import Dispatcher
@@ -176,6 +176,8 @@ NOT_PAYMENTS = {
     "SessionRepo",  # sessions and the reference to their stop address (ISS-27); no key, no allocation
     "SessionAddresses",  # a session's stop address, kept apart from payment keys (ISS-27, D84)
     "ProxiedReply",  # a session app's answer, streamed back through the proxy (ISS-27)
+    "AppSocket",  # a WebSocket to a session's app, relayed by the proxy (ISS-27)
+    "SessionSocket",  # that socket as the session manager hands it out, with the session's ending
     "Clock",
     "Authenticator",
     "AccessPolicy",
@@ -274,7 +276,7 @@ def protocol_names(relative: str) -> set[str]:
 def declared_protocols() -> set[str]:
     return {
         name
-        for module in (protocols, clearinghouse, conditional_writes, persistence)
+        for module in (protocols, clearinghouse, conditional_writes, persistence, sessions)
         for name, value in vars(module).items()
         if isinstance(value, type)
         and getattr(value, "_is_protocol", False)

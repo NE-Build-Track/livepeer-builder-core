@@ -17,7 +17,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
-from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner
+from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner, SessionEnding
 from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd, OnSigned
@@ -53,6 +53,60 @@ class ScriptedProxiedReply:
         self.closed = True
 
 
+@dataclass
+class ScriptedSocket:
+    """A session app's WebSocket: it sends its ``greeting`` frames, then echoes each frame it receives
+    (``echo``), until the test closes it from the app's side (``close_from_app``) or the session ends."""
+
+    greeting: tuple[str | bytes, ...] = ()
+    echo: bool = True
+    protocol: str | None = None
+    close_code: int | None = None
+    ending: SessionEnding | None = None  # set by the FakeEngine as the session ends
+    received: list[str | bytes] = field(default_factory=list)
+    request: ProxiedRequest | None = None  # what the engine asked for
+    _frames: "asyncio.Queue[str | bytes | None]" = field(default_factory=asyncio.Queue)
+    _ended: asyncio.Event | None = None
+
+    def opened(self, request: ProxiedRequest, ended: asyncio.Event) -> "ScriptedSocket":
+        self.request, self._ended = request, ended
+        for frame in self.greeting:
+            self._frames.put_nowait(frame)
+        return self
+
+    def close_from_app(self, code: int = 1000) -> None:
+        self.close_code = code
+        self._frames.put_nowait(None)
+
+    async def receive(self) -> str | bytes | None:
+        if self.close_code is not None and self._frames.empty():
+            return None
+        assert self._ended is not None
+        next_frame = asyncio.ensure_future(self._frames.get())
+        ending = asyncio.ensure_future(self._ended.wait())
+        try:
+            await asyncio.wait({next_frame, ending}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            ending.cancel()
+        if not next_frame.done():  # the session ended: its client closed the socket
+            next_frame.cancel()
+            self.close_code = self.close_code or 1006
+            return None
+        frame = next_frame.result()
+        if frame is None:
+            return None
+        return frame
+
+    async def send(self, frame: str | bytes) -> None:
+        self.received.append(frame)
+        if self.echo and self.close_code is None:
+            self._frames.put_nowait(frame)
+
+    async def close(self) -> None:
+        if self.close_code is None:
+            self.close_code = 1000
+
+
 def echo(request: ProxiedRequest) -> ScriptedReply:
     kind = dict(request.headers).get("content-type", "application/octet-stream")
     return ScriptedReply(headers=(("content-type", kind),), parts=(request.body,) if request.body else ())
@@ -69,6 +123,8 @@ class ScriptedReservation:
     stops: int = 0  # how often the engine stopped it
     replies: list[ScriptedReply | SessionAppUnavailable] = field(default_factory=list)
     forwarded: list[ProxiedRequest] = field(default_factory=list)
+    sockets: list[ScriptedSocket | SessionAppUnavailable] = field(default_factory=list)  # else an echo
+    connected: list[ScriptedSocket] = field(default_factory=list)
     _funding: "asyncio.Future[FundingEnd | None] | None" = None
     _stopped: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -104,6 +160,15 @@ class ScriptedReservation:
         if isinstance(step, SessionAppUnavailable):
             raise step
         return ScriptedProxiedReply(step, self._stopped)
+
+    async def connect(self, request: ProxiedRequest) -> ScriptedSocket:
+        if self._stopped.is_set():
+            raise SessionAppUnavailable("the session has ended")
+        step = self.sockets.pop(0) if self.sockets else ScriptedSocket()
+        if isinstance(step, SessionAppUnavailable):
+            raise step
+        self.connected.append(step.opened(request, self._stopped))
+        return step
 
 
 @dataclass

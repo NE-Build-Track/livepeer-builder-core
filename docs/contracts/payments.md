@@ -935,6 +935,13 @@ left unfinished; a replay of a finished command is not a resume.
   the tag (#158). Before, it failed its page on every resume: the tagged grant on that page was never
   found, and the search never recorded a cursor past it. The id of the grant the search takes is
   checked then, as a new grant's is, before a record or a path names it.
+  A grant's `name` and `status` are held to the same on every read that passes them on (#158): the
+  tenant list, the wallet report, a tenant's own grant and the read-back of a new one. One with a lone
+  surrogate is the same `ProviderError`; before, the name reached the JSON answer of the tenant list,
+  which could not hold it, a bare 500. One such grant, by its id, its name or its status, fails the
+  whole tenant list and the whole wallet report with that 502, and is not left out of them (Mike,
+  2 December 2026): a list with a grant missing would add up to less than the wallet holds and say
+  nothing of it. Only the page a resumed onboarding searches reads past such a grant.
   **An id the engine keeps** has to fit its records as well: a new key's `allocation_id` and `id`, and
   the `id` of a tenant's grant, are each at most 200 characters, with no NUL. A key or a grant with any
   other id is the same `ProviderError` ("an allocation id the engine cannot store"), whoever answered it:

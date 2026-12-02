@@ -38,13 +38,14 @@ def grant_from_item(item: dict[str, Any], *, on_a_page: bool = False) -> GrantRe
     ``on_a_page`` is for a page that is read to find one grant by its tag (``grant_page``, #158). There
     an id with a lone surrogate is served as it is: refused, one such grant, of anyone's, failed its
     page for every search, and the tagged grant on that page was never found. The engine checks the id
-    of the grant it takes (``services.grants.tenant_id_of``) before a record or a path names it."""
+    of the grant it takes (``services.grants.tenant_id_of``) before a record or a path names it. A name
+    or a status with one is served there the same way: the search reads a grant's tag and no more."""
     currency = _optional(item, "currency").lower()
     total_key = "total_usd" if currency == "usd" else "total_eth"
     return GrantRecord(
         id=required(item, "id", text=not on_a_page),
-        name=_optional(item, "name"),
-        status=_optional(item, "status"),
+        name=_optional(item, "name", text=not on_a_page),
+        status=_optional(item, "status", text=not on_a_page),
         currency=currency.upper() or "USD",
         total=_optional(item, total_key),
         metadata=_metadata(_optional(item, "metadata")),
@@ -69,8 +70,8 @@ def tenant_grant(item: dict[str, Any], held: Held) -> TenantGrant:
     allotted, spent, unspent = held
     return TenantGrant(
         tenant_id=required(item, "id"),
-        name=_optional(item, "name"),
-        status=_optional(item, "status"),
+        name=_optional(item, "name", text=True),
+        status=_optional(item, "status", text=True),
         total=Money(amount=total, currency=currency),
         unallocated=Money(amount=max(total - allotted, Decimal(0)), currency=currency),
         spent=Money(amount=spent, currency=currency),
@@ -111,11 +112,16 @@ def required(body: dict[str, Any], key: str, *, text: bool = True) -> str:
     return value
 
 
-def _optional(body: dict[str, Any], key: str) -> str:
-    """A text the answer may leave out, ``""`` then. One that is no string is never turned into text."""
+def _optional(body: dict[str, Any], key: str, *, text: bool = False) -> str:
+    """A text the answer may leave out, ``""`` then. One that is no string is never turned into text.
+    With ``text``, one with a lone surrogate is an answer the engine cannot read either, as an id with
+    one is (``required``): it is a grant's name or status, which the engine passes on in an answer, and
+    no JSON answer holds it. The tenant list answered a bare 500 for such a name (#158)."""
     value = body.get(key, "")
     if not isinstance(value, str):
         raise ProviderError(200, f"Batteries answered with a {key} that is not a string")
+    if text and value.encode("utf-8", "ignore").decode() != value:
+        raise ProviderError(200, f"Batteries answered with a {key} that is not text")
     return value
 
 

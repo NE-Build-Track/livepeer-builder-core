@@ -23,7 +23,7 @@ from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field
 
 import livepeer_builder.http
 from livepeer_builder.http import query_names
-from livepeer_builder.http.query_names import EngineRoute
+from livepeer_builder.http.query_names import FORWARDED_QUERY_PATHS, EngineRoute, ForwardedQueryRoute
 from livepeer_builder.http.work import mount_work_routes
 from tests.conftest import EngineFactory
 from tests.unit.role_engines import served
@@ -87,7 +87,11 @@ async def test_the_applications_route_class_still_handles_the_engines_routes(
     engines = [route for route in routes if route.path.startswith("/v1/")]
     assert len(engines) >= 18 and len(routes) == len(engines) + 1
     assert all(isinstance(route, EngineRoute) and isinstance(route, AuditRoute) for route in engines)
-    assert len({type(route) for route in engines}) == 1  # one class, whichever function added the route
+    forwarding = [route for route in engines if route.path in FORWARDED_QUERY_PATHS]  # the session proxy
+    assert forwarding and all(isinstance(route, ForwardedQueryRoute) for route in forwarding)
+    # one class, whichever function added the route, and one more for the proxy's
+    assert len({type(route) for route in engines if route not in forwarding}) == 1
+    assert len({type(route) for route in forwarding}) == 1
     assert [type(route) for route in routes if route.path == "/host"] == [AuditRoute]
     scans = scans_counted(monkeypatch)
     async with client_of(app) as client:

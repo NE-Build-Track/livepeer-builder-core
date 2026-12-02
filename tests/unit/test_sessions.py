@@ -133,14 +133,17 @@ async def test_a_full_engine_refuses_before_anything_is_written_or_paid(
 ) -> None:
     engine = await session_engine(make_engine, net, alice, bob, max_sessions_per_actor=1, max_sessions=2)
     first = await engine.sessions.open(alice, SessionRequest(app=APP))
-    signed = net.signer_calls
+    asked = [line for line in net.log if line.startswith(("challenge", "reserve"))]
     with pytest.raises(NoCapacity, match="actor"):
         await engine.sessions.open(alice, SessionRequest(app=APP))
     await engine.sessions.open(bob, SessionRequest(app=APP))
     with pytest.raises(NoCapacity, match="engine"):
         await engine.sessions.open(bob, SessionRequest(app=APP))
     assert len(await engine.sessions.list_sessions(alice)) == 1
-    assert net.signer_calls - signed <= 1 + len(net.renewals())  # only bob's open and renewals signed
+    # only bob's open reached the orchestrator: a refused open is neither challenged nor paid. (Counting
+    # the signer's calls raced the payment loops, which sign before each renewal.)
+    opened = [line for line in net.log if line.startswith(("challenge", "reserve"))][len(asked) :]
+    assert opened == ["challenge live-0 session_2", "reserve live-0 session_2 200"]
     await engine.sessions.close(alice, first.id)
     again = await engine.sessions.open(alice, SessionRequest(app=APP))  # its slot is free again
     assert again.state == "open"

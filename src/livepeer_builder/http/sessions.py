@@ -29,7 +29,7 @@ from livepeer_builder.contracts import ActorContext, AuthRequest, Session, Sessi
 from livepeer_builder.errors import EngineError, NotAuthenticated
 from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.params import QueryInstant
-from livepeer_builder.http.query_names import ForwardedQueryRoute
+from livepeer_builder.http.query_names import forwarded_route_class
 from livepeer_builder.http.replies import replay
 
 _PROXIED_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
@@ -93,7 +93,9 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
             proxy,
             methods=_PROXIED_METHODS,
             include_in_schema=False,
-            route_class_override=ForwardedQueryRoute,  # the query is the runner's (http/query_names.py)
+            route_class_override=forwarded_route_class(
+                app.router.route_class
+            ),  # the query is the runner's (http/query_names.py)
         )
 
     async def relay(socket: WebSocket, session_id: UUID) -> None:

@@ -56,7 +56,7 @@ import re
 from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
 from contextvars import ContextVar
 from types import NoneType, UnionType
-from typing import Annotated, Any, Union, cast, get_args, get_origin
+from typing import Annotated, Any, ClassVar, Union, cast, get_args, get_origin
 
 import fastapi
 from fastapi import Depends, FastAPI, Query, Request, Response, params
@@ -72,6 +72,7 @@ class EngineRoute(APIRoute):
     it declares, read from its handler and its dependencies."""
 
     query_names: frozenset[str]
+    forwards_query: ClassVar[bool] = False  # a ``ForwardedQueryRoute``: every name is the runner's
 
     def __init__(
         self,
@@ -82,7 +83,7 @@ class EngineRoute(APIRoute):
         **rest: Any,
     ) -> None:
         declared: set[str] = set()  # filled below: the route's parameters are known once it is built
-        check = _declared_names_only(declared)
+        check = _declared_names_only(declared, every_name=self.forwards_query)
         super().__init__(path, endpoint, dependencies=[*(dependencies or []), Depends(check)], **rest)
         declared.update(_query_names(self.dependant, check))
         self.query_names = frozenset(declared)
@@ -108,7 +109,7 @@ FORWARDED_QUERY_PATHS: frozenset[str] = frozenset(
 )
 
 
-class ForwardedQueryRoute(APIRoute):
+class ForwardedQueryRoute(EngineRoute):
     """A route of the engine whose whole query belongs to the runner it forwards to: the session proxy
     (ISS-27). It declares no query name of its own, so it refuses none, and the proxy forwards the query
     unchanged: a runner's own names (``?language=en``) would otherwise be a 422. Only the paths in
@@ -116,7 +117,22 @@ class ForwardedQueryRoute(APIRoute):
     ``tests/unit/test_query_name_sweep.py`` hold every other route to the rule. The one exception to #158,
     pending Mike's acceptance."""
 
-    query_names: frozenset[str] = frozenset()
+    forwards_query = True
+
+
+_FORWARDED: dict[type[APIRoute], type[ForwardedQueryRoute]] = {}
+
+
+def forwarded_route_class(engine_class: type[APIRoute]) -> type[ForwardedQueryRoute]:
+    """The class of a forwarding route where the engine's routes are ``engine_class`` (the route class
+    an ``@engine_routes`` function sees): an application's own route class still handles it."""
+    if engine_class is EngineRoute or not issubclass(engine_class, EngineRoute):
+        return ForwardedQueryRoute
+    if engine_class not in _FORWARDED:
+        _FORWARDED[engine_class] = type(
+            f"Forwarded{engine_class.__name__}", (ForwardedQueryRoute, engine_class), {}
+        )
+    return _FORWARDED[engine_class]
 
 
 # The values of each query name of the request being answered, in the order the names were first sent.
@@ -191,7 +207,7 @@ def _engine_class(base: type[APIRoute]) -> type[APIRoute]:
     return _BOTH[base]
 
 
-def _declared_names_only(declared: set[str]) -> Callable[..., Awaitable[None]]:
+def _declared_names_only(declared: set[str], *, every_name: bool = False) -> Callable[..., Awaitable[None]]:
     """A dependency that refuses every query name but those in ``declared``. FastAPI validates a query
     parameter model with the route's other inputs, and the model forbids each name it has no field for:
     it has no field, and is shown the request's query without the declared names. The values are the
@@ -207,7 +223,7 @@ def _declared_names_only(declared: set[str]) -> Callable[..., Awaitable[None]]:
             return {
                 name: values[0] if len(values) == 1 else values
                 for name, values in _SENT.get().items()
-                if name not in declared
+                if name not in declared and not every_name
             }
 
     async def check(_: Annotated[DeclaredNamesOnly, Query(include_in_schema=False)]) -> None:

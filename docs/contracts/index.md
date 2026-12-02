@@ -6,6 +6,7 @@ the contract is fixed but the implementation is scheduled later; calling it answ
 | Contract | Ticket | Status |
 | --- | --- | --- |
 | [engine.md](engine.md): discovery, jobs, attempts, results, usage, failures, idempotency | ISS-02, ISS-26 | Immediate, streamed and async jobs implemented (streaming is optional: `jobs.streaming`); persistent defined (M4) |
+| [rest.md](rest.md): every REST operation, its facade call, permission and answers; versioning | ISS-29 | Implemented; kept equal to the served routes by a structure test |
 | [access.md](access.md): actor context, authenticators, policy, credentials | ISS-03 | API key, JWT bearer (D45) and policy implemented; trusted backend defined (M4) |
 | [payments.md](payments.md): allocations, allotment, units, cost classification | ISS-04 | Implemented for self-hosted payments; the payment clearinghouse (D82) is M4 work (ISS-31) |
 | [events.md](events.md): versioned event feed | ISS-02 | Defined; held in M3 (D60) |

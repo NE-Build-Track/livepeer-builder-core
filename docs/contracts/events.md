@@ -4,7 +4,8 @@
 [M3 scope decision of 21 October 2026](https://github.com/Cloud-SPE/Network-Engineering-SPE/blob/3c365a46550c2099e92b1df1adfb3756b4508c95/docs/decisions/2026-10-21-m3-reference-app-and-scope.md) (item 4), kept for M3 by
 [D60](../design-docs/m3-decisions.md) (ISS-18 closed on 2 November with the cost reports; the feed is ISS-46 in M4). **Code:** `contracts/reserved.py`
 (`EngineEvent`, `EventPage`), `protocols.EventFeed`, `services/reserved.py`: `GET /v1/events` answers 501
-with `milestone: "held"`, `ticket: "ISS-18"` and a message naming the decision.
+with `milestone: "held"`, `ticket: "ISS-18"` and a message naming the decision, after the caller's
+`events.read` permission is checked (ISS-29).
 
 Enterprises keep their retail records in step with the engine by consuming a versioned event feed.
 

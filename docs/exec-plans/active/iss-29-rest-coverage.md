@@ -13,7 +13,7 @@
   each based on the one before it. Slice 1, the error model (`tasks/m4/iss-29-problem-details`), follows
   ISS-28's connect-phase split; the contract and coverage test, then paging and `GET /v1/me`, follow it;
   the mode routes come with ISS-27's sessions.
-- **Progress:** slice 1 of 6 (the error model) is built.
+- **Progress:** slices 1 (the error model) and 2 (the contract and its checks) of 6 are built.
 
 ## Goal
 
@@ -41,7 +41,16 @@ From ISS-29.
   errors under `errors`; an engine error that never leaves the services is 500 `internal` with none of
   its words; a passed-through provider refusal is `provider_rejected`. The schema declares `ProblemBody`
   on every operation. Shown by `tests/unit/test_error_description.py`.
-- [ ] Slice 2: `rest.md`, the coverage test, the access sweep and the journey pin; the stale docs.
+- [x] **2 December 2026, slice 2: the contract and its checks.** `docs/contracts/rest.md` lists every
+  operation (56 across the `both` role and a clearinghouse's two listeners) with its facade call,
+  permission, listener, success answer and codes, the facade members with no route, the versioning rule
+  and the breaking changes of M4. `tests/structure/test_rest_coverage.py` keeps it equal to both
+  published specs and to every facade member. `tests/unit/test_access_sweep.py` sweeps every operation:
+  401 with the challenge, 403 `access_denied` for a credential with no permission, 404 for another
+  actor's job. `tests/unit/test_rest_journey.py` pins the seven outcomes of the M3 journey. The sweep
+  found the two reserved routes answering 501 before the permission; they check it first now, as
+  decision 2 of the guide says. The stale routes table in `interfaces-and-http-servers.md` points to
+  `rest.md`.
 - [ ] Slice 3: cursor paging and `GET /v1/me` (`whoami`).
 - [ ] Slice 4: the REST side of the facade contract.
 - [ ] Slice 5: `check_api_compat.py` in CI.
@@ -68,3 +77,9 @@ From ISS-29.
     adapter import. `errors.py` holds the exceptions only.
   - An engine in its `work` role reads a clearinghouse's `detail` or `error`, so the upgrade order is the
     enterprises' engines first.
+- **2 December 2026, slice 2.** The reserved placeholders (`ReservedEventFeed`, `ReservedSessions`) take
+  the engine's final policy from `assemble` and check `events.read` and `jobs.run` before their 501. An
+  API-key actor holds no `events.read` by default (`DEFAULT_ACTOR_PERMISSIONS`); whether it should, as a
+  JWT actor does, is ISS-46's (D75 point 2), so `GET /v1/events` answers such an actor 403 until then.
+  The journey pin follows today's routes, the M3 journey's renamed ones listed in `rest.md`. Source:
+  this pull request, for Mike's review.

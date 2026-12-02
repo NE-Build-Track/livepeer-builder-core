@@ -1028,7 +1028,8 @@ whose cost grows while it is open (the same payment session, many signings), so 
 `corrected`. Limits: `max_duration_s`, `idle_timeout_s`, and concurrent sessions per actor.
 Funding lives in the engine process, so an engine restart lets the session lapse. Persistent
 sessions are distinct from continuous media streaming, which is stretch scope. Today
-`POST /v1/sessions` answers 501.
+`POST /v1/sessions` answers 501, after the caller's `jobs.run` permission is checked (ISS-29): a caller
+without it is refused 403.
 
 **A job never reaches a persistent runner** (ISS-27, defect P1). A persistent runner's `url` is its
 orchestrator's reserve route, so immediate, streamed and queued jobs leave every runner whose `mode` is

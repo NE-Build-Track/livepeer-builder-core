@@ -186,10 +186,10 @@ Error model
 [x] a passed-through Batteries 409 says code=provider_rejected
 [x] the OpenAPI spec declares ErrorBody on every operation
 Coverage and shared behavior
-[ ] every OpenAPI operation has a rest.md row and every facade member a row or a reason
+[x] every OpenAPI operation has a rest.md row and every facade member a row or a reason
 [ ] the facade contract cases pass on the REST side (journey, failures, streams, repeats)
-[ ] access sweep: 401, 403, 404, auditor-write 403 for every operation
-[ ] the seven M3 journey calls answer as pinned
+[x] access sweep: 401, 403, 404, auditor-write 403 for every operation
+[x] the seven M3 journey calls answer as pinned
 Paging
 [ ] GET /v1/jobs?before= returns the next page, newest first, own jobs only
 [ ] two jobs with the same created_at are neither skipped nor repeated across pages

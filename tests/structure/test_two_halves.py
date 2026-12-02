@@ -84,6 +84,7 @@ WORK = {
     "services/usage_intake.py",
     "services/usage_reports.py",
     "http/job_handles.py",  # an async job's result and its cancel (ISS-26)
+    "http/mcp.py",  # mounts the MCP endpoint, the work half's journey over another transport (ISS-30)
     "http/sessions.py",  # persistent sessions and their proxy (ISS-27)
     "http/streaming.py",
     "http/work.py",

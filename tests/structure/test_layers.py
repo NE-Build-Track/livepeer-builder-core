@@ -47,7 +47,9 @@ ALLOWED: dict[str, set[str]] = {
         "store",
         "adapters",
     },
-    "http": {"contracts", "errors", "problems", "api", "runtime", "config"},
+    "http": {"contracts", "errors", "problems", "api", "runtime", "config", "mcp_server"},
+    # the MCP adapter (ISS-30) is a second transport over the same facade: no runtime, services or store
+    "mcp_server": {"contracts", "errors", "problems", "api", "config"},
     "entry": {"*"},
 }
 
@@ -79,6 +81,8 @@ CONFINED: dict[str, tuple[str, ...]] = {
     "fastapi": ("http/",),
     "starlette": ("http/",),
     "uvicorn": ("http/server.py",),
+    "mcp": ("mcp_server/",),
+    "mcp_types": ("mcp_server/",),
 }
 # DI containers are allowed nowhere: the engine is wired by hand in runtime/assembly.py (decision 1 in
 # docs/exec-plans/active/dependency-injection-refactor.md).
@@ -103,6 +107,7 @@ REMEDIATION = {
     "contracts": "Contracts are the bottom layer and import nothing else in the package.",
     "http": "The HTTP layer calls BuilderEngine (runtime); it never reaches services or stores directly.",
     "testing": "Fakes implement protocols with contract types; they must not depend on implementations.",
+    "mcp_server": "The MCP adapter calls the EngineApi facade only, like http/; mount it from http/mcp.py.",
 }
 
 

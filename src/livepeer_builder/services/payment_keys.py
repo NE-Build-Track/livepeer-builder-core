@@ -132,10 +132,11 @@ class PaymentKeys:
         one exception is as old as the first key a command stores: a secret is in the store before the
         write that notes it, because its reference comes from the store.
 
-        Two references are never dropped: the one the record names for its key, which a store that keeps
-        one path for an actor issues again for the next, and ``holds``, the one the actor's row holds
-        now. A rotation passes it; an allotment stores a key only for an actor with no row or a revoked
-        one, whose secret is already deleted.
+        Two references are never dropped: the one the record names for its key, and ``holds``, the one
+        the actor's row holds now. No ``SecretStore`` that keeps its rule returns either for another
+        copy: the checks protect what is still named from a store that breaks it. A rotation passes
+        ``holds``; an allotment stores a key only for an actor with no row or a revoked one, whose
+        secret is already deleted.
 
         An allotment drops the replaced copy here, after the note. A rotation (``holds`` is given) only
         notes it: ``rotated`` drops it once the actor is pointed at the key, so that drop, when it
@@ -257,9 +258,11 @@ class PaymentKeys:
         dropped first, the one it names for its key and a replaced copy still noted: the refusal frees
         the reference, or every later resume is refused here again, so nothing would drop them
         afterwards, and nothing points at them, as the actor was written by another command with a copy
-        of its own. A reference ``actor``'s row does hold (a supplied store may issue one for an actor's
-        name) is kept. A drop that fails is raised in place of the refusal: the record stays as it is,
-        and the repeat comes here again. A rotation refused for good drops these and more (``began_on``)."""
+        of its own. A reference ``actor``'s row holds is never dropped here: it names the live key's
+        secret. No ``SecretStore`` that keeps its rule returns it for a copy of this command's too, so
+        the check protects the row from a store that breaks the rule and makes no such store supported.
+        A drop that fails is raised in place of the refusal: the record stays as it is, and the repeat
+        comes here again. A rotation refused for good drops these and more (``began_on``)."""
         await self._drop_noted(run, actor.secret_ref)
 
     def delivers(self, actor: ActorAllocation) -> bool:

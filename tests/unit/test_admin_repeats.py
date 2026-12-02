@@ -1183,7 +1183,9 @@ async def test_a_resumed_allotment_that_is_refused_drops_the_secret_its_first_ru
 
 
 class OnePathVault(MemorySecretStore):
-    """A supplied store that keeps an actor's secret at one path: every ``put`` for it has one reference."""
+    """A store that breaks the rule of ``SecretStore.put`` (#158): it keeps an actor's secret at one
+    path, so every ``put`` for the actor returns one reference. No such store is supported. It is here
+    because it is the store an engine's guard has to hold against."""
 
     async def put(self, name: str, secret: str) -> SecretRef:
         self.values[f"vault:{name}"] = secret
@@ -1199,8 +1201,10 @@ async def test_a_resumed_allotment_that_is_refused_keeps_a_reference_the_actor_h
     store: SqlStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The reference B's first run noted is the one the actor holds when the store issues one for an
-    actor's name: it names the live key's secret by now, and the refusal leaves it alone."""
+    """The guard of the refused resume: it never deletes the reference the actor's row holds. It is
+    tested with a store that breaks the rule of ``SecretStore.put``, the only kind that returns B's
+    reference again for another command's secret: the reference B's first run noted names the live
+    key's secret by now, and the refusal leaves it alone."""
     vault = OnePathVault()
     engine = await make_engine(supply=EngineSupply(secret_store=vault))
     allot_actor = store.allot_actor

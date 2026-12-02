@@ -8,6 +8,7 @@ starting point; they are examples, not shipped implementations.
 import dataclasses
 import hashlib
 import hmac
+import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -97,15 +98,21 @@ class TeamReadPolicy:
 
 @dataclass
 class AuditedVaultSecretStore:
-    """Stands in for HashiCorp Vault or a cloud secret manager."""
+    """Stands in for HashiCorp Vault or a cloud secret manager.
+
+    Every ``put`` returns a reference no earlier ``put`` returned, for the same name too: the engine
+    deletes a secret by its reference, so with one path for an actor a command that deletes its own
+    copy would delete the live key (docs/contracts/payments.md#allotment). With a real vault, the
+    reference names a new path or one version of the secret, never the actor's path alone."""
 
     vault: dict[str, str] = field(default_factory=dict)
     audit: list[tuple[str, str]] = field(default_factory=list)
 
     async def put(self, name: str, secret: str) -> SecretRef:
-        self.vault[f"vault:{name}"] = secret
+        ref = f"vault:{name}/{secrets.token_hex(8)}"
+        self.vault[ref] = secret
         self.audit.append(("put", name))
-        return SecretRef(ref=f"vault:{name}")
+        return SecretRef(ref=ref)
 
     async def get(self, ref: SecretRef) -> str:
         self.audit.append(("get", ref.ref))
@@ -242,7 +249,7 @@ async def test_enterprise_build_runs_without_core_patches(enterprise_engine) -> 
     with pytest.raises(NotAuthenticated):
         await engine.authenticator.authenticate(sso("alice", signature="forged"))
 
-    await engine.payments.allot(
+    allotted = await engine.payments.allot(
         admin,
         AllotRequest(
             operation_ref="allot:acme:alice",
@@ -252,13 +259,14 @@ async def test_enterprise_build_runs_without_core_patches(enterprise_engine) -> 
         ),
     )
     assert vault.audit[0] == ("put", "lpg/acme/alice")  # the payment key went to the enterprise vault
+    assert allotted.secret_ref.ref.startswith("vault:lpg/acme/alice/")  # under a reference of its own
 
     transport.steps = [ScriptedTransport.ok()]
     result = await engine.jobs.run(alice, JobRequest(app="example/echo"))
     assert (
         transport.calls[0][0] == "https://orch.example/cheap"
     )  # price-aware routing; the unapproved runner never appears
-    assert ("get", "vault:lpg/acme/alice") in vault.audit
+    assert ("get", allotted.secret_ref.ref) in vault.audit
 
     bob = await engine.authenticator.authenticate(sso("bob"))
     carol = await engine.authenticator.authenticate(sso("carol"))

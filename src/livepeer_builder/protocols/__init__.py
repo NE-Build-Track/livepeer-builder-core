@@ -85,7 +85,18 @@ class AccessPolicy(Protocol):
 class SecretStore(Protocol):
     """Holds secrets (payment keys). Records, events and logs only ever hold the SecretRef."""
 
-    async def put(self, name: str, secret: str) -> SecretRef: ...
+    async def put(self, name: str, secret: str) -> SecretRef:
+        """Store ``secret`` and return its reference, which no earlier ``put`` of this store returned:
+        for the same ``name`` too, and whether or not the earlier secret was deleted since (#158).
+        ``name`` says whose secret it is (``lpg/<tenant>/<actor>``), for people and for the store; it is
+        not the reference.
+
+        The engine deletes a secret by its reference, and a record may name a reference long after its
+        secret was stored. A store that returns one reference for a name (one path for an actor) is
+        not supported: each ``put`` writes over the secret the actor's row names before the row moves,
+        and a command that then deletes its own copy deletes the live key's secret
+        (docs/contracts/payments.md#allotment)."""
+        ...
 
     async def get(self, ref: SecretRef) -> str: ...
 

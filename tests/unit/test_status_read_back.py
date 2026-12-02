@@ -3,8 +3,10 @@
 ``set_status`` sets the status at the provider, then stores it. Two of them at the same moment, a pause
 and an activate, could reach the provider in one order and the store in the other, and the stored status
 ended the opposite of the provider's. After its write, a status command now reads the allocation back at
-the provider, and when the provider reports the other of the two statuses, it stores that and reads again.
-The command that writes last has therefore read the provider after its write, and found what it wrote.
+the provider, and when the provider reports the other of the two statuses, it stores that and reads again,
+three reads at most. Two commands that overlap therefore end on the status of the one the provider took
+last. What the third read reports is stored and not read again: that is the limit the contract states,
+which one test here pins.
 
 The command answers with the actor's row as it is stored when the command ends, read once more after the
 last read of the provider: a command that finished while that read was on its way back (a revoke, a
@@ -16,6 +18,7 @@ a clearinghouse. Here: what the read-back does with each thing a provider can an
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 
 import pytest
 
@@ -168,7 +171,7 @@ async def test_three_status_commands_at_the_same_moment_still_end_on_the_provide
     """A pause is held up after the provider took it. An activate overtakes it and is held up after its
     own read, and a second pause then runs to its end. The provider ended ``paused``. The first pause
     writes ``paused`` and the activate, which read ``active`` before the second pause, has stored
-    nothing since: every record write is followed by a read, and the last one found what it wrote."""
+    nothing since: each record write here is followed by a read, and the last one found what it wrote."""
     allocation = await allotted(desk)
     taken, first_may_end, read_once, activate_may_end = (asyncio.Event() for _ in range(4))
     set_status, read = manager.set_allocation_status, manager.read_allocation
@@ -199,6 +202,56 @@ async def test_three_status_commands_at_the_same_moment_still_end_on_the_provide
     await activate
     assert manager.allocations[allocation.allocation_id].status == "paused"
     assert (await stored(desk)).status == "paused"
+
+
+async def test_the_stated_limit_five_interleaved_status_commands_end_stored_active_with_the_provider_paused(
+    either_desk: Desk, manager: FakeAllocationManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A limit the contract states, pinned here, and not wanted behaviour
+    (docs/contracts/payments.md#allotment, "Two status commands at the same moment").
+
+    A pause reads the provider three times at most, and what its third read reports is stored and not
+    read again. Here a whole other status command runs before each of its reads (an activate, a pause,
+    an activate), so each read reports the other status than the pause stored last, and one more whole
+    pause runs after the third read sampled the provider and before the pause sees that sample. The
+    pause then stores ``active`` over the last pause, which had finished. All five commands succeed,
+    and every status is the fake provider's own: the record says ``active`` and the provider
+    ``paused``, until the next status command reads the provider back.
+
+    Closing it needs a version on the actor's row that this last write is conditional on, so that a
+    read's status is written only while no other command has written the row since the provider was
+    read. That is a migration and a change for supplied stores, and it is not built. When it is, this
+    test changes: the record ends ``paused``."""
+    desk = either_desk
+    allocation = await allotted(desk)
+    read = manager.read_allocation
+    before_each_read = [desk.activate, desk.pause, desk.activate]
+    others: list[ActorAllocation] = []
+    in_another_command = False
+
+    async def another(command: Callable[[], Awaitable[ActorAllocation]]) -> None:
+        nonlocal in_another_command
+        in_another_command = True
+        others.append(await command())
+        in_another_command = False
+
+    async def interleaved(allocation_id: str) -> Allowance:
+        if in_another_command:  # a read one of the other four makes for itself
+            return await read(allocation_id)
+        await another(before_each_read.pop(0))
+        sampled = await read(allocation_id)
+        if not before_each_read:  # the third read: on its way back while the last pause runs to its end
+            await another(desk.pause)
+        return sampled
+
+    monkeypatch.setattr(manager, "read_allocation", interleaved)
+    calls = since(manager)
+    answer = await desk.pause()
+    assert [other.status for other in others] == ["active", "paused", "active", "paused"]
+    assert calls.count("set_allocation_status") == 5 and calls.count("read_allocation") == 3 + 4
+    assert manager.allocations[allocation.allocation_id].status == "paused"
+    assert (await stored(desk)).status == "active"
+    assert answer == await stored(desk)  # 200, with the row as stored: nothing tells the caller
 
 
 # -- a command that finishes while the last read of the provider is on its way back ----------------------

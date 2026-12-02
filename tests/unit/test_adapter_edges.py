@@ -31,10 +31,13 @@ from livepeer_builder.errors import (
     ProviderError,
     ProviderUnavailable,
 )
+from livepeer_builder.protocols import SecretStore
 from livepeer_builder.services.discovery import DiscoveryService
 from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.store import SqlStore
-from livepeer_builder.testing import FixedClock
+from livepeer_builder.testing import FixedClock, MemorySecretStore
+from tests.unit.test_admin_repeats import OnePathVault
+from tests.unit.test_extension_examples import AuditedVaultSecretStore
 
 # -- Batteries -----------------------------------------------------------------------------------------
 
@@ -437,3 +440,59 @@ async def test_secret_store_edges(store: SqlStore, clock: FixedClock) -> None:
     await built_in.delete(ref)
     with pytest.raises(NotFound):
         await built_in.get(ref)
+
+
+# The rule of ``SecretStore.put`` (#158), for any store: ``new_reference_for_every_put`` is the check, and
+# it runs over each store the package ships and the vault the extension guide documents.
+SECRET_STORES = [
+    "the encrypted database store",
+    "the engine's default store",
+    "the shipped fake",
+    "the documented example vault",
+]
+
+
+@pytest.fixture(params=SECRET_STORES)
+def secret_store(request: pytest.FixtureRequest, store: SqlStore, clock: FixedClock) -> SecretStore:
+    database = EncryptedDbSecretStore(store, generate_secret_key(), clock)
+    stores: dict[str, SecretStore] = {
+        "the encrypted database store": database,
+        "the engine's default store": RoutingSecretStore(database),
+        "the shipped fake": MemorySecretStore(),
+        "the documented example vault": AuditedVaultSecretStore(),
+    }
+    return stores[request.param]
+
+
+async def new_reference_for_every_put(secrets: SecretStore) -> None:
+    """Two ``put``s under one name return two references, each ``get`` returns its own secret, and
+    deleting one leaves the other readable. A ``put`` after that delete returns a third reference: a
+    reference is never returned twice, whether or not its secret is still stored."""
+    name = "lpg/acme/alice"
+    first = await secrets.put(name, "lpg_first")
+    second = await secrets.put(name, "lpg_second")
+    assert first != second, "put returned one reference for two secrets under one name"
+    assert (await secrets.get(first), await secrets.get(second)) == ("lpg_first", "lpg_second")
+    await secrets.delete(first)
+    assert await secrets.get(second) == "lpg_second", "deleting one reference deleted another's secret"
+    with pytest.raises(NotFound):
+        await secrets.get(first)
+    third = await secrets.put(name, "lpg_third")
+    assert third not in (first, second), "put returned a reference an earlier put returned"
+    await secrets.delete(second)
+    assert await secrets.get(third) == "lpg_third"
+
+
+async def test_every_put_returns_a_reference_no_earlier_put_returned(secret_store: SecretStore) -> None:
+    """The engine deletes a secret by its reference, so a reference names one secret for good
+    (docs/contracts/payments.md#allotment). Every store the package ships keeps the rule, and so does
+    the example vault of docs/design-docs/extending-the-engine.md."""
+    await new_reference_for_every_put(secret_store)
+
+
+async def test_a_store_with_one_reference_for_a_name_breaks_the_rule() -> None:
+    """One path for an actor is what the rule excludes: the second ``put`` writes over the first
+    secret. ``OnePathVault`` is such a store, which the tests of the engine's guards use because it
+    breaks the rule."""
+    with pytest.raises(AssertionError, match="one reference for two secrets"):
+        await new_reference_for_every_put(OnePathVault())

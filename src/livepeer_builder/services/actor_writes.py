@@ -92,16 +92,23 @@ class ActorWrites:
 
         ``read`` reads the allocation at the provider. When it reports the other status a command sets,
         another status command reached the provider after this one: that status is stored and the
-        provider read again, ``_READ_BACKS`` times at most. The write comes before the read, so the
-        command that writes the record last has read the provider after that write and found what it
-        wrote: whichever command the provider took last, the record ends on its status. A read that
+        provider read again, ``_READ_BACKS`` times at most. The write comes before the read, so two
+        status commands that overlap end on the status of the one the provider took last. A read that
         fails, or reports a status no status command sets, leaves the record as written.
 
+        The limit (docs/contracts/payments.md#allotment). A read is out of date once another command
+        reaches the provider, and when it reports the other status, that is stored over whatever was
+        written meanwhile, a finished command's status included. The next read puts that right, but
+        what the last of the ``_READ_BACKS`` reads reports is stored and not read again. Five or more
+        status commands on one actor that alternate can therefore leave the record the opposite of the
+        provider's status, until the next status command. Closing it needs a version on the actor's
+        row that this write is conditional on, which is not built.
+
         The answer is never one of this command's own writes. Another command can finish while a read of
-        the provider is on its way back, and what that read reports is never written over it: so the row
-        is read once more at the end, and that row is the answer, with the status, the key and the secret
-        reference it holds then. ``None`` when the actor was revoked, or revoked and allotted again, at
-        any point since the command read it."""
+        the provider is on its way back, and a read that reports the status this command stored last
+        writes nothing over it: so the row is read once more at the end, and that row is the answer,
+        with the status, the key and the secret reference it holds then. ``None`` when the actor was
+        revoked, or revoked and allotted again, at any point since the command read it."""
         written = await self.status(actor, status)
         reads = 0
         while written is not None and reads < _READ_BACKS:

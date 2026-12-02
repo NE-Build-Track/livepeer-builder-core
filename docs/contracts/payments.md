@@ -584,24 +584,57 @@ checks stop that:
   status at the provider, stores it, and then reads the allocation back at the provider
   (`read_allocation`: `GET /v1/allocations/{id}` at Batteries, the actor's allocation route through a
   clearinghouse). When the provider reports the other of the two statuses, another status command
-  reached it later: the command stores the provider's status and reads again. Its write always comes
-  before its read, so the command that writes the record last has read the provider after that write
-  and found what it wrote. Whichever command the provider took last, the stored status ends as the
-  provider's: in the engine's record and, through a clearinghouse, in the clearinghouse's own.
+  reached it later: the command stores the provider's status and reads again, three reads at most.
+
+  With two status commands on one actor at the same moment, the stored status ends as the
+  provider's, whichever of the two the provider took last: in the engine's record and, through a
+  clearinghouse, in the clearinghouse's own. A command's write comes before its read. The command
+  the provider took last reads back the status it set. The other one reads the provider either
+  before that command reached it, and then its one write came before that command's, or after, and
+  then it stores that command's status. More commands than two end the same way up to the limit
+  below.
 
   | The read-back | The command stores |
   | --- | --- |
   | reports the status the command set | Nothing more. This is the ordinary command: one read |
-  | reports the other of `active` and `paused` | The provider's status, and the provider is read again: three reads at most |
+  | reports the other of `active` and `paused` | The provider's status. After the first and the second read the provider is read again. What the third read reports is stored and not read again (the limit below) |
   | reports `exhausted`, `revoked` or anything else | Nothing more: the report is not stored. `revoked` is a revoke's to store, with the key it deletes, and the engine's record does not follow an allocation that the provider calls `exhausted` because it has nothing left |
   | fails: the provider is down or answers an error, or a clearinghouse could not read its own provider | Nothing more. The provider took the status, so the command is done and is not failed for the read. The failure is logged (`payments.status_read_back_failed`) and the read is not tried again, so after that one command the two statuses can still end opposite: send the status again |
   | is not made, because the actor was revoked before the command's write | Nothing |
 
+  **The limit: what the third read reports is stored and not checked.** A read of the provider is
+  out of date once another status command reaches the provider. A command stores what a read
+  reports whenever that is the other status than it stored last, over whatever was written
+  meanwhile, the status of a command that has finished included. After its first and its second
+  read the command reads the provider again, and that read puts the record right. After its third
+  it does not. So five or more status commands on one actor at the same moment can leave the stored
+  status the opposite of the provider's. Each of one command's three reads has to report the other
+  status than that command stored last, which takes another command at the provider before each of
+  them, and one more command has to finish while the third read is on its way back: the third
+  read's status is then stored over that command's.
+
+  Each of those commands answers 200 with the row as it is stored then, and nothing is logged. What
+  an operator sees afterwards is an actor whose record says `active` while the provider holds its
+  allocation `paused`, or the reverse. Payments follow the provider
+  ([who answers what](#who-answers-what)): the jobs of an actor that reads `active` are refused
+  (`payment` / `not_authorized`), or an actor that reads `paused` still pays. The actor's
+  allocation route answers both statuses, the record's in `status` and the provider's in
+  `allowance.status` ([allowance](#allowance)). They stay opposite until the next status command
+  on that actor. **What to do:** send the status again. That command sets it at the provider and
+  reads the provider back. Closing the limit needs a version on the actor's row that the write of a
+  read's status is conditional on, so that a row written since the provider was read is left as it
+  is: a migration, and a change for supplied stores. It is not built
+  (`tests/unit/test_status_read_back.py`).
+
   **The answer is the actor's row as it is stored when the command ends,** on every row of the table:
   the command reads the row once more after its last read of the provider and answers with that,
   never with one of its own writes. Another command can finish while a read of the provider is on
-  its way back, and what that read reports is never written over it. So a pause that an activate
-  overtook answers `active`, wherever the activate landed; a rotation that finished meanwhile is in
+  its way back. A read that reports the status this command stored last writes nothing, and that
+  command's row stays. A read that reports the other status is stored over that command's status:
+  this command's next read of the provider then puts the status right, except after its third
+  read, which has no next (the limit above), and when the next read fails. So a pause that an
+  activate overtook answers `active`, wherever the activate landed; a rotation that finished
+  meanwhile is in
   the answer with its key and its secret reference; and a revoke that finished at any point after
   the command read the actor is 404, as for an actor that has no allocation, and so is an actor
   revoked and allotted again by then. The same holds for a supplied store without the conditional
@@ -661,6 +694,21 @@ checks stop that:
   under a reference nothing names. A key
   handed to an enterprise's engine goes into no store: the actor then holds a receipt in place of a
   store handle, and `credential_custody` says which it is ([payment keys](#payment-keys)).
+- **A reference names one secret, for good (#158).** Every `put` of a `SecretStore` returns a
+  reference that no earlier `put` returned: for the same name too, and whether or not the earlier
+  secret was deleted since. The engine deletes a secret by its reference (the key a rotation
+  replaced, the copy of a command that lost to another, the copy of a resume that is refused), and a
+  command's record may name a reference long after its secret was stored. A supplied store that
+  keeps one reference for an actor's name, one path for an actor, is not supported. Each of its
+  `put`s writes over the secret the actor's row names, before the row moves, and a command that
+  then deletes its own copy deletes the secret of the key the actor holds: the row names a secret
+  the store no longer has, and the engine cannot read the actor's key until it is rotated. No delete
+  can tell whose secret such a reference names. The built-in stores return a new reference for
+  every `put` (`tests/unit/test_adapter_edges.py`). Some of the engine's deletes first check that
+  the reference is not the one the actor's row holds: a refused resume's, the copy of an allotment
+  that shares its key, the secret of the key a rotation replaced. The checks stay, as protection of
+  the row. Not every delete makes one, and they do not make a store that returns a reference twice
+  safe.
 - **Which grant.** The tenant's: a tenant's id is its grant's id ([Tenants](#tenants)), and no request
   names a grant. Before #165 the request named it, or the grant of the caller's own allocation was used;
   the caller's allocation chooses nothing now. Batteries still applies `grants.fund` to every grant on the
@@ -983,7 +1031,8 @@ left unfinished; a replay of a finished command is not a resume.
     stay stored until then ([a key is handed over once](#payment-keys)).
   - **Two references are never deleted:** the one the actor's row holds, which is the key the actor
     pays with when a rotation had already pointed it there, and the one the record names for its
-    key, which a supplied store that keeps one path for an actor issues again for the next key.
+    key. A store that keeps [its rule](#allotment) returns neither for another copy, so the two
+    checks only protect what the row and the record still name from a store that breaks it.
   - **The one secret no record names** is the one a command has just stored and has not yet noted,
     for the first key as for a later one: the reference comes from the store, so the store is
     written first. It is left in two ways. A command that dies between the two leaves that copy,
@@ -1035,10 +1084,11 @@ left unfinished; a replay of a finished command is not a resume.
   it is refused the same way and the reference is freed. Every secret its record names is deleted
   before that refusal (#158), the one it names for its key and a replaced copy still noted
   ([a resume that stores nothing](#repeat-safe-commands)): the actor points at another command's
-  copy, and once the reference is freed no record names these. A reference the actor itself holds is
-  kept, as a supplied store may issue one reference for an actor's name. When a delete fails the
-  command is not refused yet: it answers with the store's error, the record stays `started` and the
-  reference is not freed, and a repeat deletes what is left and refuses. A second allotment after a
+  copy, and once the reference is freed no record names these. A reference the actor's row holds is
+  never deleted here: it names the live key's secret. A store that keeps [its rule](#allotment)
+  returns no reference twice, so the check only protects the row from a store that breaks it. When a
+  delete fails the command is not refused yet: it answers with the store's error, the record stays
+  `started` and the reference is not freed, and a repeat deletes what is left and refuses. A second allotment after a
   revoke is a new command: it needs a new reference.
 - **Onboarding a tenant** is two steps on one record: create the grant, then issue the tenant's first
   admin key.

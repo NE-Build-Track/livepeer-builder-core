@@ -143,12 +143,17 @@ async def test_an_unmarked_copy_of_a_persistent_url_alone_fails_no_offering() ->
 
 @pytest.mark.parametrize(
     "copy_url",
-    [f"{PERSISTENT_URL}/", "HTTPS://Orch.Example:443/apps/live/session"],
-    ids=["trailing slash", "case and default port"],
+    [
+        f"{PERSISTENT_URL}/",
+        "HTTPS://Orch.Example:443/apps/live/session",
+        f"{ORCHESTRATOR}/apps/live/%73ession",
+    ],
+    ids=["trailing slash", "case and default port", "percent-encoded"],
 )
 async def test_another_spelling_of_a_persistent_url_takes_no_job(copy_url: str) -> None:
-    """Review of #216: the call strips a trailing ``/`` and reads the scheme, the host and a default port as
-    any case and no port, so an unmarked copy spelled that way is the same reserve route and takes no job."""
+    """Review of #216: the call strips a trailing ``/``, reads the scheme and the host in any case and a
+    default port as none, and the node's mux unescapes each path element, so an unmarked copy spelled any
+    of those ways is the same reserve route and takes no job."""
     transport = ScriptedTransport(steps=[ScriptedTransport.ok()])
     copy = runner(copy_url, None, capacity_available=8, price_info=PRICED)
     async with engine_offering(
@@ -217,3 +222,20 @@ def test_only_the_same_address_is_the_reserve_route() -> None:
     bad_port = Runner(url="https://orch.example:x/apps/live/session/", app=APP)
     assert job_runners([reserved, other_port, bad_port]) == [other_port, bad_port]
     assert job_runners([bad_port], [bad_port.model_copy(update={"mode": "persistent"})]) == []
+
+
+@pytest.mark.parametrize(
+    ("listed_at", "returned_at"),
+    [
+        ("https://xn--mnchen-3ya.example/apps/live/session", "https://münchen.example/apps/live/session"),
+        ("https://127.0.0.1/apps/live/session", "https://①27.0.0.1/apps/live/session"),
+        ("https://orch.example/apps/liv%C3%A9/session", "https://orch.example/apps/liv%c3%a9/session"),
+        ("https://orch.example/apps/live/session", "https://orch.example/apps/live/session?x=1"),
+    ],
+    ids=["unicode host", "folded host", "escape case", "query"],
+)
+def test_a_policy_s_other_spelling_of_a_persistent_url_takes_no_job(listed_at: str, returned_at: str) -> None:
+    """Review of #216: a policy's runner skips discovery's URL check. The host a call dials (its IDNA name),
+    an escape in either case and a query the mux does not match all name the listed reserve route."""
+    listed = [Runner(url=listed_at, app=APP, mode="persistent")]
+    assert job_runners([Runner(url=returned_at, app=APP)], listed) == []

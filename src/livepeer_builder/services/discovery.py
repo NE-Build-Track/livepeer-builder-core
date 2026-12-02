@@ -4,7 +4,6 @@ import asyncio
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timedelta
-from urllib.parse import urlsplit
 
 from livepeer_builder.contracts import (
     ActorContext,
@@ -16,7 +15,7 @@ from livepeer_builder.contracts import (
     Operation,
     Runner,
 )
-from livepeer_builder.contracts.discovery import ObservedBy, UnreadableInventory, is_kept
+from livepeer_builder.contracts.discovery import ObservedBy, UnreadableInventory, is_kept, route_of
 from livepeer_builder.contracts.payments import is_payable, payable_rate, signable
 from livepeer_builder.protocols import AccessPolicy, Clock, DiscoverySource
 from livepeer_builder.services.failure_codes import source_failure
@@ -37,23 +36,8 @@ def job_runners(runners: Sequence[Runner], listed: Sequence[Runner] = ()) -> lis
     route whatever another record for it says, so every record for it is left out: discovery keeps every
     record, and one that names no mode is no proof. Any other ``mode``, none included, runs jobs as it
     always has. Until a job for a persistent app takes the session path, such a job is not served."""
-    reserved = {_address(runner.url) for runner in (*runners, *listed) if runner.mode == PERSISTENT}
-    return [runner for runner in runners if _address(runner.url) not in reserved]
-
-
-def _address(url: str) -> str:
-    """``url`` as the address a call to it reaches, to compare runners by: the call strips a trailing
-    ``/`` (``runner_address``), and a scheme, a host's case and a default port name no other server. So
-    ``…/session/`` and ``HTTPS://Orch:443/…/session`` are the reserve route ``https://orch/…/session``."""
-    try:
-        parts = urlsplit(url.rstrip("/"))
-        scheme, host, port = parts.scheme.lower(), (parts.hostname or "").lower(), parts.port
-    except ValueError:  # a port that is not a number: compared as written, less its trailing "/"
-        return url.rstrip("/")
-    if port is not None and port != {"https": 443, "http": 80}.get(scheme):
-        host = f"{host}:{port}"
-    query = f"?{parts.query}" if parts.query else ""
-    return f"{scheme}://{host}{parts.path.rstrip('/')}{query}"
+    reserved = {route_of(runner.url) for runner in (*runners, *listed) if runner.mode == PERSISTENT}
+    return [runner for runner in runners if route_of(runner.url) not in reserved]
 
 
 def persistent_only(app: str) -> str:

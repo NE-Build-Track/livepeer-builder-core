@@ -65,7 +65,7 @@ def tenant_grant(item: dict[str, Any], held: Held) -> TenantGrant:
     each allocation, a revoked one too. The third is ``allocated_unspent`` (#167). A revoked allocation
     adds nothing to it: the revoke that returned its unspent funds to the grant lowered its ``allocated``
     to what it had spent, so those funds are in the unallocated balance and counted there only."""
-    currency: Currency = "USD" if _optional(item, "currency").lower() == "usd" else "ETH"
+    currency: Currency = "USD" if _optional(item, "currency", text=True).lower() == "usd" else "ETH"
     total = amount_of(item, "total")
     allotted, spent, unspent = held
     return TenantGrant(
@@ -81,8 +81,9 @@ def tenant_grant(item: dict[str, Any], held: Held) -> TenantGrant:
 
 def amount_of(item: dict[str, Any], name: str) -> Decimal:
     """``<name>_usd`` or ``<name>_eth``, by the item's currency: a decimal string, or an answer the
-    engine cannot read (#114, C21), never a zero."""
-    key = f"{name}_{_optional(item, 'currency').lower() or 'usd'}"
+    engine cannot read (#114, C21), never a zero. The currency is in the key the error names, so it is
+    read as text first: one with a lone surrogate would be in an error no JSON answer holds (#158)."""
+    key = f"{name}_{_optional(item, 'currency', text=True).lower() or 'usd'}"
     value = item.get(key)
     amount = _decimal(value) if isinstance(value, str) else None
     if amount is None or not _addable(amount):

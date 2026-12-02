@@ -944,6 +944,9 @@ left unfinished; a replay of a finished command is not a resume.
   nothing of it. Only the page a resumed onboarding searches reads past such a grant. An
   allocation's `status` is held to it too, since `GET /v1/allowance` and an actor's read pass it on,
   and so are the `chain_id`, `contract_address` and `sender` of an escrow account on the wallet report.
+  A grant's or an allocation's `currency` is read as text before it names the amount the engine
+  reads (`total_usd`, `allocated_usd`): the error for an amount it cannot read names that key, and a
+  currency with a lone surrogate was in an error no JSON answer could hold.
   **An id the engine keeps** has to fit its records as well: a new key's `allocation_id` and `id`, and
   the `id` of a tenant's grant, are each at most 200 characters, with no NUL. A key or a grant with any
   other id is the same `ProviderError` ("an allocation id the engine cannot store"), whoever answered it:

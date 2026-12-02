@@ -256,7 +256,7 @@ async def test_a_list_whose_cursor_does_not_advance_is_refused() -> None:
 NOT_TEXT = "ops\ud800"  # a lone surrogate: no JSON answer and no database holds it
 
 
-@pytest.mark.parametrize("field", ["name", "status"])
+@pytest.mark.parametrize("field", ["name", "status", "currency"])
 async def test_a_grant_whose_name_or_status_is_no_text_is_an_answer_the_engine_cannot_read(
     field: str,
 ) -> None:
@@ -295,3 +295,29 @@ async def test_the_rest_service_answers_a_tenant_list_with_such_a_grant_with_502
         listed = await client.get("/v1/clearinghouse/tenants")
     assert listed.status_code == 502
     assert "a name that is not text" in listed.json()["error"]
+
+
+async def test_an_allocation_whose_currency_is_no_text_fails_the_list_and_is_not_quoted() -> None:
+    """The currency names the amount the engine reads (``allocated_usd``), and the error for an amount
+    it cannot read names that key: a currency with a lone surrogate was put in the error's text, which
+    the JSON answer could not hold, a 500 (#214 review)."""
+    odd = allocation("a1", "g1", "1") | {"currency": "usd\ud800"}
+    with pytest.raises(ProviderError, match="a currency that is not text") as refused:
+        await Batteries([grant("g1", "5")], [odd]).client().grant_balances()
+    assert "\ud800" not in str(refused.value)
+
+
+async def test_the_rest_service_answers_a_tenant_list_with_a_currency_that_is_no_text_with_502(
+    make_engine: EngineFactory,
+) -> None:
+    desk = Batteries([grant("g1", "5") | {"currency": "usd\ud800"}], []).client()
+    engine = await make_engine(supply=EngineSupply(grants_manager=desk))
+    key = await engine.keys.bootstrap_admin()
+    transport = httpx.ASGITransport(
+        app=create_app(engine, manage_lifecycle=False), raise_app_exceptions=False
+    )
+    headers = {"Authorization": f"Bearer {key.token}"}
+    async with httpx.AsyncClient(transport=transport, base_url="http://engine", headers=headers) as client:
+        listed = await client.get("/v1/clearinghouse/tenants")
+    assert listed.status_code == 502
+    assert "a currency that is not text" in listed.json()["error"]

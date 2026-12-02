@@ -1,0 +1,138 @@
+"""ISS-27, slice 2: the engine reserves a persistent runner itself (``adapters/reservation.py``, D70).
+
+The SDK's ``reserve_session`` runs its own discovery and pays inside its cursor, so it cannot keep D54
+(the manifest stored before signing), D52 and D55 (failover and its cap) or D43 (the engine's own
+discovery). The engine reserves through its own paid call instead, against a real aiohttp server: the
+paid ``POST`` to the runner's reserve route answers the session's id, the address of its app and the
+address that stops it. The engine checks the three and their origin, and keeps the payment loop the
+paid call started running for the reservation. The loop's end says how the session ended: a renewal
+404 is ``released``, any other 4xx but 408 and 429 ``funding_stopped`` (Q8). ``stop`` ends the funding
+and posts to the stop address once, as the SDK's ``stop_runner_session`` does; it never raises.
+"""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+
+import pytest
+from livepeer_gateway import remote_signer
+
+from livepeer_builder.adapters.sdk import SdkRunnerTransport
+from livepeer_builder.errors import RunnerCallError
+from livepeer_builder.protocols import ReservationTransport
+from tests.unit.livepeer_net import Net, Reply, start
+from tests.unit.test_runner_call import Recorder
+
+
+@pytest.fixture
+async def net(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Net]:
+    monkeypatch.setattr(remote_signer, "PAYMENT_INTERVAL_S", 0.02)
+    async for value in start():
+        yield value
+
+
+async def renewals(net: Net, manifest: str = "m-1", at_least: int = 1) -> int:
+    for _ in range(200):
+        if net.log.count(f"renewal {manifest}") >= at_least:
+            break
+        await asyncio.sleep(0.01)
+    return net.log.count(f"renewal {manifest}")
+
+
+def test_the_sdk_transport_reserves() -> None:
+    assert isinstance(SdkRunnerTransport("http://signer"), ReservationTransport)
+
+
+async def test_a_paid_reserve_holds_the_session_and_keeps_it_funded_until_stopped(net: Net) -> None:
+    net.replies = [net.reserved("s-1")]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert (reservation.session_id, reservation.manifest_ids, reservation.payment_sent) == (
+        "s-1",
+        ("m-1",),
+        True,
+    )
+    assert net.log[:4] == [
+        "signer info",
+        "challenge m-1",
+        "intent m-1",
+        "sign m-1",
+    ]  # D54: stored, then signed
+    assert await renewals(net, at_least=2) >= 2  # the reservation is funded after the answer
+
+    await reservation.stop()
+    await reservation.stop()  # once is enough
+    counted = net.log.count("renewal m-1")
+    await asyncio.sleep(0.08)
+    assert net.log.count("renewal m-1") == counted  # the funding stopped
+    assert net.log.count("stop s-1") == 1
+    assert await reservation.ended() is None  # the engine's own close: no funding end to report
+
+
+async def test_a_renewal_404_is_released_by_the_orchestrator(net: Net) -> None:
+    net.replies = [net.reserved()]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    net.renewal_status = 404
+    assert await asyncio.wait_for(reservation.ended(), 2) == "released"
+
+
+@pytest.mark.parametrize("status", [403, 409])
+async def test_another_4xx_renewal_stops_the_funding(net: Net, status: int) -> None:
+    net.replies = [net.reserved()]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    net.renewal_status = status
+    assert await asyncio.wait_for(reservation.ended(), 2) == "funding_stopped"
+
+
+async def test_a_free_runner_is_reserved_unpaid_and_has_no_funding_to_end(net: Net) -> None:
+    net.paid = False
+    net.replies = [net.reserved("s-free")]
+    reservation = await SdkRunnerTransport(None).reserve(net.persistent(price="0"), None)
+    assert (reservation.session_id, reservation.payment_sent, reservation.manifest_ids) == (
+        "s-free",
+        False,
+        (),
+    )
+    assert await asyncio.wait_for(reservation.ended(), 1) is None
+    await reservation.stop()
+    assert net.log.count("stop s-free") == 1
+
+
+@pytest.mark.parametrize("missing", ["session_id", "app_url", "control_url"])
+async def test_an_answer_without_its_three_addresses_is_a_paid_failure(net: Net, missing: str) -> None:
+    body = json.loads(net.reserved("s-1").body) | {missing: "  "}
+    net.replies = [Reply(body=json.dumps(body).encode())]
+    with pytest.raises(RunnerCallError) as failed:
+        await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert (failed.value.kind, failed.value.payment_sent) == ("http", True)
+    assert f"missing {missing}" in str(failed.value)
+    if missing != "control_url":
+        assert net.log.count("stop s-1") == 1  # what it reserved is stopped: it would be paid for nothing
+    counted = net.log.count("renewal m-1")
+    await asyncio.sleep(0.08)
+    assert net.log.count("renewal m-1") == counted  # nothing is funded
+
+
+@pytest.mark.parametrize("field", ["app_url", "control_url"])
+async def test_an_address_on_another_origin_is_refused_and_never_called(net: Net, field: str) -> None:
+    net.replies = [net.reserved("s-1", **{field: "https://elsewhere.example/session/s-1/x"})]
+    with pytest.raises(RunnerCallError) as failed:
+        await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert failed.value.payment_sent and "origin" in str(failed.value)
+    assert net.log.count("stop s-1") == (1 if field == "app_url" else 0)
+
+
+async def test_a_refusal_after_signing_is_the_paid_calls_own(net: Net) -> None:
+    """503 at capacity comes after the signer signed (node ``registry.go``): a paid refusal, which the job
+    path fails over from (D52)."""
+    net.replies = [Reply(status=503, body=b"runner at capacity")]
+    with pytest.raises(RunnerCallError) as failed:
+        await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert (failed.value.kind, failed.value.payment_sent, failed.value.status_code) == ("refused", True, 503)
+
+
+async def test_a_stop_the_orchestrator_refuses_is_logged_and_not_raised(net: Net) -> None:
+    net.replies = [net.reserved()]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    net.stop_status = 500
+    await reservation.stop()  # best effort: the session lapses when its credit runs out
+    assert net.log.count("stop s-1") == 1

@@ -13,7 +13,7 @@
 - **Branches:** one pull request per slice of the guide, stacked with ISS-28, ISS-29 and ISS-30 in
   dependency order, each based on the one before it: P1 (`tasks/m4/iss-27-p1-persistent-runners`, on
   `releases/m4`), then the reservation adapter, the session service, the routes and the WebSocket relay.
-- **Progress:** slice 1 of 5 (defect P1) is built.
+- **Progress:** slices 1 (defect P1) and 2 (the reservation adapter) of 5 are built.
 
 ## Goal
 
@@ -42,8 +42,18 @@ From ISS-27, as amended on 13 November 2026.
   message to open a session, and a queued job for it waits. The catalog and the runner list still show
   persistent runners. The FakeEngine records its attempt on a runner that takes jobs. Shown by
   `tests/unit/test_persistent_runners.py` and `test_async_waiting.py`.
-- [ ] Slice 2: `adapters/reservation.py`, the engine-owned reserve over the paid call, reading the SDK
-  loop's result.
+- [x] **2 December 2026, slice 2: the reservation adapter.** `adapters/reservation.py` reserves a
+  persistent runner through the engine's own paid call (`PaidRequest`, so D54's intent before signing,
+  D52's refusals and no redirects hold): a paid `POST` to the runner's reserve route, read as the SDK's
+  `reserve_session` reads it, with `app_url` and `control_url` on the runner's or its orchestrator's
+  origin. The payment loop keeps the reservation funded, and its result is read (Q8): a renewal 404 is
+  `released`, any other 4xx but 408 and 429 `funding_stopped`. `stop` ends the funding and posts to
+  `{control_url}/stop` once, as `stop_runner_session` does, and never raises. An answer without the
+  three addresses, or with one on another origin, is a paid `http` failure, and what it reserved is
+  stopped. The two SDK functions are fingerprinted at `7dc2a07` (`tests/unit/test_sdk_contract.py`). The
+  protocols are `ReservationTransport` and `Reservation`, signing inside a runner call as a stream's
+  `open` is (D84's ports unchanged). Shown by `tests/unit/test_reservation.py`, against the loopback
+  harness.
 - [ ] Slice 3: `SessionService`, the store, limits, endings, recovery, the embedded `SessionManager` and
   the FakeEngine's parity.
 - [ ] Slice 4: the REST routes, the HTTP and SSE proxy, P2 redaction, the documents.
@@ -59,6 +69,12 @@ From ISS-27, as amended on 13 November 2026.
   SDK loop reports. Source: Mike.
 - **18 November 2026.** Sessions are the work half's, and `application_id` is `tenant_id`. Source: the
   guide's amendment (D82 to D86).
+- **2 December 2026, slice 2.** The reserve sends an empty JSON object, as the runner call does for a job
+  with no payload; a session's own parameters go to its app once it is open. The reserve answer is read
+  whole up to 64 KiB. `stop` sends no credential, as the node checks none (P2 is why the address stays
+  in the engine). A paid answer the engine cannot use stops what it reserved when its stop address is on
+  an origin the engine calls, and never calls an address on another origin. Source: this pull request,
+  for Mike's review.
 - **2 December 2026, where the guide is silent (P1).** A queued job whose app only persistent runners
   serve waits, as one whose app no runner serves does, rather than failing at the first claim: discovery
   can list a runner that takes jobs later, and the queue's time limit bounds the wait. A runner whose

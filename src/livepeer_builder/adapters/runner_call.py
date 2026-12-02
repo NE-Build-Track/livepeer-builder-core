@@ -182,9 +182,9 @@ class PaidRequest:
         self.identifying = False  # waiting on /sign-orchestrator-info: nothing signed, no runner asked
 
     async def respond(self, timeout_s: float, max_bytes: int | None = None) -> tuple[int, ReplyBody, str]:
-        async with self._session(aiohttp.ClientTimeout(total=timeout_s)) as session:
+        async with self.client_session(aiohttp.ClientTimeout(total=timeout_s)) as session:
             with translated(self._events):
-                response, funding = await self._timed_answer(session)
+                response, funding = await self.answer(session)
                 try:
                     body = await read_reply(response, max_bytes)  # whole, or in pieces with a bound
                 finally:
@@ -194,23 +194,23 @@ class PaidRequest:
 
     async def open(self, connect_timeout_s: float) -> "SdkRunnerStream":
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=connect_timeout_s, sock_read=None)
-        session = self._session(timeout)
+        session = self.client_session(timeout)
         try:
             with translated(self._events):
-                response, funding = await self._timed_answer(session)
+                response, funding = await self.answer(session)
         except BaseException:
             await session.close()
             raise
         return SdkRunnerStream(session, response, funding, self._events)
 
-    def _session(self, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:
+    def client_session(self, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:
         session = aiohttp.ClientSession(timeout=timeout, auto_decompress=not self._return_http_errors)
         # aiohttp sends an idempotent request again when a reused connection drops; a paid request
         # carries a payment, so it goes out once (tests/unit/test_native_runner_call.py).
         session._retry_connection = False
         return session
 
-    async def _timed_answer(
+    async def answer(
         self, session: aiohttp.ClientSession
     ) -> tuple[aiohttp.ClientResponse, asyncio.Task[Any] | None]:
         try:

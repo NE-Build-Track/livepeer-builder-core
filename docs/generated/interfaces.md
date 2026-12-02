@@ -147,6 +147,15 @@ classDiagram
         +async count_set_aside_usage() int
         +async set_aside_usage(rows) SetAsideUsage[]
     }
+    class ReservationTransport {
+        <<interface>>
+        +async reserve(runner, credential, on_signed, timeout_s) Reservation
+    }
+    class Reservation {
+        <<interface>>
+        +async ended() enum?
+        +async stop() None
+    }
     class CostSnapshot {
         <<interface>>
         +async job_with_projection(job_id) tuple~Job JobCost?~?
@@ -193,6 +202,7 @@ classDiagram
     class ReservedEventFeed
     class ReservedSessions
     class RoutingSecretStore
+    class SdkReservation
     class SdkRunnerStream
     class SdkRunnerTransport
     class SqlCostSnapshot
@@ -231,6 +241,8 @@ classDiagram
     ActorCommandRepo <|.. SqlStore
     UsageOnceRepo <|.. SqlStore
     UsageSetAsideRepo <|.. SqlStore
+    ReservationTransport <|.. SdkRunnerTransport
+    Reservation <|.. SdkReservation
     CostSnapshot <|.. SqlCostSnapshot
     AllocationCostSnapshot <|.. SqlCostSnapshot
     Clock <|.. SystemClock
@@ -274,6 +286,8 @@ classDiagram
 | `ActorCommandRepo` | `SqlStore` | `livepeer_builder.store.sql` |
 | `UsageOnceRepo` | `SqlStore` | `livepeer_builder.store.sql` |
 | `UsageSetAsideRepo` | `SqlStore` | `livepeer_builder.store.sql` |
+| `ReservationTransport` | `SdkRunnerTransport` | `livepeer_builder.adapters.sdk` |
+| `Reservation` | `SdkReservation` | `livepeer_builder.adapters.reservation` |
 | `CostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `AllocationCostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `Clock` | `SystemClock` | `livepeer_builder.adapters.clock` |

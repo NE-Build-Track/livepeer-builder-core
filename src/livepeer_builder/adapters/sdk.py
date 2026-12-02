@@ -19,6 +19,7 @@ from pydantic import SecretStr
 from livepeer_builder.adapters.clean_errors import bare, raised
 from livepeer_builder.adapters.discovery_inventory import read_inventory
 from livepeer_builder.adapters.reply_body import json_object
+from livepeer_builder.adapters.reservation import SdkReservation, reserve
 from livepeer_builder.adapters.runner_address import runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, SdkRunnerStream
 from livepeer_builder.adapters.signer_failures import unavailable_before_signing
@@ -243,6 +244,20 @@ class SdkRunnerTransport:
         on_signed: OnSigned | None = None,
     ) -> RunnerReply:
         return await self._call(runner, request, credential, on_signed, None)
+
+    async def reserve(
+        self,
+        runner: Runner,
+        credential: str | None,
+        on_signed: OnSigned | None = None,
+        *,
+        timeout_s: float = 30.0,
+    ) -> SdkReservation:
+        """A persistent runner's reservation (ISS-27, ``ReservationTransport``): the paid ``POST`` to its
+        reserve route, its URL, with an empty JSON object as the runner call sends for no payload."""
+        events = PaymentEvents(on_signed)
+        paid = self._request(runner, JobRequest(app=runner.app, timeout_s=timeout_s), credential, events)
+        return await reserve(paid, runner, events, timeout_s)
 
     async def call_bounded(
         self,

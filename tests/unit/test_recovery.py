@@ -33,7 +33,7 @@ from livepeer_builder.contracts import (
 )
 from livepeer_builder.contracts.recovery import never_reached_a_runner
 from livepeer_builder.services.cost_classes import classify as cost_of
-from livepeer_builder.services.failover import interrupted_end
+from livepeer_builder.services.failover import error_end, interrupted_end
 
 NOW = datetime(2026, 12, 2, tzinfo=UTC)
 
@@ -192,11 +192,31 @@ def usage(payment_session_id: str) -> UsageRow:
     )  # fmt: skip
 
 
+def test_an_engine_error_after_a_succeeded_attempt_is_a_failed_final_save() -> None:
+    """A final write that fails while the process is still up is the same end as a restart that finds
+    the attempt already ``succeeded`` (G3): ``uncertain`` even when the runner was free. An engine
+    error before that answer stays ``runner_error``."""
+    state, failure = error_end([attempt(1, "succeeded", status=200)], "OSError")
+    assert (state, failure.kind, failure.reason) == ("uncertain", "interrupted", "final_save_failed")
+    ended = job(state, failure.kind, attempt(1, "succeeded", status=200), reason=failure.reason)
+    assert (ended.category, ended.recovery) == ("reporting", "check")
+
+    state, failure = error_end([attempt(1, "in_flight", paid=True)], "OSError")
+    assert (state, failure.kind, failure.reason) == ("uncertain", "runner_error", None)
+
+
 def test_a_failed_final_save_costs_uncertain_not_delivered() -> None:
     """Q1 (D71 (1)): the cost class follows the job. A succeeded attempt is ``delivered`` only when its job
-    succeeded: here the caller got an error, so the charge is in doubt, not billable."""
+    succeeded. A lost final write is ``uncertain`` for an async job as well as an immediate one; an
+    answer too large to store stays ``failed_after_payment``."""
     answered = attempt(1, "succeeded", paid=True, status=200)
     lost = job("uncertain", "interrupted", answered, reason="final_save_failed")
+    lost_async = job("uncertain", "interrupted", answered, reason="final_save_failed", mode="async")
     kept = job("succeeded", None, answered)
+    too_large = job("failed", "result_not_stored", answered, mode="async")
     assert [item.cost_class for item in cost_of(lost, [usage("ps1")]).attempts] == ["uncertain"]
+    assert [item.cost_class for item in cost_of(lost_async, [usage("ps1")]).attempts] == ["uncertain"]
     assert [item.cost_class for item in cost_of(kept, [usage("ps1")]).attempts] == ["delivered"]
+    assert [item.cost_class for item in cost_of(too_large, [usage("ps1")]).attempts] == [
+        "failed_after_payment"
+    ]

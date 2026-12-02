@@ -84,3 +84,7 @@ From ISS-28, as amended on 13 November 2026.
     admin allots. The repeat rule stays D57's closed list, and the property is tested one way.
 
   Source: this pull request, for Mike's review.
+- **2 December 2026, the in-process lost end.** A final write that fails while the process is still
+  up takes the same end as a restart that finds a `succeeded` attempt: `error_end` returns
+  `interrupted_end`. An async `final_save_failed` is `uncertain`, and `result_not_stored` stays
+  `failed_after_payment`. Source: review of this pull request, against D71 (1) and G3.

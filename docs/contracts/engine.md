@@ -852,18 +852,18 @@ owner is then answered:
 **A paid answer the engine could not store.** An answer larger than `LPB_ASYNC_RESULT_MAX_BYTES` is not
 stored: the job ends `failed`, `result_not_stored`, and its `ResultRef` keeps the answer's `size_bytes`
 and `sha256` with no `location`. The attempt keeps outcome `succeeded` and its payment, and its cost class
-is `failed_after_payment`, never billable: the cost follows the job (D69 (4)). The same holds when the
-transaction that ends the job fails: no bytes are stored, and the job ends as an immediate job that
-lost its end does, `runner_error` and `uncertain` when it was paid. It is never `succeeded` without its
-bytes. And the same holds when the engine stops between the runner's answer and that transaction: the
-next start ends the job `interrupted`.
+is `failed_after_payment`, never billable: the cost follows the job (D69 (4)). When the transaction
+that ends the job fails, no bytes are stored and the job is never `succeeded`. That lost end is the
+same one an immediate job records, and the same one the next start records when the engine stops
+between the runner's answer and that transaction: `interrupted` / `final_save_failed`, `uncertain`
+even when nothing was paid (G3, D71).
 
 **The cost rule.** An async job's owner reads the answer from where the engine stored it. So a
-`succeeded` attempt of an async job is `delivered` only when the job itself ended `succeeded`. On a
-job that ended any other way it is `failed_after_payment`, in each of the three cases above: the
-runner answered and was paid, so nothing about the charge is in doubt, and nobody can read the answer
-([payments.md](payments.md#cost-classification)). An immediate job's answer went to the caller that
-waited for it, and its cost is as before.
+`succeeded` attempt of an async job is `delivered` only when the job itself ended `succeeded`. When
+the answer was too large to store, the charge is `failed_after_payment`: the runner answered and was
+paid, so nothing about it is in doubt. When the job's end was lost (`final_save_failed`), the charge
+is `uncertain`, for an async job as well as an immediate one: the caller may never have had the answer
+(D71 (1), [payments.md](payments.md#cost-classification)).
 
 **A job's end that could not be written.** The end of a claimed job is the worker's to write. When the
 store refuses it (the database is away as the job finishes), the worker keeps the job, with its worker
@@ -871,7 +871,8 @@ and its slot, and writes the end again at its next steps, every `LPB_ASYNC_POLL_
 written (`jobs.async_end_failed` in the log each time it is not). No restart is needed, and the job
 is not left `running` once the store answers again. The worker keeps the job and its attempts for
 this, at most `LPB_ASYNC_WORKERS` of them, and never the runner's answer: an answer whose storing
-transaction failed is dropped, and the job ends `uncertain`, `runner_error`, as said above.
+transaction failed is dropped, and the job ends `uncertain`, `interrupted` / `final_save_failed`, as
+said above.
 
 **What the worker holds of an answer.** `LPB_ASYNC_RESULT_MAX_BYTES` also bounds the memory an async
 job's answer takes. The worker hands the limit to a transport that is a `BoundedRunnerTransport`

@@ -42,6 +42,13 @@ From ISS-27, as amended on 13 November 2026.
   message to open a session, and a queued job for it waits. The catalog and the runner list still show
   persistent runners. The FakeEngine records its attempt on a runner that takes jobs. Shown by
   `tests/unit/test_persistent_runners.py` and `test_async_waiting.py`.
+- [x] **2 December 2026, P1 review fixes.** A URL that any record marks `persistent` takes no job,
+  whatever another record for it says (`job_runners` in `services/discovery.py`): discovery keeps every
+  record. What a `SelectionPolicy` returns is held to the same rule before any attempt, so a runner it
+  kept cannot put a reserve route back on the job path; one left with nothing fails `no_offering`. The
+  FakeEngine fails a job only persistent runners serve as the engine does, unpaid with no attempt. The
+  `no_offering` message and contract row say a persistent app's job is not served yet. Shown by
+  `tests/unit/test_persistent_runners.py`.
 - [ ] Slice 2: `adapters/reservation.py`, the engine-owned reserve over the paid call, reading the SDK
   loop's result.
 - [ ] Slice 3: `SessionService`, the store, limits, endings, recovery, the embedded `SessionManager` and
@@ -64,3 +71,9 @@ From ISS-27, as amended on 13 November 2026.
   can list a runner that takes jobs later, and the queue's time limit bounds the wait. A runner whose
   `mode` is missing or one the engine does not know still takes jobs (D63 forwards it unchanged); only
   `persistent` is left out. Source: this pull request, for Mike's review.
+- **2 December 2026, persistent apps as jobs (John, on #216).** A job for an app that persistent runners
+  serve is to take the session path (D70 point 3); single-shot apps keep today's path. Until it does,
+  `no_offering` is a stopgap and says "not served yet". The rule that keeps a persistent runner off the job
+  path (a URL marked `persistent` on any record, and a policy's answer checked again) stays, and becomes
+  the routing rule. A policy may still return a runner discovery did not list, as the contract allows;
+  only a persistent one is refused. Source: John's review of #216, pending Mike.

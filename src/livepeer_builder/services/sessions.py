@@ -55,11 +55,11 @@ from livepeer_builder.errors import (
 from livepeer_builder.protocols import (
     AccessPolicy,
     Clock,
-    EngineStore,
+    JobRepo,
     Reservation,
     ReservationTransport,
     RunnerTransport,
-    SecretStore,
+    SessionAddresses,
     SessionRepo,
 )
 from livepeer_builder.services import session_proxy
@@ -83,21 +83,17 @@ def session_fingerprint(request: SessionRequest) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def control_secret_name(session_id: UUID) -> str:
-    return f"lps/{session_id}"  # what the stop secret is, for people and the store: not its reference
-
-
 class SessionService:
     """``engine.sessions`` (``SessionManager``)."""
 
     def __init__(
         self,
-        store: EngineStore,
+        store: JobRepo,
         dispatcher: Dispatcher,
         transport: RunnerTransport,
         policy: AccessPolicy,
         admission: AdmissionLimiter,
-        secrets: SecretStore,
+        addresses: SessionAddresses,
         clock: Clock,
         limits: SessionLimits | None = None,
     ) -> None:
@@ -107,7 +103,7 @@ class SessionService:
         self._sessions = store if isinstance(store, SessionRepo) else None
         self._policy = policy
         self._admission = admission
-        self._secrets = secrets
+        self._addresses = addresses
         self._clock = clock
         self.limits = limits or SessionLimits()
         self._live: dict[UUID, LiveSession] = {}
@@ -286,7 +282,7 @@ class SessionService:
             )
             raise
         try:
-            ref = await self._secrets.put(control_secret_name(session.id), reservation.control_url)
+            ref = await self._addresses.keep(session.id, reservation.control_url)
             opened = session.model_copy(update={"state": "open", "opened_at": self._clock.now()})
             await sessions.put_session(SessionRecord(session=opened, control_ref=ref.ref))
         except BaseException as error:  # not recorded open: stop it now, and end the job as engine-stopped
@@ -386,7 +382,7 @@ class SessionService:
         if control_ref is None or self._transport is None:
             return
         try:
-            control_url = await self._secrets.get(SecretRef(ref=control_ref))
+            control_url = await self._addresses.read(SecretRef(ref=control_ref))
             await self._transport.stop_reserved(control_url)
         except Exception as error:
             _LOG.warning(
@@ -399,7 +395,7 @@ class SessionService:
         if control_ref is None:
             return
         try:
-            await self._secrets.delete(SecretRef(ref=control_ref))
+            await self._addresses.forget(SecretRef(ref=control_ref))
         except Exception as error:
             _LOG.warning(
                 "could not delete a session's stop secret",

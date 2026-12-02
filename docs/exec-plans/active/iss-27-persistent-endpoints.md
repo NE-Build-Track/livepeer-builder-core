@@ -59,6 +59,16 @@ From ISS-27, as amended on 13 November 2026.
   `tests/unit/test_sessions.py`. No heartbeat route on the session API is built: a caller whose media
   bypasses the engine (a browser's WebRTC call) has no caller activity to send, and is ended `idle` after
   30 s; whether to add one is pending John and Mike.
+- [x] **2 December 2026, our session core passes the repository's gates** (`tasks/ja/iss27-core`, ours;
+  slices 2 to 5 of this plan, built before Mike's stack and kept as the base on John's instruction). The
+  proxy routes forward the runner's whole query (`ForwardedQueryRoute`, `http/query_names.py`), the one
+  exception to #158, pending Mike: a runner's own query names would otherwise be a 422. The proxied path
+  is read from the route only, so a caller's `?path=` no longer chooses the runner's path on `/app`. A
+  relayed socket whose session is ending is told the ending, not `socket_closed`, when the runner's socket
+  closes first. The session's control address is kept through a `SessionAddresses` port
+  (`runtime/session_addresses.py`), with Mike's names; the reservation protocols are classified as Mike's
+  are. Shown by `tests/unit/test_session_routes.py`, the route, listener, role and query sweeps, and the
+  structure tests.
 - [ ] Slice 2: `adapters/reservation.py`, the engine-owned reserve over the paid call, reading the SDK
   loop's result.
 - [ ] Slice 3: `SessionService`, the store, limits, endings, recovery, the embedded `SessionManager` and
@@ -92,3 +102,7 @@ From ISS-27, as amended on 13 November 2026.
   not count, so they never hold a session nobody uses. The default is 30 seconds, livepeer/node's own idle
   timeout, in place of the guide's 300, set in one constant (`IDLE_TIMEOUT_S`). It changes the published
   `SessionRequest` default. Source: John, pending Mike.
+- **2 December 2026, the session proxy's query.** The proxy forwards the runner's query unchanged and
+  refuses no name, the one exception to the rule that a route refuses a query name it does not declare
+  (#158). Only the two proxy paths may be such a route, and the structure test and the sweep hold every
+  other route to the rule. Source: this change, pending Mike.

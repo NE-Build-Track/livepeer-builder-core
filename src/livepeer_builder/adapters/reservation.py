@@ -26,7 +26,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Final
 
 import aiohttp
-from multidict import CIMultiDict
 
 from livepeer_builder.adapters.runner_address import as_built, origin, runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, SdkRunnerStream, stop_funding
@@ -281,7 +280,7 @@ class SdkReservation:
                 method,
                 as_built(address),
                 data=body,
-                headers=CIMultiDict(headers),
+                headers=list(headers),
                 allow_redirects=False,
                 skip_auto_headers=("User-Agent", "Content-Type"),
             )
@@ -303,7 +302,7 @@ class SdkReservation:
         address = self._address(path, query)
         try:
             socket = await self._client().ws_connect(
-                as_built(address), headers=CIMultiDict(headers), protocols=subprotocols, autoping=True
+                as_built(address), headers=list(headers), protocols=subprotocols, autoping=True
             )
         except aiohttp.WSServerHandshakeError as error:
             raise RunnerCallError(

@@ -51,7 +51,7 @@ from livepeer_builder import EngineSettings, api, protocols
 from livepeer_builder.http import listeners
 from livepeer_builder.http.clearinghouse import mount_clearinghouse_routes
 from livepeer_builder.http.work import mount_work_routes
-from livepeer_builder.protocols import clearinghouse, conditional_writes, persistence
+from livepeer_builder.protocols import clearinghouse, conditional_writes, persistence, sessions
 from livepeer_builder.runtime import payment_defaults
 from livepeer_builder.services.costs import CostService, CostSyncWorker
 from livepeer_builder.services.dispatch import Dispatcher
@@ -78,10 +78,14 @@ WORK = {
     "services/reconciliation.py",
     "services/request_identity.py",
     "services/reserved.py",  # events and sessions: the events feed belongs to the work half
+    "services/session_live.py",  # one open session's activity, limits and ending (ISS-27)
+    "services/session_proxy.py",  # a session's traffic through the engine (ISS-27)
+    "services/sessions.py",  # persistent sessions: a job that holds a reservation (ISS-27)
     "services/streams.py",
     "services/usage_intake.py",
     "services/usage_reports.py",
     "http/job_handles.py",  # an async job's result and its cancel (ISS-26)
+    "http/sessions.py",  # the session routes, the HTTP and SSE proxy and the WebSocket relay (ISS-27)
     "http/streaming.py",
     "http/work.py",
 }
@@ -126,7 +130,16 @@ SHARED = {
 
 # The five ports. Signing has no protocol of its own: it happens inside the runner transport, which may
 # also stream a reply (D33) or read one with a bound for an async job (ISS-26): the same call and payment.
-SIGNING_INSIDE = {"RunnerTransport", "StreamingRunnerTransport", "BoundedRunnerTransport", "RunnerStream"}
+# A persistent runner's reserve is a runner call with the signing inside it, as a stream's open is, and the
+# reservation it returns carries the funding it started (ISS-27), as Mike's slice 2 classifies them.
+SIGNING_INSIDE = {
+    "RunnerTransport",
+    "StreamingRunnerTransport",
+    "BoundedRunnerTransport",
+    "RunnerStream",
+    "ReservationTransport",
+    "Reservation",
+}
 PORTS = SIGNING_INSIDE | {"CredentialResolver", "AllocationManager", "AllowanceReader", "UsageSource"}
 # Payment protocols that are not ports: where payment keys and allocation records are kept. The work
 # half reads both through CredentialResolver and AllowanceReader. EngineStore is here because it holds
@@ -160,6 +173,10 @@ BEHIND_THE_PORTS = {
     "EngineStore",
 }
 NOT_PAYMENTS = {
+    "SessionRepo",  # sessions and the reference to their stop address (ISS-27); no key, no allocation
+    "SessionAddresses",  # a session's stop address, kept apart from payment keys (ISS-27, D84)
+    "SessionReply",  # a runner's answer through the session proxy (ISS-27)
+    "SessionSocket",  # a WebSocket to the runner through the session proxy (ISS-27)
     "Clock",
     "Authenticator",
     "AccessPolicy",
@@ -258,7 +275,7 @@ def protocol_names(relative: str) -> set[str]:
 def declared_protocols() -> set[str]:
     return {
         name
-        for module in (protocols, clearinghouse, conditional_writes, persistence)
+        for module in (protocols, clearinghouse, conditional_writes, persistence, sessions)
         for name, value in vars(module).items()
         if isinstance(value, type)
         and getattr(value, "_is_protocol", False)

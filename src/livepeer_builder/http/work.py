@@ -37,7 +37,7 @@ from livepeer_builder.http.job_handles import POLL_AFTER_S, add_job_handle_route
 from livepeer_builder.http.params import PathId, QueryId, QueryInstant, QueryTime
 from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import JOB_ID_HEADER, replay
-from livepeer_builder.http.sessions import mount_session_routes
+from livepeer_builder.http.sessions import add_session_routes
 from livepeer_builder.http.streaming import stream_response
 
 
@@ -160,7 +160,7 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
     ) -> EventPage:
         return await engine.events.after(actor, after, limit)
 
-    mount_session_routes(app, engine)  # sessions and their proxy (ISS-27)
+    add_session_routes(app, engine)  # sessions and their proxy (ISS-27)
 
     if engine.keys is not None:  # API keys off: the key routes do not exist (decision 2)
         keys = engine.keys

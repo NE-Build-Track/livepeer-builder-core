@@ -126,6 +126,8 @@ async def clearinghouse(make_engine: EngineFactory, admin: ActorContext) -> Clea
             "actor_id": "alice",
             "key_id": alice.key.key_id,
             "job_id": str(uuid4()),
+            "session_id": str(uuid4()),
+            "path": "x",
         },
         clearinghouse_admin=bearer((await engine.keys.bootstrap_admin()).token),
         tenant_admin=bearer(tenant_admin.token),
@@ -180,7 +182,8 @@ async def refused(
     async with client_of(app) as client:
         for (method, path), route in sorted(routes.items()):
             answer = await client.request(method, filled(path, params), json=body_for(route), headers=headers)
-            if answer.status_code != 403 or reason not in answer.text:
+            said = method == "HEAD" or reason in answer.text  # a HEAD answer carries no body (RFC 9110)
+            if answer.status_code != 403 or not said:
                 wrong.append(f"{method} {path}: {answer.status_code} {answer.text[:120]}")
     return wrong, len(routes)
 

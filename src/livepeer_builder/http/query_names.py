@@ -102,6 +102,23 @@ class EngineRoute(APIRoute):
         return read_once
 
 
+# The session proxy's two routes (ISS-27): the only routes of the engine whose query is not the engine's.
+FORWARDED_QUERY_PATHS: frozenset[str] = frozenset(
+    {"/v1/sessions/{session_id}/app", "/v1/sessions/{session_id}/app/{path:path}"}
+)
+
+
+class ForwardedQueryRoute(APIRoute):
+    """A route of the engine whose whole query belongs to the runner it forwards to: the session proxy
+    (ISS-27). It declares no query name of its own, so it refuses none, and the proxy forwards the query
+    unchanged: a runner's own names (``?language=en``) would otherwise be a 422. Only the paths in
+    ``FORWARDED_QUERY_PATHS`` may be one: ``tests/structure/test_request_names.py`` and
+    ``tests/unit/test_query_name_sweep.py`` hold every other route to the rule. The one exception to #158,
+    pending Mike's acceptance."""
+
+    query_names: frozenset[str] = frozenset()
+
+
 # The values of each query name of the request being answered, in the order the names were first sent.
 _SENT: ContextVar[dict[str, list[str]]] = ContextVar("livepeer_builder_query_sent")
 

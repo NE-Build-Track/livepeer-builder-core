@@ -67,6 +67,45 @@ classDiagram
         +__aiter__() AsyncIterator
         +async aclose() None
     }
+    class ReservationTransport {
+        <<interface>>
+        +async reserve(runner, credential, on_signed, timeout_s) Reservation
+        +async stop_reserved(control_url) None
+    }
+    class Reservation {
+        <<interface>>
+        +control_url str
+        +manifest_ids str[]
+        +payment_sent bool
+        +timings CallTimings?
+        +async funding_ended() enum
+        +async request(method, path, query, headers, body) SessionReply
+        +async stop() None
+        +async websocket(path, query, headers, subprotocols) SessionSocket
+    }
+    class SessionAddresses {
+        <<interface>>
+        +async forget(ref) None
+        +async keep(session_id, address) SecretRef
+        +async read(ref) str
+    }
+    class SessionReply {
+        <<interface>>
+        +headers tuple~str str~[]
+        +session_gone bool
+        +status_code int
+        +__aiter__() AsyncIterator
+        +async aclose() None
+    }
+    class SessionSocket {
+        <<interface>>
+        +close_code int?
+        +close_reason str
+        +subprotocol str?
+        +async close(code, reason) None
+        +async receive() str or bytes?
+        +async send(data) None
+    }
     class CredentialResolver {
         <<interface>>
         +async credential(actor) PaymentKey
@@ -175,6 +214,8 @@ classDiagram
     class SessionManager {
         <<interface>>
         +async close(actor, session_id) Session
+        +async get(actor, session_id) Session
+        +async list_sessions(actor, limit, before) Session[]
         +async open(actor, request) Session
     }
     class ApiKeyAuthenticator
@@ -193,11 +234,15 @@ classDiagram
     class ReservedEventFeed
     class ReservedSessions
     class RoutingSecretStore
+    class SdkReservation
     class SdkRunnerStream
     class SdkRunnerTransport
+    class SdkSessionReply
+    class SdkSessionSocket
     class SqlCostSnapshot
     class SqlMaintenance
     class SqlStore
+    class StoredSessionAddresses
     class SystemClock
     Authenticator <|.. ApiKeyAuthenticator
     Authenticator <|.. AuthenticatorChain
@@ -213,6 +258,11 @@ classDiagram
     StreamingRunnerTransport <|.. SdkRunnerTransport
     BoundedRunnerTransport <|.. SdkRunnerTransport
     RunnerStream <|.. SdkRunnerStream
+    ReservationTransport <|.. SdkRunnerTransport
+    Reservation <|.. SdkReservation
+    SessionAddresses <|.. StoredSessionAddresses
+    SessionReply <|.. SdkSessionReply
+    SessionSocket <|.. SdkSessionSocket
     CredentialResolver <|.. PaymentsService
     AllocationManager <|.. BatteriesClient
     AllocationManager <|.. ClearinghouseAllocations
@@ -256,6 +306,11 @@ classDiagram
 | `StreamingRunnerTransport` | `SdkRunnerTransport` | `livepeer_builder.adapters.sdk` |
 | `BoundedRunnerTransport` | `SdkRunnerTransport` | `livepeer_builder.adapters.sdk` |
 | `RunnerStream` | `SdkRunnerStream` | `livepeer_builder.adapters.runner_call` |
+| `ReservationTransport` | `SdkRunnerTransport` | `livepeer_builder.adapters.sdk` |
+| `Reservation` | `SdkReservation` | `livepeer_builder.adapters.reservation` |
+| `SessionAddresses` | `StoredSessionAddresses` | `livepeer_builder.runtime.session_addresses` |
+| `SessionReply` | `SdkSessionReply` | `livepeer_builder.adapters.reservation` |
+| `SessionSocket` | `SdkSessionSocket` | `livepeer_builder.adapters.reservation` |
 | `CredentialResolver` | `PaymentsService` | `livepeer_builder.services.payments` |
 | `AllocationManager` | `BatteriesClient` | `livepeer_builder.adapters.batteries` |
 | `AllocationManager` | `ClearinghouseAllocations` | `livepeer_builder.adapters.clearinghouse` |
@@ -292,3 +347,4 @@ classDiagram
 | `OperationRepo` | `begin_operation`, `resume_operation`, `remember_operation`, `complete_operation`, `abandon_operation`, `get_operation` |
 | `CostRepo` | `cost_checkpoint`, `apply_usage`, `match_sessions`, `jobs_for_projection`, `job_for_projection`, `usage_for_payment_sessions`, `unattributed_usage`, `get_projection`, `cost_snapshot`, `save_projection` |
 | `SecretRepo` | `put_secret`, `get_secret`, `delete_secret` |
+| `SessionRepo` | `put_session`, `get_session`, `list_sessions`, `unended_sessions` |

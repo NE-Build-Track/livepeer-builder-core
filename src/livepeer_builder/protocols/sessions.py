@@ -8,8 +8,9 @@ asks with ``isinstance``, and one without it opens no session. ``SdkRunnerTransp
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Literal, Protocol, runtime_checkable
+from uuid import UUID
 
-from livepeer_builder.contracts import CallTimings, Runner
+from livepeer_builder.contracts import CallTimings, Runner, SecretRef
 
 # How funding ended without the engine stopping it: the orchestrator released the session (a renewal
 # answered 404), or a renewal was refused for good (any other 4xx but 408 and 429) (D70 (8)).
@@ -119,3 +120,16 @@ class ReservationTransport(Protocol):
         """Stop a reservation the engine no longer holds in memory (after a restart), from its stored stop
         address. Best effort: raises on a failure, which the caller logs."""
         ...
+
+
+class SessionAddresses(Protocol):
+    """Where the engine keeps a session's stop address (ISS-27, P2), never on a record, for a stop after a
+    restart. The default keeps it in the engine's SecretStore under the session's own name
+    (``runtime/session_addresses.py``). The work half names this, and not the SecretStore, which holds
+    payment keys (D84); Mike's slice 3 has the same port."""
+
+    async def keep(self, session_id: UUID, address: str) -> SecretRef: ...
+
+    async def read(self, ref: SecretRef) -> str: ...
+
+    async def forget(self, ref: SecretRef) -> None: ...

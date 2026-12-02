@@ -37,6 +37,10 @@ release ([what changes](contracts/index.md#upgrading-to-the-domain-language-name
 | `LPB_STREAM_DRAIN_TIMEOUT_S` | `30` | On stop, how long open streams may finish before they are abandoned (D36) |
 | `LPB_STREAM_SETTLE_S` | `1` | After a disconnect or cancel, how long the runner may take to end the stream and count as succeeded; `0` turns it off (D38) |
 | `LPB_STREAM_OPEN_GRACE_S` | `5` | How far past its first-byte deadline a transport's open may run before the engine stops it |
+| `LPB_MAX_SESSIONS` | unset | Open persistent sessions in the engine, checked before any payment; unset: no cap (ISS-27) |
+| `LPB_MAX_SESSIONS_PER_ACTOR` | unset | Open persistent sessions of one actor, checked before any payment; unset: no cap (ISS-27) |
+| `LPB_SESSION_DRAIN_TIMEOUT_S` | `10` | How long `engine.stop()` lets open sessions end, each stopped at its orchestrator, before it ends them (ISS-27) |
+| `LPB_SESSION_RESERVE_TIMEOUT_S` | `30` | One reserve of a persistent runner, from its request to its reply (ISS-27) |
 | `LPB_RETENTION_JOBS_DAYS`, `LPB_RETENTION_USAGE_DAYS` | unset | See [contracts/persistence.md](contracts/persistence.md#retention) |
 | `LPB_RETENTION_RESULTS_DAYS` | `7` | How long an async job's stored result is kept after the job ended (at least 1). In code, `EngineSettings(retention_results_days=None)` keeps it as long as its job. The job keeps its record ([persistence.md](contracts/persistence.md#retention)) |
 | `LPB_RETENTION_INTERVAL_S` | `21600` (6 h) | How often the retention purge runs, in every engine that runs jobs. With job or usage retention on, the first purge runs at start; otherwise one interval after it, so the default settings add no write at start. With every retention setting off it still runs: a result stored while results had a time keeps its `expires_at` and is deleted when that time comes |

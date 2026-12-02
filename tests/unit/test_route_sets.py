@@ -64,6 +64,15 @@ WORK = {
     ("GET", "/v1/allowance"),
     ("GET", "/v1/events"),
     ("POST", "/v1/sessions"),
+    ("GET", "/v1/sessions"),
+    ("GET", "/v1/sessions/{session_id}"),
+    ("POST", "/v1/sessions/{session_id}/close"),
+    # the session proxy (ISS-27): every method, to the session's app and to any path under it
+    *(
+        (method, path)
+        for method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+        for path in ("/v1/sessions/{session_id}/app", "/v1/sessions/{session_id}/app/{path:path}")
+    ),
 }
 KEYS = {  # the engine's own access keys: in the work set, and only when engine API keys are on
     ("POST", "/v1/keys"),

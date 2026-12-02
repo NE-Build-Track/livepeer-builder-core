@@ -1132,7 +1132,8 @@
           "mode": {
             "enum": [
               "immediate",
-              "async"
+              "async",
+              "session"
             ],
             "title": "Mode",
             "type": "string"
@@ -2260,7 +2261,7 @@
       },
       "Session": {
         "additionalProperties": false,
-        "description": "A persistent runner session. The engine proxies all traffic; clients never see the app URL.",
+        "description": "A persistent runner session. The engine proxies all traffic; clients never see the app URL.\n\n``id`` is the id of the session's job, ``job_id``: one session is one job (mode ``session``), whose\nattempts, payment evidence and cost are read like any job's.",
         "properties": {
           "actor_id": {
             "title": "Actor Id",
@@ -2282,15 +2283,58 @@
             ],
             "title": "Closed At"
           },
+          "ending": {
+            "anyOf": [
+              {
+                "enum": [
+                  "closed",
+                  "idle",
+                  "max_duration",
+                  "released",
+                  "funding_stopped",
+                  "engine_stopped",
+                  "interrupted",
+                  "open_failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ending"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
+          "idle_timeout_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Timeout S"
+          },
           "job_id": {
             "format": "uuid",
             "title": "Job Id",
             "type": "string"
+          },
+          "max_duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Duration S"
           },
           "opened_at": {
             "anyOf": [
@@ -2341,11 +2385,13 @@
         "additionalProperties": false,
         "properties": {
           "app": {
+            "maxLength": 200,
+            "minLength": 1,
             "title": "App",
             "type": "string"
           },
           "idle_timeout_s": {
-            "default": 300,
+            "default": 30,
             "exclusiveMinimum": 0.0,
             "title": "Idle Timeout S",
             "type": "integer"
@@ -5671,6 +5717,75 @@
       }
     },
     "/v1/sessions": {
+      "get": {
+        "operationId": "list_sessions_v1_sessions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Session"
+                  },
+                  "title": "Response List Sessions V1 Sessions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Sessions",
+        "tags": [
+          "work half"
+        ]
+      },
       "post": {
         "operationId": "open_session_v1_sessions_post",
         "requestBody": {
@@ -5711,6 +5826,102 @@
           }
         ],
         "summary": "Open Session",
+        "tags": [
+          "work half"
+        ]
+      }
+    },
+    "/v1/sessions/{session_id}": {
+      "get": {
+        "operationId": "get_session_v1_sessions__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Session",
+        "tags": [
+          "work half"
+        ]
+      }
+    },
+    "/v1/sessions/{session_id}/close": {
+      "post": {
+        "operationId": "close_session_v1_sessions__session_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Close Session",
         "tags": [
           "work half"
         ]

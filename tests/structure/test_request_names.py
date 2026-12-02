@@ -80,7 +80,7 @@ async def test_no_request_is_put_in_a_tenant_it_did_not_name(make_engine: Engine
 async def test_every_route_the_engine_registers_refuses_a_query_name_it_does_not_declare(
     make_engine: EngineFactory,
 ) -> None:
-    from livepeer_builder.http.query_names import EngineRoute
+    from livepeer_builder.http.query_names import FORWARDED_QUERY_PATHS, EngineRoute, ForwardedQueryRoute
 
     lenient: list[str] = []
     checked = 0
@@ -92,6 +92,10 @@ async def test_every_route_the_engine_registers_refuses_a_query_name_it_does_not
             for route in routes(app):
                 checked += 1
                 where = f"{sorted(route.methods)} {route.path} ({role}, {listener})"
+                if isinstance(route, ForwardedQueryRoute) and route.path in FORWARDED_QUERY_PATHS:
+                    if route.dependant.query_params:  # the runner's query only: the engine reads none
+                        lenient.append(f"{where}: a forwarded query that the engine also reads")
+                    continue  # the session proxy: its query is the runner's (ISS-27, pending Mike)
                 if not isinstance(route, EngineRoute):
                     lenient.append(where)
                     continue

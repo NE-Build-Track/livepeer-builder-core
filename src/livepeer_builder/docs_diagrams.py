@@ -21,6 +21,7 @@ from livepeer_builder.adapters.clearinghouse import (
 )
 from livepeer_builder.adapters.clock import SystemClock
 from livepeer_builder.adapters.jwt import JwtBearerAuthenticator
+from livepeer_builder.adapters.reservation import SdkReservation, SdkSessionReply, SdkSessionSocket
 from livepeer_builder.adapters.runner_call import SdkRunnerStream
 from livepeer_builder.adapters.sdk import HttpDiscoverySource, SdkRunnerTransport
 from livepeer_builder.adapters.secrets import EncryptedDbSecretStore, RoutingSecretStore
@@ -50,6 +51,7 @@ from livepeer_builder.contracts import (
     RunnerGPU,
     SecretRef,
 )
+from livepeer_builder.runtime.session_addresses import StoredSessionAddresses
 from livepeer_builder.services.discovery import MostCapacityFirst
 from livepeer_builder.services.payments import PaymentsService
 from livepeer_builder.services.policy import DefaultPolicy
@@ -71,6 +73,11 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "StreamingRunnerTransport": (SdkRunnerTransport,),
     "BoundedRunnerTransport": (SdkRunnerTransport,),
     "RunnerStream": (SdkRunnerStream,),
+    "ReservationTransport": (SdkRunnerTransport,),
+    "Reservation": (SdkReservation,),
+    "SessionAddresses": (StoredSessionAddresses,),
+    "SessionReply": (SdkSessionReply,),
+    "SessionSocket": (SdkSessionSocket,),
     "CredentialResolver": (PaymentsService,),
     "AllocationManager": (BatteriesClient, ClearinghouseAllocations),
     "AllocationsByActor": (ClearinghouseAllocations,),
@@ -93,7 +100,7 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "SessionManager": (ReservedSessions,),
 }
 # Persistence sub-interfaces: implemented through EngineStore, listed in a table instead of the diagram.
-REPOS = ("ActorRepo", "KeyRepo", "JobRepo", "OperationRepo", "CostRepo", "SecretRepo")
+REPOS = ("ActorRepo", "KeyRepo", "JobRepo", "OperationRepo", "CostRepo", "SecretRepo", "SessionRepo")
 
 CONTRACTS: tuple[type[BaseModel], ...] = (
     AuthRequest, ActorContext, AuthProvenance, ResourceRef,

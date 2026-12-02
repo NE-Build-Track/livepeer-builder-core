@@ -106,7 +106,8 @@ async def not_served(
                 answer = await client.request(
                     method, filled(path, params), json=body_for(route), headers=headers
                 )
-                if (answer.status_code, answer.content) != (404, unknown):
+                expected = b"" if method == "HEAD" else unknown  # a HEAD answer carries no body (RFC 9110)
+                if (answer.status_code, answer.content) != (404, expected):
                     wrong.append(f"{method} {path} as {who}: {answer.status_code} {answer.text[:80]}")
     return wrong
 
@@ -128,7 +129,14 @@ async def test_a_clearinghouse_answers_404_on_every_job_route_and_every_other_wo
 
     house = await in_role(make_engine, "clearinghouse")
     keys = await keys_of(house, admin)
-    params = {"job_id": str(uuid4()), "key_id": "key_1", "tenant_id": "default", "actor_id": "alice"}
+    params = {
+        "job_id": str(uuid4()),
+        "session_id": str(uuid4()),
+        "path": "x",
+        "key_id": "key_1",
+        "tenant_id": "default",
+        "actor_id": "alice",
+    }
     stored_before, calls_before = await everything_stored(house), list(manager.calls)
     public = create_app(house, manage_lifecycle=False, listener="public")
     private = create_app(house, manage_lifecycle=False, listener="private")

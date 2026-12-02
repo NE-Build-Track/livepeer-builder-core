@@ -29,13 +29,14 @@ from livepeer_builder.contracts import ActorContext, AuthRequest, Session, Sessi
 from livepeer_builder.errors import EngineError, NotAuthenticated
 from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.params import QueryInstant
+from livepeer_builder.http.query_names import ForwardedQueryRoute
 from livepeer_builder.http.replies import replay
 
 _PROXIED_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 _POLICY_VIOLATION = 1008  # RFC 6455: the socket is refused for what the caller is or asked
 
 
-def mount_session_routes(app: FastAPI, engine: WorkApi) -> None:
+def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
     """Add the session routes to ``app``; the proxy only when the engine runs its own sessions."""
     Actor = Annotated[ActorContext, Depends(actor_dependency(engine))]
 
@@ -61,7 +62,8 @@ def mount_session_routes(app: FastAPI, engine: WorkApi) -> None:
     if traffic is None:  # supplied sessions: the proxy is theirs to serve
         return
 
-    async def proxy(actor: Actor, session_id: UUID, request: Request, path: str = "") -> Response:
+    async def proxy(actor: Actor, session_id: UUID, request: Request) -> Response:
+        path = _proxied_path(request)
         headers = tuple(
             (name.decode("latin-1"), value.decode("latin-1")) for name, value in request.headers.raw
         )
@@ -86,13 +88,25 @@ def mount_session_routes(app: FastAPI, engine: WorkApi) -> None:
         )
 
     for route in ("/v1/sessions/{session_id}/app", "/v1/sessions/{session_id}/app/{path:path}"):
-        app.add_api_route(route, proxy, methods=_PROXIED_METHODS, include_in_schema=False)
+        app.router.add_api_route(
+            route,
+            proxy,
+            methods=_PROXIED_METHODS,
+            include_in_schema=False,
+            route_class_override=ForwardedQueryRoute,  # the query is the runner's (http/query_names.py)
+        )
 
-    async def relay(socket: WebSocket, session_id: UUID, path: str = "") -> None:
-        await _relay(engine, traffic, socket, session_id, path)
+    async def relay(socket: WebSocket, session_id: UUID) -> None:
+        await _relay(engine, traffic, socket, session_id, _proxied_path(socket))
 
     for route in ("/v1/sessions/{session_id}/app", "/v1/sessions/{session_id}/app/{path:path}"):
         app.add_api_websocket_route(route, relay)
+
+
+def _proxied_path(connection: Request | WebSocket) -> str:
+    """The path after ``/app``, from the route itself. Never a parameter: on ``/app`` alone a ``path``
+    parameter would be read from the query, so a caller's ``?path=`` would choose the runner's path."""
+    return str(connection.path_params.get("path", ""))
 
 
 def _multi(headers: tuple[tuple[str, str], ...]) -> dict[str, str]:
@@ -137,11 +151,14 @@ async def _pump(socket: WebSocket, upstream: ProxiedSocketApi) -> None:
         await asyncio.wait([to_runner, to_caller, ended])
     if to_runner in done:  # the caller left: nothing more to send it
         return
-    reason = upstream.ending if ended in done and upstream.ending else "socket_closed"
-    code = 1000 if ended in done else (upstream.close_code or 1000)
+    # A session that ends stops its runner, which may close the socket before ``ended`` is set: the
+    # ending is known from the moment it starts, so the caller is told it and not ``socket_closed``.
+    ending = upstream.ending
+    reason = ending or "socket_closed"
+    code = 1000 if ending else (upstream.close_code or 1000)
     with contextlib.suppress(Exception):
         await socket.send_text(_frame("end", upstream, reason=reason))
-        await socket.close(code=code, reason=upstream.close_reason if ended not in done else reason)
+        await socket.close(code=code, reason=reason if ending else upstream.close_reason)
 
 
 async def _caller_to_runner(socket: WebSocket, upstream: ProxiedSocketApi) -> None:

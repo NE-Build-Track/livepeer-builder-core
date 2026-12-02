@@ -19,12 +19,13 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, APIWebSocketRoute
 
 from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext
 from livepeer_builder.http import create_app
 from livepeer_builder.http.listeners import ListenerName
+from livepeer_builder.http.query_names import FORWARDED_QUERY_PATHS, ForwardedQueryRoute
 from livepeer_builder.testing import FakeAllocationManager, ScriptedStreamTransport
 from tests.conftest import EngineFactory
 from tests.unit.role_engines import ROLES, Role, in_role, served
@@ -72,7 +73,8 @@ async def callers(engine: BuilderEngine, keys: bool) -> dict[str, dict[str, str]
 
 def filled(path: str) -> str:
     """The path with an id in each place: a job's is a UUID, and any other is stored text."""
-    return re.sub(r"\{(\w+)\}", lambda name: str(uuid4()) if name.group(1) == "job_id" else "default", path)
+    ids = ("job_id", "session_id")  # a job's and a session's are UUIDs, and any other is stored text
+    return re.sub(r"\{(\w+)(:\w+)?\}", lambda name: str(uuid4()) if name.group(1) in ids else "default", path)
 
 
 def declared(app: FastAPI, method: str, path: str) -> list[str]:
@@ -106,14 +108,31 @@ async def test_every_route_refuses_a_query_name_it_does_not_declare(
     wrong: list[str] = []
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
         for route in app.routes:
+            if isinstance(route, APIWebSocketRoute) and route.path in FORWARDED_QUERY_PATHS:
+                continue  # the relay forwards the runner's query too: tests/unit/test_session_routes.py
             if not isinstance(route, APIRoute):
                 assert getattr(route, "path", None) in FASTAPI_OWN, (
                     f"{route!r} is no APIRoute and none of FastAPI's own pages: say here whether it "
                     "refuses a query name it does not declare, and test that it does"
                 )
                 continue
+            forwarded = isinstance(route, ForwardedQueryRoute) and route.path in FORWARDED_QUERY_PATHS
             for method in sorted(route.methods):
                 visited.add((method, route.path))
+                if forwarded:  # the session proxy forwards the runner's query: no name is refused
+                    answers = {
+                        kind: await client.request(
+                            method, filled(route.path), params={UNKNOWN: "1"}, headers=h
+                        )
+                        for kind, h in held.items()
+                    }
+                    statuses = {kind: answer.status_code for kind, answer in answers.items()}
+                    # nobody is answered: no credential, not the session's actor, no such session, or a
+                    # transport here with no session support (501); tests/unit/test_session_routes.py
+                    # sends a runner's query through an open one
+                    if not set(statuses.values()) <= {401, 403, 404, 501}:
+                        wrong.append(f"{method} {route.path}?{UNKNOWN}: {statuses}")
+                    continue
                 names = declared(app, method, route.path)
                 assert UNKNOWN not in names
                 with_names += bool(names)

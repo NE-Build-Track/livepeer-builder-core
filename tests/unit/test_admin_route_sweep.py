@@ -79,7 +79,13 @@ async def surface(
         ),
     )  # fmt: skip
     alice = await engine.keys.issue(admin, kind="actor", actor_id="alice", operation_ref="sweep-alice")
-    params = {"key_id": alice.key.key_id, "tenant_id": "default", "actor_id": "alice"}
+    params = {
+        "key_id": alice.key.key_id,
+        "tenant_id": "default",
+        "actor_id": "alice",
+        "session_id": "00000000-0000-4000-8000-000000000027",  # no such session: the sweep reads no body
+        "path": "x",
+    }
     app = create_app(engine, manage_lifecycle=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
         yield app, client, engine, params

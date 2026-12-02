@@ -52,6 +52,7 @@ from livepeer_builder.protocols import (
     UsageSource,
 )
 from livepeer_builder.runtime.payment_defaults import payment_defaults
+from livepeer_builder.runtime.session_addresses import StoredSessionAddresses
 from livepeer_builder.services.admission import AdmissionLimiter
 from livepeer_builder.services.async_jobs import AsyncJobWorker, AsyncLimits
 from livepeer_builder.services.costs import CostService, CostSyncWorker
@@ -377,7 +378,8 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         parts.store, dispatcher, parts.transport, parts.policy, admission, parts.clock, stream_limits, worker
     )
     own_sessions = None if parts.sessions is not None else SessionService(  # the engine's own (ISS-27)
-        parts.store, dispatcher, parts.transport, parts.policy, admission, parts.secret_store, parts.clock,
+        parts.store, dispatcher, parts.transport, parts.policy, admission,
+        StoredSessionAddresses(parts.secret_store), parts.clock,
         SessionLimits.of(settings),
     )  # fmt: skip
     sessions = parts.sessions or own_sessions

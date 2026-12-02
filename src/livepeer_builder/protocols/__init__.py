@@ -52,6 +52,7 @@ from livepeer_builder.protocols.persistence import StoreMaintenance as StoreMain
 from livepeer_builder.protocols.persistence import UsageSetAsideRepo as UsageSetAsideRepo
 from livepeer_builder.protocols.sessions import Reservation as Reservation
 from livepeer_builder.protocols.sessions import ReservationTransport as ReservationTransport
+from livepeer_builder.protocols.sessions import SessionAddresses as SessionAddresses
 from livepeer_builder.protocols.sessions import SessionReply as SessionReply
 from livepeer_builder.protocols.sessions import SessionSocket as SessionSocket
 

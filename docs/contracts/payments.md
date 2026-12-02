@@ -676,12 +676,12 @@ checks stop that:
   no database stores, is deleted from the store again, and the allotment or the rotation fails with
   nothing noted and no actor written. That is no refusal: the provider has minted the key, so the
   command's reference stays held. The error is `SecretReferenceNotKept` (exported from
-  `livepeer_builder`), and over REST it is HTTP 500 with a JSON body in the shape of the service's
-  other errors: `{"error": ..., "code": "secret_reference_not_kept"}`. `error` is the error's own
-  text, which says what was done and what to do next, and quotes no reference and no id; the service
-  logs it at ERROR (`payments.secret_reference_not_kept`). The error has a kind of its own for that
-  body: an error no handler answers is the bare text `Internal Server Error`, and a caller over REST
-  would read none of what to do next (Mike, 1 December 2026). An error a supplied store raises itself
+  `livepeer_builder`), and over REST it is HTTP 500 with a problem in the shape of the service's
+  other errors ([engine.md](engine.md#problems)): code `secret_reference_not_kept`, and `detail` is the
+  error's own text, which says what was done and what to do next, and quotes no reference and no id; the service
+  logs it at ERROR (`payments.secret_reference_not_kept`). The error has a code of its own for that
+  body: an error the engine does not name is answered `internal`, with none of its words, and a caller
+  over REST would read none of what to do next (Mike, 1 December 2026; ISS-29). An error a supplied store raises itself
   is still that bare 500. What follows depends on the provider, and the error says which. Batteries replays
   the key to a repeat, so the same `operation_ref` finishes once the store returns text. A payment
   clearinghouse handed the key over once, so there the key is lost and no repeat of that reference

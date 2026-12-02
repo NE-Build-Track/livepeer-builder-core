@@ -251,7 +251,7 @@ async def test_error_mapping(api, transport: ScriptedTransport, monkeypatch: pyt
         "/v1/jobs", json={"app": APP, "payload": {"a": 2}, "operation_ref": "o1"}, headers=alice
     )
     assert (again.status_code, again.headers["livepeer-job-id"]) == (409, first.headers["livepeer-job-id"])
-    assert changed.status_code == 409 and "another request" in changed.json()["error"]
+    assert changed.status_code == 409 and "another request" in changed.json()["detail"]
 
     async def full(*_: object, **__: object) -> object:
         raise NoCapacity("engine is at its concurrent job limit", retry_after_s=7)
@@ -690,7 +690,7 @@ async def test_a_key_request_names_its_tenant_and_nothing_else(api) -> None:  # 
     for body, refused in ((named_the_old_way, "tenant_id"), (unnamed, "tenant_id"), (with_more, "tenant")):
         answer = await client.post("/v1/keys", json=body, headers=admin)
         assert answer.status_code == 422, (body, answer.text)
-        assert refused in {detail["loc"][-1] for detail in answer.json()["detail"]}
+        assert refused in {detail["loc"][-1] for detail in answer.json()["errors"]}
     issued = await client.post(
         "/v1/keys",
         json={"actor_id": "bob", "tenant_id": "acme", "operation_ref": "k-acme"},

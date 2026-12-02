@@ -179,12 +179,12 @@ there is no `code`).
 
 ```text
 Error model
-[ ] every EngineError type maps to exactly one code (table test over EngineError subclasses)
+[x] every EngineError type maps to exactly one code (table test over EngineError subclasses)
 [ ] a 422 body is {"error", "code": "validation_failed", "detail"}
-[ ] an unmapped EngineError is 500 code=internal with a generic message, no exception text
+[x] an unmapped EngineError is 500 code=internal with a generic message, no exception text
 [ ] JobFailed carries code=job_failed and kind; not_provisioned stays 402
-[ ] a passed-through Batteries 409 says code=provider_rejected
-[ ] the OpenAPI spec declares ErrorBody on every operation
+[x] a passed-through Batteries 409 says code=provider_rejected
+[x] the OpenAPI spec declares ErrorBody on every operation
 Coverage and shared behavior
 [ ] every OpenAPI operation has a rest.md row and every facade member a row or a reason
 [ ] the facade contract cases pass on the REST side (journey, failures, streams, repeats)

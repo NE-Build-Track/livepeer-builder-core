@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from livepeer_builder.problems import PROBLEM_CONTENT_TYPE, problem
+
 DEFAULT_MAX_REQUEST_BYTES = 16 * 1024 * 1024  # an 8 MiB raw_body is about 10.7 MiB as base64 in JSON
 
 
@@ -23,9 +25,9 @@ class RequestTooLarge(HTTPException):
 
 
 def refusal(exc: RequestTooLarge) -> JSONResponse:
-    return JSONResponse(
-        {"error": exc.detail, "code": "request_too_large", "limit_bytes": exc.limit}, status_code=413
-    )
+    """A problem (ISS-29) with code ``request_too_large`` and the limit in ``limit_bytes``."""
+    refused = problem(413, "request_too_large", str(exc.detail), limit_bytes=exc.limit)
+    return JSONResponse(refused.body, status_code=413, media_type=PROBLEM_CONTENT_TYPE)
 
 
 class RequestSizeLimit:

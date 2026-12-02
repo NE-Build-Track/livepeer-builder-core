@@ -285,8 +285,10 @@ async def test_the_events_feed_answers_501_naming_the_hold(
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
         answer = await client.get("/v1/events", headers={"Authorization": f"Bearer {key.token}"})
     assert answer.status_code == 501
-    assert answer.json() == {
-        "error": "the engine events feed is defined but held by the M3 scope decision of 21 October 2026 "
+    held = answer.json()
+    assert {name: held[name] for name in ("detail", "milestone", "ticket", "code")} == {
+        "code": "not_implemented",
+        "detail": "the engine events feed is defined but held by the M3 scope decision of 21 October 2026 "
         "(item 4, D60); see ISS-18",
         "milestone": "held",
         "ticket": "ISS-18",

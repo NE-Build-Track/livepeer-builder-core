@@ -83,7 +83,7 @@ def declared(app: FastAPI, method: str, path: str) -> list[str]:
 
 def unknown_names(answer: httpx.Response) -> list[Any]:
     """The entries of a 422 for query names the route does not know."""
-    return [e for e in answer.json()["detail"] if e["loc"][0] == "query" and e["type"] == "extra_forbidden"]
+    return [e for e in answer.json()["errors"] if e["loc"][0] == "query" and e["type"] == "extra_forbidden"]
 
 
 @pytest.mark.parametrize(("role", "listener", "keys"), CASES)

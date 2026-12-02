@@ -111,7 +111,7 @@ async def test_the_key_list_refuses_application_id_and_reads_no_key(
     recorded(monkeypatch, asked, desk.engine.store, "list_access_keys")
     refused = await desk.client.get("/v1/keys", params={"application_id": "acme"}, headers=desk.admin)
     assert refused.status_code == 422, refused.text
-    assert refused.json() == {"detail": [unknown("application_id", "acme")]}
+    assert refused.json()["errors"] == [unknown("application_id", "acme")]
     assert asked == []  # the list was never computed: neither the service nor the store was asked
     listed = await desk.client.get("/v1/keys", params={"tenant_id": "default"}, headers=desk.admin)
     assert listed.status_code == 200 and len(listed.json()) == 3
@@ -130,7 +130,7 @@ async def test_the_actor_list_refuses_an_old_name_and_lists_no_actor(
     recorded(monkeypatch, asked, desk.engine.store, "list_actors")
     refused = await desk.client.get(path + "/actors", params={name: sent}, headers=caller)
     assert refused.status_code == 422, refused.text
-    assert refused.json() == {"detail": [unknown(name, sent)]}
+    assert refused.json()["errors"] == [unknown(name, sent)]
     assert asked == []  # no actor was listed
     listed = await desk.client.get(path + "/actors", params={"allotted": "true"}, headers=caller)
     assert [row["actor_id"] for row in listed.json()] == ["alice"]
@@ -144,24 +144,25 @@ async def test_each_unknown_name_is_one_entry_and_a_name_sent_twice_is_one(desk:
     """In the order the names were first sent. A name sent twice is one entry, with every value sent."""
     refused = await desk.client.get("/v1/keys?zeta=1&alpha=&zeta=3&tenant_id=default", headers=desk.admin)
     assert refused.status_code == 422, refused.text
-    assert refused.headers["content-type"] == "application/json"
-    assert refused.json() == {"detail": [unknown("zeta", ["1", "3"]), unknown("alpha", "")]}
+    assert refused.headers["content-type"] == "application/problem+json"
+    assert refused.json()["errors"] == [unknown("zeta", ["1", "3"]), unknown("alpha", "")]
 
 
 async def test_an_unknown_name_is_reported_with_everything_else_the_request_got_wrong(desk: Desk) -> None:
     """As an unknown body field is: one 422 says all of it, the unknown query names first."""
     listed = await desk.client.get("/v1/jobs?limit=0&nope=1", headers=desk.alice)
     assert listed.status_code == 422, listed.text
-    assert [(entry["type"], entry["loc"]) for entry in listed.json()["detail"]] == [
+    assert [(entry["type"], entry["loc"]) for entry in listed.json()["errors"]] == [
         ("extra_forbidden", ["query", "nope"]),
         ("greater_than_equal", ["query", "limit"]),
     ]
     body = {"actor_id": "m", "tenant_id": "default", "operation_ref": "q-1", "application_id": "acme"}
     issued = await desk.client.post("/v1/keys?application_id=acme", json=body, headers=desk.admin)
     assert issued.status_code == 422, issued.text
-    assert issued.json() == {
-        "detail": [unknown("application_id", "acme"), unknown("application_id", "acme", "body")]
-    }
+    assert issued.json()["errors"] == [
+        unknown("application_id", "acme"),
+        unknown("application_id", "acme", "body"),
+    ]
     assert len(await desk.engine.store.list_access_keys(None)) == 3  # and no key was issued
 
 
@@ -182,7 +183,7 @@ async def test_a_credential_is_asked_for_before_the_query_is_read_as_before_the_
         assert (in_body.status_code, in_query.status_code, listed.status_code) == (expected,) * 3, caller
     challenged = await desk.client.get("/v1/keys?nope=1")
     assert challenged.headers["www-authenticate"].startswith("Bearer")
-    assert challenged.json() == {"error": "a credential is required"}
+    assert challenged.json()["detail"] == "a credential is required"
     # a route's own rule about the kind of credential: a tenant's own routes refuse a clearinghouse
     # admin, and the paths that name a tenant refuse a tenant admin
     key = {"actor_id": "m", "operation_ref": "q-3"}
@@ -205,7 +206,7 @@ async def test_a_json_body_that_cannot_be_decoded_is_answered_alone_before_a_cre
     for caller in ({}, bad, desk.alice, desk.admin):
         cut = await desk.client.post("/v1/jobs?nope=1", content=b'{"app": ', headers={**as_json, **caller})
         assert cut.status_code == 422, cut.text
-        assert [(entry["type"], entry["loc"][0]) for entry in cut.json()["detail"]] == [
+        assert [(entry["type"], entry["loc"][0]) for entry in cut.json()["errors"]] == [
             ("json_invalid", "body")
         ]
     # the same request with a body that decodes is in the order: the credential, then one 422 with all of it
@@ -213,7 +214,7 @@ async def test_a_json_body_that_cannot_be_decoded_is_answered_alone_before_a_cre
     assert (await desk.client.post("/v1/jobs?nope=1", json=wrong)).status_code == 401
     assert (await desk.client.post("/v1/jobs?nope=1", json=wrong, headers=bad)).status_code == 401
     told = await desk.client.post("/v1/jobs?nope=1", json=wrong, headers=desk.alice)
-    assert [entry["loc"] for entry in told.json()["detail"]] == [["query", "nope"], ["body", "nope"]]
+    assert [entry["loc"] for entry in told.json()["errors"]] == [["query", "nope"], ["body", "nope"]]
     # and a body that is not sent as JSON is not decoded, so the credential is asked for first
     plain = await desk.client.post(
         "/v1/jobs?nope=1", content=b'{"app": ', headers={"Content-Type": "text/plain"}
@@ -290,7 +291,7 @@ async def test_a_streamed_job_is_asked_for_by_its_declared_name_and_refused_with
     async with client_of(create_app(engine, manage_lifecycle=False)) as client:
         refused = await client.post("/v1/jobs?stream=true&nope=1", json=JOB, headers=alice)
         assert refused.status_code == 422, refused.text
-        assert refused.json() == {"detail": [unknown("nope", "1")]}
+        assert refused.json()["errors"] == [unknown("nope", "1")]
         assert transport.calls == [] and (await client.get("/v1/jobs", headers=alice)).json() == []
         transport.opens = [StreamScript(events=[b"data: hi\n\n"])]
         streamed = await client.post("/v1/jobs?stream=true", json=JOB, headers=alice)
@@ -316,7 +317,7 @@ async def test_health_refuses_an_unknown_name_and_fastapis_own_pages_answer_as_b
     for path in ("/livez", "/readyz"):
         assert (await desk.client.get(path)).status_code == 200
         refused = await desk.client.get(path, params={"verbose": "1"})
-        assert refused.status_code == 422 and refused.json() == {"detail": [unknown("verbose", "1")]}
+        assert refused.status_code == 422 and refused.json()["errors"] == [unknown("verbose", "1")]
     for path in ("/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"):
         assert (await desk.client.get(path, params={"code": "1", "state": "2"})).status_code == 200, path
 
@@ -356,9 +357,7 @@ async def test_an_app_mounted_under_a_prefix_refuses_the_same(desk: Desk) -> Non
     async with client_of(outer) as client:
         assert (await client.get("/engine/v1/keys", headers=desk.admin)).status_code == 200
         refused = await client.get("/engine/v1/keys?application_id=acme", headers=desk.admin)
-        assert refused.status_code == 422 and refused.json() == {
-            "detail": [unknown("application_id", "acme")]
-        }
+        assert refused.status_code == 422 and refused.json()["errors"] == [unknown("application_id", "acme")]
 
 
 async def test_each_set_of_routes_mounted_by_itself_refuses_the_same(desk: Desk) -> None:
@@ -381,5 +380,6 @@ async def test_each_set_of_routes_mounted_by_itself_refuses_the_same(desk: Desk)
         assert (await client.get("/corp/search?nope=1")).json() == {"nope": "1"}
     async with client_of(clearinghouse) as client:
         refused = await client.get(NAMED + "/actors?provisioned=false", headers=desk.admin)
-        assert refused.status_code == 422 and refused.json() == {"detail": [unknown("provisioned", "false")]}
+        # the application's own app answers FastAPI's 422, as it would without the engine's routes
+        assert refused.status_code == 422 and refused.json()["detail"] == [unknown("provisioned", "false")]
         assert (await client.get("/corp/search?nope=1")).json() == {"nope": "1"}

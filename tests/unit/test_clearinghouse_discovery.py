@@ -212,7 +212,7 @@ async def test_before_any_document_was_read_the_route_is_503_and_a_reader_fails_
         key = house.keys["tenant_admin"]
         answer = await house.client.get(ROUTE, headers=key)
         assert answer.status_code == 503 and answer.headers["Retry-After"] == "5"
-        assert "runner list" in answer.json()["error"]
+        assert "runner list" in answer.json()["detail"]
         with pytest.raises(httpx.HTTPStatusError):
             await house.reader(key).fetch()
         assert (await house.client.get(ROUTE)).status_code == 401  # a caller is still authenticated first

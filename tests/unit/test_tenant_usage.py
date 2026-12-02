@@ -258,7 +258,7 @@ async def test_another_tenants_usage_is_403_before_the_provider_is_asked(
     for caller in (house.one.admin, auditor):  # a path that names a tenant, the other's or its own
         for tenant in (house.two, house.one):
             refused = await house.client.get(named_usage(tenant), headers=caller)
-            assert refused.status_code == 403 and "clearinghouse admin's" in refused.json()["error"]
+            assert refused.status_code == 403 and "clearinghouse admin's" in refused.json()["detail"]
     assert (await house.client.get(usage(house.one))).status_code == 401  # no credential
     assert batteries.requests == []  # Batteries heard of none of it
 
@@ -398,7 +398,7 @@ async def test_a_tenants_page_that_names_its_own_cursor_is_502_and_none_of_it_is
     first = await house.client.get(usage(house.one), headers=house.one.admin)
     assert first.status_code == 200 and first.json()["next_cursor"] == "c1"  # a page that advances
     stuck = await house.client.get(usage(house.one, cursor="c2"), headers=house.one.admin)
-    assert stuck.status_code == 502 and "did not advance" in stuck.json()["error"]
+    assert stuck.status_code == 502 and "did not advance" in stuck.json()["detail"]
     assert "items" not in stuck.json()
     assert [request.get("cursor") for request in batteries.requests] == [None, "c2"]  # asked for once
 

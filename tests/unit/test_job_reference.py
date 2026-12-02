@@ -61,7 +61,7 @@ async def test_rest_answers_an_empty_reference_with_a_422_that_names_it(
     transport.steps = [ScriptedStreamTransport.ok(), ScriptedStreamTransport.ok()]
     refused = await client.post("/v1/jobs", json={"app": APP, "operation_ref": ""}, headers=alice)
     assert refused.status_code == 422, refused.text
-    assert refused.json()["detail"][0]["loc"] == ["body", "operation_ref"]
+    assert refused.json()["errors"][0]["loc"] == ["body", "operation_ref"]
     reader = ActorContext(actor_id="alice", permissions=frozenset({"jobs.read"}))
     assert await engine.jobs.list_jobs(reader) == [] and transport.calls == []
 

@@ -200,8 +200,8 @@ that fails `finish_job` once (failed final save); `FixedClock`; the SDK's `PAYME
 [ ] async: queued job across a restart → resume; result_not_stored → reporting / check   (ISS-26)
 [ ] persistent: each #73 session end → the row above                            [?] blocked on ISS-27
 [ ] a same-ref retry re-dispatches only when recovery == retry (ISS-14)
-[ ] boundary errors: 400/401/403/422/503 bodies carry category and recovery
-[ ] REST: every recovery == retry answer has Retry-After; no check or operator answer has one
+[x] boundary errors: 400/401/403/422/503 bodies carry category and recovery
+[x] REST: every recovery == retry answer has Retry-After; no check or operator answer has one
 [ ] FakeEngine classifies every row identically
 [ ] engine.md's table lists every kind and reason (doc test)
 ```

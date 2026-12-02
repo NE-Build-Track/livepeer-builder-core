@@ -187,15 +187,18 @@ def _named(error: BaseException) -> Exception:
 
 
 def _problem(response: httpx.Response) -> tuple[str, str | None]:
-    """An error answer's ``error`` text and its ``code``, as ``http/app.py`` writes them; the status
-    alone when the body is something else (a proxy's page)."""
+    """An error answer's words and its ``code``: a problem's ``detail`` (ISS-29), or the ``error`` a
+    clearinghouse of an earlier release writes; the status alone when the body is something else (a
+    proxy's page)."""
     try:
         body = response.json()
     except (ValueError, RecursionError):
         body = None
-    if isinstance(body, dict) and isinstance(body.get("error"), str):
-        code = body.get("code")
-        return body["error"], code if isinstance(code, str) else None
+    if isinstance(body, dict):
+        words = body.get("detail") if isinstance(body.get("detail"), str) else body.get("error")
+        if isinstance(words, str):
+            code = body.get("code")
+            return words, code if isinstance(code, str) else None
     return f"the clearinghouse answered HTTP {response.status_code}", None
 
 

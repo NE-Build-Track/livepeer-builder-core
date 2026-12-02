@@ -126,7 +126,7 @@ async def test_the_result_route_is_404_for_another_actors_job_then_410_for_an_im
     assert gone.status_code == 410
     body = gone.json()
     assert (body["code"], body["job"]["id"]) == ("result_expired", job_id)
-    assert body["job"]["result"]["storage"] == "inline" and "not kept" in body["error"]
+    assert body["job"]["result"]["storage"] == "inline" and "not kept" in body["detail"]
 
 
 # -- inputs and results through the real runner call (tests/unit/livepeer_net.py) ----------------------

@@ -391,7 +391,9 @@ async def test_every_path_that_names_a_tenant_refuses_a_tenant_credential_its_ow
 async def test_a_tenant_credential_on_a_tenants_named_route_is_told_where_its_own_are(desk: Desk) -> None:
     refused = await desk.client.get(SHORT + "/tenants/default/actors", headers=desk.tenants["default"].admin)
     assert refused.status_code == 403
-    assert "clearinghouse admin" in refused.json()["error"] and "/v1/clearinghouse" in refused.json()["error"]
+    assert (
+        "clearinghouse admin" in refused.json()["detail"] and "/v1/clearinghouse" in refused.json()["detail"]
+    )
 
 
 async def test_the_clearinghouse_admin_acts_on_the_tenant_it_names(

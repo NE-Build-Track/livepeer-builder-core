@@ -480,6 +480,58 @@ reference dispatches again ([the closed list](#idempotency)). The converse of th
 job an admin must act on first never reached a runner either, and its reference dispatches again once
 the admin has acted. `recovery` is advice; the repeat rule is still the closed list.
 
+## Problems
+
+Every error answer is an RFC 9457 problem, sent as `application/problem+json` (ISS-29, D72), and the
+MCP adapter (ISS-30) answers with the same body. `problems.describe` maps each engine error to its
+problem, so the adapters cannot drift.
+
+| Member | Always | What it holds |
+| --- | --- | --- |
+| `type` | yes | `urn:livepeer-builder:problem:<code>`: an identifier, not an address; nothing is served there |
+| `title` | yes | A short summary of the code, the same for every problem with it |
+| `status` | yes | The HTTP status |
+| `detail` | yes | The words for the caller: what happened and what to do. For `internal`, only that the engine failed: the error's own text may name an address, so it is in the engine's log |
+| `code` | yes | **What to branch on**: a stable, open set. A client tolerates a code and a member it does not know |
+| `category`, `recovery` | by code | What a failure is about and what is safe next ([category and recovery](#category-and-recovery)): on a failed job's problem, and on an error with no job record that says what to do next |
+| `job`, `kind`, `reason` | `job_failed` | The job, and its failure's kind and reason |
+| `errors` | `validation_failed` | Each field a 422 refused, as FastAPI reports it (`type`, `loc`, `msg`, `input`) |
+| `job`, `operation`, `actor`, `milestone`, `ticket`, `limit_bytes` | by code | What the code names: the job holding a reference, the admin command holding it, the actor already allotted, the milestone of a reserved feature, the request size limit |
+
+A failed job has **`Retry-After` exactly when its `recovery` is `retry`**: 10 seconds for a `payment`
+failure (the signer was unavailable, or refused every orchestrator), 5 otherwise. A job that may have
+run (`check`), that an admin must act on, or that ran and failed asks nobody to come back.
+`no_capacity` (a full engine), `operation_in_progress` and `job_not_finished` keep their own
+`Retry-After`.
+
+| `code` | Status | When |
+| --- | --- | --- |
+| `not_authenticated` | 401 + `WWW-Authenticate` | No credential, or one the authenticators refuse |
+| `access_denied` | 403 | The credential may not do this |
+| `not_found` | 404 | Not found, or not the caller's (D44) |
+| `invalid_request` | 400 | A request the engine refuses before anything is written |
+| `validation_failed` | 422 | A request FastAPI could not read: `errors` lists each field |
+| `request_too_large` | 413 | A body over the limit; `limit_bytes` says it |
+| `job_failed` | by `kind` ([failures](#failures)) | The job failed; its `kind`, `reason`, `category` and `recovery` are in the problem |
+| `operation_exists`, `operation_in_progress`, `operation_conflict` | 409 | A repeated `operation_ref` ([idempotency](#idempotency)) |
+| `job_not_finished`, `job_not_queued` | 409 | A result asked for too early; a cancel of a job that is not queued |
+| `result_expired` | 410 | A result that is gone, or was never kept |
+| `not_provisioned` | 402 | The actor has no allocation |
+| `already_allotted` | 409 | An allotment for an actor that has an allocation |
+| `no_capacity` | 503 + `Retry-After` | The engine's own admission limits are full |
+| `cursor_mismatch` | 400 | A usage cursor the provider refuses for this tenant |
+| `provider_unavailable` | 503 | The payment provider could not be reached, or its outcome is unknown |
+| `provider_rejected` | the provider's 400, 404, 409 or 422 | The payment provider refused the request |
+| `provider_error` | 502 | Any other provider answer the engine cannot use |
+| `secret_reference_not_kept` | 500 | The secret store's reference cannot be stored; `detail` says what to do ([payments.md](payments.md#the-key-an-enterprises-engine-is-handed)) |
+| `runner_list_unread` | 503 + `Retry-After` | A clearinghouse that has read no runner list yet |
+| `not_implemented` | 501 | A reserved feature; `milestone` and `ticket` name when |
+| `internal` | 500 | An engine error that never leaves the services reached a route |
+
+A route FastAPI itself answers (a path no route has, a method a route does not take) keeps FastAPI's
+own body, `{"detail": "Not Found"}`. The published schema declares a `ProblemBody` for every
+operation's 4XX and 5XX answers ([openapi.json](../generated/openapi.json)).
+
 ## Streaming
 
 `jobs.streaming.stream(actor, request)` dispatches the same immediate job as `jobs.run` and hands the runner's

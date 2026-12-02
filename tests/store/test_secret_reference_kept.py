@@ -204,10 +204,11 @@ async def test_the_rest_service_answers_such_a_reference_with_500_and_the_repeat
             vault.names = NOT_KEPT["a NUL"]
             with caplog.at_level(logging.ERROR):
                 failed = await http.post(path, json=body)
-            assert failed.headers["content-type"] == "application/json"
+            assert failed.headers["content-type"] == "application/problem+json"
             answer = failed.json()
-            assert sorted(answer) == ["code", "error"] and answer["code"] == "secret_reference_not_kept"
-            said = answer["error"]
+            assert sorted(answer) == ["code", "detail", "status", "title", "type"]
+            assert answer["code"] == "secret_reference_not_kept"
+            said = answer["detail"]
             assert said.startswith("the secret store returned a reference the engine's records cannot keep")
             assert "replays it" in said and "repeat this request, under the same operation_ref" in said
             assert "clearinghouse" not in said and "new operation_ref" not in said

@@ -18,62 +18,27 @@ docs/generated/openapi-clearinghouse.json, and both are checked for drift in CI.
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from livepeer_builder.api import ClearinghouseApi, EngineApi, WorkApi
-from livepeer_builder.contracts import EngineHealth
-from livepeer_builder.errors import (
-    AccessDenied,
-    AlreadyAllotted,
-    CursorMismatch,
-    EngineError,
-    InvalidRequest,
-    JobFailed,
-    JobNotFinished,
-    JobNotQueued,
-    NoCapacity,
-    NotAuthenticated,
-    NotFound,
-    NotImplementedInMilestone,
-    NotProvisioned,
-    OperationConflict,
-    OperationExists,
-    ProviderError,
-    ProviderUnavailable,
-    ResultExpired,
-    SecretReferenceNotKept,
-    describe,
-)
+from livepeer_builder.contracts import EngineHealth, ProblemBody
+from livepeer_builder.errors import EngineError, NotAuthenticated, SecretReferenceNotKept
 from livepeer_builder.http.limits import DEFAULT_MAX_REQUEST_BYTES, install_request_limit
 from livepeer_builder.http.listeners import ListenerName, delivers_allocation_keys, mount_listener_routes
 from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.unprocessable import install_unprocessable_handler
+from livepeer_builder.problems import PROBLEM_CONTENT_TYPE, describe
 
 _LOG = logging.getLogger(__name__)
-# The errors a route answers. Each one's status, body and headers come from ``errors.describe``, which
-# the MCP adapter shares (ISS-30), so the two cannot drift. Any other error is a 500.
-_ANSWERED: tuple[type[EngineError], ...] = (
-    NotAuthenticated,
-    JobFailed,
-    OperationExists,
-    OperationConflict,
-    JobNotFinished,
-    JobNotQueued,
-    ResultExpired,
-    AlreadyAllotted,
-    CursorMismatch,
-    SecretReferenceNotKept,
-    NoCapacity,
-    NotImplementedInMilestone,
-    AccessDenied,
-    NotFound,
-    InvalidRequest,
-    NotProvisioned,
-    ProviderUnavailable,
-    ProviderError,
-)
+# Every operation's 4XX and 5XX answers are RFC 9457 problems (ISS-29, D72), declared once for all of them.
+_PROBLEM = {
+    "model": ProblemBody,
+    "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` "
+    "(docs/contracts/engine.md#problems).",
+}
 
 
 def create_app(
@@ -121,7 +86,13 @@ def shared_app(
             if manage_lifecycle:
                 await engine.stop()
 
-    app = FastAPI(title="livepeer-builder", version=engine.health().version, lifespan=lifespan)
+    app = FastAPI(
+        title="livepeer-builder",
+        version=engine.health().version,
+        lifespan=lifespan,
+        responses={"4XX": _PROBLEM, "5XX": _PROBLEM},
+    )
+    _problems_in_the_schema(app)
     _install_error_handlers(app, engine)
     install_request_limit(app, max_request_bytes)  # 413 before a body is held in memory (D59)
     _health_routes(app, engine)
@@ -142,23 +113,51 @@ def _health_routes(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:
 
 
 def _install_error_handlers(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:
+    """Every engine error is answered as its problem (``problems.describe``), the MCP adapter's too."""
     install_unprocessable_handler(app)
 
     async def answer(_: Request, exc: Exception) -> Response:
-        problem = describe(exc) if isinstance(exc, EngineError) else None
-        if problem is None:  # registered for the answered types only; kept for the type checker
-            raise exc
+        assert isinstance(exc, EngineError)  # registered for EngineError and its subclasses only
+        problem = describe(exc)
         headers = dict(problem.headers)
         if isinstance(exc, NotAuthenticated) and (challenge := engine.authenticator.challenge()):
             headers["WWW-Authenticate"] = challenge
         if isinstance(exc, SecretReferenceNotKept):
-            # Logged here, since no server logs an error that was answered: an unhandled error answers
-            # the bare text "Internal Server Error", and this one's text is what the caller does next.
+            # Logged here, since no server logs an error that was answered, and its text is what the
+            # caller does next.
             _LOG.error(
                 "the secret store returned a reference the engine's records cannot keep",
                 extra={"event": "payments.secret_reference_not_kept", "error": str(exc)},
             )
-        return JSONResponse(problem.body, status_code=problem.status, headers=headers or None)
+        elif problem.code == "internal":  # its words stay in the log: they may name an address
+            _LOG.error(
+                "an engine error reached a route",
+                extra={"event": "http.engine_error", "error_type": type(exc).__name__, "error": str(exc)},
+            )
+        return JSONResponse(
+            problem.body, problem.status, headers=headers or None, media_type=PROBLEM_CONTENT_TYPE
+        )
 
-    for error_type in _ANSWERED:
-        app.add_exception_handler(error_type, answer)
+    app.add_exception_handler(EngineError, answer)
+
+
+def _problems_in_the_schema(app: FastAPI) -> None:
+    """The published schema says what the engine sends. FastAPI files a response model under
+    ``application/json``; every error answer is a ``ProblemBody`` sent as ``application/problem+json``. A
+    declared ``4XX`` also stands for the 422 FastAPI would document, whose field errors are ``errors``."""
+    generate = app.openapi
+    as_problem = {PROBLEM_CONTENT_TYPE: {"schema": {"$ref": "#/components/schemas/ProblemBody"}}}
+
+    def openapi() -> dict[str, Any]:
+        if app.openapi_schema is not None:
+            return app.openapi_schema
+        schema = generate()
+        for path in schema.get("paths", {}).values():
+            for operation in path.values():
+                for status, answer in operation.get("responses", {}).items():
+                    if status in ("4XX", "5XX"):
+                        answer["content"] = dict(as_problem)
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]

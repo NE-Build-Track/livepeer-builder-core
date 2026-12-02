@@ -328,7 +328,7 @@ async def test_the_actor_list_that_took_a_tenant_in_its_query_is_a_tenants_own_a
         named = await client.get(OWN + "/actors", params={"tenant_id": "other"}, headers=headers)
         own = await client.get(OWN + "/actors", headers=headers)
     assert named.status_code == 422
-    assert [(entry["type"], entry["loc"]) for entry in named.json()["detail"]] == [
+    assert [(entry["type"], entry["loc"]) for entry in named.json()["errors"]] == [
         ("extra_forbidden", ["query", "tenant_id"])
     ]
     assert own.status_code == 200

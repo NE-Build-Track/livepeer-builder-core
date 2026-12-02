@@ -79,7 +79,7 @@ async def test_each_payment_reason_has_its_own_status(
     assert (response.status_code, response.headers.get("retry-after")) == (status, retry_after)
     failure = response.json()["job"]["failure"]
     assert failure["reason"] == reason
-    assert response.json()["error"] == failure["message"]
+    assert response.json()["detail"] == failure["message"]
 
 
 async def test_not_provisioned_stays_402_and_has_no_reason(rest: Rest, admin: ActorContext) -> None:
@@ -161,7 +161,7 @@ async def test_an_allowance_the_provider_cannot_read_has_a_fixed_message_and_its
         ) as rest:
             response = await rest.get("/v1/allowance", headers={"Authorization": f"Bearer {key.token}"})
     assert response.status_code == status
-    assert response.json() == {"error": f"provider HTTP {provider}: the allowance could not be read"}
+    assert response.json()["detail"] == f"provider HTTP {provider}: the allowance could not be read"
     [record] = [item for item in caplog.records if item.message == "allowance read failed"]
     assert PROVIDER_WORDS in record.detail and record.provider_status == provider
 
@@ -193,6 +193,6 @@ async def test_an_allowance_read_with_batteries_unreachable_says_so_in_the_engin
         ) as rest:
             response = await rest.get("/v1/allowance", headers={"Authorization": f"Bearer {key.token}"})
     assert response.status_code == 503
-    assert response.json() == {"error": "the allowance could not be read: the provider is unavailable"}
+    assert response.json()["detail"] == "the allowance could not be read: the provider is unavailable"
     [record] = [item for item in caplog.records if item.message == "allowance read failed"]
     assert "UPSTREAM-HTTPX" in record.detail

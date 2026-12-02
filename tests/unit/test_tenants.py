@@ -119,7 +119,7 @@ async def test_a_tenant_admin_is_403_on_a_route_that_names_another_tenant_with_n
         house.two.named_allocation("mallory"), json=body, headers=house.one.admin
     )
     assert refused.status_code == 403, refused.text
-    assert "clearinghouse admin's" in refused.json()["error"]
+    assert "clearinghouse admin's" in refused.json()["detail"]
     for tenant in (house.two, house.one):  # the other tenant's path, and its own
         top_up = await house.client.post(
             tenant.named_allocation("bob", "/top-up"), json=body, headers=house.one.admin
@@ -343,7 +343,7 @@ async def test_an_allocation_larger_than_the_grants_unallocated_balance_is_refus
     too_much = {"amount": usd("40.01"), "operation_ref": "allot-bob"}
     refused = await client.post(one.allocation("bob"), json=too_much, headers=one.admin)
     assert refused.status_code == 409, refused.text
-    assert "insufficient unallocated grant balance" in refused.json()["error"]
+    assert "insufficient unallocated grant balance" in refused.json()["detail"]
     assert manager.calls == [*calls, "create_key_for_grant"]  # one call, the provider's refusal: no read
     assert await store.get_actor(one.id, "bob") is None and manager.unallocated(one.id) == Decimal(40)
     # a definite refusal frees the reference: the same command with what is left goes through
@@ -351,7 +351,7 @@ async def test_an_allocation_larger_than_the_grants_unallocated_balance_is_refus
     assert fits.status_code == 201 and manager.unallocated(one.id) == Decimal(0)
     more = {"amount": usd("0.01"), "operation_ref": "more-alice"}
     top_up = await client.post(one.allocation("alice", "/top-up"), json=more, headers=one.admin)
-    assert top_up.status_code == 409 and "insufficient unallocated grant balance" in top_up.json()["error"]
+    assert top_up.status_code == 409 and "insufficient unallocated grant balance" in top_up.json()["detail"]
     # the other tenant's grant is no help, and what a revoke returns is
     assert manager.unallocated(house.two.id) == Decimal(100)
     assert (await client.post(one.allocation("bob", "/revoke"), headers=one.admin)).status_code == 200

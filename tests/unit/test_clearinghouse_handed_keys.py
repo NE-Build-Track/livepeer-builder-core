@@ -1348,10 +1348,11 @@ async def test_over_rest_a_handed_key_lost_to_such_a_reference_is_a_500_whose_bo
     async with allotment_routes_over(ports.engine) as http:
         failed = await http.post(path, json=body)
 
-    assert failed.status_code == 500 and failed.headers["content-type"] == "application/json"
+    assert failed.status_code == 500 and failed.headers["content-type"] == "application/problem+json"
     answer = failed.json()
-    assert sorted(answer) == ["code", "error"] and answer["code"] == "secret_reference_not_kept"
-    says_the_key_is_gone(answer["error"], *way_out)
+    assert sorted(answer) == ["code", "detail", "status", "title", "type"]
+    assert answer["code"] == "secret_reference_not_kept"
+    says_the_key_is_gone(answer["detail"], *way_out)
     [answered] = handed(ports, path.removeprefix(f"/v1/clearinghouse/tenants/{ports.tenant_id}"))
     quoted += [answered["allocation_id"], answered["api_key_id"], answered["allocation_api_key"]]
     assert not [text for text in quoted if text in failed.text]  # no reference, no id and no key

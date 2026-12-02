@@ -105,6 +105,7 @@ from livepeer_builder.contracts.payments import (
     UnspentGrants,
     WalletReport,
 )
+from livepeer_builder.contracts.problems import ProblemBody
 from livepeer_builder.contracts.reserved import EngineEvent, EventPage, Session, SessionRequest
 
 __all__ = [
@@ -174,6 +175,7 @@ __all__ = [
     "PaymentState",
     "PriceInfo",
     "ProbeOutcome",
+    "ProblemBody",
     "PurgeReport",
     "Reconciliation",
     "Recovery",

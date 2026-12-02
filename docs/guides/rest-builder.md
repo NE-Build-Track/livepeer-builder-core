@@ -85,7 +85,9 @@ Newest first, your own jobs only; an admin or auditor key lists the tenant's
 
 ## 4. When a job fails
 
-A failed `POST /v1/jobs` answers with a status from the failure and a body
-`{"error": "...", "job": {...}}`. Branch on `job.failure.kind`, and on `job.failure.reason` for a
-payment failure. Each row of [the failure table](../contracts/engine.md#failures) says what it means
+A failed `POST /v1/jobs` answers with a status from the failure and an RFC 9457 problem
+(`application/problem+json`): `code` is `job_failed`, `detail` says what happened, and `kind`,
+`reason`, `category`, `recovery` and the `job` itself are members of it
+([problems](../contracts/engine.md#problems)). Branch on `recovery` for what to do next, on `kind`, and
+on `reason` for a payment failure. `Retry-After` is there exactly when `recovery` is `retry`. Each row of [the failure table](../contracts/engine.md#failures) says what it means
 and what to do, including whether the same `operation_ref` may run again.

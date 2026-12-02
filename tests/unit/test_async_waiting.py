@@ -114,6 +114,27 @@ async def test_a_job_waits_while_no_runner_is_listed_for_its_app(
         assert len(transport.calls) == 1
 
 
+async def test_a_job_waits_while_only_persistent_runners_serve_its_app(
+    loop_time: LoopTime,  # noqa: F811
+) -> None:
+    """ISS-27, P1: a persistent runner's address reserves a paid session, so no job is sent to one. A
+    queued job whose app only persistent runners serve waits, as one whose app no runner serves does,
+    and runs once a runner that takes jobs is listed."""
+    transport = ScriptedStreamTransport(steps=[ScriptedTransport.ok()])
+    persistent = answer(runner_record("live", mode="persistent", capacity_available=1, price_info=PRICED))
+    async with engine_reading(persistent, ROOMY, transport=transport, async_poll_s=POLL_S) as engine:
+        job = await engine.jobs.submit(ALICE, queued())
+
+        await looked_at_once_and_left_waiting(engine, job.id)
+        assert transport.calls == []
+
+        await engine.discovery.refresh()
+        loop_time.advance(POLL_S)
+        assert await engine.jobs.worker.run_once() == 1
+        assert (await engine.jobs.get(ALICE, job.id)).state == "succeeded"
+        assert called(transport) == ["a"]
+
+
 async def test_a_job_that_pays_waits_while_every_runner_advertises_no_room(
     loop_time: LoopTime,  # noqa: F811
 ) -> None:

@@ -410,7 +410,7 @@ the last kind alone.
 
 | `Failure.kind` | `reason` | Payment possible? | REST status | What it means · what to do |
 | --- | --- | --- | --- | --- |
-| `no_offering` | | no | 404 | No runner serves the app. Check the name against `GET /v1/offerings`; nothing ran, so the same `operation_ref` runs again. A queued async job is not failed because no runner is listed when a worker reaches it: it waits ([running](#running)) |
+| `no_offering` | | no | 404 | No runner serves the app, or only persistent runners do: a job is never sent to a persistent runner, whose address reserves a paid session, so a job for such an app is not served yet: use a [session](#persistent-sessions) (ISS-27). Check the name against `GET /v1/offerings`; nothing ran, so the same `operation_ref` runs again. A queued async job is not failed because no runner that takes jobs is listed when a worker reaches it: it waits ([running](#running)) |
 | `no_capacity` | | no | 503 + `Retry-After` | Every runner for the app advertises zero capacity, and the job would pay each of them. Nothing was tried and nothing was signed: an attempt on a full priced runner can cost a ticket, because livepeer/node before v1.0.7 asks for payment before it checks capacity (#114, C17; [discovery.md](discovery.md#advertised-capacity)). Retry after the header, with the same `operation_ref`. An unpaid job tries such runners anyway, since advertised capacity can lag, and fails `refused` if they all refuse. The engine's own admission limits are not this kind: a full engine or app raises `NoCapacity`, 503 + `Retry-After`, before any job is written. A queued async job is not failed for this either: it waits, and `no_capacity` is how it ends when it was not dispatched within `LPB_ASYNC_QUEUE_TTL_S`, whatever it waited for ([running](#running)) |
 | `not_provisioned` | | no | 402 | The actor has no allocation. An operator allots one; retrying alone does not help. Then the same `operation_ref` runs again |
 | `refused`, `unreachable` (all runners) | | no | 503 + `Retry-After` | Every runner tried refused or could not be reached. Retry after the header. When every attempt was `refused`, nothing ran and the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first; after `unreachable` the request may have reached a free runner, so a repeat under the same reference is 409: read the job and send a new reference |
@@ -928,6 +928,17 @@ whose cost grows while it is open (the same payment session, many signings), so 
 Funding lives in the engine process, so an engine restart lets the session lapse. Persistent
 sessions are distinct from continuous media streaming, which is stretch scope. Today
 `POST /v1/sessions` answers 501.
+
+**A job never reaches a persistent runner** (ISS-27, defect P1). A persistent runner's `url` is its
+orchestrator's reserve route, so immediate, streamed and queued jobs leave every runner whose `mode` is
+`persistent` out before their first attempt, and every runner at a URL that any record marks
+`persistent`, whatever the other records for that URL say. A `SelectionPolicy`'s answer is held to the same
+rule: a runner it returns that is persistent, or at such a URL, is never tried. An app that only
+persistent runners serve fails a job `no_offering`, unpaid and with nothing sent, and a queued job for it
+waits as one whose app no runner serves does ([running](#running)). This is for now: a job for a
+persistent app is to take the session path (D70 point 3), and is not served as a job until it does. A
+runner with no `mode`, or one the engine does not know, takes jobs as before. `GET /v1/offerings` and
+`GET /v1/runners` still list persistent runners.
 
 ## Deployment, performance and recovery assumptions
 

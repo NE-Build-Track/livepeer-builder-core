@@ -180,7 +180,7 @@ runner request (P1; red on `releases/m3`).
 
 ```text
 Defects (red first)
-[ ] P1 jobs.run on a persistent-only app: no_offering, no request sent, no signing
+[x] P1 jobs.run on a persistent-only app: no_offering, no request sent, no signing
 [ ] P2 a non-admin job read of a session attempt shows no raw manifest_id
 Open
 [ ] open on a free persistent runner: Session open, job running, proxy_path set, no app_url anywhere

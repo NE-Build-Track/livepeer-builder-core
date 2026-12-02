@@ -115,6 +115,26 @@ def signer_message(error: LivepeerGatewayError, reason: PaymentReason | None, *,
     return "the signer's answer was not valid"
 
 
+# The errors that mean the engine never had a connection to the runner, so no byte of the request was
+# written (D71 Q2), as ``never_reached_signer`` reads them for the signer: aiohttp's
+# ``ClientConnectorError`` (a refused connection, a name that did not resolve, a failed TLS handshake), a
+# bare ``ConnectionRefusedError``, and aiohttp's ``ConnectionTimeoutError``, raised only where a call
+# bounds the connect on its own (a stream's ``sock_connect``). Each call opens its own session, so no
+# pooled connection is reused. A closed list: a timeout of the whole call, or a connection lost after the
+# request went out, may follow a request the runner ran.
+_NOT_CONNECTED = (aiohttp.ClientConnectorError, ConnectionRefusedError, aiohttp.ConnectionTimeoutError)
+
+
+def runner_network_kind(error: BaseException) -> AttemptOutcome:
+    """``network_kind`` for a runner request: ``not_connected`` when the engine never connected."""
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, _NOT_CONNECTED):
+            return "not_connected"
+        current = current.__cause__
+    return network_kind(error)
+
+
 def network_kind(error: BaseException) -> AttemptOutcome:
     current: BaseException | None = error
     while current is not None:

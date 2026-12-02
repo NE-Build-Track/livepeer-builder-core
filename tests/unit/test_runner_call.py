@@ -257,7 +257,8 @@ async def test_unreachable_runner_or_signer_is_unpaid() -> None:
     )  # fmt: skip
     with pytest.raises(RunnerCallError) as runner_down:
         await transport.call(target, JobRequest(app=APP), None)
-    assert (runner_down.value.kind, runner_down.value.payment_sent) == ("unreachable", False)
+    # a refused connection: nothing was written, so it is not_connected (D71 Q2), and a repeat may dispatch
+    assert (runner_down.value.kind, runner_down.value.payment_sent) == ("not_connected", False)
     with pytest.raises(RunnerCallError) as signer_down:
         await SdkRunnerTransport(closed).call(target, JobRequest(app=APP), "lpg_k")
     # D58: the signer is not a runner; every runner shares it, so this is not a reason to fail over

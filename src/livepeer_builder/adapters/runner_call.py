@@ -53,8 +53,8 @@ from livepeer_builder.adapters.runner_content_type import content_type_as_sent, 
 from livepeer_builder.adapters.runner_price import max_price, no_ceiling, payment_type
 from livepeer_builder.adapters.signer_failures import (
     classify,
-    network_kind,
     refused_by_signer,
+    runner_network_kind,
     signer_message,
     unavailable_before_signing,
 )
@@ -464,7 +464,7 @@ def translated(events: PaymentEvents, prefix: str = "") -> Iterator[None]:
     except LivepeerGatewayError as error:
         raise signer_error(error, events) from error
     except (aiohttp.ClientError, OSError) as error:
-        raise events.error(network_kind(error), f"{prefix}{error}") from error
+        raise events.error(runner_network_kind(error), f"{prefix}{error}") from error
 
 
 def signer_error(error: LivepeerGatewayError, events: PaymentEvents) -> RunnerCallError:

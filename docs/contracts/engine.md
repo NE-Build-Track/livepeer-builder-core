@@ -187,10 +187,10 @@ before this, or from a transport that doesn't measure. Each call also logs them 
 
    | Attempt | Outcome | Next |
    | --- | --- | --- |
-   | Not paid | `refused`, `unreachable`, `payment_refused`, or `http` 404 or 409 | Fail over |
+   | Not paid | `refused`, `unreachable`, `not_connected`, `payment_refused`, or `http` 404 or 409 | Fail over |
    | Not paid | Anything else | `failed` |
    | Paid | `refused` (503), `payment_refused`, or `http` 404 or 409 | Fail over to **another orchestrator** |
-   | Paid | `timeout`, `unreachable`, or `http` 502 or 504 | `uncertain`: the runner may have run the work |
+   | Paid | `timeout`, `unreachable`, `not_connected`, or `http` 502 or 504 | `uncertain`: the runner may have run the work. A paid `not_connected` attempt (the signer signed, then the paid request could not connect) is kept with them: how a signed payment is treated is unchanged by ISS-28 |
    | Paid | `http` 500 or any other status, `payment` | `failed`: the runner ran and failed, or the request would fail, and be charged, everywhere |
    | Any | The signer gave no validated answer (`payment_unknown`) | `uncertain`: the signer may have charged, so no one else is paid |
 
@@ -362,10 +362,13 @@ a caller that catches `OperationExists` keeps working; branch on `code` to tell 
 **Never reached a runner** is a closed list. The job failed before dispatch (`no_offering`,
 `no_capacity`, `not_provisioned`), or was `interrupted` by a restart before its first attempt (an attempt
 is written before any runner is called), or every attempt was refused before the app ran: `refused` (the
-orchestrator answered 503), an orchestrator 404 or 409, or a signer refusal (`payment`, or
-`payment_refused` for this orchestrator). No attempt has `payment_sent`. `unreachable` and an unpaid
-`timeout` are **not** on the list: a disconnect after the request went out is `unreachable`, and a free
-runner may have run the work.
+orchestrator answered 503), an orchestrator 404 or 409, a signer refusal (`payment`, or
+`payment_refused` for this orchestrator), or a runner the engine could not connect to (`not_connected`,
+D71 Q2: its name did not resolve, the connection was refused, the TLS handshake failed, or a stream's
+connect timed out, so no byte of the request was written). No attempt has `payment_sent`. `unreachable`
+and an unpaid `timeout` are **not** on the list: a disconnect after the request went out is
+`unreachable`, a timeout of the whole call may follow a request that was sent, and a free runner may have
+run the work.
 
 **Why a job that ran answers 409, not its result.** Immediate output is returned inline and not
 retained ([results](#results)), so the engine cannot replay the first answer, and a 2xx with another
@@ -413,6 +416,7 @@ the last kind alone.
 | `no_offering` | | no | 404 | No runner serves the app, or only persistent runners do: a job is never sent to a persistent runner, whose address reserves a paid session, so use a [session](#persistent-sessions) for such an app (ISS-27). Check the name against `GET /v1/offerings`; nothing ran, so the same `operation_ref` runs again. A queued async job is not failed because no runner is listed when a worker reaches it: it waits ([running](#running)) |
 | `no_capacity` | | no | 503 + `Retry-After` | Every runner for the app advertises zero capacity, and the job would pay each of them. Nothing was tried and nothing was signed: an attempt on a full priced runner can cost a ticket, because livepeer/node before v1.0.7 asks for payment before it checks capacity (#114, C17; [discovery.md](discovery.md#advertised-capacity)). Retry after the header, with the same `operation_ref`. An unpaid job tries such runners anyway, since advertised capacity can lag, and fails `refused` if they all refuse. The engine's own admission limits are not this kind: a full engine or app raises `NoCapacity`, 503 + `Retry-After`, before any job is written. A queued async job is not failed for this either: it waits, and `no_capacity` is how it ends when it was not dispatched within `LPB_ASYNC_QUEUE_TTL_S`, whatever it waited for ([running](#running)) |
 | `not_provisioned` | | no | 402 | The actor has no allocation. An operator allots one; retrying alone does not help. Then the same `operation_ref` runs again |
+| `unreachable` (no runner could be connected to) | `not_connected` | no | 503 + `Retry-After` | Every attempt failed to connect: a name that did not resolve, a refused connection, a failed TLS handshake or a stream's connect timeout (D71 Q2). Nothing was sent, so nothing ran, and the same `operation_ref` dispatches again. The attempts' outcome is `not_connected`. When any attempt may have sent its request (`unreachable`, `timeout`), the job has no reason and reads as the next row. Jobs from before ISS-28 read `unreachable` with no reason |
 | `refused`, `unreachable` (all runners) | | no | 503 + `Retry-After` | Every runner tried refused or could not be reached. Retry after the header. When every attempt was `refused`, nothing ran and the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first; after `unreachable` the request may have reached a free runner, so a repeat under the same reference is 409: read the job and send a new reference |
 | `payment` | `not_authorized` | no | **403**, no `Retry-After` | The signer refused the payer: Batteries answered 401 (invalid or revoked key) or 403 (grant or allocation inactive, paused included, or a session binding mismatch). The manifest is `unpaid`. An operator checks the actor's allocation and key; retrying before that does not help. Once it is fixed, the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first |
 | `payment` | `allowance_exhausted` | no | **402**, no `Retry-After` | The signer refused because the allocation is spent (Batteries 402). The manifest is `unpaid`. An operator tops up the allocation; then the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first |
@@ -458,6 +462,7 @@ A running or succeeded job has neither field (`null`), and a queued one has `rec
 | `refused`: nothing paid, every attempt refused before the app ran | `capacity` | `retry` |
 | `refused` after a paid failover | `capacity` | `final` |
 | `refused` after an unpaid `unreachable` or `timeout` attempt | `capacity` | `check` |
+| `unreachable` (`not_connected`): nothing paid, no runner could be connected to | `execution` | `retry` |
 | `unreachable`, `timeout` | `execution` | `check` |
 | `runner_rejected` (a runner's own 4xx) | `validation` | `fix_request` (D71 (3): also after payment, until the runner standard, ISS-48) |
 | `runner_error` | `execution` | `final` |

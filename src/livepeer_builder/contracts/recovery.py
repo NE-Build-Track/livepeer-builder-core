@@ -54,7 +54,11 @@ def classify(job: Job) -> tuple[FailureCategory | None, Recovery | None]:
 def _recovery(job: Job, failure: Failure) -> Recovery:
     paid = failure.payment_sent or any(attempt.payment_sent for attempt in job.attempts)
     kind = failure.kind
-    if job.state == "uncertain" or kind in _MAY_HAVE_RUN or kind == "payment_unknown":
+    if job.state == "uncertain" or kind == "payment_unknown":
+        return "check"
+    if kind == "unreachable" and never_reached_a_runner(job):
+        return "retry"  # no runner could be connected to, and nothing was paid (D71 Q2)
+    if kind in _MAY_HAVE_RUN:
         return "check"
     if kind == "not_provisioned" or failure.reason in _ADMIN_REASONS:
         return "admin"
@@ -76,9 +80,10 @@ def never_reached_a_runner(job: Job) -> bool:
 
     A closed list (D57): the job failed before dispatch or ended before its first attempt (whatever its
     failure), or every attempt was refused before the app ran (``refused``, or a 404 or 409 from the
-    orchestrator) or by the signer (``payment``, ``payment_refused``), and nothing was paid.
-    ``unreachable`` and an unpaid ``timeout`` are not on it: a disconnect after the request went out is
-    ``unreachable``, and a free runner may have run the work (Q2).
+    orchestrator) or by the signer (``payment``, ``payment_refused``), or never connected to
+    (``not_connected``, D71 Q2), and nothing was paid. ``unreachable`` and an unpaid ``timeout`` are not
+    on it: a disconnect after the request went out is ``unreachable``, and a free runner may have run the
+    work.
     """
     if job.state != "failed" or job.failure is None:
         return False
@@ -90,6 +95,6 @@ def never_reached_a_runner(job: Job) -> bool:
 
 
 def _refused_before_the_app_ran(attempt: Attempt) -> bool:
-    if attempt.outcome in ("refused", "payment", "payment_refused"):
+    if attempt.outcome in ("refused", "not_connected", "payment", "payment_refused"):
         return True
     return attempt.outcome == "http" and attempt.status_code in NOT_RUN_STATUSES

@@ -186,7 +186,7 @@ that fails `finish_job` once (failed final save); `FixedClock`; the SDK's `PAYME
 [x] no_offering → capacity / retry
 [x] every runner refused, nothing paid → capacity / retry; after a paid failover → final
 [x] runner 4xx → validation / fix_request; runner 5xx → execution / final
-[ ] paid timeout → uncertain / check; unpaid timeout after send → failed / check; connect-phase → retry (Q2)
+[x] paid timeout → uncertain / check; unpaid timeout after send → failed / check; connect-phase → retry (Q2)
 [ ] signer 402 and 403 → payment / operator; signer 5xx before signing → payment / retry (ISS-12)
 [x] payment_unknown → uncertain / check
 [x] property: a job with any paid attempt is never retry; every uncertain job is check

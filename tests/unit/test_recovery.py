@@ -77,6 +77,8 @@ CLASSIFICATION: list[tuple[str, Job, str | None, str | None]] = [
     ("refused after a paid failover", job("failed", "refused", PAID_REFUSED, attempt(2, "refused", status=503)), "capacity", "final"),
     ("refused after an unpaid unreachable", job("failed", "refused", attempt(1, "unreachable"), attempt(2, "refused")), "capacity", "check"),
     ("unreachable, unpaid", job("failed", "unreachable", attempt(1, "unreachable")), "execution", "check"),
+    ("no runner connected (Q2)", job("failed", "unreachable", attempt(1, "not_connected"), attempt(2, "not_connected"), reason="not_connected"), "execution", "retry"),
+    ("not connected, then lost", job("failed", "unreachable", attempt(1, "not_connected"), attempt(2, "unreachable")), "execution", "check"),
     ("timeout, unpaid", job("failed", "timeout", attempt(1, "timeout")), "execution", "check"),
     ("timeout, paid", job("uncertain", "timeout", attempt(1, "timeout", paid=True)), "execution", "check"),
     ("runner 4xx", job("failed", "runner_rejected", attempt(1, "http", status=422)), "validation", "fix_request"),

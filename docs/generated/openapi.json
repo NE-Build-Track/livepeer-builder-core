@@ -383,6 +383,7 @@
               "succeeded",
               "refused",
               "unreachable",
+              "not_connected",
               "payment_refused",
               "payment",
               "timeout",
@@ -908,7 +909,8 @@
                   "cancelled",
                   "restart",
                   "final_save_failed",
-                  "queue_expired"
+                  "queue_expired",
+                  "not_connected"
                 ],
                 "type": "string"
               },

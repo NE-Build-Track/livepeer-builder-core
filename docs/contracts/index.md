@@ -31,7 +31,8 @@ failure reasons and one changed cost class are what an application may have to l
 | A job whose runner answered and whose end the engine lost (the final write failed, or the engine stopped before it) | Resolved at the next start as `interrupted`, `uncertain` only when paid. An immediate job's paid attempt cost `delivered`, billable, although its caller got an error | `interrupted` / `final_save_failed`, always `uncertain`, `reporting` / `check`. The attempt cost `uncertain`: a succeeded attempt is `delivered` only when its job succeeded (D71 (1); [payments.md](payments.md#cost-classification)) |
 | A restart | `interrupted`, no reason | `interrupted` / `restart` |
 | A queued job that waited `LPB_ASYNC_QUEUE_TTL_S` | `no_capacity`, no reason | `no_capacity` / `queue_expired` |
-| Schema | Revision 0017 | 0018: no table and no column. A downgrade sets the three new reasons to `null` ([persistence.md](persistence.md#migrations)) |
+| A runner the engine could not connect to (a name that did not resolve, a refused connection, a failed TLS handshake, a stream's connect timeout) | The attempt `unreachable`, the job `unreachable`, and a repeat under the same `operation_ref` refused (409): the request might have gone out | The attempt `not_connected` (`AttemptOutcome` gains it), the job `unreachable` / `not_connected`, `retry`, and a repeat dispatches again (D71 Q2). It fails over as before. A paid one (signed, then the paid request could not connect) is `uncertain` as before. A `match` on the outcome needs a case for it, or a default |
+| Schema | Revision 0017 | 0018 and 0019: no table and no column. A downgrade to 0018 writes `not_connected` attempts as `unreachable` and sets that reason to `null`; one to 0017 also sets the three reasons of 0018 to `null` ([persistence.md](persistence.md#migrations)) |
 
 Jobs that ended before the upgrade keep the reason they had (none for these three) and read their
 `category` and `recovery` from their kind.

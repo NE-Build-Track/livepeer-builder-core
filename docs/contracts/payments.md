@@ -942,8 +942,11 @@ left unfinished; a replay of a finished command is not a resume.
     before it stores anything and before the write that would stop naming it. Then it stores the
     new key's secret, notes it with the copy it replaces, and deletes that one. When the first of
     those deletes fails, nothing was stored or noted: the record names what it named, and the
-    repeat, handed the same key, begins there again and stores that key's secret once. This holds
-    however often the key changes.
+    repeat begins there again. With Batteries the repeat is handed the same key and stores that
+    key's secret once, however often the key changes. A payment clearinghouse hands a key over
+    once, so the key that resume was handed is lost, as a key that never arrived is: the actor
+    cannot pay until its key is rotated under a new reference, and the copies the record names
+    stay stored until then ([a key is handed over once](#payment-keys)).
   - **Two references are never deleted:** the one the actor's row holds, which is the key the actor
     pays with when a rotation had already pointed it there, and the one the record names for its
     key, which a supplied store that keeps one path for an actor issues again for the next key.

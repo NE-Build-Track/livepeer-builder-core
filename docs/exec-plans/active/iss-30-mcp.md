@@ -1,0 +1,62 @@
+# ISS-30: the same authorized journey through MCP
+
+## Status
+
+- **Owners:** Mike decides and reviews; John owns the engine design.
+- **Ticket:** ISS-30
+  ([Network-Engineering-SPE#44](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/44)), amended
+  on 13 November 2026 (the runner contract v1 criterion moved to ISS-48) and on 18 November 2026 (the work
+  half serves it, with the ISS-31 names).
+- **Guide:** [iss-30-mcp.md](../../design-docs/m4-guides/iss-30-mcp.md), with its test plan marked as
+  slices land.
+- **Decisions:** D73 in [m4-decisions.md](../../design-docs/m4-decisions.md), and the guide's amendment of
+  18 November 2026.
+- **Branches:** one pull request per slice, stacked with ISS-27, ISS-28 and ISS-29 in dependency order,
+  each based on the one before it. Slice 1 (`tasks/m4/iss-30-error-description`) comes second in the
+  stack, after ISS-27's P1, so that ISS-28 and ISS-29 change the error mapping in one place. The MCP
+  server itself (slices 2 and 3) comes after ISS-29. The spike of 4 and 18 November
+  (`tasks/mz/iss-30-mcp-spike`) is the source of each slice.
+- **Progress:** slice 1 of 3 (the shared error description) is built.
+
+## Goal
+
+An MCP client runs the builder journey (discovery, rates, a job, its status and result, its usage and
+cost) through tools that call the same engine facade with the same actor as REST. Authentication is the
+configured authenticator chain, authorization is the services' own, and an error is answered with the
+same status and code on both adapters.
+
+## Acceptance
+
+From ISS-30, as amended on 13 and 18 November 2026.
+
+- [ ] Provide discovery, rates, invocation, status and results, and usage and cost tools, using the
+  configured authentication adapter and the same core authorization and semantics as REST.
+- [ ] Verify interoperability with the pinned client and access configuration (D73 point 7: the SDK's
+  client in CI, Claude Code for the evidence). No universal OAuth or API-key path is imposed on
+  enterprises, and MCP progress is not inference streaming.
+
+## Progress
+
+- [x] **13 November 2026.** Q1 to Q7 are locked (D73).
+- [x] **2 December 2026, slice 1: the shared error description.** `errors.describe(exc)` returns the
+  status, code, body and headers for every engine error a caller is answered, and `None` for one that
+  never leaves the services. REST's handlers answer from it, with no change in what a caller sees.
+  Shown by `tests/unit/test_error_description.py`: every answer is pinned as `releases/m4` gave it,
+  checked over REST and against `describe`, and every engine error type is answered or named internal.
+- [ ] Slice 2: `mcp_server/` with `lpk_` keys, the tool table, the `[mcp]` extra and mounting; structure
+  tests.
+- [ ] Slice 3: the JWT audience list, RFC 9728 metadata, `resource_metadata` on a 401; the documents;
+  the interoperability evidence.
+
+## Decision log
+
+- **13 November 2026, D73.** Q1 to Q7: the guide's tools plus `whoami` and `cancel_job`, a compact and
+  filterable `list_offerings`; `LPB_JWT_AUDIENCE` becomes a list; a result over the cap carries no bytes
+  and points to `mode="async"`; HTTP only; `GET /mcp` answers 405; immediate `run_job` keeps the 300
+  second default and sends liveness progress; the SDK's client in CI and Claude Code for the evidence.
+  Source: Mike.
+- **18 November 2026.** The MCP adapter belongs to the work half; `whoami` returns the tenant; admin
+  comes from a token claim. Source: the guide's amendment (D82 to D86).
+- **2 December 2026, the stack's order.** The shared error description lands before ISS-28 and ISS-29,
+  which add `category`, `recovery` and the RFC 9457 body to the same mapping, and the MCP server after
+  ISS-29, so it is written against the final error shape. Source: Mike.

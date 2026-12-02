@@ -339,8 +339,16 @@ def describe(exc: EngineError) -> Problem | None:
         body = {"error": message, "milestone": exc.milestone, "ticket": exc.ticket}
         return Problem(501, "not_implemented", body)
     if isinstance(exc, ProviderError):
-        status = exc.status_code if exc.status_code in (400, 404, 409, 422) else 502
-        return Problem(status, "provider_error", {"error": message})
+        # A status Batteries already sends passes through as provider_rejected (the ISS-29 table). Any
+        # other status is the engine's own 502, provider_error: one code cannot cover both.
+        passed_through = exc.status_code in (400, 404, 409, 422)
+        status = exc.status_code if passed_through else 502
+        code = "provider_rejected" if passed_through else "provider_error"
+        return Problem(status, code, {"error": message})
+    if isinstance(exc, ProviderOutcomeUnknown):
+        # A ProviderUnavailable for in-process callers, and a different code: the command may have been
+        # applied, so a repeat uses the same operation_ref. provider_unavailable means nothing was.
+        return Problem(503, "provider_outcome_unknown", {"error": message})
     for error_type, status, code in _SIMPLE:
         if isinstance(exc, error_type):
             return Problem(status, code, {"error": message})
@@ -360,8 +368,9 @@ def _job_failed(exc: JobFailed) -> Problem:
     headers = {JOB_ID_HEADER: str(exc.job.id)}
     if kind in RETRY_AFTER and refusal is None:
         headers["Retry-After"] = RETRY_AFTER[kind]
-    code = failure.reason if refusal is not None and failure and failure.reason else kind
-    return Problem(status, code, {"error": str(exc), "job": exc.job.model_dump(mode="json")}, headers)
+    # job_failed, never the kind or the reason: those stay on the job, and a kind such as no_capacity
+    # is already another error's code (the ISS-29 table). REST still omits code from this body (ISS-29).
+    return Problem(status, "job_failed", {"error": str(exc), "job": exc.job.model_dump(mode="json")}, headers)
 
 
 def _holder(exc: OperationExists | OperationConflict) -> tuple[dict[str, str], dict[str, Any]]:

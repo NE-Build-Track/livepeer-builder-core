@@ -80,16 +80,27 @@ ALICE_ALLOTTED = ActorAllocation(
 class Case:
     error: EngineError
     status: int
+    code: str  # Problem.code, stable; REST's body carries it only where the answer already named one
     body: dict[str, Any]  # beside "error", which is always the error's text
     headers: dict[str, str] = field(default_factory=dict)  # among others; a job's id is added below
 
 
-def case(error: EngineError, status: int, *, retry_after: str | None = None, **body: Any) -> Case:
+def case(
+    error: EngineError,
+    status: int,
+    code: str,
+    *,
+    retry_after: str | None = None,
+    in_body: bool = False,
+    **body: Any,
+) -> Case:
     held = getattr(error, "job", None)
     headers = {JOB_ID: str(held.id)} if isinstance(held, Job) else {}
     if retry_after is not None:
         headers["Retry-After"] = retry_after
-    return Case(error, status, body, headers)
+    if in_body:  # REST already sends this code; the others gain it in the body with ISS-29
+        body = {"code": code, **body}
+    return Case(error, status, code, body, headers)
 
 
 def dumped(held: Job) -> dict[str, Any]:
@@ -97,35 +108,69 @@ def dumped(held: Job) -> dict[str, Any]:
 
 
 QUEUED, RUNNING, SUCCEEDED = job("queued"), job("running"), job("succeeded")
-BUSY, REFUSED_PAYMENT, REJECTED = (
+(
+    BUSY,
+    REFUSED_PAYMENT,
+    PAYMENT,
+    REFUSED,
+    UNREACHABLE,
+    TIMED_OUT,
+    NO_OFFERING,
+    UNPROVISIONED,
+    EXHAUSTED,
+    CANCELLED,
+    REJECTED,
+    REJECTED_PLAIN,
+    NO_FAILURE,
+) = (
     failed("no_capacity"),
     failed("payment", reason="not_authorized"),
+    failed("payment"),
+    failed("refused"),
+    failed("unreachable"),
+    failed("timeout"),
+    failed("no_offering"),
+    failed("not_provisioned"),
+    failed("payment", reason="allowance_exhausted"),
+    failed("abandoned", reason="cancelled"),
     failed("runner_rejected", status_code=418),
+    failed("runner_rejected"),
+    job("failed"),
 )
 CASES = [
-    case(NotAuthenticated("no credential"), 401),
-    case(JobFailed(BUSY), 503, retry_after="5", job=dumped(BUSY)),
-    case(JobFailed(REFUSED_PAYMENT), 403, job=dumped(REFUSED_PAYMENT)),  # a signer refusal: no Retry-After
-    case(JobFailed(REJECTED), 418, job=dumped(REJECTED)),  # a runner's own 4xx passes through
-    case(OperationExists(SUCCEEDED), 409, code="operation_exists", job=dumped(SUCCEEDED)),
-    case(OperationInProgress(RUNNING, 7), 409, retry_after="7", code="operation_in_progress", job=dumped(RUNNING)),
-    case(OperationConflict(SUCCEEDED, "different request"), 409, code="operation_conflict"),
-    case(JobNotFinished(QUEUED, 3), 409, retry_after="3", code="job_not_finished", job=dumped(QUEUED)),
-    case(JobNotQueued(SUCCEEDED), 409, code="job_not_queued", job=dumped(SUCCEEDED)),
-    case(ResultExpired(SUCCEEDED, "kept 7 days"), 410, code="result_expired", job=dumped(SUCCEEDED)),
-    case(AlreadyAllotted(ALICE_ALLOTTED), 409, code="already_allotted", actor=ALICE_ALLOTTED.model_dump(mode="json")),
-    case(CursorMismatch("read again"), 400, code="cursor_mismatch"),
-    case(SecretReferenceNotKept("too long"), 500, code="secret_reference_not_kept"),
-    case(NoCapacity("full", 11), 503, retry_after="11"),
-    case(NotImplementedInMilestone("sessions", "M4", "ISS-27"), 501, milestone="M4", ticket="ISS-27"),
-    case(AccessDenied("no"), 403),
-    case(NotFound("gone"), 404),
-    case(InvalidRequest("bad"), 400),
-    case(NotProvisioned("no allocation"), 402),
-    case(ProviderUnavailable("away"), 503),
-    case(ProviderOutcomeUnknown("lost the answer"), 503),
-    case(ProviderError(409, "conflict at the provider"), 409),  # 400, 404, 409 and 422 pass through
-    case(ProviderError(418, "odd answer"), 502),  # any other status is the engine's 502
+    case(NotAuthenticated("no credential"), 401, "not_authenticated"),
+    case(JobFailed(BUSY), 503, "job_failed", retry_after="5", job=dumped(BUSY)),
+    case(JobFailed(REFUSED_PAYMENT), 403, "job_failed", job=dumped(REFUSED_PAYMENT)),  # a refusal: no Retry-After
+    case(JobFailed(PAYMENT), 503, "job_failed", retry_after="10", job=dumped(PAYMENT)),
+    case(JobFailed(REFUSED), 503, "job_failed", retry_after="5", job=dumped(REFUSED)),
+    case(JobFailed(UNREACHABLE), 503, "job_failed", retry_after="5", job=dumped(UNREACHABLE)),
+    case(JobFailed(TIMED_OUT), 504, "job_failed", job=dumped(TIMED_OUT)),
+    case(JobFailed(NO_OFFERING), 404, "job_failed", job=dumped(NO_OFFERING)),
+    case(JobFailed(UNPROVISIONED), 402, "job_failed", job=dumped(UNPROVISIONED)),
+    case(JobFailed(EXHAUSTED), 402, "job_failed", job=dumped(EXHAUSTED)),
+    case(JobFailed(CANCELLED), 410, "job_failed", job=dumped(CANCELLED)),
+    case(JobFailed(REJECTED), 418, "job_failed", job=dumped(REJECTED)),  # a runner's own 4xx passes through
+    case(JobFailed(REJECTED_PLAIN), 422, "job_failed", job=dumped(REJECTED_PLAIN)),  # no status of its own
+    case(JobFailed(NO_FAILURE), 502, "job_failed", job=dumped(NO_FAILURE)),  # no failure: the runner_error path
+    case(OperationExists(SUCCEEDED), 409, "operation_exists", in_body=True, job=dumped(SUCCEEDED)),
+    case(OperationInProgress(RUNNING, 7), 409, "operation_in_progress", retry_after="7", in_body=True, job=dumped(RUNNING)),
+    case(OperationConflict(SUCCEEDED, "different request"), 409, "operation_conflict", in_body=True),
+    case(JobNotFinished(QUEUED, 3), 409, "job_not_finished", retry_after="3", in_body=True, job=dumped(QUEUED)),
+    case(JobNotQueued(SUCCEEDED), 409, "job_not_queued", in_body=True, job=dumped(SUCCEEDED)),
+    case(ResultExpired(SUCCEEDED, "kept 7 days"), 410, "result_expired", in_body=True, job=dumped(SUCCEEDED)),
+    case(AlreadyAllotted(ALICE_ALLOTTED), 409, "already_allotted", in_body=True, actor=ALICE_ALLOTTED.model_dump(mode="json")),
+    case(CursorMismatch("read again"), 400, "cursor_mismatch", in_body=True),
+    case(SecretReferenceNotKept("too long"), 500, "secret_reference_not_kept", in_body=True),
+    case(NoCapacity("full", 11), 503, "no_capacity", retry_after="11"),
+    case(NotImplementedInMilestone("sessions", "M4", "ISS-27"), 501, "not_implemented", milestone="M4", ticket="ISS-27"),
+    case(AccessDenied("no"), 403, "access_denied"),
+    case(NotFound("gone"), 404, "not_found"),
+    case(InvalidRequest("bad"), 400, "invalid_request"),
+    case(NotProvisioned("no allocation"), 402, "not_provisioned"),
+    case(ProviderUnavailable("away"), 503, "provider_unavailable"),
+    case(ProviderOutcomeUnknown("lost the answer"), 503, "provider_outcome_unknown"),
+    case(ProviderError(409, "conflict at the provider"), 409, "provider_rejected"),  # 400, 404, 409, 422
+    case(ProviderError(418, "odd answer"), 502, "provider_error"),  # any other status is the engine's 502
 ]  # fmt: skip
 
 
@@ -145,7 +190,21 @@ async def raising(error: Exception) -> AsyncIterator[tuple[httpx.AsyncClient, st
             yield client, engine.authenticator.challenge()
 
 
-@pytest.mark.parametrize("pinned", CASES, ids=lambda pinned: type(pinned.error).__name__)
+def _case_id(pinned: Case) -> str:
+    error = pinned.error
+    if isinstance(error, JobFailed):
+        failure = error.job.failure
+        if failure is None:
+            return "JobFailed_no_failure"
+        reason = f"_{failure.reason}" if failure.reason else ""
+        status = f"_{failure.status_code}" if failure.status_code else ""
+        return f"JobFailed_{failure.kind}{reason}{status}"
+    if isinstance(error, ProviderError):
+        return f"ProviderError_{error.status_code}"
+    return type(error).__name__
+
+
+@pytest.mark.parametrize("pinned", CASES, ids=_case_id)
 async def test_rest_answers_each_engine_error_as_it_did_and_as_describe_says(pinned: Case) -> None:
     async with raising(pinned.error) as (client, challenge):
         answer = await client.get("/test/raise")
@@ -162,8 +221,15 @@ async def test_rest_answers_each_engine_error_as_it_did_and_as_describe_says(pin
 
     problem = describe(pinned.error)
     assert problem is not None
-    assert (problem.status, problem.body) == (pinned.status, expected)
+    assert (problem.status, problem.code, problem.body) == (pinned.status, pinned.code, expected)
     assert problem.headers == pinned.headers
+    if isinstance(pinned.error, JobFailed):  # kind and reason stay on the job, beside the code job_failed
+        failure = pinned.error.job.failure
+        recorded = problem.body["job"]["failure"]
+        if failure is None:
+            assert recorded is None
+        else:
+            assert (recorded["kind"], recorded["reason"]) == (failure.kind, failure.reason)
 
 
 @pytest.mark.parametrize(
@@ -181,14 +247,15 @@ def test_every_engine_error_type_is_answered_or_named_internal() -> None:
         found = set(base.__subclasses__())
         return found.union(*(walk(sub) for sub in found))
 
+    # Exact type, not a parent: OperationInProgress and ProviderOutcomeUnknown answer differently from
+    # the class they extend, so issubclass against _ANSWERED would count them as placed without a pin.
+    pinned = {type(item.error) for item in CASES}
     unplaced = {
-        error.__name__
-        for error in walk(EngineError)
-        if error not in INTERNAL and not issubclass(error, _ANSWERED)
+        error.__name__ for error in walk(EngineError) if error not in INTERNAL and error not in pinned
     }
     assert not unplaced, (
-        f"{sorted(unplaced)}: add each to errors.describe and http.app._ANSWERED, or, if it never leaves "
-        "the services, to INTERNAL in this test"
+        f"{sorted(unplaced)}: pin each in CASES (its own code, when it differs from its parent) and add it "
+        "to errors.describe and http.app._ANSWERED, or, if it never leaves the services, to INTERNAL"
     )
 
 

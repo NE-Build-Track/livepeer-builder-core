@@ -34,6 +34,7 @@ from livepeer_builder.contracts import (
     CostSummary,
     EngineHealth,
     JobCost,
+    Me,
     Offering,
     Operation,
     ResourceRef,
@@ -119,6 +120,10 @@ class FakeEngine:
         self._health = health
         self.started = False
         self.stopped = False
+
+    async def whoami(self, actor: ActorContext) -> Me:  # NOSONAR - async by protocol (ActorApi)
+        """As the engine: who is asking (ISS-29)."""
+        return Me.of(actor)
 
     def health(self) -> EngineHealth:
         """A scripted health wins. Otherwise a ready engine that, like the engine, counts the async jobs

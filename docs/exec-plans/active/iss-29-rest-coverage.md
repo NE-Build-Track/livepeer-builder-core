@@ -13,7 +13,8 @@
   each based on the one before it. Slice 1, the error model (`tasks/m4/iss-29-problem-details`), follows
   ISS-28's connect-phase split; the contract and coverage test, then paging and `GET /v1/me`, follow it;
   the mode routes come with ISS-27's sessions.
-- **Progress:** slices 1 (the error model) and 2 (the contract and its checks) of 6 are built.
+- **Progress:** slices 1 (the error model), 2 (the contract and its checks) and 3 (paging and
+  `GET /v1/me`) of 6 are built.
 
 ## Goal
 
@@ -51,7 +52,12 @@ From ISS-29.
   found the two reserved routes answering 501 before the permission; they check it first now, as
   decision 2 of the guide says. The stale routes table in `interfaces-and-http-servers.md` points to
   `rest.md`.
-- [ ] Slice 3: cursor paging and `GET /v1/me` (`whoami`).
+- [x] **2 December 2026, slice 3: paging and `GET /v1/me`.** `GET /v1/jobs`, `GET /v1/costs/projections`
+  and an admin's actors lists answer arrays, newest first by `(created_at, id)` (actors by tenant and
+  actor); a full page has a `Link: rel="next"` header with an opaque `cursor`, so nothing is skipped or
+  repeated, and `before` stays a date filter. A cursor the engine did not write, wrote for another list,
+  or that names an item not in the caller's list is 400 `invalid_cursor`. `GET /v1/me` answers the
+  caller's `Me` on either half, and `whoami` is on both facades. Shown by `tests/unit/test_paging.py`.
 - [ ] Slice 4: the REST side of the facade contract.
 - [ ] Slice 5: `check_api_compat.py` in CI.
 - [ ] Slice 6: the mode routes, with ISS-27's sessions.
@@ -83,3 +89,10 @@ From ISS-29.
   JWT actor does, is ISS-46's (D75 point 2), so `GET /v1/events` answers such an actor 403 until then.
   The journey pin follows today's routes, the M3 journey's renamed ones listed in `rest.md`. Source:
   this pull request, for Mike's review.
+- **2 December 2026, the open points of Q3 (slice 3), for Mike's review.** The cursor is base64url of
+  `{"k": <list>, "v": [<ids>]}`, unsigned: it holds only ids the caller was given, and the store looks the
+  named job up in the list's own scope, so it can reach nothing else. Its code is `invalid_cursor`. A
+  cursor is `CursorText` (1024 characters), since an actors cursor names two ids and is never stored, and
+  `tests/structure/test_route_params.py` bounds a `cursor` parameter by it. A supplied store is passed
+  `after` only for a next page, so one without it lists first pages as before. T38 can now read
+  `GET /v1/me` at the clearinghouse in place of `LPB_CLEARINGHOUSE_TENANT_ID`: a change of its own.

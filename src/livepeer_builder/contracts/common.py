@@ -43,6 +43,9 @@ def _no_nul(value: str) -> str:
 # (JSON's ``"\ud800"``) is refused there too, by pydantic itself: text with a length limit must be valid
 # Unicode (``string_unicode``). ``tests/unit/test_stored_text.py`` pins that.
 StoredText = Annotated[str, Field(max_length=200), AfterValidator(_no_nul)]
+# A paging cursor (ISS-29): text the engine wrote and reads back, never stored. It names up to two ids, so
+# it may be longer than one; the same NUL and Unicode rules hold, under a bound of its own.
+CursorText = Annotated[str, Field(max_length=1024), AfterValidator(_no_nul)]
 
 
 def _one_path_segment(value: str) -> str:

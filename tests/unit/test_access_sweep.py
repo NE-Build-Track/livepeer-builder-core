@@ -30,6 +30,8 @@ from tests.conftest import EngineFactory, allot
 from tests.unit.test_admin_route_sweep import SAMPLE_BODIES
 
 PUBLIC = {("GET", "/readyz"), ("GET", "/v1/offerings")}
+# Any authenticated caller, whatever it may do (ISS-29): it says who is asking.
+ANY_CALLER = {("GET", "/v1/me")}
 CHALLENGE = 'Sweep realm="livepeer-builder"'
 QUERY = {
     "app": "example/echo",
@@ -122,7 +124,7 @@ async def test_no_credential_is_401_with_the_challenge_on_every_operation_but_th
     assert not wrong
 
 
-async def test_a_credential_with_no_permission_is_403_on_every_operation_but_the_public_ones(
+async def test_a_credential_with_no_permission_is_403_on_every_operation_but_the_open_ones(
     swept: tuple[FastAPI, httpx.AsyncClient, str, str | None],
 ) -> None:
     app, client, job_id, _ = swept
@@ -134,7 +136,10 @@ async def test_a_credential_with_no_permission_is_403_on_every_operation_but_the
         answer = await client.request(
             method, path_of(route, job_id), json=body_for(route), params=query_for(route), headers=headers
         )
-        if (answer.status_code, answer.json().get("code")) != (403, "access_denied"):
+        if (method, route.path) in ANY_CALLER:
+            if answer.status_code != 200:
+                wrong.append(f"{method} {route.path}: {answer.status_code}, any caller's")
+        elif (answer.status_code, answer.json().get("code")) != (403, "access_denied"):
             wrong.append(f"{method} {route.path}: {answer.status_code} {answer.json().get('code')}")
     assert not wrong
 

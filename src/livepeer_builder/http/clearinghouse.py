@@ -45,7 +45,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Query, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import TypeAdapter, ValidationError
 
@@ -68,6 +68,7 @@ from livepeer_builder.contracts import (
     WalletReport,
 )
 from livepeer_builder.contracts.common import GrantId
+from livepeer_builder.contracts.paging import actor_cursor
 from livepeer_builder.errors import AccessDenied
 from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.bodies import (
@@ -80,6 +81,7 @@ from livepeer_builder.http.bodies import (
     TenantStatusBody,
 )
 from livepeer_builder.http.delivered import DeliveredAllocationBody, delivered_body
+from livepeer_builder.http.paging import QueryCursor, link_next
 from livepeer_builder.http.params import GrantTenantId, PathId, QueryId
 from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import replay, replayed
@@ -325,14 +327,26 @@ def _mount_tenant_scoped(
     @app.get(prefix + ACTORS)
     async def list_actors(
         scope: Scope,
+        request: Request,
+        response: Response,
         status: AllocationStatus | None = None,
         allotted: bool | None = None,
         limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+        cursor: QueryCursor = None,
     ) -> list[KnownActor]:
-        """The tenant's allotted actors and the people an identity provider signed in (D46, D48)."""
-        return await engine.payments.list_actors(
-            scope.actor, tenant_id=scope.tenant_id, status=status, allotted=allotted, limit=limit
+        """The tenant's allotted actors and the people an identity provider signed in (D46, D48), by
+        actor. A full page has a `Link: rel="next"` header whose `cursor` continues after it (ISS-29)."""
+        actors = await engine.payments.list_actors(
+            scope.actor,
+            tenant_id=scope.tenant_id,
+            status=status,
+            allotted=allotted,
+            limit=limit,
+            cursor=cursor,
         )
+        following = actor_cursor(actors[-1].tenant_id, actors[-1].actor_id) if actors else None
+        link_next(request, response, count=len(actors), limit=limit, cursor=following)
+        return actors
 
     @app.get(prefix + ALLOCATION)
     async def get_actor(scope: Scope, actor_id: PathId) -> AllocationRead:

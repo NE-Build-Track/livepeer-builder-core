@@ -84,6 +84,25 @@ class AuthRequest(Contract):
         return self.headers.get(name.lower())
 
 
+class Me(Contract):
+    """Who is asking (ISS-29, D72 point 4; ``GET /v1/me``): the actor a credential stands for, its tenant,
+    the kind of credential and what it may do. Never the credential itself."""
+
+    actor_id: str
+    tenant_id: str
+    kind: CredentialKind
+    permissions: tuple[str, ...]  # sorted
+
+    @classmethod
+    def of(cls, actor: "ActorContext") -> "Me":
+        return cls(
+            actor_id=actor.actor_id,
+            tenant_id=actor.tenant_id,
+            kind=actor.credential_kind,
+            permissions=tuple(sorted(actor.permissions)),
+        )
+
+
 class ResourceRef(Contract):
     """What an operation touches, so a policy can check ownership."""
 

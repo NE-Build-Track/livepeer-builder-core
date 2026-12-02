@@ -101,8 +101,18 @@ class JobRepo(Protocol):
     async def get_job(self, job_id: UUID) -> Job | None: ...
 
     async def list_jobs(
-        self, tenant_id: str, actor_id: str | None, limit: int = 50, before: datetime | None = None
-    ) -> list[Job]: ...
+        self,
+        tenant_id: str,
+        actor_id: str | None,
+        limit: int = 50,
+        before: datetime | None = None,
+        after: UUID | None = None,
+    ) -> list[Job]:
+        """Newest first by ``(created_at, id)``. ``after`` (ISS-29) is the job a page continues after:
+        the jobs that follow it, in the same scope, and ``InvalidCursor`` when the scope holds no such
+        job. The engine passes ``after`` only for a next page, so a supplied store without it lists the
+        first page as before."""
+        ...
 
     async def start_attempt(self, attempt: Attempt, *, claim: int | None = None) -> bool:
         """Insert the attempt, before its call. ``claim`` is the number of the claim an async job runs
@@ -324,8 +334,10 @@ class CostSnapshot(Protocol):
         ...
 
     async def recent_with_projections(
-        self, tenant_id: str, actor_id: str | None, limit: int
-    ) -> list[tuple[Job, JobCost | None]]: ...
+        self, tenant_id: str, actor_id: str | None, limit: int, after: UUID | None = None
+    ) -> list[tuple[Job, JobCost | None]]:
+        """``after`` as ``JobRepo.list_jobs`` reads it (ISS-29)."""
+        ...
 
     async def usage_for_payment_sessions(self, payment_session_ids: Sequence[str]) -> list[UsageRow]: ...
 

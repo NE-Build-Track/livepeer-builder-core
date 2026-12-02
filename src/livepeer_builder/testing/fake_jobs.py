@@ -22,11 +22,12 @@ from livepeer_builder.contracts import (
     SignedSession,
 )
 from livepeer_builder.contracts.http import response_content_type
-from livepeer_builder.errors import InvalidRequest, JobFailed, NotFound
+from livepeer_builder.errors import InvalidCursor, InvalidRequest, JobFailed, NotFound
 from livepeer_builder.services.discovery import job_runners
 from livepeer_builder.services.failover import attempt_verdict
 from livepeer_builder.services.operations import retry_of
 from livepeer_builder.services.ownership import check_owner, job_resource, sees_every_actor
+from livepeer_builder.services.paging import after_job
 from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.services.request_identity import request_fingerprint
 from livepeer_builder.services.usage_reports import usage_to_store
@@ -263,18 +264,35 @@ class FakeJobs(FakeQueue):
         return job
 
     async def list_jobs(  # NOSONAR - async by protocol (JobsApi); the fake awaits nothing
-        self, actor: ActorContext, *, limit: int = 50, before: datetime | None = None
+        self,
+        actor: ActorContext,
+        *,
+        limit: int = 50,
+        before: datetime | None = None,
+        cursor: str | None = None,
     ) -> Sequence[Job]:
+        """As the engine: newest first by ``(created_at, id)``; after the job ``cursor`` names (ISS-29)."""
         target = None if sees_every_actor(actor) else actor.actor_id
         self.policy.check(
             actor,
             Operation.JOBS_READ,
             ResourceRef(kind="job", tenant_id=actor.tenant_id, owner_actor_id=target),
         )
-        mine = [
-            job for job in self.in_scope(actor.tenant_id, target) if before is None or job.created_at < before
-        ]
-        return sorted(mine, key=lambda job: job.created_at, reverse=True)[:limit]
+        after = after_job(cursor)
+        scope = self.in_scope(actor.tenant_id, target)
+        mine = sorted(
+            (job for job in scope if before is None or job.created_at < before),
+            key=lambda job: (job.created_at, str(job.id)),
+            reverse=True,
+        )
+        if after is not None:
+            anchor = next((job for job in scope if job.id == after), None)
+            if anchor is None:
+                raise InvalidCursor("the cursor names no job of this list; list again from the first page")
+            mine = [
+                job for job in mine if (job.created_at, str(job.id)) < (anchor.created_at, str(anchor.id))
+            ]
+        return mine[:limit]
 
     def in_scope(self, tenant_id: str, actor_id: str | None) -> list[Job]:
         """The jobs of one tenant, and of one actor when given: what an admin or an actor sees."""

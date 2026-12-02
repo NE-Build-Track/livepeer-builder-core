@@ -21,6 +21,7 @@ from livepeer_builder.errors import (
     AlreadyAllotted,
     CursorMismatch,
     EngineError,
+    InvalidCursor,
     InvalidRequest,
     JobFailed,
     JobNotFinished,
@@ -68,6 +69,7 @@ _TITLES = {
     "access_denied": "Access denied",
     "not_found": "Not found",
     "invalid_request": "Invalid request",
+    "invalid_cursor": "Invalid cursor",
     "validation_failed": "Validation failed",
     "not_provisioned": "No allocation",
     "provider_unavailable": "Payment provider unavailable",
@@ -102,6 +104,7 @@ BOUNDARY: dict[str, tuple[FailureCategory, Recovery]] = {
     "access_denied": ("access", "fix_request"),
     "not_found": ("access", "fix_request"),
     "invalid_request": ("validation", "fix_request"),
+    "invalid_cursor": ("validation", "fix_request"),
     "validation_failed": ("validation", "fix_request"),
     "not_provisioned": ("payment", "admin"),
     "no_capacity": ("capacity", "retry"),
@@ -189,6 +192,8 @@ def describe(exc: EngineError) -> Problem:
         return problem(500, "secret_reference_not_kept", message)
     if isinstance(exc, NoCapacity):
         return problem(503, "no_capacity", message, {"Retry-After": str(exc.retry_after_s)})
+    if isinstance(exc, InvalidCursor):  # before InvalidRequest, of which it is one
+        return problem(400, "invalid_cursor", message)
     if isinstance(exc, NotImplementedInMilestone):
         return problem(501, "not_implemented", message, milestone=exc.milestone, ticket=exc.ticket)
     if isinstance(exc, ProviderError):

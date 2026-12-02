@@ -32,10 +32,12 @@ from livepeer_builder.contracts import (
     SyncReport,
 )
 from livepeer_builder.contracts.common import StoredText
+from livepeer_builder.contracts.paging import COSTS, job_cursor
 from livepeer_builder.errors import InvalidRequest
 from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.bodies import IssueKeyBody, JobRequest, RotateKeyBody, UsageBody
 from livepeer_builder.http.job_handles import POLL_AFTER_S, add_job_handle_routes, submitted
+from livepeer_builder.http.paging import QueryCursor, link_next
 from livepeer_builder.http.params import PathId, QueryId, QueryInstant, QueryTime
 from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import JOB_ID_HEADER, replay
@@ -101,11 +103,19 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
 
     @app.get("/v1/jobs", response_model=list[Job])
     async def list_jobs(
-        actor: Actor, limit: Annotated[int, Query(ge=1, le=500)] = 50, before: QueryInstant = None
+        actor: Actor,
+        request: Request,
+        response: Response,
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+        before: QueryInstant = None,
+        cursor: QueryCursor = None,
     ) -> list[Job]:
-        """Newest first; ``before`` (an ISO-8601 time with its offset) is the last page's oldest
-        ``created_at``, for the next page (D59)."""
-        return list(await engine.jobs.list_jobs(actor, limit=limit, before=before))
+        """Newest first. A full page has a `Link: rel="next"` header whose `cursor` continues after its
+        last job (ISS-29). `before` (an ISO-8601 time with its offset) lists only jobs created before it."""
+        jobs = list(await engine.jobs.list_jobs(actor, limit=limit, before=before, cursor=cursor))
+        following = job_cursor(jobs[-1].id) if jobs else None
+        link_next(request, response, count=len(jobs), limit=limit, cursor=following)
+        return jobs
 
     @app.get("/v1/jobs/{job_id}", response_model=Job)
     async def get_job(actor: Actor, job_id: UUID, response: Response) -> Job:
@@ -125,8 +135,18 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
         return await engine.costs.for_job(actor, job_id)
 
     @app.get("/v1/costs/projections", response_model=list[JobCost])
-    async def cost_projections(actor: Actor, limit: Annotated[int, Query(ge=1, le=25)] = 25) -> list[JobCost]:
-        return await engine.costs.recent(actor, limit)
+    async def cost_projections(
+        actor: Actor,
+        request: Request,
+        response: Response,
+        limit: Annotated[int, Query(ge=1, le=25)] = 25,
+        cursor: QueryCursor = None,
+    ) -> list[JobCost]:
+        """The newest jobs' costs first; a full page has a `Link: rel="next"` header (ISS-29)."""
+        costs = await engine.costs.recent(actor, limit, cursor)
+        following = job_cursor(costs[-1].job_id, COSTS) if costs else None
+        link_next(request, response, count=len(costs), limit=limit, cursor=following)
+        return costs
 
     @app.get("/v1/costs/summary", response_model=CostSummary)
     async def cost_summary(

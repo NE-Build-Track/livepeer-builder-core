@@ -13,7 +13,7 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 from livepeer_builder.config import EngineSettings
-from livepeer_builder.contracts import EngineHealth, PurgeReport, Role
+from livepeer_builder.contracts import ActorContext, EngineHealth, Me, PurgeReport, Role
 from livepeer_builder.runtime.assembly import Decorate, EngineServices, EngineSupply, build
 from livepeer_builder.utils import run_shielded
 
@@ -161,6 +161,10 @@ class BuilderEngine:
 
     async def __aexit__(self, *_: object) -> None:
         await self.stop()
+
+    async def whoami(self, actor: ActorContext) -> Me:
+        """Who is asking (ISS-29, ``GET /v1/me``): any authenticated caller, of either half."""
+        return Me.of(actor)
 
     def health(self) -> EngineHealth:
         snapshot = self.discovery.snapshot

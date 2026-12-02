@@ -105,6 +105,8 @@ CLEARINGHOUSE = {
 # that mounts the sets. A shared module may be imported by either half.
 SHARED = {
     "services/__init__.py",
+    "services/paging.py",  # the lists' cursors (ISS-29): jobs and costs are the work half's, actors both
+    "http/paging.py",
     "services/arguments.py",  # an in-process argument checked by the REST body's rule (#106 review)
     "services/keys.py",
     "services/ledger.py",

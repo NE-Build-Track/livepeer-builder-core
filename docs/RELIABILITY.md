@@ -41,6 +41,7 @@ release ([what changes](contracts/index.md#upgrading-to-the-domain-language-name
 | `LPB_MAX_SESSIONS_PER_ACTOR` | unset | Open persistent sessions of one actor, checked before any payment; unset: no cap (ISS-27) |
 | `LPB_SESSION_DRAIN_TIMEOUT_S` | `10` | How long `engine.stop()` lets open sessions end, each stopped at its orchestrator, before it ends them (ISS-27) |
 | `LPB_SESSION_RESERVE_TIMEOUT_S` | `30` | One reserve of a persistent runner, from its request to its reply (ISS-27) |
+| `LPB_SESSION_RELAY` | `frames` | How a relayed session socket carries its start and end: `frames` (D70 (2)) or `verbatim`, no added frame: the start in the upgrade's headers, the end in the close code and reason (ISS-27, pending Mike) |
 | `LPB_RETENTION_JOBS_DAYS`, `LPB_RETENTION_USAGE_DAYS` | unset | See [contracts/persistence.md](contracts/persistence.md#retention) |
 | `LPB_RETENTION_RESULTS_DAYS` | `7` | How long an async job's stored result is kept after the job ended (at least 1). In code, `EngineSettings(retention_results_days=None)` keeps it as long as its job. The job keeps its record ([persistence.md](contracts/persistence.md#retention)) |
 | `LPB_RETENTION_INTERVAL_S` | `21600` (6 h) | How often the retention purge runs, in every engine that runs jobs. With job or usage retention on, the first purge runs at start; otherwise one interval after it, so the default settings add no write at start. With every retention setting off it still runs: a result stored while results had a time keeps its `expires_at` and is deleted when that time comes |

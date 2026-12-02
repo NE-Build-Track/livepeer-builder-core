@@ -42,6 +42,7 @@ from livepeer_builder.contracts import (
     Session,
     SessionEnding,
     SessionRecord,
+    SessionRelay,
     SessionRequest,
 )
 from livepeer_builder.contracts.sessions import proxy_path
@@ -108,6 +109,10 @@ class SessionService:
         self.limits = limits or SessionLimits()
         self._live: dict[UUID, LiveSession] = {}
         self._opening: dict[tuple[str, str], int] = {}  # held slots, by (tenant, actor), opening or open
+
+    @property
+    def relay(self) -> SessionRelay:
+        return self.limits.relay
 
     # -- the facade ------------------------------------------------------------------------------------------
 

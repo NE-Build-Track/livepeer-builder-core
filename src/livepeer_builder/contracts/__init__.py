@@ -108,6 +108,7 @@ from livepeer_builder.contracts.sessions import (
     Session,
     SessionEnding,
     SessionRecord,
+    SessionRelay,
     SessionRequest,
     SessionState,
 )
@@ -192,6 +193,7 @@ __all__ = [
     "SessionEnding",
     "SessionMatch",
     "SessionRecord",
+    "SessionRelay",
     "SessionRequest",
     "SessionState",
     "SetAsideReason",

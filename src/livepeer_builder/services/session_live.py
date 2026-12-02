@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from livepeer_builder.config import EngineSettings
-from livepeer_builder.contracts import Attempt, Job, Session, SessionEnding
+from livepeer_builder.contracts import Attempt, Job, Session, SessionEnding, SessionRelay
 from livepeer_builder.protocols import Reservation
 
 _LOG = logging.getLogger(__name__)
@@ -39,6 +39,7 @@ class SessionLimits:
     finalize_timeout_s: float = 10.0  # the most the finishing writes may take
     reserve_timeout_s: float = 30.0  # one reserve attempt, from its request to its reply
     check_s: float = 1.0  # how often the limits are looked at; tests make it short
+    relay: SessionRelay = "frames"  # how a relayed socket carries its start and end (http/session_relay.py)
 
     @classmethod
     def of(cls, settings: EngineSettings) -> "SessionLimits":
@@ -48,6 +49,7 @@ class SessionLimits:
             drain_timeout_s=settings.session_drain_timeout_s,
             finalize_timeout_s=settings.stream_finalize_timeout_s,
             reserve_timeout_s=settings.session_reserve_timeout_s,
+            relay=settings.session_relay,
         )
 
 

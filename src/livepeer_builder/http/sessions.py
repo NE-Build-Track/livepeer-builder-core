@@ -8,13 +8,13 @@ The relay connects to the runner before it accepts the caller's socket, so the r
 one accepted. It then sends the engine's first frame, ``{"type": "start", "job_id", "session_id"}``, relays
 every frame unchanged (text as text, binary as binary), and when the socket or the session ends sends a
 last frame, ``{"type": "end", "job_id", "reason"}`` (D70 (2)). ``reason`` is the session's ending, or
-``socket_closed`` when the runner closed the socket while the session stays open; the caller's socket is
-then closed with the runner's close code.
+``socket_closed`` when the runner closed the socket while the session stays open. ``LPB_SESSION_RELAY=
+verbatim`` adds neither frame (pending Mike): the start is in the upgrade's headers and the end in the
+close code and reason. ``http/session_relay.py`` decides both.
 """
 
 import asyncio
 import contextlib
-import json
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Annotated
 from uuid import UUID
@@ -31,6 +31,7 @@ from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.params import QueryInstant
 from livepeer_builder.http.query_names import forwarded_route_class
 from livepeer_builder.http.replies import replay
+from livepeer_builder.http.session_relay import RelayEnd, SessionRelayPlan
 
 _PROXIED_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 _POLICY_VIOLATION = 1008  # RFC 6455: the socket is refused for what the caller is or asked
@@ -133,15 +134,17 @@ async def _relay(
     except EngineError:  # before the upgrade is accepted: the caller gets the handshake refused
         await socket.close(code=_POLICY_VIOLATION)
         return
-    await socket.accept(subprotocol=upstream.subprotocol)
+    plan = SessionRelayPlan(traffic.relay, upstream.job_id, upstream.session_id)
+    await socket.accept(subprotocol=upstream.subprotocol, headers=plan.upgrade_headers())
     try:
-        await socket.send_text(_frame("start", upstream, session_id=str(upstream.session_id)))
-        await _pump(socket, upstream)
+        if (start := plan.start_frame()) is not None:
+            await socket.send_text(start)
+        await _pump(socket, upstream, plan)
     finally:
         await upstream.close()
 
 
-async def _pump(socket: WebSocket, upstream: ProxiedSocketApi) -> None:
+async def _pump(socket: WebSocket, upstream: ProxiedSocketApi, plan: SessionRelayPlan) -> None:
     to_runner = asyncio.ensure_future(_caller_to_runner(socket, upstream))
     to_caller = asyncio.ensure_future(_runner_to_caller(socket, upstream))
     ended = asyncio.ensure_future(upstream.session_ended())
@@ -155,12 +158,12 @@ async def _pump(socket: WebSocket, upstream: ProxiedSocketApi) -> None:
         return
     # A session that ends stops its runner, which may close the socket before ``ended`` is set: the
     # ending is known from the moment it starts, so the caller is told it and not ``socket_closed``.
-    ending = upstream.ending
-    reason = ending or "socket_closed"
-    code = 1000 if ending else (upstream.close_code or 1000)
+    how: RelayEnd = upstream.ending or "socket_closed"
+    code, reason = plan.close(how, upstream.close_code, upstream.close_reason)
     with contextlib.suppress(Exception):
-        await socket.send_text(_frame("end", upstream, reason=reason))
-        await socket.close(code=code, reason=reason if ending else upstream.close_reason)
+        if (end := plan.end_frame(how)) is not None:
+            await socket.send_text(end)
+        await socket.close(code=code, reason=reason)
 
 
 async def _caller_to_runner(socket: WebSocket, upstream: ProxiedSocketApi) -> None:
@@ -181,10 +184,6 @@ async def _runner_to_caller(socket: WebSocket, upstream: ProxiedSocketApi) -> No
             await socket.send_text(data)
         else:
             await socket.send_bytes(data)
-
-
-def _frame(kind: str, upstream: ProxiedSocketApi, **fields: str) -> str:
-    return json.dumps({"type": kind, "job_id": str(upstream.job_id), **fields}, separators=(",", ":"))
 
 
 async def _socket_actor(engine: WorkApi, socket: WebSocket) -> ActorContext:

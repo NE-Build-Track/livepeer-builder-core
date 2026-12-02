@@ -204,3 +204,27 @@ async def test_a_caller_that_leaves_closes_only_its_socket(
     assert "socket closed" in net.log
     assert (await engine.sessions.get(alice, session.id)).state == "open"
     await engine.sessions.close(alice, session.id)
+
+
+async def test_a_verbatim_relay_adds_no_frame_and_starts_in_the_upgrade_headers(
+    make_engine: EngineFactory, net: SessionNet, alice: ActorContext
+) -> None:
+    """``LPB_SESSION_RELAY=verbatim`` (pending Mike): the runner's protocol reaches the caller unchanged."""
+    engine, app, session = await served(make_engine, net, alice, session_relay="verbatim")
+    socket = caller(app, session, "/ws")
+    accepted = await socket.connect()
+    assert (accepted["type"], accepted["subprotocol"]) == ("websocket.accept", "echo.v1")
+    assert dict(accepted["headers"]) == {
+        b"livepeer-job-id": str(session.job_id).encode(),
+        b"livepeer-session-id": str(session.id).encode(),
+    }
+    await socket.send("hello")
+    assert await socket.text() == "hello"  # the runner's first frame is the caller's first
+    await socket.send("close")
+    assert await socket.next() == {"type": "websocket.close", "code": 4001, "reason": "bye"}
+    await asyncio.wait_for(socket.served, 3)
+    socket = caller(app, session, "/ws")
+    await socket.connect()
+    await engine.sessions.close(alice, session.id)
+    assert await socket.next() == {"type": "websocket.close", "code": 1000, "reason": "closed"}
+    await asyncio.wait_for(socket.served, 3)

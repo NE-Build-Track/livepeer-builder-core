@@ -54,6 +54,7 @@ from livepeer_builder.contracts import (
     Role,
     Runner,
     SessionEnding,
+    SessionRelay,
     SyncReport,
     TenantGrant,
     TenantState,
@@ -236,6 +237,11 @@ class ProxiedSocketApi(Protocol):
 
 class SessionTrafficApi(Protocol):
     """Traffic through an open session (ISS-27): only the session's own actor may send it."""
+
+    @property
+    def relay(self) -> SessionRelay:
+        """How a relayed socket carries its start and end (``LPB_SESSION_RELAY``)."""
+        ...
 
     async def request(
         self,

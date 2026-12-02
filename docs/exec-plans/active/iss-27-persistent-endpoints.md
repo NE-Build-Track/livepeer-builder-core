@@ -79,6 +79,12 @@ From ISS-27, as amended on 13 November 2026.
   and keeps `app_url` to itself (P2), and never returns when none is declared. `LiveSession._watch` awaits
   it beside funding and the limits, with `LiveSession.in_flight`. Shown by
   `tests/unit/test_session_keepalive.py` and `test_sessions.py`.
+- [x] **2 December 2026, delta (d) on our session core: a relay without frames, behind a setting**
+  (pending Mike; it reopens D70 Q2). `LPB_SESSION_RELAY` is `frames` by default, today's relay exactly, or
+  `verbatim`: no frame is added, the start is in the upgrade's response headers (`Livepeer-Job-Id`,
+  `Livepeer-Session-Id`) and the end is in the close code and reason. `http/session_relay.py` decides both
+  for `http/sessions.py`; each ending has its own close code, in both modes. Shown by
+  `tests/unit/test_session_relay.py` and `test_session_routes.py`.
 - [ ] Slice 2: `adapters/reservation.py`, the engine-owned reserve over the paid call, reading the SDK
   loop's result.
 - [ ] Slice 3: `SessionService`, the store, limits, endings, recovery, the embedded `SessionManager` and
@@ -123,3 +129,6 @@ From ISS-27, as amended on 13 November 2026.
   NE-Build-Track/live-runner-standard#15). The runner's answer does not matter; the node's own 404 ends the
   session `released`, the ending a renewal's 404 already has, so `SessionEnding` is unchanged. A keepalive
   is not caller activity. Source: John, pending Mike.
+- **2 December 2026, the relay without frames (John's transport decision).** A runner's own WebSocket
+  protocol reaches its caller unchanged when `LPB_SESSION_RELAY=verbatim`; D70 (2)'s frames stay the
+  default until Mike accepts or declines. Source: John, pending Mike.

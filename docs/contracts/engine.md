@@ -933,6 +933,11 @@ declared keepalive path every 20 s (proposed on 2 December 2026, pending Mike): 
 session 30 s after its last proxied request, and WebRTC media, Trickle channels and payments do not count.
 A runner that declares no path is sent none. livepeer/node's `session not found` to it ends the session
 `released`.
+A relayed WebSocket starts with the engine's `start` frame and ends with its `end` frame (D70 (2)).
+`LPB_SESSION_RELAY=verbatim` (proposed on 2 December 2026, pending Mike; it reopens D70 Q2) adds neither:
+the upgrade's response carries `Livepeer-Job-Id` and `Livepeer-Session-Id`, and the close code and reason
+say how it ended (`closed` 1000, `engine_stopped` 1001, `idle` 4001, `max_duration` 4002, `released`
+4003, `funding_stopped` 4004; the runner's own code when the runner closed the socket).
 Funding lives in the engine process, so an engine restart lets the session lapse. Persistent
 sessions are distinct from continuous media streaming, which is stretch scope. Today
 `POST /v1/sessions` answers 501.

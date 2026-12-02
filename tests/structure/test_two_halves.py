@@ -85,6 +85,7 @@ WORK = {
     "services/usage_intake.py",
     "services/usage_reports.py",
     "http/job_handles.py",  # an async job's result and its cancel (ISS-26)
+    "http/session_relay.py",  # how a relayed session socket starts and ends (ISS-27)
     "http/sessions.py",  # the session routes, the HTTP and SSE proxy and the WebSocket relay (ISS-27)
     "http/streaming.py",
     "http/work.py",

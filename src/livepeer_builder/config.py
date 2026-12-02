@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from livepeer_builder.contracts import Contract, Currency, Role
+from livepeer_builder.contracts import Contract, Currency, Role, SessionRelay
 from livepeer_builder.contracts.access import reserved_scope
 from livepeer_builder.contracts.common import GrantId, without_input
 
@@ -102,6 +102,7 @@ class EngineSettings(Contract):
     max_sessions_per_actor: int | None = Field(default=None, ge=1)  # open sessions of one actor
     session_drain_timeout_s: float = Field(default=10.0, ge=0)  # engine stop lets open sessions end this long
     session_reserve_timeout_s: float = Field(default=30.0, gt=0)  # one reserve, request to reply
+    session_relay: SessionRelay = "frames"  # a relayed socket's start and end (http/session_relay.py)
 
     # async jobs (D69, ISS-26; docs/contracts/engine.md#async-jobs)
     async_workers: int = Field(default=4, ge=1)  # queued jobs dispatched at once, inside the limits above

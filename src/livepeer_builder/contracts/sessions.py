@@ -37,6 +37,10 @@ SessionState = Literal["opening", "open", "closed", "failed"]
 # released it (a renewal, or the session proxy, answered that the session is gone). ``funding_stopped``:
 # a renewal was refused for good. ``engine_stopped``: the engine stopped while it was open.
 # ``interrupted``: the engine restarted while it was open. ``open_failed``: it never opened.
+# How a relayed socket carries its start and end (``LPB_SESSION_RELAY``, ``http/session_relay.py``):
+# ``frames`` is D70 (2); ``verbatim`` adds no frame (John, 2 December 2026, pending Mike).
+SessionRelay = Literal["frames", "verbatim"]
+
 SessionEnding = Literal[
     "closed",
     "idle",

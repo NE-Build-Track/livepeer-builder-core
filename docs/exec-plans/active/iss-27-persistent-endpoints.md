@@ -42,6 +42,15 @@ From ISS-27, as amended on 13 November 2026.
   message to open a session, and a queued job for it waits. The catalog and the runner list still show
   persistent runners. The FakeEngine records its attempt on a runner that takes jobs. Shown by
   `tests/unit/test_persistent_runners.py` and `test_async_waiting.py`.
+- [x] **2 December 2026, delta (a) on our session core: every ending stops the payment loop**
+  (`tasks/ja/iss27-payment-loop`, pending Mike). While a session's credit covers the next interval the
+  signer answers 482 and the SDK skips the cycle without asking the orchestrator, so the loop never learns
+  by itself that a session ended. `LiveSession.end()` starts one finishing per session, whatever ended
+  it, and `SessionService._finish` stops the reservation on every ending, `released` too.
+  `SdkReservation.stop()` now runs one stop task that every caller awaits: a second ending waits for the
+  first one's stop, and a caller cancelled while it waits (the drain, the finishing deadline) no longer
+  cancels it, which before left the session unstopped and unstoppable. A 404 to the stop is a session
+  already released. Shown by `tests/unit/test_reservation_stop.py`, whose signer answers 482.
 - [ ] Slice 2: `adapters/reservation.py`, the engine-owned reserve over the paid call, reading the SDK
   loop's result.
 - [ ] Slice 3: `SessionService`, the store, limits, endings, recovery, the embedded `SessionManager` and
@@ -64,3 +73,9 @@ From ISS-27, as amended on 13 November 2026.
   can list a runner that takes jobs later, and the queue's time limit bounds the wait. A runner whose
   `mode` is missing or one the engine does not know still takes jobs (D63 forwards it unchanged); only
   `persistent` is left out. Source: this pull request, for Mike's review.
+- **2 December 2026, the payment loop (John's transport decision).** The engine never relies on the
+  SDK's loop stopping itself: it stops only on a renewal's 4xx, and while credit covers the next interval
+  the signer answers 482 and the cycle is skipped without asking the orchestrator. Every ending stops the
+  reservation, which cancels the loop and then posts the stop, tolerating its 404. John's decision named
+  the SDK's `stop_runner_session`; the engine's own `stop_reserved` sends the same request without
+  following a redirect, which meets it. Source: John, pending Mike.

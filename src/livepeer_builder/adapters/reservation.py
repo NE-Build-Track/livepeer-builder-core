@@ -221,6 +221,7 @@ class SdkReservation:
         self._never: asyncio.Future[FundingEnd] = asyncio.get_running_loop().create_future()
         self._http: aiohttp.ClientSession | None = None
         self._stopped = False
+        self._stopping: asyncio.Future[None] | None = None
 
     @property
     def manifest_ids(self) -> tuple[str, ...]:
@@ -314,10 +315,17 @@ class SdkReservation:
 
     async def stop(self) -> None:
         """Stop funding, then ``POST {control_url}/stop`` once. A 404 is a session already released.
-        Every other failure is logged without the address, and the reservation is still stopped here."""
-        if self._stopped:
-            return
+        Every other failure is logged without the address, and the reservation is still stopped here.
+
+        Every caller awaits the one stop, whichever ending asked first, and a caller cancelled while it
+        waits does not cancel it (ISS-27, delta (a), pending Mike): the SDK's loop never stops by itself
+        while the signer answers 482, so a stop cut short would leave it calling the signer."""
         self._stopped = True
+        if self._stopping is None:
+            self._stopping = asyncio.ensure_future(self._stop())
+        await asyncio.shield(self._stopping)
+
+    async def _stop(self) -> None:
         await stop_funding(self._funding)
         try:
             await stop_reserved(self._control_url)

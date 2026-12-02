@@ -30,6 +30,7 @@ import aiohttp
 from livepeer_builder.adapters.runner_address import as_built, origin, runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, SdkRunnerStream, stop_funding
 from livepeer_builder.adapters.runner_content_type import headers_as_sent
+from livepeer_builder.adapters.session_keepalive import KEEPALIVE_INTERVAL_S, keep_alive, keepalive_path
 from livepeer_builder.contracts import CallTimings, Runner
 from livepeer_builder.contracts.payments import payable_rate
 from livepeer_builder.errors import RunnerCallError
@@ -94,7 +95,8 @@ async def reserve(
         raise events.error(
             "http", f"the reserve reply from {runner.url} did not name a session", status_code=200
         )
-    return SdkReservation(*addresses, funding=funding, events=events)
+    keepalive = keepalive_path(runner.metadata)
+    return SdkReservation(*addresses, funding=funding, events=events, keepalive=keepalive)
 
 
 async def _addresses(stream: SdkRunnerStream, runner: Runner) -> tuple[str, str, str] | None:
@@ -211,6 +213,7 @@ class SdkReservation:
         *,
         funding: asyncio.Task[Any] | None,
         events: PaymentEvents,
+        keepalive: str | None = None,
     ) -> None:
         self._session_id = session_id
         self._app_url = app_url.rstrip("/")
@@ -221,6 +224,8 @@ class SdkReservation:
         self._http: aiohttp.ClientSession | None = None
         self._stopped = False
         self._stopping: asyncio.Future[None] | None = None
+        self.keepalive = keepalive  # the runner's declared keepalive path, or None
+        self.keepalive_interval_s = KEEPALIVE_INTERVAL_S
 
     @property
     def manifest_ids(self) -> tuple[str, ...]:
@@ -237,6 +242,16 @@ class SdkReservation:
     @property
     def control_url(self) -> str:
         return self._control_url
+
+    async def kept_alive(self, in_flight: Callable[[], bool]) -> FundingEnd:
+        """Keep the session alive while nothing is open through the proxy, and return ``released`` once
+        livepeer/node says it is gone (ISS-27, delta (b), pending Mike). A runner that declares no
+        keepalive path is never sent one, and this never returns: cancel it."""
+        if self.keepalive is None:
+            return await asyncio.shield(self._never)  # cancelling this wait leaves ``_never`` to ``stop``
+        return await keep_alive(
+            self._app_url, self.keepalive, in_flight=in_flight, interval_s=self.keepalive_interval_s
+        )
 
     async def funding_ended(self) -> FundingEnd:
         """``released`` when a renewal answered 404, ``funding_stopped`` for any other ending of the SDK

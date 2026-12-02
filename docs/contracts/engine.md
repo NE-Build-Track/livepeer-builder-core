@@ -928,6 +928,11 @@ whose cost grows while it is open (the same payment session, many signings), so 
 `idle_timeout_s` (default 30 s, livepeer/node's own; proposed on 2 December 2026, pending Mike) counts
 the caller's activity only: a request or socket open through the proxy, or a relayed request. The
 engine's own keepalives to the runner do not count.
+While nothing is open through its proxy, the engine keeps a session alive with `GET` on the runner's
+declared keepalive path every 20 s (proposed on 2 December 2026, pending Mike): livepeer/node releases a
+session 30 s after its last proxied request, and WebRTC media, Trickle channels and payments do not count.
+A runner that declares no path is sent none. livepeer/node's `session not found` to it ends the session
+`released`.
 Funding lives in the engine process, so an engine restart lets the session lapse. Persistent
 sessions are distinct from continuous media streaming, which is stretch scope. Today
 `POST /v1/sessions` answers 501.

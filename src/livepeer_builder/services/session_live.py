@@ -2,7 +2,8 @@
 
 A ``LiveSession`` holds the reservation of an open session. A watcher task waits for the first of:
 
-- funding ending by itself: ``released`` (a renewal answered 404) or ``funding_stopped`` (D70 (8));
+- funding ending by itself: ``released`` (a renewal answered 404, or livepeer/node's ``session not found``
+  to the engine's keepalive) or ``funding_stopped`` (D70 (8));
 - ``max_duration_s`` since the session opened;
 - ``idle_timeout_s`` with no caller activity: no request or socket open through the proxy, counted from
   the last one that ended.
@@ -136,14 +137,16 @@ class LiveSession:
 
     async def _watch(self) -> None:
         funding = asyncio.ensure_future(self.reservation.funding_ended())
+        kept = asyncio.ensure_future(self.reservation.kept_alive(self.in_flight))
         limit = asyncio.ensure_future(self._limit_reached())
         try:
-            done, _ = await asyncio.wait({funding, limit}, return_when=asyncio.FIRST_COMPLETED)
-            ending: SessionEnding = funding.result() if funding in done else limit.result()
+            done, _ = await asyncio.wait({funding, kept, limit}, return_when=asyncio.FIRST_COMPLETED)
+            first = funding if funding in done else kept if kept in done else limit
+            ending: SessionEnding = first.result()
         finally:
-            for task in (funding, limit):
+            for task in (funding, kept, limit):
                 task.cancel()
-            await asyncio.wait([funding, limit])
+            await asyncio.wait([funding, kept, limit])
         self.end(ending)
 
     async def _limit_reached(self) -> _Limit:

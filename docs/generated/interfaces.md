@@ -79,6 +79,7 @@ classDiagram
         +payment_sent bool
         +timings CallTimings?
         +async funding_ended() enum
+        +async kept_alive(in_flight) enum
         +async request(method, path, query, headers, body) SessionReply
         +async stop() None
         +async websocket(path, query, headers, subprotocols) SessionSocket

@@ -46,9 +46,15 @@ class SessionNet:
     def url(self) -> str:
         return str(self.server.make_url("")).rstrip("/")
 
-    def runner(self, app_id: str = "live-1", app: str = "example/live", host: str | None = None) -> Runner:
+    def runner(
+        self,
+        app_id: str = "live-1",
+        app: str = "example/live",
+        host: str | None = None,
+        metadata: str | None = None,
+    ) -> Runner:
         """A persistent runner on this server. ``host`` names it another way (``localhost``), so it is
-        another origin, and so another orchestrator, for failover."""
+        another origin, and so another orchestrator, for failover. ``metadata`` is its registration's."""
         url = self.url if host is None else self.url.replace("127.0.0.1", host)
         return Runner(
             url=f"{url}/apps/{app_id}/session",
@@ -57,6 +63,7 @@ class SessionNet:
             orchestrator_url=url,
             capacity=1,
             capacity_available=1,
+            metadata=metadata,
             price_info=PriceInfo(price=Decimal("0.01"), currency="wei", unit="seconds"),
         )
 

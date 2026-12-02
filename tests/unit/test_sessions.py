@@ -8,6 +8,7 @@ orchestrator and what reached the runner.
 
 import asyncio
 import dataclasses
+import json
 import logging
 from collections.abc import AsyncIterator
 
@@ -15,6 +16,7 @@ import pytest
 from livepeer_gateway import remote_signer
 
 from livepeer_builder import EngineSupply
+from livepeer_builder.adapters import reservation
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
 from livepeer_builder.contracts import OPERATION_REPLAYED, ActorContext, Session, SessionRequest
 from livepeer_builder.contracts.sessions import IDLE_TIMEOUT_S
@@ -34,10 +36,15 @@ async def net(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SessionNet]:
 
 
 async def session_engine(
-    make_engine: EngineFactory, net: SessionNet, *actors: ActorContext, runners: int = 1, **settings: object
+    make_engine: EngineFactory,
+    net: SessionNet,
+    *actors: ActorContext,
+    runners: int = 1,
+    metadata: str | None = None,
+    **settings: object,
 ) -> BuilderEngine:
     hosts = (None, "localhost")  # a second runner on another origin: another orchestrator to fail over to
-    found = tuple(net.runner(f"live-{n}", host=hosts[n]) for n in range(runners))
+    found = tuple(net.runner(f"live-{n}", host=hosts[n], metadata=metadata) for n in range(runners))
     engine = await make_engine(
         runners=found, supply=EngineSupply(transport=SdkRunnerTransport(net.url)), **settings
     )
@@ -196,6 +203,35 @@ async def test_a_renewal_404_ends_the_session_released(
     done = await ended(engine, alice, session)
     assert (done.state, done.ending) == ("closed", "released")
     assert (await engine.jobs.get(alice, session.job_id)).state == "succeeded"
+
+
+@pytest.mark.parametrize("declared", [True, False])
+async def test_a_socketless_session_is_kept_alive_on_the_runners_declared_path_only(
+    make_engine: EngineFactory,
+    net: SessionNet,
+    alice: ActorContext,
+    monkeypatch: pytest.MonkeyPatch,
+    declared: bool,
+) -> None:
+    """ISS-27 delta (b), pending Mike. While nothing is open through the proxy the engine sends ``GET`` on
+    the runner's declared keepalive path, and livepeer/node's ``session not found`` to it ends the session
+    ``released``. The signer skips every cycle here, so no renewal tells the engine instead."""
+    monkeypatch.setattr(reservation, "KEEPALIVE_INTERVAL_S", 0.02)
+    metadata = json.dumps({"keepalive": "/healthz"}) if declared else None
+    engine = await session_engine(make_engine, net, alice, metadata=metadata)
+    session = await engine.sessions.open(alice, SessionRequest(app=APP))
+    net.sign = [482] * 1000  # the credit covers the next interval: the SDK skips the cycle
+    await asyncio.sleep(0.15)
+    kept = [seen["path"] for seen in net.requests]
+    assert kept == (["/healthz"] * len(kept) if declared else [])
+    assert len(kept) >= (3 if declared else 0)
+    if not declared:
+        await engine.sessions.close(alice, session.id)
+        return
+    net.released.add("session_1")
+    done = await ended(engine, alice, session)
+    assert (done.state, done.ending) == ("closed", "released")
+    assert net.stops() == ["stop session_1"]  # answered 404: already released
 
 
 async def test_a_refused_renewal_ends_the_session_funding_stopped_and_stops_it(

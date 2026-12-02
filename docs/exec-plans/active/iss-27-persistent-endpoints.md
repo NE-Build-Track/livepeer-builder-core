@@ -69,6 +69,16 @@ From ISS-27, as amended on 13 November 2026.
   (`runtime/session_addresses.py`), with Mike's names; the reservation protocols are classified as Mike's
   are. Shown by `tests/unit/test_session_routes.py`, the route, listener, role and query sweeps, and the
   structure tests.
+- [x] **2 December 2026, delta (b) on our session core: the engine keeps a socketless session alive**
+  (pending Mike). `adapters/session_keepalive.py`: `keepalive_path(metadata, endpoint)` reads the runner's
+  declared path, `endpoints.{name}.keepalive` in a runner contract envelope or a top-level `keepalive` in
+  other registration metadata, and never guesses; `keep_alive(app_url, path, in_flight=...)` sends
+  `GET {app_url}{path}` every 20 s while nothing is open through the proxy, without following a redirect,
+  and returns `released` on livepeer/node's own `404 {"error":"session not found"}`. The `Reservation`
+  port gains `kept_alive(in_flight)`: `SdkReservation` reads the path from the reserved runner's metadata
+  and keeps `app_url` to itself (P2), and never returns when none is declared. `LiveSession._watch` awaits
+  it beside funding and the limits, with `LiveSession.in_flight`. Shown by
+  `tests/unit/test_session_keepalive.py` and `test_sessions.py`.
 - [ ] Slice 2: `adapters/reservation.py`, the engine-owned reserve over the paid call, reading the SDK
   loop's result.
 - [ ] Slice 3: `SessionService`, the store, limits, endings, recovery, the embedded `SessionManager` and
@@ -106,3 +116,10 @@ From ISS-27, as amended on 13 November 2026.
   refuses no name, the one exception to the rule that a route refuses a query name it does not declare
   (#158). Only the two proxy paths may be such a route, and the structure test and the sweep hold every
   other route to the rule. Source: this change, pending Mike.
+- **2 December 2026, the keepalive (John's transport decision).** livepeer/node releases a session 30 s
+  after the last request through its proxy ends; WebRTC media, Trickle channels and payments do not count.
+  While no WebSocket or SSE request is open, the engine sends `GET {app_url}{keepalive}` every 20 s, only
+  when the runner declares the path (optional in the live runner standard, draft
+  NE-Build-Track/live-runner-standard#15). The runner's answer does not matter; the node's own 404 ends the
+  session `released`, the ending a renewal's 404 already has, so `SessionEnding` is unchanged. A keepalive
+  is not caller activity. Source: John, pending Mike.

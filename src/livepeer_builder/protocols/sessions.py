@@ -81,6 +81,11 @@ class Reservation(Protocol):
 
     async def funding_ended(self) -> FundingEnd: ...
 
+    async def kept_alive(self, in_flight: Callable[[], bool]) -> FundingEnd:
+        """Keep the session alive while ``in_flight()`` is false, and return ``released`` once the
+        orchestrator says it is gone. Never returns for a runner that declares no keepalive path."""
+        ...
+
     async def request(
         self,
         method: str,

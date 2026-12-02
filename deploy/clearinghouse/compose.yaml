@@ -15,7 +15,7 @@
 name: lpb-clearinghouse
 
 x-batteries-image: &batteries-image ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-roles/batteries:03bc9fb
-x-node-image: &node-image ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-roles/node:eee09c4
+x-node-image: &node-image ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-roles/node:889d0fa
 
 services:
   batteries:
@@ -49,7 +49,7 @@ services:
   signer:
     image: *node-image
     build:
-      context: https://github.com/livepeer/node.git#eee09c41f46d64a34bfd9ed3c9cb649536490f13
+      context: https://github.com/livepeer/node.git#889d0fa4a5c35808032e42d0983f5d6f03ced7ff
       dockerfile: docker/Dockerfile
     user: "0:0"  # reads the owner-only key folder and secrets whatever the host uid is
     network_mode: service:batteries  # Kafka and the webhook listen on this namespace's loopback
@@ -107,7 +107,7 @@ services:
   discovery:  # livepeer/node's stock discovery, static mode: the runner list the clearinghouse publishes
     image: *node-image
     build:
-      context: https://github.com/livepeer/node.git#eee09c41f46d64a34bfd9ed3c9cb649536490f13
+      context: https://github.com/livepeer/node.git#889d0fa4a5c35808032e42d0983f5d6f03ced7ff
       dockerfile: docker/Dockerfile
     user: "0:0"  # reads config/discovery.toml, which is owner-only on the host
     entrypoint: ["/usr/local/bin/livepeer-discovery"]

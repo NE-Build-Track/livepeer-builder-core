@@ -8,7 +8,8 @@ no record naming it.
 
 The resume now notes the copy it replaces in the same write that notes the new one, and deletes it after
 that write: the record never names a secret that is gone, and a repeat finishes a delete that failed. It
-never deletes the reference the actor's row holds, or the one it has just stored.
+never deletes the reference the actor's row holds, or the one it has just stored. A rotation deletes it
+only once the actor is pointed at the new key, so a delete that fails leaves the actor on a key that pays.
 
 A delete that failed leaves the record naming two copies. A resume that is handed yet another key first
 deletes the replaced copy that is still noted, and only then stores and notes: so every stored secret of
@@ -40,6 +41,7 @@ from tests.conftest import EngineFactory
 from tests.unit.test_admin_repeats import OnePathVault, allot_request
 
 ANOTHER_ENGINE = "another-engine"  # LPB_ENGINE_ID after it was changed: every provider call is a new one
+SECOND_ADMIN = ActorContext(actor_id="second-operator", credential_kind="clearinghouse_admin")
 
 
 class Vault(MemorySecretStore):
@@ -96,6 +98,14 @@ async def record_row(store: SqlStore, operation_ref: str) -> tuple[str, dict[str
     async with store.engine.connect() as conn:
         row = (await conn.execute(select(t.operations.c.state, t.operations.c.context).where(held))).first()
     return None if row is None else (row.state, secrets_named(dict(row.context)))
+
+
+async def record_for(store: SqlStore, caller: ActorContext, operation_ref: str) -> tuple[str, dict[str, str]]:
+    """The state of ``caller``'s record of ``operation_ref`` and the secrets it names: the ledger keeps
+    a record for each caller of a reference."""
+    held = await store.get_operation(caller.tenant_id, caller.actor_id, operation_ref)
+    assert held is not None
+    return held.state, secrets_named(held.context)
 
 
 def secrets_named(record: dict[str, Any]) -> dict[str, str]:
@@ -630,6 +640,66 @@ async def test_a_rotation_resumed_under_another_engine_id_drops_the_copy_it_repl
     assert (await other.payments.credential(alice)).token == manager.keys[rotated.api_key_id][1]
 
 
+@pytest.mark.parametrize("resumed", ["once", "twice: the first resume died at its write of the actor"])
+async def test_a_rotation_points_the_actor_at_its_key_before_it_deletes_the_copy_it_replaced(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    alice: ActorContext,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+    resumed: str,
+) -> None:
+    """The order of a rotation's steps (review of #203). A resume that is handed another key noted
+    its secret and deleted the copy it replaced before it pointed the actor at the key: when that
+    delete failed, the actor was left on the key it had, which a provider that keeps one key for an
+    allocation has ended. The actor is pointed first now, for every provider. A delete that fails is
+    still the command's answer, and the record stays ``started`` naming both copies, but the actor's
+    row is written by then. The repeat, handed the same key, finds the actor holding it, deletes the
+    replaced copy and goes on to retire the key the rotation began from. Batteries keeps the old key
+    live until then, so the answers are what they were."""
+    vault = Vault()
+    engine = await make_engine(supply=EngineSupply(secret_store=vault))
+    before = await engine.payments.allot(admin, allot_request())
+    await rotation_cut_short(engine, admin, store, manager, monkeypatch, pointed=False)
+    [first_copy] = set(vault.values) - {before.secret_ref.ref}
+    other = await make_engine(supply=EngineSupply(secret_store=vault), engine_id=ANOTHER_ENGINE)
+    clock.advance(120)
+    if resumed != "once":
+        loses_the_actor_write(store, monkeypatch, "set_actor_key")
+        with pytest.raises(ConnectionError, match="the database went away"):
+            await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+        assert await other.payments.get_actor(admin, "default", "alice") == before
+        assert first_copy in vault.values  # not deleted before the actor is pointed
+        clock.advance(120)
+    vault.stuck = {first_copy}
+    with pytest.raises(ConnectionError, match="the vault is sealed"):
+        await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+
+    held = await other.payments.get_actor(admin, "default", "alice")
+    assert held.api_key_id not in (before.api_key_id, None) and len(manager.keys) == 3
+    names = {"previous": before.secret_ref.ref, "new": held.secret_ref.ref, "replaced": first_copy}
+    assert await record_row(store, "rotate-1") == ("started", names)
+    assert set(vault.values) == set(names.values())
+    assert (await other.payments.credential(alice)).token == manager.keys[held.api_key_id][1]
+    assert before.api_key_id in live_keys(manager)  # retired after the delete, which has not been done
+    with pytest.raises(OperationInProgress):
+        await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+
+    vault.stuck = set()
+    clock.advance(120)
+    rotated = await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+
+    assert rotated == held == await other.payments.get_actor(admin, "default", "alice")
+    assert len(manager.keys) == 3  # the provider replayed the key: nothing more was minted
+    assert vault.values == {held.secret_ref.ref: manager.keys[held.api_key_id][1]}
+    assert vault.deleted.index(first_copy) < vault.deleted.index(before.secret_ref.ref)
+    assert await record_row(store, "rotate-1") == ("done", names)
+    assert manager.keys[before.api_key_id][2] is True
+    assert (await other.payments.credential(alice)).token == manager.keys[held.api_key_id][1]
+
+
 async def test_a_rotation_resumed_under_another_engine_id_keeps_the_noted_copy_the_actor_holds(
     make_engine: EngineFactory,
     admin: ActorContext,
@@ -698,6 +768,172 @@ async def test_a_second_key_change_of_a_rotation_keeps_the_replaced_copy_the_act
     assert await third.payments.get_actor(admin, "default", "alice") == held
     assert set(vault.values) == {held.secret_ref.ref} and held.secret_ref.ref not in vault.deleted
     assert (await third.payments.credential(alice)).token == manager.keys[held.api_key_id][1]
+
+
+# -- what a resume under another LPB_ENGINE_ID leaves at Batteries ----------------------------------------
+#
+# docs/contracts/payments.md, "A resume under another engine id": the Batteries column of its table.
+
+
+@pytest.mark.parametrize("saved", [False, True])
+async def test_an_allotment_resumed_under_another_engine_id_allots_again_unless_its_actor_was_saved(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+    saved: bool,
+) -> None:
+    """Died before the actor was saved: the resume sends Batteries a new call, which funds a second
+    allocation, and the first stays live there with no record. Died after: the actor is the answer,
+    and Batteries is not called."""
+    engine = await make_engine()
+    loses_the_actor_write(store, monkeypatch, "complete_operation" if saved else "allot_actor")
+    with pytest.raises(ConnectionError):
+        await engine.payments.allot(admin, allot_request(ref="p-b"))
+    other = await make_engine(engine_id=ANOTHER_ENGINE)
+    clock.advance(120)
+    calls = len(manager.calls)
+    again = await other.payments.allot(admin, allot_request(ref="p-b"))
+
+    assert manager.calls[calls:] == ([] if saved else ["create_key_for_grant"])
+    assert [held.status for held in manager.allocations.values()] == ["active"] * (1 if saved else 2)
+    assert len(live_keys(manager)) == (1 if saved else 2) and again.api_key_id == live_keys(manager)[-1]
+    assert await built_in_refs(store) == {again.secret_ref.ref}
+
+
+@pytest.mark.parametrize("pointed", [False, True])
+async def test_a_rotation_resumed_under_another_engine_id_leaves_one_key_more_live_or_is_refused(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+    pointed: bool,
+) -> None:
+    """Died before the actor was pointed: the resume mints a third key and keeps it, and the first
+    run's key stays live at Batteries, which nothing in the engine names. Died after: the third key
+    is revoked again, the resume is refused as overtaken, and the actor keeps the key it pays with."""
+    engine = await make_engine()
+    before = await engine.payments.allot(admin, allot_request())
+    await rotation_cut_short(engine, admin, store, manager, monkeypatch, pointed=pointed)
+    [first_runs_key] = set(manager.keys) - {before.api_key_id}
+    other = await make_engine(engine_id=ANOTHER_ENGINE)
+    clock.advance(120)
+    if pointed:
+        with pytest.raises(InvalidRequest, match="another key rotation"):
+            await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+    else:
+        await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+
+    held = await other.payments.get_actor(admin, "default", "alice")
+    assert len(manager.keys) == 3 and manager.keys[before.api_key_id][2] is True
+    if pointed:
+        assert held.api_key_id == first_runs_key and live_keys(manager) == [first_runs_key]
+    else:
+        assert held.api_key_id not in (before.api_key_id, first_runs_key)
+        assert live_keys(manager) == [first_runs_key, held.api_key_id]
+    assert await built_in_refs(store) == {held.secret_ref.ref}
+
+
+# -- a rotation whose key the actor already holds, saved by another admin under the same reference --------
+#
+# The ledger keeps a record for each caller of a reference. The provider operation of a rotation names the
+# allocation and the reference and no caller, so Batteries hands two admins who rotate one actor under one
+# reference the same key. Whichever saves it first, the other finds the actor holding the rotation's key,
+# under a copy of the secret that is not its own.
+
+
+async def the_database_is_away(*_: object, **__: object) -> None:
+    raise ConnectionError("the database went away")
+
+
+async def test_a_rotation_whose_key_another_admin_saved_deletes_the_copy_its_own_record_names(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    alice: ActorContext,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first admin's run stored its copy of the new key's secret and died before the actor pointed
+    at it. The second admin's rotation ran whole and saved the same key under a copy of its own. The
+    first admin's repeat found the actor holding the rotation's key and ended ``done`` with its own
+    copy still in the store, named by a record that does nothing more (review of #203). It deletes
+    that copy now, and never the one the actor holds."""
+    vault = Vault()
+    engine = await make_engine(supply=EngineSupply(secret_store=vault))
+    before = await engine.payments.allot(admin, allot_request())
+    await rotation_cut_short(engine, admin, store, manager, monkeypatch, pointed=False)
+    [own_copy] = set(vault.values) - {before.secret_ref.ref}
+    names = {"previous": before.secret_ref.ref, "new": own_copy}
+    saved = await engine.payments.rotate_payment_key(SECOND_ADMIN, "default", "alice", "rotate-1")
+    assert saved.secret_ref.ref not in names.values() and len(manager.keys) == 2  # one key, two copies
+    assert set(vault.values) == {own_copy, saved.secret_ref.ref}
+
+    clock.advance(120)
+    again = await engine.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+
+    assert again == saved == await engine.payments.get_actor(admin, "default", "alice")
+    assert vault.values == {saved.secret_ref.ref: manager.keys[saved.api_key_id][1]}
+    assert await record_for(store, admin, "rotate-1") == ("done", names)
+    assert live_keys(manager) == [saved.api_key_id]
+    assert (await engine.payments.credential(alice)).token == manager.keys[saved.api_key_id][1]
+
+
+async def test_a_rotation_whose_key_another_admin_saved_deletes_a_replaced_copy_too_or_is_not_done(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    alice: ActorContext,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first admin's record names two copies, both in the store: its resume under another
+    ``LPB_ENGINE_ID`` stored a third key's secret and did not get as far as the actor. The second
+    admin's rotation is handed that third key and saves it under a copy of its own. The first admin's
+    repeat deletes both copies its record names before it ends, the replaced one first, and never the
+    actor's. While a delete fails it answers with the store's error and its record stays ``started``:
+    it ended ``done`` with both copies stored beside the actor's."""
+    vault = Vault()
+    engine = await make_engine(supply=EngineSupply(secret_store=vault))
+    before = await engine.payments.allot(admin, allot_request())
+    await rotation_cut_short(engine, admin, store, manager, monkeypatch, pointed=False)
+    [copy_a] = set(vault.values) - {before.secret_ref.ref}
+    other = await make_engine(supply=EngineSupply(secret_store=vault), engine_id=ANOTHER_ENGINE)
+    clock.advance(120)
+    vault.stuck = {copy_a}
+    with monkeypatch.context() as broken:
+        broken.setattr(store, "set_actor_key", the_database_is_away)
+        with pytest.raises(ConnectionError):
+            await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+    copy_b = (await record_for(store, admin, "rotate-1"))[1]["new"]
+    names = {"previous": before.secret_ref.ref, "new": copy_b, "replaced": copy_a}
+    assert await record_for(store, admin, "rotate-1") == ("started", names)
+    assert set(vault.values) == set(names.values())
+
+    saved = await other.payments.rotate_payment_key(SECOND_ADMIN, "default", "alice", "rotate-1")
+    assert saved.secret_ref.ref not in names.values() and len(manager.keys) == 3
+    clock.advance(120)
+    with pytest.raises(ConnectionError, match="the vault is sealed"):
+        await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+    assert await record_for(store, admin, "rotate-1") == ("started", names)
+    assert set(vault.values) == {copy_a, copy_b, saved.secret_ref.ref}
+    assert await other.payments.get_actor(admin, "default", "alice") == saved
+
+    vault.stuck = set()
+    clock.advance(120)
+    again = await other.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+
+    assert again == saved == await other.payments.get_actor(admin, "default", "alice")
+    assert vault.values == {saved.secret_ref.ref: manager.keys[saved.api_key_id][1]}
+    assert vault.deleted.index(copy_a) < vault.deleted.index(copy_b)
+    assert await record_for(store, admin, "rotate-1") == ("done", names)
+    assert (await other.payments.credential(alice)).token == manager.keys[saved.api_key_id][1]
 
 
 # -- a rotation refused because the actor was revoked and allotted again ----------------------------------
@@ -772,4 +1008,46 @@ async def test_a_rotation_refused_on_another_allocation_keeps_the_reference_the_
         await engine.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
 
     assert vault.values == {again.secret_ref.ref: manager.keys[again.api_key_id][1]}
+    assert (await engine.payments.credential(alice)).token == manager.keys[again.api_key_id][1]
+
+
+async def test_a_rotation_refused_on_another_allocation_deletes_the_secret_of_the_key_it_began_from(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    alice: ActorContext,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rotation pointed the actor at its new key and failed to revoke the old one: its record
+    still names the old key's secret, which only a later run of the rotation deletes. The actor is
+    then revoked, which deletes the secret it holds, and allotted again, so every resume is refused.
+    The old key's secret stayed stored, named by a record no resume finishes (review of #203). The
+    refusal deletes it now: the key is the revoked allocation's. When that delete fails the command
+    answers with the store's error, and the repeat deletes it and refuses."""
+    vault = Vault()
+    engine = await make_engine(supply=EngineSupply(secret_store=vault))
+    before = await engine.payments.allot(admin, allot_request())
+    await rotation_cut_short(engine, admin, store, manager, monkeypatch, pointed=True)
+    held = await engine.payments.get_actor(admin, "default", "alice")
+    names = {"previous": before.secret_ref.ref, "new": held.secret_ref.ref}
+    assert await record_row(store, "rotate-1") == ("started", names)
+    await engine.payments.revoke(admin, "default", "alice")
+    again = await engine.payments.allot(admin, allot_request(ref="allot-again"))
+    assert set(vault.values) == {before.secret_ref.ref, again.secret_ref.ref}
+
+    clock.advance(120)
+    vault.stuck = {before.secret_ref.ref}
+    with pytest.raises(ConnectionError, match="the vault is sealed"):
+        await engine.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+    assert await record_row(store, "rotate-1") == ("started", names)
+    assert set(vault.values) == {before.secret_ref.ref, again.secret_ref.ref}
+
+    vault.stuck = set()
+    clock.advance(120)
+    with pytest.raises(NotFound, match="revoked and allotted again"):
+        await engine.payments.rotate_payment_key(admin, "default", "alice", "rotate-1")
+    assert vault.values == {again.secret_ref.ref: manager.keys[again.api_key_id][1]}
+    assert await record_row(store, "rotate-1") == ("started", names)
     assert (await engine.payments.credential(alice)).token == manager.keys[again.api_key_id][1]

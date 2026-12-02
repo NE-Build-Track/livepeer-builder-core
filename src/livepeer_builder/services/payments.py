@@ -12,6 +12,7 @@ Every provider write that moves money carries an idempotency key derived from
 (engine_id, operation, step), so a retried command never applies twice.
 """
 
+from contextlib import suppress
 from typing import Any
 
 from pydantic import TypeAdapter
@@ -400,7 +401,8 @@ class PaymentsService:
     async def _forget(self, actor: ActorAllocation) -> None:
         """Delete the actor's secret where the configured store holds it; a work engine's is not ours."""
         if actor.credential_custody == "secret_store":
-            await self._secrets.delete(actor.secret_ref)
+            with suppress(NotFound):  # gone already: an earlier run of this revoke deleted it (#158)
+                await self._secrets.delete(actor.secret_ref)
 
     async def rotate_payment_key(
         self, admin: ActorContext, tenant_id: str, actor_id: str, operation_ref: str

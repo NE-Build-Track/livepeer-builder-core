@@ -89,7 +89,10 @@ class SecretStore(Protocol):
 
     async def get(self, ref: SecretRef) -> str: ...
 
-    async def delete(self, ref: SecretRef) -> None: ...
+    async def delete(self, ref: SecretRef) -> None:
+        """Delete the secret ``ref`` names. Deleting a reference that is not there succeeds: a command
+        that deleted a secret and then failed deletes it again on its repeat. The engine also reads
+        ``NotFound`` from here as a secret that is gone; any other error is the command's answer."""
 
 
 @runtime_checkable

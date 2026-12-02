@@ -57,6 +57,7 @@ from contextvars import ContextVar
 from types import NoneType, UnionType
 from typing import Annotated, Any, Union, cast, get_args, get_origin
 
+import fastapi
 from fastapi import Depends, FastAPI, Query, Request, Response, params
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
@@ -218,17 +219,23 @@ def _query_names(dependant: Dependant, check: Callable[..., Awaitable[None]]) ->
         yield from _query_names(dependency, check)
 
 
+# FastAPI reads a query parameter by a choice of names (``AliasChoices``) from 0.157 on. Before that it
+# reads and publishes such a parameter under its own name (run on 0.115.14 and 0.156.1).
+_READS_CHOICES = tuple(int(part) for part in fastapi.__version__.split(".")[:2]) >= (0, 157)
+
+
 def _parameter_names(field: Any) -> Iterator[str]:
-    """The names FastAPI reads a query parameter by. One whose validation alias is a choice of names
-    is read by each of them, and not by its own. Otherwise it is read by its validation alias where the
-    installed FastAPI knows one, and by its alias, which is its own name when it has none."""
+    """The names the installed FastAPI reads a query parameter by. One whose validation alias is a
+    choice of names is read by each of them and not by its own, where FastAPI reads such a choice
+    (``_READS_CHOICES``) and every choice is a name: with a path among them FastAPI reads the
+    parameter's own name. Any other parameter is read by its validation alias where the installed
+    FastAPI knows one, and by its alias, which is its own name when it has none."""
     choices = getattr(field.field_info, "validation_alias", None)
-    named = (
-        [name for name in choices.choices if isinstance(name, str)]
-        if isinstance(choices, AliasChoices)
-        else []
-    )
-    yield from named or [getattr(field, "validation_alias", None) or field.alias]
+    names = choices.choices if _READS_CHOICES and isinstance(choices, AliasChoices) else []
+    if names and all(isinstance(name, str) for name in names):
+        yield from cast("list[str]", names)
+    else:
+        yield getattr(field, "validation_alias", None) or field.alias
 
 
 def _query_model(annotation: Any) -> type[BaseModel] | None:

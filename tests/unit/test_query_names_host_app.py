@@ -19,9 +19,10 @@ import pytest
 from fastapi import Depends, FastAPI, Query, Request, Response, Security
 from fastapi.routing import APIRoute
 from fastapi.security import APIKeyQuery
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field
 
 import livepeer_builder.http
+from livepeer_builder.http import query_names
 from livepeer_builder.http.query_names import EngineRoute
 from livepeer_builder.http.work import mount_work_routes
 from tests.conftest import EngineFactory
@@ -226,7 +227,9 @@ async def test_a_parameter_of_an_applications_dependency_is_taken_under_the_name
         assert refused_names(await client.get("/v1/offerings?x-trace=t&trace_id=t")) == ["trace_id"]
 
 
-async def either(trace_id: Annotated[str, Query(validation_alias=AliasChoices("x-trace", "trace"))]) -> None: ...
+async def either(
+    trace_id: Annotated[str, Query(validation_alias=AliasChoices("x-trace", "trace"))],
+) -> None: ...
 
 
 async def test_a_parameter_read_by_any_of_several_names_is_taken_under_each_and_not_under_its_own(
@@ -242,6 +245,37 @@ async def test_a_parameter_read_by_any_of_several_names_is_taken_under_each_and_
         assert (await client.get("/v1/offerings?x-trace=t")).status_code == 200
         assert (await client.get("/v1/offerings?trace=t")).status_code == 200
         assert "trace_id" in refused_names(await client.get("/v1/offerings?x-trace=t&trace_id=t"))
+
+
+async def by_a_path_too(
+    trace_id: Annotated[str, Query(validation_alias=AliasChoices(AliasPath("a", "b"), "trace"))],
+) -> None: ...
+
+
+async def test_a_parameter_whose_choices_are_not_all_names_is_taken_under_its_own_name(
+    make_engine: EngineFactory,
+) -> None:
+    """FastAPI reads a choice of names only when every choice is a name. One with a path among them is
+    read, and published, under the parameter's own name, and the string choice does not fill it
+    (#205 review)."""
+    app = FastAPI(dependencies=[Depends(by_a_path_too)])
+    mount_work_routes(app, await make_engine())
+    assert taken(app) == published(app) == {"app", "trace_id"}
+    async with client_of(app) as client:
+        assert (await client.get("/v1/offerings?trace_id=t")).status_code == 200
+        assert "trace" in refused_names(await client.get("/v1/offerings?trace_id=t&trace=t"))
+
+
+async def test_a_fastapi_that_does_not_read_a_choice_of_names_has_the_parameter_under_its_own(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FastAPI before 0.157 reads and publishes a parameter with a choice of names under its own name
+    (run by hand on 0.115.14 and 0.156.1). The engine takes the name the installed FastAPI reads, so on
+    those it is the parameter's own. The locked FastAPI reads the choices: this pins the other branch."""
+    monkeypatch.setattr(query_names, "_READS_CHOICES", False)
+    app = FastAPI(dependencies=[Depends(either)])
+    mount_work_routes(app, await make_engine())
+    assert taken(app) == {"app", "trace_id"}
 
 
 async def test_the_name_of_an_applications_api_key_in_the_query_is_one_the_engines_routes_take(

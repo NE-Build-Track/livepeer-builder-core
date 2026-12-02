@@ -47,7 +47,7 @@ from livepeer_builder.protocols import (
     Clock,
     SecretStore,
 )
-from livepeer_builder.services.actor_writes import ActorWrites, began_as, begins_as
+from livepeer_builder.services.actor_writes import ActorWrites, began_as, began_elsewhere, begins_as
 from livepeer_builder.services.allocation_delivery import DeliverySecrets, delivered
 from livepeer_builder.services.allocation_read import for_a_builder, known_actors, with_allowance
 from livepeer_builder.services.grants import allotted_from_grant, idempotency_key, manager_for_command
@@ -317,20 +317,21 @@ class PaymentsService:
         actor = await self._require_actor(tenant_id, actor_id)
         if request.amount.currency != actor.currency or request.amount.amount <= 0:
             raise InvalidRequest(f"a top-up must be a positive amount in {actor.currency}")
-        manager = await self._manager_for(tenant_id, actor_id)
+        held = await self._ledger.held(admin, request.operation_ref)
+        manager = None if began_elsewhere(held, actor) else await self._manager_for(tenant_id, actor_id)
 
         async def steps(run: RunningOperation) -> ActorAllocation:
             began = await began_as(run, actor)
             if began.allocation_id != actor.allocation_id:  # allotted again since: not this top-up's
                 return self._writes.revoked(began)
-            await manager.top_up_allocation(
+            await (manager or await self._manager_for(tenant_id, actor_id)).top_up_allocation(
                 actor.allocation_id,
                 request.amount,
                 idempotency_key(
                     self._engine_id, f"fund:{actor.allocation_id}:{request.operation_ref}", "fund"
                 ),
             )
-            return await self._writes.topped_up(actor)  # exhausted becomes active; nothing else (#115, C4)
+            return await self._writes.topped_up(actor, began)  # exhausted becomes active (#115, C4)
 
         target = {"tenant_id": tenant_id, "actor_id": actor_id, "amount": request.amount}
         return await self._ledger.run(

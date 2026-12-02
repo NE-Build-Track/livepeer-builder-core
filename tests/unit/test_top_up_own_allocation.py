@@ -34,7 +34,7 @@ from livepeer_builder.contracts import (
     TopUpRequest,
 )
 from livepeer_builder.errors import NotFound, ProviderUnavailable
-from livepeer_builder.services import ledger
+from livepeer_builder.services import ledger, payments
 from livepeer_builder.services.actor_writes import ActorWrites
 from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import FakeAllocationManager, FixedClock
@@ -357,3 +357,94 @@ async def test_an_ordinary_resume_is_sent_under_the_same_key_and_answers_with_th
     )
     assert funded == await stored(desk)
     assert funded.status == ("paused" if meanwhile == "pause" else "active")
+
+
+# -- after review of #204 ------------------------------------------------------------------------------
+
+
+def not_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The provider cannot be made ready for a command: a payment clearinghouse whose grant an engine
+    reads first, after a restart, and that read fails."""
+
+    async def unreachable(*_: Any, **__: Any) -> None:
+        raise ProviderUnavailable("the clearinghouse is unreachable")
+
+    monkeypatch.setattr(payments, "manager_for_command", unreachable)
+
+
+async def test_a_top_up_that_began_on_another_allocation_is_answered_without_its_provider_made_ready(
+    desk: Desk,
+    store: SqlStore,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    sent: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The record already says the top-up began on an allocation the actor no longer holds, and such a
+    resume sends nothing. So it does not wait for its provider to be ready: before, a provider that
+    could not be made ready refused the resume first, and the record stayed ``started`` (#204 review)."""
+    first = await desk.payments.allot(desk.admin, allot_request("0"))
+    answer_lost(manager)
+    with pytest.raises(ProviderUnavailable):
+        await top_up(desk)
+    second = await allotted_again(desk)
+    clock.advance(120)
+    not_ready(monkeypatch)
+    answer = await top_up(desk)
+
+    assert answer == revoked(first, clock.now())
+    assert sent == [("alloc_1", KEY)]
+    assert await stored(desk) == second
+    assert await record(store) == finished(first, answer, clock.now(), runs=2)
+
+
+async def test_a_top_up_on_the_allocation_it_began_on_still_waits_for_its_provider_to_be_ready(
+    desk: Desk,
+    store: SqlStore,
+    manager: FakeAllocationManager,
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What does not change: a first run whose provider cannot be made ready is refused with no record
+    and its reference free, and a resume on the same allocation is refused with its record as it was."""
+    await desk.payments.allot(desk.admin, allot_request("0"))
+    not_ready(monkeypatch)
+    with pytest.raises(ProviderUnavailable, match="unreachable"):
+        await top_up(desk)
+    assert await store.get_operation("default", "operator", "fund") is None
+    monkeypatch.undo()
+    answer_lost(manager)
+    with pytest.raises(ProviderUnavailable):
+        await top_up(desk)
+    left = await record(store)
+    clock.advance(120)
+    not_ready(monkeypatch)
+    with pytest.raises(ProviderUnavailable, match="unreachable"):
+        await top_up(desk)
+    assert await record(store) == left
+
+
+async def test_a_resumed_top_up_overtaken_at_the_provider_answers_with_the_actor_it_began_as(
+    desk: Desk, store: SqlStore, manager: FakeAllocationManager, clock: FixedClock
+) -> None:
+    """The key was rotated between the two runs, and the actor was revoked and allotted again while the
+    resume was at the provider. The answer is the actor the top-up began as, ``revoked``: the key and
+    the secret reference of its first run, which the record notes, and not those the resume read
+    (#204 review). A resume that finds the allocation unchanged still answers with the row as stored."""
+    first = await desk.payments.allot(desk.admin, allot_request("0"))
+    answer_lost(manager)
+    with pytest.raises(ProviderUnavailable):
+        await top_up(desk)
+    rotated = await desk.rotate()
+    assert (rotated.allocation_id, rotated.api_key_id != first.api_key_id) == (first.allocation_id, True)
+    clock.advance(120)
+
+    async def revoked_and_allotted_again() -> None:
+        await allotted_again(desk)
+
+    during(manager, "top_up_allocation", revoked_and_allotted_again)
+    answer = await top_up(desk)
+
+    assert answer == revoked(first, clock.now())
+    assert (answer.api_key_id, answer.secret_ref) == (first.api_key_id, first.secret_ref)
+    assert await record(store) == finished(first, answer, clock.now(), runs=2)

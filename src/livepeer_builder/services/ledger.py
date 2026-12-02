@@ -218,6 +218,12 @@ class OperationLedger:
             return result
         return await self._recorded(record, answer)
 
+    async def held(self, caller: ActorContext, operation_ref: str) -> OperationRecord | None:
+        """The record ``caller`` holds under ``operation_ref``, read and nothing more: for a command that
+        asks what its earlier run noted before it decides what it needs to resume (a top-up, #204
+        review). ``run`` is still what begins, resumes or replays it."""
+        return await self._repo.get_operation(caller.tenant_id, caller.actor_id, operation_ref)
+
     async def _recorded[T](self, record: OperationRecord, answer: TypeAdapter[T]) -> T:
         """A resume took this slow run over (its token is fenced off): answer as the record does now."""
         held = await self._repo.get_operation(record.tenant_id, record.actor_id, record.operation_ref)

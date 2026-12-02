@@ -35,6 +35,7 @@ from livepeer_builder.contracts import (
     AllocationStatus,
     Allowance,
     CredentialCustody,
+    OperationRecord,
     SecretRef,
 )
 from livepeer_builder.errors import ProviderError, ProviderUnavailable
@@ -162,19 +163,23 @@ class ActorWrites:
         allocation's, allotted since, and is never the answer to this command."""
         return actor.model_copy(update={"status": "revoked", "updated_at": self._clock.now()})
 
-    async def topped_up(self, actor: ActorAllocation) -> ActorAllocation:
+    async def topped_up(
+        self, actor: ActorAllocation, began: ActorAllocation | None = None
+    ) -> ActorAllocation:
         """After a top-up: ``exhausted`` becomes ``active``. Any other status stays as it is stored, one
         another command wrote meanwhile included, and the answer is the actor as stored while it holds
         the allocation that was topped up. An actor revoked and allotted again meanwhile holds another,
-        which got none of this money: the answer is then ``actor``, ``revoked``, and so it is when the
-        actor has no row any more."""
+        which got none of this money: the answer is then the actor the top-up began as, ``revoked``, and
+        so it is when the actor has no row any more. ``began`` is that actor, as the record notes it: a
+        resume may have read ``actor`` with a key rotated since, and the answer is the first run's
+        (#204 review). Without it the answer is ``actor``."""
         activated = await self.status(actor, "active", only_from="exhausted")
         if activated is not None:
             return activated
         stored = await self._store.get_actor(actor.tenant_id, actor.actor_id)
         if stored is not None and stored.allocation_id == actor.allocation_id:
             return stored
-        return self.revoked(actor)
+        return self.revoked(began or actor)
 
     async def _held(self, actor: ActorAllocation) -> ActorAllocation | None:
         """The actor as stored now, when it still holds the allocation the command acted on and is not
@@ -196,6 +201,16 @@ def begins_as(actor: ActorAllocation) -> dict[str, str]:
     it. The allocation in it is the one the top-up acts on. The whole row is noted, since a resume can
     find the actor on another allocation, with this row gone from the store, and still answers with it."""
     return {BEGAN_AS: _ACTOR.dump_json(actor).decode()}
+
+
+def began_elsewhere(held: OperationRecord | None, actor: ActorAllocation) -> bool:
+    """Whether ``held``, a top-up's record that has not finished, notes an actor on another allocation
+    than ``actor`` holds now. Its resume sends nothing and answers with the noted actor, so it has no
+    provider to wait for: one that cannot be made ready would only keep the record ``started``
+    (#204 review). A record that is finished, is another command's or notes no actor is not one."""
+    if held is None or held.state != "started" or held.command != "top_up" or BEGAN_AS not in held.context:
+        return False
+    return _ACTOR.validate_json(held.context[BEGAN_AS]).allocation_id != actor.allocation_id
 
 
 async def began_as(run: RunningOperation, actor: ActorAllocation) -> ActorAllocation:

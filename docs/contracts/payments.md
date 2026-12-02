@@ -513,8 +513,8 @@ checks stop that:
 
   | The revoke and the new allotment finished | What the top-up does |
   | --- | --- |
-  | between an interrupted run and its resume | The resume makes no provider call. It answers with the actor its record notes, `revoked` |
-  | while the top-up was at the provider | The top-up was sent for the allocation it began on. Its write finds another allocation's row and writes nothing, and it answers with the actor it read, `revoked` |
+  | between an interrupted run and its resume | The resume makes no provider call, and does not wait for its provider to be ready for one: a clearinghouse that cannot be reached does not keep the record `started`. It answers with the actor its record notes, `revoked` |
+  | while the top-up was at the provider | The top-up was sent for the allocation it began on. Its write finds another allocation's row and writes nothing, and it answers with the actor its record notes, `revoked`: on a first run that is the actor it read, and on a resume the actor the first run read, whatever key was rotated in between |
 
   Either answer names the allocation the top-up began on, with `updated_at` the time of the answer
   and every other field as the top-up read it: the key and the secret reference are the ones the

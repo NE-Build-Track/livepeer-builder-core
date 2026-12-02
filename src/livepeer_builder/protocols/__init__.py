@@ -47,8 +47,13 @@ from livepeer_builder.protocols.persistence import JobRepo as JobRepo
 from livepeer_builder.protocols.persistence import KeyRepo as KeyRepo
 from livepeer_builder.protocols.persistence import OperationRepo as OperationRepo
 from livepeer_builder.protocols.persistence import SecretRepo as SecretRepo
+from livepeer_builder.protocols.persistence import SessionRepo as SessionRepo
 from livepeer_builder.protocols.persistence import StoreMaintenance as StoreMaintenance
 from livepeer_builder.protocols.persistence import UsageSetAsideRepo as UsageSetAsideRepo
+from livepeer_builder.protocols.sessions import Reservation as Reservation
+from livepeer_builder.protocols.sessions import ReservationTransport as ReservationTransport
+from livepeer_builder.protocols.sessions import SessionReply as SessionReply
+from livepeer_builder.protocols.sessions import SessionSocket as SessionSocket
 
 # -- time -------------------------------------------------------------------------------------------
 
@@ -363,3 +368,9 @@ class SessionManager(Protocol):
     async def open(self, actor: ActorContext, request: SessionRequest) -> Session: ...
 
     async def close(self, actor: ActorContext, session_id: UUID) -> Session: ...
+
+    async def get(self, actor: ActorContext, session_id: UUID) -> Session: ...
+
+    async def list_sessions(
+        self, actor: ActorContext, *, limit: int = 50, before: datetime | None = None
+    ) -> Sequence[Session]: ...

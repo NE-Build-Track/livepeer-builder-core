@@ -64,6 +64,8 @@ from livepeer_builder.services.payments import PaymentsService
 from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
 from livepeer_builder.services.runner_list import RunnerList
+from livepeer_builder.services.session_live import SessionLimits
+from livepeer_builder.services.sessions import SessionService
 from livepeer_builder.services.sightings import SightingRecorder
 from livepeer_builder.services.streams import StreamLimits
 from livepeer_builder.services.tenant_usage import TenantUsage
@@ -113,7 +115,7 @@ class EngineParts:
     usage_source: UsageSource | None  # None: no cost sync
     secret_store: SecretStore
     events: EventFeed
-    sessions: SessionManager
+    sessions: SessionManager | None  # None: the engine's own (services/sessions.py, ISS-27)
     # The two payment ports the engine answers from its own records unless it is given others (#168):
     # None is the engine's own, the payment key in its secret store and the allowance at its provider.
     credentials: CredentialResolver | None = None
@@ -136,7 +138,7 @@ class EngineSupply:
     usage_source: UsageSource | _Unset | None = UNSET
     secret_store: SecretStore | _Unset = UNSET
     events: EventFeed | _Unset = UNSET
-    sessions: SessionManager | _Unset = UNSET
+    sessions: SessionManager | _Unset | None = UNSET
     credentials: CredentialResolver | _Unset | None = UNSET
     allowances: AllowanceReader | _Unset | None = UNSET
 
@@ -207,7 +209,7 @@ async def default_parts(
         usage_source=usage_source,
         secret_store=secret_store,
         events=_supplied(supply.events, ReservedEventFeed),
-        sessions=_supplied(supply.sessions, ReservedSessions),
+        sessions=_supplied(supply.sessions, lambda: None),
         credentials=_supplied(supply.credentials, defaults.credentials),
         allowances=_supplied(supply.allowances, defaults.allowances),
     )
@@ -286,6 +288,7 @@ class EngineServices:
     admission: AdmissionLimiter
     events: EventFeed
     sessions: SessionManager
+    own_sessions: SessionService | None  # the engine's own, which recovers and drains; None when supplied
     own_authenticators: int  # the deployment's, tried before API keys
 
 
@@ -373,6 +376,11 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
     jobs = JobService(
         parts.store, dispatcher, parts.transport, parts.policy, admission, parts.clock, stream_limits, worker
     )
+    own_sessions = None if parts.sessions is not None else SessionService(  # the engine's own (ISS-27)
+        parts.store, dispatcher, parts.transport, parts.policy, admission, parts.secret_store, parts.clock,
+        SessionLimits.of(settings),
+    )  # fmt: skip
+    sessions = parts.sessions or own_sessions
     # Cost sync attributes the provider's usage to this engine's jobs: an engine that runs none has no
     # worker. A tenant's usage route reads the provider itself (TenantUsage, above).
     source = parts.usage_source if runs_jobs else None
@@ -393,7 +401,8 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         runner_list=runner_list,
         admission=admission,
         events=parts.events,
-        sessions=parts.sessions,
+        sessions=sessions if sessions is not None else ReservedSessions(),
+        own_sessions=own_sessions,
         own_authenticators=len(parts.authenticators),
     )
 

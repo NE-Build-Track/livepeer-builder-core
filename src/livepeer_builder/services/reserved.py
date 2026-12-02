@@ -1,5 +1,7 @@
 """Services defined in M2 and implemented later, or held by a decision. They fail loudly, never silently."""
 
+from collections.abc import Sequence
+from datetime import datetime
 from uuid import UUID
 
 from livepeer_builder.contracts import ActorContext, EventPage, Session, SessionRequest
@@ -21,7 +23,8 @@ class ReservedEventFeed:
 
 
 class ReservedSessions:
-    """SessionManager placeholder: engine-proxied persistent sessions (M4, ISS-27)."""
+    """SessionManager placeholder, for a fake or a supplied engine part without sessions. The engine's
+    own is ``services/sessions.py`` (ISS-27)."""
 
     async def open(self, actor: ActorContext, request: SessionRequest) -> Session:
         del actor, request
@@ -29,4 +32,14 @@ class ReservedSessions:
 
     async def close(self, actor: ActorContext, session_id: UUID) -> Session:
         del actor, session_id
+        raise NotImplementedInMilestone("persistent sessions", "M4", "ISS-27")
+
+    async def get(self, actor: ActorContext, session_id: UUID) -> Session:
+        del actor, session_id
+        raise NotImplementedInMilestone("persistent sessions", "M4", "ISS-27")
+
+    async def list_sessions(
+        self, actor: ActorContext, *, limit: int = 50, before: datetime | None = None
+    ) -> Sequence[Session]:
+        del actor, limit, before
         raise NotImplementedInMilestone("persistent sessions", "M4", "ISS-27")

@@ -1,18 +1,18 @@
-"""Contracts defined in M2 and implemented later: the events feed (held, D60) and persistent sessions (M4).
+"""Contracts defined in M2 and implemented later: the events feed (held, D60).
 
-They are part of the public contract now so consumers can design against them. Calling the
-services that serve them raises ``NotImplementedInMilestone``. See docs/contracts/events.md and
-docs/contracts/engine.md#persistent-sessions.
+It is part of the public contract now so consumers can design against it. Calling the service that
+serves it raises ``NotImplementedInMilestone``. See docs/contracts/events.md. The session contracts,
+once here, are ``contracts/sessions.py`` (ISS-27) and are still importable from this module.
 """
 
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import Field
-
 from livepeer_builder.contracts.common import Contract
-from livepeer_builder.contracts.operations import OperationRef
+
+# Moved to contracts/sessions.py (ISS-27); imported here so ``contracts.reserved`` keeps working.
+from livepeer_builder.contracts.sessions import Session, SessionRequest, SessionState
 
 EventType = Literal["job.created", "job.finished", "usage.reported", "cost.observed", "cost.corrected"]
 
@@ -35,25 +35,4 @@ class EventPage(Contract):
     next_cursor: int
 
 
-class SessionRequest(Contract):
-    app: str
-    operation_ref: OperationRef | None = None  # as a job's: never "", at most 200 characters (#113, C19)
-    max_duration_s: int = Field(default=3600, gt=0)
-    idle_timeout_s: int = Field(default=300, gt=0)
-
-
-SessionState = Literal["opening", "open", "closed", "failed"]
-
-
-class Session(Contract):
-    """A persistent runner session. The engine proxies all traffic; clients never see the app URL."""
-
-    id: UUID
-    job_id: UUID
-    tenant_id: str
-    actor_id: str
-    app: str
-    state: SessionState
-    proxy_path: str  # engine-relative path that forwards HTTP, SSE and WebSocket traffic
-    opened_at: datetime | None
-    closed_at: datetime | None
+__all__ = ["EngineEvent", "EventPage", "EventType", "Session", "SessionRequest", "SessionState"]

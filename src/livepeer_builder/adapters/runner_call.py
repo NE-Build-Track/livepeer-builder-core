@@ -447,6 +447,12 @@ class SdkRunnerStream:
             async for chunk in self._response.content.iter_any():  # b"" ends the stream
                 yield chunk
 
+    def keep_funding(self) -> asyncio.Task[Any] | None:
+        """Hand the funding task over, so ``aclose`` no longer stops it: a reserved session stays funded
+        after its reserve reply is read (``adapters/reservation.py``). ``None`` when nothing is funded."""
+        funding, self._funding = self._funding, None
+        return funding
+
     async def aclose(self) -> None:
         try:
             await stop_funding(self._funding)

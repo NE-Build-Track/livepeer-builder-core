@@ -105,7 +105,7 @@ class Dispatcher:
         self._credentials = credentials
         self._clock = clock
         self._stream_limits = stream_limits or StreamLimits()
-        self._runners = JobRunners(discovery, transport, selection, credentials, max_paid_attempts)
+        self.runners = JobRunners(discovery, transport, selection, credentials, max_paid_attempts)
         # Decided once, as streaming is (D33): only a transport with call_bounded reads with a bound.
         self._bounded = transport if isinstance(transport, BoundedRunnerTransport) else None
 
@@ -116,7 +116,7 @@ class Dispatcher:
 
     def waits(self, app: str) -> bool:
         """Whether a queued job of ``app`` that pays could not be dispatched now (``JobRunners.waits``)."""
-        return self._runners.waits(app)
+        return self.runners.waits(app)
 
     async def _candidates(
         self,
@@ -129,12 +129,12 @@ class Dispatcher:
         """Who could run this, and with which credential. Fails the job (before payment) when nobody
         can. An async job (``claim``) is not failed for what may pass: that is ``NotNow``."""
         try:
-            return await self._runners.choose(job.id, actor, request, queued=claim is not None)
+            return await self.runners.choose(job.id, actor, request, queued=claim is not None)
         except Nobody as nobody:
             failed = await self.fail(job, attempts, nobody.kind, str(nobody), claim=claim)
             raise failed from nobody
 
-    async def _start_attempt(
+    async def start_attempt(
         self,
         job: Job,
         number: int,
@@ -206,7 +206,7 @@ class Dispatcher:
         attempts[-1] = attempts[-1].model_copy(update={"outcome": "refused", "ended_at": self._clock.now()})
         await self._store.finish_attempt(attempts[-1])
 
-    async def _attempt_failed(
+    async def attempt_failed(
         self,
         job: Job,
         attempts: list[Attempt],
@@ -240,7 +240,7 @@ class Dispatcher:
         failure = failure_of(error, any(attempt.payment_sent for attempt in attempts))  # earlier ones too
         return JobFailed(await self.finish(job, state, failure, None, attempts, claim=claim))
 
-    async def _exhausted(
+    async def exhausted(
         self, job: Job, attempts: list[Attempt], last: RunnerCallError, claim: int | None = None
     ) -> JobFailed:
         """Every runner tried failed over, so none ran the work: the job is ``failed`` with the last
@@ -273,13 +273,13 @@ class Dispatcher:
         last: RunnerCallError | None = None
         for number, runner in enumerate(candidates, start=1):
             await self._in_time(job, request, attempts, deadline, claim)
-            await self._start_attempt(job, number, runner, credential, attempts, claim)
+            await self.start_attempt(job, number, runner, credential, attempts, claim)
             timed = await self._in_time(job, request, attempts, deadline, claim, written=True)
             recorder = SignedSessionRecorder(self._store, attempts)
             try:
                 reply = await self._call(runner, timed, credential.token, recorder, keep_bytes)
             except RunnerCallError as error:
-                failed = await self._attempt_failed(job, attempts, error, runner, candidates, claim)
+                failed = await self.attempt_failed(job, attempts, error, runner, candidates, claim)
                 if failed is not None:
                     raise failed from error
                 last = error
@@ -301,7 +301,7 @@ class Dispatcher:
                 content_type=response_content_type(reply.content_type),
                 data=reply.data,
             )
-        raise await self._exhausted(job, attempts, cast(RunnerCallError, last), claim)
+        raise await self.exhausted(job, attempts, cast(RunnerCallError, last), claim)
 
     async def _call(
         self,
@@ -331,7 +331,7 @@ class Dispatcher:
         candidates, credential = await self._candidates(job, actor, request, attempts)
         last: RunnerCallError | None = None
         for number, runner in enumerate(candidates, start=1):
-            await self._start_attempt(job, number, runner, credential, attempts)
+            await self.start_attempt(job, number, runner, credential, attempts)
             recorder = SignedSessionRecorder(self._store, attempts)
             started = loop.time()
             budget = min(request.first_byte_timeout_s, deadline - started)
@@ -340,7 +340,7 @@ class Dispatcher:
                 async with asyncio.timeout(max(budget, 0) + self._stream_limits.open_grace_s):
                     opened = await transport.open(runner, bounded, credential.token, on_signed=recorder)
             except RunnerCallError as error:
-                failed = await self._attempt_failed(job, attempts, error, runner, candidates)
+                failed = await self.attempt_failed(job, attempts, error, runner, candidates)
                 if failed is not None:
                     raise failed from error
                 last = error
@@ -348,12 +348,12 @@ class Dispatcher:
             except TimeoutError as error:
                 # The transport ignored its deadline. Payment is unknown, so assume it was sent.
                 unknown = RunnerCallError("timeout", "no answer within first_byte_timeout", payment_sent=True)
-                failed = await self._attempt_failed(job, attempts, unknown, runner, candidates)
+                failed = await self.attempt_failed(job, attempts, unknown, runner, candidates)
                 raise cast(JobFailed, failed) from error
             if request.return_http_errors and (answer := returned_failover(opened, runner, candidates)):
                 with contextlib.suppress(Exception):
                     await run_shielded(opened.aclose())  # stops any funding
-                await self._attempt_failed(job, attempts, answer, runner, candidates)  # fails over
+                await self.attempt_failed(job, attempts, answer, runner, candidates)  # fails over
                 last = answer
                 continue
             # Payment evidence is recorded now, so a restart mid-stream resolves the job as uncertain.
@@ -366,7 +366,7 @@ class Dispatcher:
                 await run_shielded(self._discard_opened(opened, attempts[-1]))
                 raise
             return opened, request.first_byte_timeout_s - (loop.time() - started)
-        raise await self._exhausted(job, attempts, cast(RunnerCallError, last))
+        raise await self.exhausted(job, attempts, cast(RunnerCallError, last))
 
     async def _discard_opened(self, opened: RunnerStream, attempt: Attempt) -> None:
         """Recording an opened stream failed: close it, and keep its manifests if the store allows."""

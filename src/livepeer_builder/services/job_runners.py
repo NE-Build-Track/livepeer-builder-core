@@ -19,7 +19,13 @@ from uuid import UUID
 from livepeer_builder.contracts import ActorContext, FailureKind, JobRequest, PaymentKey, Runner
 from livepeer_builder.errors import NotProvisioned
 from livepeer_builder.protocols import CredentialResolver, RunnerTransport, SelectionPolicy
-from livepeer_builder.services.discovery import DiscoveryService, capped_first, job_runners, paid_candidates
+from livepeer_builder.services.discovery import (
+    DiscoveryService,
+    capped_first,
+    job_runners,
+    paid_candidates,
+    session_runners,
+)
 from livepeer_builder.services.failover import Candidates
 
 
@@ -67,13 +73,17 @@ class JobRunners:
         return not candidates or (self._pays and not paid_candidates(candidates))
 
     async def choose(
-        self, job_id: UUID, actor: ActorContext, request: JobRequest, *, queued: bool
+        self, job_id: UUID, actor: ActorContext, request: JobRequest, *, queued: bool, session: bool = False
     ) -> tuple[Candidates, PaymentKey]:
         """The runners to try, in order, and the credential to try them with. Raises ``Nobody`` when
-        the job fails before payment, and ``NotNow`` when a queued job has to wait."""
+        the job fails before payment, and ``NotNow`` when a queued job has to wait. ``session``: the
+        persistent runners a session reserves, and only those (ISS-27)."""
         if queued:
             credential = await self._readable(actor)
             candidates = self._listed(request.app, queued)
+        elif session:
+            candidates = self._persistent(request.app)
+            credential = await self._provisioned(actor)
         else:
             candidates = self._listed(request.app, queued)
             credential = await self._provisioned(actor)
@@ -99,6 +109,12 @@ class JobRunners:
             if listed:
                 message = f"only persistent runners serve app {app!r}: open a session to use it"
             _nobody(queued, "no_offering", message)
+        return candidates
+
+    def _persistent(self, app: str) -> list[Runner]:
+        candidates = session_runners(self._discovery.candidates(app))
+        if not candidates:
+            raise Nobody("no_offering", f"no persistent runner serves app {app!r}")
         return candidates
 
     async def _provisioned(self, actor: ActorContext) -> PaymentKey:

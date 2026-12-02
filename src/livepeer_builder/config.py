@@ -117,6 +117,12 @@ class EngineSettings(Contract):
     stream_settle_s: float = Field(default=1.0, ge=0)  # after a disconnect, time for the runner to end
     stream_open_grace_s: float = Field(default=5.0, gt=0)  # how far past its deadline an open may run
 
+    # persistent sessions (D70, ISS-27; docs/contracts/engine.md#persistent-sessions)
+    max_sessions: int | None = Field(default=None, ge=1)  # open sessions in the engine; None: no cap
+    max_sessions_per_actor: int | None = Field(default=None, ge=1)  # open sessions of one actor
+    session_drain_timeout_s: float = Field(default=10.0, ge=0)  # engine stop lets open sessions end this long
+    session_reserve_timeout_s: float = Field(default=30.0, gt=0)  # one reserve, request to reply
+
     # payments: one allocation and key per actor, the only mode (D82); no setting holds a payment key
     default_currency: Currency = "USD"
     batteries_url: str | None = None  # management API and usage feed

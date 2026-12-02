@@ -27,6 +27,7 @@ from livepeer_builder.contracts import (
     PurgeReport,
     ResultRef,
     SeenActor,
+    SessionRecord,
     SetAsideUsage,
     SyncCheckpoint,
     UsageRow,
@@ -350,6 +351,31 @@ class SecretRepo(Protocol):
     async def get_secret(self, ref: str) -> str | None: ...
 
     async def delete_secret(self, ref: str) -> None: ...
+
+
+@runtime_checkable
+class SessionRepo(Protocol):
+    """Persistent sessions (ISS-27). Optional for a store: an engine whose store has it opens sessions,
+    and one whose store has not refuses them. ``SqlStore`` has it (``lpb_sessions``).
+
+    A session's row is written after its job's and keyed by it (``Session.id`` is the job id). It holds
+    no runner address: ``control_ref`` names the secret that holds the stop address."""
+
+    async def put_session(self, record: SessionRecord) -> None:
+        """Insert the session, or replace the row of the same id."""
+        ...
+
+    async def get_session(self, session_id: UUID) -> SessionRecord | None: ...
+
+    async def list_sessions(
+        self, tenant_id: str, actor_id: str | None, limit: int = 50, before: datetime | None = None
+    ) -> list[SessionRecord]:
+        """Newest first, by the time the session's job was created."""
+        ...
+
+    async def unended_sessions(self) -> list[SessionRecord]:
+        """Every session still ``opening`` or ``open``: after a restart, the ones it interrupted."""
+        ...
 
 
 class StoreMaintenance(Protocol):

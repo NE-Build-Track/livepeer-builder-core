@@ -19,6 +19,7 @@ from pydantic import SecretStr
 from livepeer_builder.adapters.clean_errors import bare, raised
 from livepeer_builder.adapters.discovery_inventory import read_inventory
 from livepeer_builder.adapters.reply_body import json_object
+from livepeer_builder.adapters.reservation import SdkReservation, reserve, stop_reserved
 from livepeer_builder.adapters.runner_address import runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, SdkRunnerStream
 from livepeer_builder.adapters.signer_failures import unavailable_before_signing
@@ -310,3 +311,24 @@ class SdkRunnerTransport:
                 ) from error
             message = f"no response from {paid.url} within {request.first_byte_timeout_s:g}s"
             raise events.error("timeout", message) from error
+
+    async def reserve(
+        self,
+        runner: Runner,
+        credential: str | None,
+        on_signed: OnSigned | None = None,
+        *,
+        timeout_s: float,
+    ) -> SdkReservation:
+        """Reserve a persistent runner (``ReservationTransport``, ISS-27): ``adapters/reservation.py``."""
+        return await reserve(
+            runner,
+            credential,
+            on_signed,
+            signer_url=self._signer_url,
+            retries=self._retries,
+            timeout_s=timeout_s,
+        )
+
+    async def stop_reserved(self, control_url: str) -> None:
+        await stop_reserved(control_url)

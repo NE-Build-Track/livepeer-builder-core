@@ -9,7 +9,7 @@ the reference names; ``check_async_operation`` and ``claim_async_operation`` app
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
-from livepeer_builder.contracts import ActorContext, Attempt, FailureKind, Job
+from livepeer_builder.contracts import ActorContext, Attempt, ExecutionMode, FailureKind, Job
 from livepeer_builder.errors import OperationConflict, OperationExists, OperationInProgress
 from livepeer_builder.protocols import JobRepo
 from livepeer_builder.services.failover import NOT_RUN_STATUSES
@@ -37,7 +37,7 @@ def retry_of(holder: Job, *, same_request: bool) -> UUID:
     raise OperationExists(holder)
 
 
-def async_repeat(holder: Job, *, same_request: bool) -> UUID | None:
+def async_repeat(holder: Job, *, same_request: bool, mode: ExecutionMode = "async") -> UUID | None:
     """The answer to a repeated async submit of the reference ``holder`` holds (D69 (1), ISS-26).
 
     ``None``: answer with ``holder`` itself, whatever its state. An async job is read back by its id, so
@@ -45,8 +45,9 @@ def async_repeat(holder: Job, *, same_request: bool) -> UUID | None:
     was not kept. The id of ``holder`` instead when it failed without ever reaching a runner (D57): a
     new queued job supersedes it. Raises ``OperationConflict`` for a different request, and for a holder
     that is not an async job: an immediate and an async request under one reference are two requests.
+    A repeated session open follows the same rule with ``mode="session"`` (D70 (5), ISS-27).
     """
-    if not same_request or holder.mode != "async":
+    if not same_request or holder.mode != mode:
         raise OperationConflict(holder)
     return holder.id if never_reached_a_runner(holder) else None
 
@@ -106,7 +107,11 @@ async def claim_operation(store: JobRepo, job: Job, fingerprint: str, retrying: 
 
 
 async def check_async_operation(
-    store: JobRepo, actor: ActorContext, operation_ref: str | None, fingerprint: str
+    store: JobRepo,
+    actor: ActorContext,
+    operation_ref: str | None,
+    fingerprint: str,
+    mode: ExecutionMode = "async",
 ) -> tuple[Job | None, UUID | None]:
     """Before an async job is queued (D69 (1)): the job a repeat is answered with, or the failed job a new
     one supersedes, or neither for a reference nobody holds. Raises as ``async_repeat`` does."""
@@ -116,11 +121,13 @@ async def check_async_operation(
     if found is None:
         return None, None
     holder, holder_fingerprint = found
-    retrying = async_repeat(holder, same_request=holder_fingerprint in (None, fingerprint))
+    retrying = async_repeat(holder, same_request=holder_fingerprint in (None, fingerprint), mode=mode)
     return (None, retrying) if retrying is not None else (holder, None)
 
 
-async def claim_async_operation(write: Callable[..., Awaitable[None]], retrying: UUID | None) -> Job | None:
+async def claim_async_operation(
+    write: Callable[..., Awaitable[None]], retrying: UUID | None, mode: ExecutionMode = "async"
+) -> Job | None:
     """Write an async job with ``write(retry_of=...)``. ``None`` once it is written. A reference another
     request took since the check is answered as a repeat: with the job holding it now, unless that one
     never reached a runner, which the write then supersedes."""
@@ -132,7 +139,7 @@ async def claim_async_operation(write: Callable[..., Awaitable[None]], retrying:
             if taken.job is None:  # a JobRepo raises with the job; anything else is not ours to answer
                 raise
             holder = taken.job
-            retrying = async_repeat(holder, same_request=True)
+            retrying = async_repeat(holder, same_request=True, mode=mode)
             if retrying is None:
                 return holder
     raise OperationInProgress(holder)  # other requests keep queueing it again

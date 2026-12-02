@@ -108,3 +108,37 @@ def request_path(value: str) -> str:
         if not segment or unquote(segment) in (".", ".."):
             raise ValueError("path must be normal: no empty, '.' or '..' segment, literal or percent-encoded")
     return value
+
+
+# Through the session proxy (ISS-27): what never goes from a caller to the runner, and from the runner to a
+# caller. The caller's engine credential and the connection's own framing stay with the engine; Livepeer
+# headers belong to the orchestrator, and a WebSocket's handshake headers to each side's own connection.
+_NOT_PROXIED_TO_RUNNER = _RESERVED - {"content-type", "content-encoding", "accept-encoding"}
+_NOT_PROXIED_TO_CALLER = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "proxy-authenticate",
+        "te",
+        "trailer",
+        "upgrade",
+        "transfer-encoding",
+        "content-length",
+        "set-cookie",
+    }
+)
+
+
+def proxied_request_headers(headers: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+    """A caller's request headers as the session proxy sends them to the runner, repeats kept."""
+    return tuple((name, value) for name, value in headers if _proxied(name.lower(), _NOT_PROXIED_TO_RUNNER))
+
+
+def proxied_response_headers(headers: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+    """A runner's response headers as the session proxy returns them to the caller, repeats kept."""
+    return tuple((name, value) for name, value in headers if _proxied(name.lower(), _NOT_PROXIED_TO_CALLER))
+
+
+def _proxied(name: str, dropped: frozenset[str]) -> bool:
+    return name not in dropped and not name.startswith(("livepeer-", "sec-websocket-"))

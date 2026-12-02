@@ -23,7 +23,7 @@ holds the document it read). Check for ``None`` before use; never probe with ``h
 are read-only properties so a wider protocol can narrow a member it combines.
 """
 
-from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Mapping, Sequence
 from datetime import datetime
 from types import TracebackType
 from typing import Protocol, Self
@@ -53,6 +53,7 @@ from livepeer_builder.contracts import (
     Reconciliation,
     Role,
     Runner,
+    SessionEnding,
     SyncReport,
     TenantGrant,
     TenantState,
@@ -201,6 +202,62 @@ class EngineCostsApi(CostsApi, CostsAdminApi, Protocol):
     pass
 
 
+class ProxiedReplyApi(Protocol):
+    """A runner's answer through a session's proxy, as it arrives (ISS-27)."""
+
+    @property
+    def status_code(self) -> int: ...
+    @property
+    def headers(self) -> tuple[tuple[str, str], ...]: ...
+    def __aiter__(self) -> AsyncIterator[bytes]: ...
+    async def aclose(self) -> None: ...
+
+
+class ProxiedSocketApi(Protocol):
+    """A runner WebSocket through a session's proxy (ISS-27). ``receive`` is ``None`` once the runner
+    closed it; ``session_ended`` returns when the session ends, and ``ending`` then says how."""
+
+    job_id: UUID
+    session_id: UUID
+
+    @property
+    def subprotocol(self) -> str | None: ...
+    @property
+    def close_code(self) -> int | None: ...
+    @property
+    def close_reason(self) -> str: ...
+    @property
+    def ending(self) -> SessionEnding | None: ...
+    async def session_ended(self) -> None: ...
+    async def receive(self) -> str | bytes | None: ...
+    async def send(self, data: str | bytes) -> None: ...
+    async def close(self, code: int = 1000, reason: str = "") -> None: ...
+
+
+class SessionTrafficApi(Protocol):
+    """Traffic through an open session (ISS-27): only the session's own actor may send it."""
+
+    async def request(
+        self,
+        actor: ActorContext,
+        session_id: UUID,
+        method: str,
+        path: str,
+        query: str,
+        headers: tuple[tuple[str, str], ...],
+        body: AsyncIterator[bytes] | bytes,
+    ) -> ProxiedReplyApi: ...
+    async def websocket(
+        self,
+        actor: ActorContext,
+        session_id: UUID,
+        path: str,
+        query: str,
+        headers: tuple[tuple[str, str], ...],
+        subprotocols: tuple[str, ...],
+    ) -> ProxiedSocketApi: ...
+
+
 class WorkApi(ActorApi, Protocol):
     """The work half: jobs, runners, streaming and the cost of each job, with the engine's own access
     keys, reconciliation and cost sync. Of payments it offers the allowance read alone."""
@@ -215,6 +272,10 @@ class WorkApi(ActorApi, Protocol):
     def events(self) -> EventFeed: ...
     @property
     def sessions(self) -> SessionManager: ...
+    @property
+    def session_traffic(self) -> SessionTrafficApi | None:
+        """The engine's own sessions' proxy; ``None`` when ``sessions`` was supplied (ISS-27)."""
+        ...
 
 
 # -- the clearinghouse half ------------------------------------------------------------------------
@@ -351,7 +412,10 @@ __all__ = [
     "KeysApi",
     "PaymentsAdminApi",
     "PaymentsApi",
+    "ProxiedReplyApi",
+    "ProxiedSocketApi",
     "RunnerListApi",
+    "SessionTrafficApi",
     "StreamingApi",
     "TenantUsageApi",
     "TenantsApi",

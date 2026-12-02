@@ -12,8 +12,10 @@ from livepeer_builder.contracts.http import request_headers, request_path
 from livepeer_builder.contracts.operations import OperationRef
 
 # "immediate": the caller waits for the runner's answer (jobs.run). "async": the job is queued and a worker
-# runs it; the caller reads its end back by id (jobs.submit, ISS-26).
-ExecutionMode = Literal["immediate", "async"]
+# runs it; the caller reads its end back by id (jobs.submit, ISS-26). "session": the job of a persistent
+# session (ISS-27), opened with sessions.open and never with a JobRequest.
+ExecutionMode = Literal["immediate", "async", "session"]
+JobMode = Literal["immediate", "async"]  # what a JobRequest may ask for
 
 HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
 SessionMatch = Literal["unmatched", "matched", "ambiguous"]
@@ -61,7 +63,7 @@ class JobRequest(Contract):
     operation_ref: OperationRef | None = None  # the caller's retry key, as admin commands': never "" (C19)
     capability: StoredText | None = None  # label only in M2; resolution is a later contract
     model: StoredText | None = None
-    mode: ExecutionMode = "immediate"
+    mode: JobMode = "immediate"
     max_attempts: int = Field(default=3, ge=1, le=10)
     timeout_s: float = Field(default=300.0, gt=0, le=3600)  # the whole job, from its start to the last byte
     # streams only (D35): request → first body chunk (capped at timeout_s), and the longest gap between

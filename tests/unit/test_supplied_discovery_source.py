@@ -43,6 +43,9 @@ NOT_RUNNERS: dict[str, Any] = {
     "text": "good/app",
     "empty text": "",
     "empty bytes": b"",
+    "an empty bytearray": bytearray(),
+    "an empty view of bytes": memoryview(b""),  # a collection, and no bytes: it read as no runners
+    "a view of bytes": memoryview(b"good/app"),
     "a generator": _one_at_a_time,  # called for each test: a generator is read once
     "a list of records": [RECORD],
     "a runner and a record": (KEPT, RECORD),

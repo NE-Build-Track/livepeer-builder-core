@@ -8,7 +8,7 @@ evidence as any job does, and ends ``succeeded`` once the session it held ends.
 
 import asyncio
 from collections.abc import Sequence
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -19,6 +19,7 @@ from livepeer_builder.contracts import (
     JobRequest,
     Runner,
     SecretRef,
+    Session,
     SessionRequest,
 )
 from livepeer_builder.errors import (
@@ -73,6 +74,15 @@ async def session_engine(
 async def settled() -> None:
     for _ in range(20):
         await asyncio.sleep(0)
+
+
+def watcher_of(service: SessionService, session_id: UUID) -> "asyncio.Task[Session]":
+    """The task that ends a session, taken while it is open. A test awaits it rather than reading the session
+    back while it ends: the in-memory test store shares one connection, and a read beside the end's write
+    could roll that write back."""
+    watcher = service._live[session_id].watcher
+    assert watcher is not None
+    return watcher
 
 
 async def test_a_session_opens_on_a_persistent_runner_and_its_job_holds_the_reservation(
@@ -171,9 +181,9 @@ async def test_the_end_of_the_funding_ends_the_session(
     held = ScriptedReservation()
     engine, _ = await session_engine(make_engine, [held])
     session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    watcher = watcher_of(engine.session_service, session.id)
     getattr(held, end)()
-    await settled()
-    ended = await engine.session_service.get(ALICE, session.id)
+    ended = await asyncio.wait_for(watcher, 2)
     assert (ended.state, ended.ending, held.stops) == ("closed", ending, stops)
 
 
@@ -189,12 +199,13 @@ async def test_idle_and_max_duration_end_a_session_on_the_loops_clock(
     busy = await engine.session_service.open(
         BOB, SessionRequest(app=APP, idle_timeout_s=30, max_duration_s=60)
     )
+    quiet_end, busy_end = (watcher_of(engine.session_service, opened.id) for opened in (quiet, busy))
     for _ in range(3):  # bob's traffic keeps his session from going idle, until its whole time is up
         loop_time.advance(25)
         engine.session_service.touch(busy.id)
         await settled()
-    assert (await engine.session_service.get(ALICE, quiet.id)).ending == "idle"
-    assert (await engine.session_service.get(BOB, busy.id)).ending == "max_duration"
+    assert (await asyncio.wait_for(quiet_end, 2)).ending == "idle"
+    assert (await asyncio.wait_for(busy_end, 2)).ending == "max_duration"
 
 
 async def test_the_engines_stop_closes_open_sessions(make_engine: EngineFactory) -> None:

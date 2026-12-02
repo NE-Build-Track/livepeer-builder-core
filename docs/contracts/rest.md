@@ -25,7 +25,9 @@ header whose opaque `cursor` continues after its last item; a page with fewer is
 **Versioning.** Every route is under `/v1`. Within `/v1` a change is additive: a new route, a new
 optional member or field, a new code or enum value, all of which a client tolerates. Until the M5 release
 (ISS-38) a breaking change needs a decision record and a re-pin of the consumers, and is listed under
-[breaking changes](#breaking-changes); after it, a changed resource gets a `/v2` path.
+[breaking changes](#breaking-changes); after it, a changed resource gets a `/v2` path. CI checks it:
+`scripts/check_api_compat.py` fails on a break since the newest release that is not
+[allowed](#upgrading-the-breaks-the-compatibility-check-allows).
 
 ## Health
 
@@ -137,3 +139,33 @@ Each breaking change to `/v1`, with its decision. The consumers re-pin with the 
 | Tenants at the clearinghouse; a tenant's routes take the tenant from the credential | D83, D87 (ISS-31, #165, #185) | [upgrade notes](index.md#upgrading-to-a-tenants-routes-that-name-no-tenant) |
 | The work routes and the clearinghouse routes are separate sets; the admin routes move under `/v1/clearinghouse` and `/v1/keys` | D84 (ISS-31, #164) | [upgrade notes](index.md#upgrading-to-the-work-routes-and-the-clearinghouse-routes) |
 | Routes, classes and settings in the domain language | D83 (ISS-31, #163) | [upgrade notes](index.md#upgrading-to-the-domain-language-names) |
+
+### Upgrading: the breaks the compatibility check allows
+
+`scripts/check_api_compat.py` compares the generated spec with the one at the newest `v*` release tag, in
+CI, and fails on a removed operation, a removed field of a success answer, or a new required request field
+or parameter (D72 point 5). A break passes only when it is listed here, word for word as the script
+reports it, with the decision that made it. These came with M4, after `v0.3.0rc1`:
+
+- `removed response field allocation_mode from GET /readyz 200`: D82 (#162): one allocation mode, per actor
+- `removed operation GET /v1/admin/actors`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`
+- `removed operation GET /v1/admin/applications/{application_id}/actors/{actor_id}/allocation`: D83 (#163): `application_id` is `tenant_id`
+- `removed operation GET /v1/admin/grants`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`
+- `removed operation GET /v1/admin/keys`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
+- `removed operation GET /v1/admin/keys/{key_id}`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
+- `removed operation GET /v1/admin/reconciliation`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
+- `removed response field application_id from GET /v1/jobs 200`: D83 (#163): `application_id` is `tenant_id`
+- `removed response field application_id from GET /v1/jobs/{job_id} 200`: D83 (#163): `application_id` is `tenant_id`
+- `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation`: D83 (#163): `application_id` is `tenant_id`
+- `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation/fund`: D83 (#163): `application_id` is `tenant_id`
+- `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation/revoke`: D83 (#163): `application_id` is `tenant_id`
+- `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation/rotate-key`: D83 (#163): `application_id` is `tenant_id`
+- `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation/status`: D83 (#163): `application_id` is `tenant_id`
+- `removed operation POST /v1/admin/costs/sync`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
+- `removed operation POST /v1/admin/grant/fund`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`
+- `removed operation POST /v1/admin/grants`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`
+- `removed operation POST /v1/admin/keys`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
+- `removed operation POST /v1/admin/keys/{key_id}/revoke`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
+- `removed operation POST /v1/admin/keys/{key_id}/rotate`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
+- `removed response field application_id from POST /v1/jobs/{job_id}/usage 200`: D83 (#163): `application_id` is `tenant_id`
+- `removed response field application_id from POST /v1/sessions 200`: D83 (#163): `application_id` is `tenant_id`

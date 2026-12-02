@@ -59,7 +59,12 @@ From ISS-29.
   or that names an item not in the caller's list is 400 `invalid_cursor`. `GET /v1/me` answers the
   caller's `Me` on either half, and `whoami` is on both facades. Shown by `tests/unit/test_paging.py`.
 - [ ] Slice 4: the REST side of the facade contract.
-- [ ] Slice 5: `check_api_compat.py` in CI.
+- [x] **2 December 2026, slice 5: `check_api_compat.py` in CI.** The script compares the generated spec
+  with the one at the newest `v*` tag (`git show`) and fails on a removed operation, a removed field of a
+  success answer, or a new required request field or parameter, unless `rest.md` lists the break word for
+  word under "Upgrading: the breaks the compatibility check allows" with its decision. The 22 breaks since `v0.3.0rc1`
+  (D82, D83 and D84's renames, all already on `releases/m4`) are listed. CI runs it after `gen-docs
+  --check`. Shown by `tests/unit/test_api_compat.py` (small fixture specs, and the repository's own).
 - [ ] Slice 6: the mode routes, with ISS-27's sessions.
 
 ## Decision log

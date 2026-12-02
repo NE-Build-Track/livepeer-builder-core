@@ -11,6 +11,8 @@ that says to open a session, and a queued job for it waits as one whose app no r
 session (ISS-27) is opened on them.
 """
 
+from collections.abc import Sequence
+
 import pytest
 
 from livepeer_builder.contracts import JobRequest, Runner
@@ -42,10 +44,14 @@ def sent_to(transport: ScriptedTransport) -> list[str]:
     return [url for url, _ in transport.calls]
 
 
+# The same reserve route listed again by a record that names no mode (discovery keeps every record).
+UNMARKED_COPY = runner(PERSISTENT_URL, None, capacity_available=8, price_info=PRICED)
+
+
 async def test_a_job_for_an_app_only_persistent_runners_serve_fails_no_offering_and_nothing_is_sent() -> None:
     transport = ScriptedTransport()
     async with engine_offering(PERSISTENT_ONLY, transport) as engine:
-        with pytest.raises(JobFailed, match="open a session") as failed:
+        with pytest.raises(JobFailed, match="not served yet") as failed:
             await engine.jobs.run(ALICE, JobRequest(app=APP))
     job = failed.value.job
     assert job.failure is not None
@@ -76,7 +82,7 @@ async def test_a_stream_for_an_app_only_persistent_runners_serve_fails_no_offeri
     async with engine_offering(PERSISTENT_ONLY, transport) as engine:
         streaming = engine.jobs.streaming
         assert streaming is not None
-        with pytest.raises(JobFailed, match="open a session") as failed:
+        with pytest.raises(JobFailed, match="not served yet") as failed:
             await streaming.stream(ALICE, JobRequest(app=APP))
     assert failed.value.job.failure is not None and failed.value.job.failure.kind == "no_offering"
     assert transport.calls == []
@@ -109,3 +115,77 @@ async def test_the_fake_engine_records_its_attempt_on_a_runner_that_takes_jobs()
     )
     result = await engine.jobs.run(ALICE, JobRequest(app=APP))
     assert [attempt.runner_url for attempt in result.job.attempts] == [SINGLE_SHOT_URL]
+
+
+async def test_a_url_marked_persistent_on_any_record_takes_no_job() -> None:
+    """Review of #216: a second record for a persistent runner's URL that names no mode is the same reserve
+    route. Every record for that URL is left out, so the job goes only to the single-shot runner."""
+    transport = ScriptedTransport(steps=[ScriptedTransport.ok()])
+    async with engine_offering(
+        document(PERSISTENT, UNMARKED_COPY, SINGLE_SHOT, address=ORCHESTRATOR), transport
+    ) as engine:
+        result = await engine.jobs.run(ALICE, JobRequest(app=APP, max_attempts=3))
+    assert sent_to(transport) == [SINGLE_SHOT_URL]
+    assert [attempt.runner_url for attempt in result.job.attempts] == [SINGLE_SHOT_URL]
+
+
+async def test_an_unmarked_copy_of_a_persistent_url_alone_fails_no_offering() -> None:
+    transport = ScriptedTransport()
+    async with engine_offering(
+        document(PERSISTENT, UNMARKED_COPY, address=ORCHESTRATOR), transport
+    ) as engine:
+        with pytest.raises(JobFailed) as failed:
+            await engine.jobs.run(ALICE, JobRequest(app=APP))
+    assert failed.value.job.failure is not None and failed.value.job.failure.kind == "no_offering"
+    assert transport.calls == []
+
+
+class Cached:
+    """A SelectionPolicy that returns runners it kept, whatever it was given (the contract allows a runner
+    discovery did not list)."""
+
+    def __init__(self, *runners: Runner) -> None:
+        self.runners = runners
+
+    def order(self, candidates: Sequence[Runner], request: JobRequest) -> Sequence[Runner]:
+        del candidates, request
+        return self.runners
+
+
+CACHED_PERSISTENT = Runner(url=PERSISTENT_URL, app=APP, mode="persistent", orchestrator_url=ORCHESTRATOR)
+CACHED_UNMARKED = Runner(url=PERSISTENT_URL, app=APP, orchestrator_url=ORCHESTRATOR)
+
+
+@pytest.mark.parametrize("cached", [CACHED_PERSISTENT, CACHED_UNMARKED], ids=["persistent", "known url"])
+async def test_a_policy_never_puts_a_persistent_runner_back_on_the_job_path(cached: Runner) -> None:
+    """Review of #216: what a SelectionPolicy returns is checked again. A persistent runner, or a runner at
+    a URL discovery marks persistent, is never tried; a policy left with nothing fails ``no_offering``."""
+    transport = ScriptedTransport()
+    async with engine_offering(BOTH, transport, selection=Cached(cached)) as engine:
+        with pytest.raises(JobFailed) as failed:
+            await engine.jobs.run(ALICE, JobRequest(app=APP))
+    assert failed.value.job.failure is not None
+    assert (failed.value.job.failure.kind, failed.value.job.failure.payment_sent) == ("no_offering", False)
+    assert transport.calls == []
+
+
+async def test_a_policy_s_other_runners_are_still_tried() -> None:
+    transport = ScriptedTransport(steps=[ScriptedTransport.ok()])
+    single = Runner(url=SINGLE_SHOT_URL, app=APP, mode="single-shot", orchestrator_url=ORCHESTRATOR)
+    async with engine_offering(BOTH, transport, selection=Cached(CACHED_PERSISTENT, single)) as engine:
+        result = await engine.jobs.run(ALICE, JobRequest(app=APP))
+    assert (result.job.state, sent_to(transport)) == ("succeeded", [SINGLE_SHOT_URL])
+
+
+async def test_the_fake_engine_fails_a_job_only_persistent_runners_serve_as_the_engine_does() -> None:
+    engine = FakeEngine(runners=[Runner(url=PERSISTENT_URL, app=APP, mode="persistent")])
+    with pytest.raises(JobFailed, match="not served yet") as failed:
+        await engine.jobs.run(ALICE, JobRequest(app=APP))
+    job = failed.value.job
+    assert job.failure is not None
+    assert (job.state, job.failure.kind, job.failure.payment_sent, job.attempts) == (
+        "failed",
+        "no_offering",
+        False,
+        (),
+    )

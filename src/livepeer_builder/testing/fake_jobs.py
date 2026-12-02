@@ -23,7 +23,7 @@ from livepeer_builder.contracts import (
 )
 from livepeer_builder.contracts.http import response_content_type
 from livepeer_builder.errors import InvalidRequest, JobFailed, NotFound
-from livepeer_builder.services.discovery import job_runners
+from livepeer_builder.services.discovery import job_runners, persistent_only
 from livepeer_builder.services.failover import attempt_verdict
 from livepeer_builder.services.operations import retry_of
 from livepeer_builder.services.ownership import check_owner, job_resource, sees_every_actor
@@ -88,6 +88,10 @@ class FakeJobs(FakeQueue):
             raise InvalidRequest("path must start with '/'")
         self.requests.append((actor, request))
         self._check_operation(actor, request)
+        listed = self._discovery.candidates(request.app)
+        if listed and not job_runners(listed):  # as the engine, before any attempt (ISS-27, P1)
+            failure = Failure(kind="no_offering", message=persistent_only(request.app), payment_sent=False)
+            raise JobFailed(self.record(actor, request, "failed", failure))
         scripted = self.replies.get((request.app, request.path), Reply())
         if isinstance(scripted, Raises):
             raise scripted.error

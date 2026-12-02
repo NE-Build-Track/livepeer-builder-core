@@ -4,7 +4,16 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+)
 
 
 class Contract(BaseModel):
@@ -56,6 +65,18 @@ def _without_surrounding_whitespace(value: object) -> object:
 GrantId = Annotated[
     StoredText, BeforeValidator(_without_surrounding_whitespace), AfterValidator(_one_path_segment)
 ]
+_GRANT_ID = TypeAdapter(GrantId)
+
+
+def names_a_grant(grant_id: str) -> bool:
+    """Whether the engine's routes name a grant by ``grant_id`` as it is written: a ``GrantId`` with no
+    white space around it, which a route would remove and so name another grant, and not empty. Asked of
+    an id the payment provider answered with, before the engine takes the grant as a tenant or puts its
+    id in a path (#158)."""
+    try:
+        return bool(grant_id) and _GRANT_ID.validate_python(grant_id) == grant_id
+    except ValidationError:
+        return False
 
 
 class Money(Contract):

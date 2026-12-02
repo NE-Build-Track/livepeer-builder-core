@@ -47,6 +47,7 @@ from livepeer_builder.contracts import (
     UsagePage,
     UsageRow,
 )
+from livepeer_builder.contracts.common import names_a_grant
 from livepeer_builder.contracts.costs import storable_text
 from livepeer_builder.errors import CursorMismatch, ProviderError, ProviderUnavailable
 from livepeer_builder.utils import BODY_LIMIT, CursorTrail
@@ -56,6 +57,12 @@ _GRANTS = "/v1/grants"
 _GRANT_ID_NOT_KEPT = (  # the words of ``services.grants.stored_id``, for such a grant of any provider's
     "the payment provider answered with a grant id the engine cannot store: more than 200 "
     "characters, or with a NUL or a lone surrogate"
+)
+_GRANT_ID_NOT_NAMED = (  # the words of ``services.grants.tenant_id_of``, for a grant no route can name
+    "the payment provider answered with a grant id that no route of the engine can name a "
+    "grant by: a tenant's id is its grant's id, and in a path it is one segment, with no slash, "
+    "backslash, question mark, hash, percent sign or control character, not a dot or two dots, "
+    "not empty, and with no white space around it"
 )
 
 
@@ -154,6 +161,8 @@ class BatteriesClient:
         # which the error below carries to the caller, can repeat it.
         if not storable_text(grant_id):
             raise ProviderError(200, _GRANT_ID_NOT_KEPT)
+        if not names_a_grant(grant_id):  # no tenant either: no route names it, so it is not quoted
+            raise ProviderError(200, _GRANT_ID_NOT_NAMED)
         # Batteries answers the create with the id only; the record is the grant as it stored it.
         try:
             return grant_from_item(await self._request("GET", f"/v1/grants/{segment(grant_id)}"))

@@ -527,6 +527,12 @@ NO_GRANT_ID = {
     # ids the engine cannot keep: a provider's error for the read-back could repeat one (#158)
     "201 characters": {"id": "g" * 201},
     "a NUL": {"id": "grant\x00_1"},
+    # ids no route of the engine names a grant by: no tenant, so not read back and not quoted (#158)
+    "a slash": {"id": "a/b"},
+    "two dots": {"id": ".."},
+    "a percent sign": {"id": "grant%2F1"},
+    "a question mark": {"id": "grant?x"},
+    "white space around": {"id": " grant_1 "},
 }
 
 

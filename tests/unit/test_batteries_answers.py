@@ -5,6 +5,7 @@ provider's bad answer: a ``ProviderError`` with the answer's own status. These a
 calls and readers they did not reach.
 """
 
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from decimal import Decimal
 
@@ -126,6 +127,7 @@ ALLOCATION = {
     "allocated_usd": "5", "spent_usd": "1.25", "available_usd": "3.75",
 }  # fmt: skip
 NOT_FINITE = ["NaN", "sNaN", "Infinity", "-Infinity"]
+PAST_ANY_SUM = ["9E+999999", "1" + "0" * 64]  # finite, and more digits than any amount the engine keeps
 
 
 def allocation_desk(allocation: dict[str, object]) -> httpx.AsyncClient:
@@ -134,12 +136,12 @@ def allocation_desk(allocation: dict[str, object]) -> httpx.AsyncClient:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
             return httpx.Response(201, json={"id": "k1", "allocation_id": "a1", "api_key": "lpg_k1_x"})
-        return httpx.Response(200, json=allocation)
+        return httpx.Response(200, content=json.dumps(allocation).encode())  # as JSON escapes any text
 
     return batteries(handle)
 
 
-@pytest.mark.parametrize("amount", NOT_FINITE)
+@pytest.mark.parametrize("amount", [*NOT_FINITE, *PAST_ANY_SUM])
 @pytest.mark.parametrize("field", ["allocated_usd", "spent_usd", "available_usd"])
 async def test_an_allocation_read_with_an_amount_that_is_no_finite_number_is_a_provider_error(
     field: str, amount: str
@@ -151,6 +153,16 @@ async def test_an_allocation_read_with_an_amount_that_is_no_finite_number_is_a_p
         await client.read_allocation("a1")
     assert refused.value.status_code == 200 and not definite_refusal(refused.value)
     assert amount not in str(refused.value)  # the body is not quoted
+
+
+async def test_an_allocation_read_with_a_status_that_is_no_text_is_a_provider_error() -> None:
+    """``Allowance.status`` is passed on by ``GET /v1/allowance`` and the actor's read, and no JSON answer
+    holds a lone surrogate: a 500. It is an answer the engine cannot read, as a grant's status with one
+    is (#214 review)."""
+    client = BatteriesClient(BASE, "t", client=allocation_desk(ALLOCATION | {"status": "active\ud800"}))
+    with pytest.raises(ProviderError, match="a status that is not text") as refused:
+        await client.read_allocation("a1")
+    assert refused.value.status_code == 200 and "\ud800" not in str(refused.value)
 
 
 async def test_an_allocation_read_still_gives_each_amount_and_none_for_one_batteries_did_not_state() -> None:
@@ -179,6 +191,22 @@ async def test_the_rest_service_answers_an_allowance_that_is_no_finite_number_wi
             "/v1/costs/reconciliation", params={"tenant_id": "default", "actor_id": "alice"}
         )
     assert (allowance.status_code, reconciled.status_code) == (502, 502)
+
+
+async def test_the_rest_service_answers_an_allowance_whose_status_is_no_text_with_502(
+    make_engine: EngineFactory, admin: ActorContext
+) -> None:
+    """It answered 500: the status was read, and the route's JSON answer could not hold it (#214
+    review)."""
+    desk = BatteriesClient(BASE, "t", client=allocation_desk(ALLOCATION | {"status": "active\ud800"}))
+    engine = await make_engine(supply=EngineSupply(allocation_manager=desk))
+    request = AllotRequest(operation_ref="allot-alice", tenant_id="default", actor_id="alice", amount=USD)
+    await engine.payments.allot(admin, request)
+    key = await engine.keys.bootstrap_admin()
+    async with rest(engine, key.token) as http:
+        allowance = await http.get("/v1/allowance", params={"actor_id": "alice"})
+    assert allowance.status_code == 502
+    assert "\ud800" not in allowance.text and "\\ud800" not in allowance.text
 
 
 LONG_ERRORS = {

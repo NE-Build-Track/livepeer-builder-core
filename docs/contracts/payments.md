@@ -935,6 +935,18 @@ left unfinished; a replay of a finished command is not a resume.
   the tag (#158). Before, it failed its page on every resume: the tagged grant on that page was never
   found, and the search never recorded a cursor past it. The id of the grant the search takes is
   checked then, as a new grant's is, before a record or a path names it.
+  A grant's `name` and `status` are held to the same on every read that passes them on (#158): the
+  tenant list, the wallet report, a tenant's own grant and the read-back of a new one. One with a lone
+  surrogate is the same `ProviderError`; before, the name reached the JSON answer of the tenant list,
+  which could not hold it, a bare 500. One such grant, by its id, its name or its status, fails the
+  whole tenant list and the whole wallet report with that 502, and is not left out of them (Mike,
+  2 December 2026): a list with a grant missing would add up to less than the wallet holds and say
+  nothing of it. Only the page a resumed onboarding searches reads past such a grant. An
+  allocation's `status` is held to it too, since `GET /v1/allowance` and an actor's read pass it on,
+  and so are the `chain_id`, `contract_address` and `sender` of an escrow account on the wallet report.
+  A grant's or an allocation's `currency` is read as text before it names the amount the engine
+  reads (`total_usd`, `allocated_usd`): the error for an amount it cannot read names that key, and a
+  currency with a lone surrogate was in an error no JSON answer could hold.
   **An id the engine keeps** has to fit its records as well: a new key's `allocation_id` and `id`, and
   the `id` of a tenant's grant, are each at most 200 characters, with no NUL. A key or a grant with any
   other id is the same `ProviderError` ("an allocation id the engine cannot store"), whoever answered it:
@@ -946,9 +958,12 @@ left unfinished; a replay of a finished command is not a resume.
   and not in a log line or the command's record. A new grant with such an id is not read back from
   Batteries either (#158), so the id is in no path and the answer is this 502. Before, it was read
   back, and when that read failed the engine's 503 carried the provider's words for the failure: a 404
-  that named the grant it was asked for put the id in the answer a caller read. A new grant whose id
-  the engine keeps is read back as before, and when that read fails the 503 names the grant by its id
-  and carries the provider's words. What follows when a payment clearinghouse answered it
+  that named the grant it was asked for put the id in the answer a caller read. So is a new grant
+  whose id the engine keeps and no route of it can name a grant by, `a/b` or `..` for two (#158): it is
+  no tenant, it is not read back, and the answer is the 502 a resumed onboarding gives for such a
+  grant, with no id in it. A new grant whose id the engine keeps and a route can name is read back as
+  before, and when that read fails the 503 names the grant by its id and carries the provider's
+  words. What follows when a payment clearinghouse answered it
   is under [the key an enterprise's engine is handed](#the-key-an-enterprises-engine-is-handed).
   **A grant's id is its tenant's id** (D83), and the routes that act on a tenant's grant (its read, its
   top-up, its status and its usage) read that id as one path segment ([allotment](#allotment), #113, C10). So a grant the engine onboards a tenant
@@ -966,7 +981,11 @@ left unfinished; a replay of a finished command is not a resume.
   `spent` and `available` amounts are each `null` in the `Allowance` where the answer states none
   (`null`, `""`, `"[error]"`) or the engine reads none: unknown, never zero. One stated as `NaN` or
   `Infinity` is the same `ProviderError` ("no usable `available_usd`"), as a grant's total is (#158):
-  502 from `GET /v1/allowance` and from reconciliation. The error does not quote the
+  502 from `GET /v1/allowance` and from reconciliation. So is an amount of more than 64 digits written
+  out, whatever form it is stated in, in an allocation or in a grant's total: `9E+999999` is nine
+  characters and a million digits, and two such amounts cannot be added, so the tenant list and the
+  wallet report, which add what a grant's allocations hold and have spent, failed with a 500.
+  Batteries writes no exponent. The error does not quote the
   body. A usage item that is an object the engine cannot read as a usage row is not malformed in this
   sense: it is set aside ([cost classification](#cost-classification)).
 - **Fencing.** A resume takes the record over with a compare-and-set that bumps its `fencing_token`.

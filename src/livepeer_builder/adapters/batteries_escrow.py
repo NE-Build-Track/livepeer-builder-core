@@ -36,8 +36,10 @@ def _account(item: dict[str, Any]) -> EscrowAccount:
 
 
 def _text(item: dict[str, Any], key: str) -> str:
+    """A text the report has to carry, and that the wallet report passes on: a non-empty string that is
+    Unicode text. One with a lone surrogate is none: no JSON answer holds it (#158)."""
     value = item.get(key)
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not value or value.encode("utf-8", "ignore").decode() != value:
         raise ProviderError(200, f"Batteries answered an escrow account with no usable {key}")
     return value
 

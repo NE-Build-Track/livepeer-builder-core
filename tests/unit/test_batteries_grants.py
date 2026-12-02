@@ -20,9 +20,12 @@ from typing import Any
 import httpx
 import pytest
 
+from livepeer_builder import EngineSupply
 from livepeer_builder.adapters.batteries import BatteriesClient
 from livepeer_builder.contracts import Money
 from livepeer_builder.errors import ProviderError
+from livepeer_builder.http import create_app
+from tests.conftest import EngineFactory
 
 BASE = "https://batteries.test"
 
@@ -77,13 +80,12 @@ class Batteries:
                 items = [item for item in items if item.get("grant_id") == query["grant_id"]]
             start = int(query.get("cursor", 0))
             more = start + 2 < len(items)
-            return httpx.Response(
-                200, json={"items": items[start : start + 2], "next_cursor": str(start + 2) if more else ""}
-            )
+            page = {"items": items[start : start + 2], "next_cursor": str(start + 2) if more else ""}
+            return httpx.Response(200, content=json.dumps(page).encode())  # as JSON escapes any text
         found = [item for item in self.grants if item["id"] == path.rsplit("/", 1)[-1]]
         if not found:
             return httpx.Response(404, json={"error": "resource not found"})
-        return httpx.Response(200, json=found[0])
+        return httpx.Response(200, content=json.dumps(found[0]).encode())
 
     def client(self) -> BatteriesClient:
         http = httpx.AsyncClient(base_url=BASE, transport=httpx.MockTransport(self.handle))
@@ -213,9 +215,15 @@ async def test_a_balance_between_two_reads_is_never_below_zero() -> None:
         ([grant("g1", "5") | {"total_usd": 5}], []),
         ([grant("g1", "5")], [allocation("a1", "g1", "[error]")]),
         ([grant("g1", "5")], [allocation("a1", "g1", "1") | {"allocated_usd": None}]),
+        # Finite, and past any sum: two of them raised decimal.Overflow, a 500 (#158).
+        ([grant("g1", "9E+999999")], []),
+        ([grant("g1", "5")], [allocation("a1", "g1", "9E+999999"), allocation("a2", "g1", "9E+999999")]),
+        ([grant("g1", "5")], [allocation(n, "g1", "1") | {"spent_usd": "9E+999999"} for n in ("a1", "a2")]),
+        ([grant("g1", "1" + "0" * 64)], []),
     ],
     ids=["total error", "total empty", "total NaN", "no total", "total a number", "allocated error",
-         "allocated null"],
+         "allocated null", "total past any sum", "two allocated past any sum", "two spent past any sum",
+         "total of 65 digits"],
 )  # fmt: skip
 async def test_an_amount_the_engine_cannot_read_is_never_a_zero(
     grants: list[dict[str, Any]], allocations: list[dict[str, Any]]
@@ -241,3 +249,75 @@ async def test_a_list_whose_cursor_does_not_advance_is_refused() -> None:
     http = httpx.AsyncClient(base_url=BASE, transport=httpx.MockTransport(stuck))
     with pytest.raises(ProviderError, match="did not advance"):
         await BatteriesClient(BASE, "t", client=http).grant_balances()
+
+
+# -- text that is no text (#158) ---------------------------------------------------------------------
+
+NOT_TEXT = "ops\ud800"  # a lone surrogate: no JSON answer and no database holds it
+
+
+@pytest.mark.parametrize("field", ["name", "status", "currency"])
+async def test_a_grant_whose_name_or_status_is_no_text_is_an_answer_the_engine_cannot_read(
+    field: str,
+) -> None:
+    """Such a name was passed on, and the tenant list's JSON answer could not hold it: a bare 500. It is
+    a ``ProviderError`` now, as an id with a lone surrogate is. One such grant fails the whole tenant
+    list and the wallet report, by decision (Mike, 2 December 2026): a list with that grant left out
+    would add up to less than the wallet holds, and say nothing of it."""
+    odd = grant("g1", "5") | {field: NOT_TEXT}
+    client = Batteries([odd, grant("g2", "5")], []).client()
+    with pytest.raises(ProviderError, match=f"a {field} that is not text") as refused:
+        await client.grant_balances()
+    assert refused.value.status_code == 200 and "\ud800" not in str(refused.value)
+    with pytest.raises(ProviderError, match=f"a {field} that is not text"):
+        await client.read_grant("g1")
+
+
+async def test_a_grant_with_such_a_name_is_still_on_a_page_that_is_searched_for_a_tag() -> None:
+    """A resumed onboarding reads each grant's tag and nothing else of it, and goes on past a grant it
+    could not take (#201): one grant's name does not fail that search."""
+    odd = grant("g1", "5") | {"name": NOT_TEXT, "status": NOT_TEXT}
+    page = await Batteries([odd, grant("g2", "5")], []).client().grant_page(None)
+    assert [found.id for found in page.grants] == ["g1", "g2"]
+
+
+async def test_the_rest_service_answers_a_tenant_list_with_such_a_grant_with_502(
+    make_engine: EngineFactory,
+) -> None:
+    desk = Batteries([grant("g1", "5") | {"name": NOT_TEXT}], []).client()
+    engine = await make_engine(supply=EngineSupply(grants_manager=desk))
+    key = await engine.keys.bootstrap_admin()
+    transport = httpx.ASGITransport(
+        app=create_app(engine, manage_lifecycle=False), raise_app_exceptions=False
+    )
+    headers = {"Authorization": f"Bearer {key.token}"}
+    async with httpx.AsyncClient(transport=transport, base_url="http://engine", headers=headers) as client:
+        listed = await client.get("/v1/clearinghouse/tenants")
+    assert listed.status_code == 502
+    assert "a name that is not text" in listed.json()["error"]
+
+
+async def test_an_allocation_whose_currency_is_no_text_fails_the_list_and_is_not_quoted() -> None:
+    """The currency names the amount the engine reads (``allocated_usd``), and the error for an amount
+    it cannot read names that key: a currency with a lone surrogate was put in the error's text, which
+    the JSON answer could not hold, a 500 (#214 review)."""
+    odd = allocation("a1", "g1", "1") | {"currency": "usd\ud800"}
+    with pytest.raises(ProviderError, match="a currency that is not text") as refused:
+        await Batteries([grant("g1", "5")], [odd]).client().grant_balances()
+    assert "\ud800" not in str(refused.value)
+
+
+async def test_the_rest_service_answers_a_tenant_list_with_a_currency_that_is_no_text_with_502(
+    make_engine: EngineFactory,
+) -> None:
+    desk = Batteries([grant("g1", "5") | {"currency": "usd\ud800"}], []).client()
+    engine = await make_engine(supply=EngineSupply(grants_manager=desk))
+    key = await engine.keys.bootstrap_admin()
+    transport = httpx.ASGITransport(
+        app=create_app(engine, manage_lifecycle=False), raise_app_exceptions=False
+    )
+    headers = {"Authorization": f"Bearer {key.token}"}
+    async with httpx.AsyncClient(transport=transport, base_url="http://engine", headers=headers) as client:
+        listed = await client.get("/v1/clearinghouse/tenants")
+    assert listed.status_code == 502
+    assert "a currency that is not text" in listed.json()["error"]

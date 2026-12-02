@@ -384,8 +384,9 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
     source = parts.usage_source if runs_jobs else None
     cost_sync = CostSyncWorker(source, parts.store) if source is not None else None
     costs = CostService(
-        parts.store, parts.policy, parts.clock, cost_sync, payments, settings.cost_sync_interval_s
-    )
+        parts.store, parts.policy, parts.clock, cost_sync, payments, settings.cost_sync_interval_s,
+        settings.cost_pending_alert_s,
+    )  # fmt: skip
     return EngineServices(
         store=parts.store,
         clock=parts.clock,

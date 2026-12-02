@@ -713,6 +713,17 @@
             ],
             "title": "Cost Sync Set Aside"
           },
+          "costs_pending_too_long": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costs Pending Too Long"
+          },
           "discovery_error": {
             "anyOf": [
               {
@@ -743,6 +754,17 @@
               }
             ],
             "title": "Discovery Observed At"
+          },
+          "oldest_pending_cost_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Pending Cost S"
           },
           "oldest_queued_s": {
             "anyOf": [
@@ -1915,6 +1937,40 @@
         "title": "OnboardedTenant",
         "type": "object"
       },
+      "PendingTooLong": {
+        "additionalProperties": false,
+        "description": "An ended job whose cost is still ``pending`` past the threshold (ISS-28, Q4). Its state and its cost\nclass do not change; the usage it waits for may still come.",
+        "properties": {
+          "category": {
+            "const": "reporting",
+            "default": "reporting",
+            "title": "Category",
+            "type": "string"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "title": "Ended At",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "recovery": {
+            "const": "admin",
+            "default": "admin",
+            "title": "Recovery",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "ended_at"
+        ],
+        "title": "PendingTooLong",
+        "type": "object"
+      },
       "PriceInfo": {
         "additionalProperties": false,
         "description": "``price_info`` as advertised. ``price`` and ``price_usd`` are exact decimals, all four fields optional.\n\nA JSON number ``Decimal`` cannot hold is absent here. The runner is still kept, and ``payable_rate``\nreports that the price cannot be paid.",
@@ -2107,6 +2163,19 @@
             },
             "title": "Other Allocations",
             "type": "array"
+          },
+          "pending_too_long": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PendingTooLong"
+            },
+            "title": "Pending Too Long",
+            "type": "array"
+          },
+          "pending_too_long_count": {
+            "default": 0,
+            "title": "Pending Too Long Count",
+            "type": "integer"
           },
           "provider_spent": {
             "anyOf": [

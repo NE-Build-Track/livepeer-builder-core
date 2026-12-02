@@ -148,6 +148,10 @@ classDiagram
         +async count_set_aside_usage() int
         +async set_aside_usage(rows) SetAsideUsage[]
     }
+    class PendingCostReads {
+        <<interface>>
+        +async pending_costs_ended_before(ended_before, tenant_id, actor_id, limit) tuple~int tuple~UUID datetime~[]~
+    }
     class SessionRepo {
         <<interface>>
         +async create_session(session) None
@@ -289,6 +293,7 @@ classDiagram
     ActorCommandRepo <|.. SqlStore
     UsageOnceRepo <|.. SqlStore
     UsageSetAsideRepo <|.. SqlStore
+    PendingCostReads <|.. SqlStore
     SessionRepo <|.. SqlStore
     SessionAddresses <|.. StoredSessionAddresses
     ReservationTransport <|.. SdkRunnerTransport
@@ -339,6 +344,7 @@ classDiagram
 | `ActorCommandRepo` | `SqlStore` | `livepeer_builder.store.sql` |
 | `UsageOnceRepo` | `SqlStore` | `livepeer_builder.store.sql` |
 | `UsageSetAsideRepo` | `SqlStore` | `livepeer_builder.store.sql` |
+| `PendingCostReads` | `SqlStore` | `livepeer_builder.store.sql` |
 | `SessionRepo` | `SqlStore` | `livepeer_builder.store.sql` |
 | `SessionAddresses` | `StoredSessionAddresses` | `livepeer_builder.runtime.session_parts` |
 | `ReservationTransport` | `SdkRunnerTransport` | `livepeer_builder.adapters.sdk` |

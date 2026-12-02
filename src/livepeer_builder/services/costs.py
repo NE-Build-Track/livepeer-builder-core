@@ -24,7 +24,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
@@ -39,6 +39,7 @@ from livepeer_builder.contracts import (
     JobCost,
     Money,
     Operation,
+    PendingTooLong,
     Reconciliation,
     ResourceRef,
     SetAsideUsage,
@@ -57,6 +58,7 @@ from livepeer_builder.protocols import (
     CostRepo,
     CostSnapshot,
     JobRepo,
+    PendingCostReads,
     UsageSource,
 )
 from livepeer_builder.services.cost_classes import ENDED as _ENDED
@@ -151,6 +153,9 @@ class CostSyncWorker:
         return len(recorded)
 
 
+_PendingCount = tuple[int, float | None]  # ended jobs pending past the threshold, the oldest's age in seconds
+
+
 class CostService:
     def __init__(
         self,
@@ -160,6 +165,7 @@ class CostService:
         worker: CostSyncWorker | None = None,
         allowances: AllowanceReader | None = None,
         interval_s: float = 30.0,
+        pending_alert_s: float = 3600.0,
     ) -> None:
         self._store = store
         self._policy = policy
@@ -167,6 +173,9 @@ class CostService:
         self._worker = worker
         self._allowances = allowances
         self._interval_s = interval_s
+        self._pending_alert_s = pending_alert_s  # LPB_COST_PENDING_ALERT_S (ISS-28, Q4)
+        # ended jobs whose cost stayed pending past it, and how long ago the oldest ended: as of the last sync
+        self.pending_too_long: _PendingCount | None = None
         self.last_synced_at: datetime | None = None
         self.last_error: FailureCode | None = None
         self.set_aside_rows: int | None = None  # every usage row left out so far, as of the last sync
@@ -199,8 +208,28 @@ class CostService:
             found = await self._store.job_for_projection(job.id)  # reloaded with its evidence version
             if found is not None:
                 await self._refresh_projection(*found)
+        self.pending_too_long = await self._pending_too_long(self.pending_too_long)
         self.last_synced_at, self.last_error = self._clock.now(), None
         return report.model_copy(update={"jobs_updated": len(jobs)})
+
+    async def _pending_too_long(
+        self, known: tuple[int, float | None] | None
+    ) -> tuple[int, float | None] | None:
+        """For health: how many ended jobs' costs stayed pending past the threshold, and the oldest's age.
+        ``None`` with a store that cannot count them; the last count when it fails to (health alone reads
+        it, so the sync does not fail for it)."""
+        if not isinstance(self._store, PendingCostReads):
+            return None
+        now = self._clock.now()
+        try:
+            count, oldest = await self._store.pending_costs_ended_before(now - self._threshold, limit=1)
+        except Exception:
+            return known
+        return count, ((now - oldest[0][1]).total_seconds() if oldest else None)
+
+    @property
+    def _threshold(self) -> timedelta:
+        return timedelta(seconds=self._pending_alert_s)
 
     async def sync_now(self, admin: ActorContext) -> SyncReport:
         """Operator-triggered sync (the background loop calls sync_once directly)."""
@@ -317,6 +346,10 @@ class CostService:
             spent = (await self._allowances.read_allowance(allocation_id)).spent
         except ProviderUnavailable:
             spent = None
+        count, overdue = 0, list[tuple[UUID, datetime]]()
+        if isinstance(self._store, PendingCostReads):  # Q4: reported beside the classes, which they are in
+            cutoff = self._clock.now() - self._threshold
+            count, overdue = await self._store.pending_costs_ended_before(cutoff, tenant_id, actor_id)
         return Reconciliation(
             tenant_id=tenant_id,
             actor_id=actor_id,
@@ -326,6 +359,8 @@ class CostService:
             by_class=by_class,
             unattributed=unattributed,
             balanced=_balanced(spent, [*by_class.values(), unattributed]),
+            pending_too_long=tuple(PendingTooLong(job_id=job_id, ended_at=at) for job_id, at in overdue),
+            pending_too_long_count=count,
         )
 
     async def _compute(self, job: Job) -> JobCost:

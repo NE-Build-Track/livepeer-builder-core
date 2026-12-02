@@ -1454,6 +1454,13 @@ Settlement (winning-ticket redemption) is a separate operator-level figure and n
 recorded session lacks rows), `observed`, `corrected` (the total changed after it was first observed, for
 example a metered session that signed again).
 
+A cost that stays `pending` after its job ended waits for usage that has not arrived or not matched. That
+is normal for a while; past `LPB_COST_PENDING_ALERT_S` (an hour by default) it is reported (ISS-28, D71
+Q4): health counts such jobs and the oldest's age (`costs_pending_too_long`, `oldest_pending_cost_s`, as
+of the last cost sync), and reconciliation lists them, the oldest first and at most 100
+(`pending_too_long`, each `reporting` / `admin`, and `pending_too_long_count`). Neither changes the job
+or its cost class: the usage may still come, and an operator looks at the usage feed when it does not.
+
 Only cost sync stores projections (`lpb_cost_projections`), and only for jobs that have ended: a
 running job may still pay, so a projection of it would go stale (#33). Every read (`for_job`,
 `recent`, `summary`, reconciliation) computes live any job no projection covers yet, running or ended

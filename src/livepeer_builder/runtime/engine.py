@@ -173,6 +173,7 @@ class BuilderEngine:
 
     def health(self) -> EngineHealth:
         snapshot = self.discovery.snapshot
+        pending = self.costs.pending_too_long  # as of the last cost sync (ISS-28, Q4)
         return EngineHealth(
             role=self.role,
             ready=snapshot.last_attempt_at is not None,
@@ -182,6 +183,8 @@ class BuilderEngine:
             cost_sync_at=self.costs.last_synced_at,
             cost_sync_error=self.costs.last_error,
             cost_sync_set_aside=self.costs.set_aside_rows,
+            costs_pending_too_long=None if pending is None else pending[0],
+            oldest_pending_cost_s=None if pending is None else pending[1],
             running_jobs=self.admission.running,
             queued_jobs=self.jobs.worker.queued_jobs,
             oldest_queued_s=self.jobs.worker.oldest_queued_s,

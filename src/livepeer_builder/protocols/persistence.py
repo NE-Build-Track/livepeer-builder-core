@@ -309,6 +309,25 @@ class SessionRepo(Protocol):
 
 
 @runtime_checkable
+class PendingCostReads(Protocol):
+    """Optional for a store: the ended jobs whose cost is still ``pending`` (ISS-28, D71 Q4). The packaged
+    SQL store has it; with a supplied store without it, health and reconciliation report none."""
+
+    async def pending_costs_ended_before(
+        self,
+        ended_before: datetime,
+        tenant_id: str | None = None,
+        actor_id: str | None = None,
+        limit: int = 100,
+    ) -> tuple[int, list[tuple[UUID, datetime]]]:
+        """How many jobs ended before ``ended_before`` with a cost still pending, and the oldest ``limit`` of
+        them with when each ended. Pending is what cost classification says: a manifest that is not
+        ``unpaid`` and is ``unmatched``, or ``matched`` with no applied usage row yet. Every tenant's when
+        ``tenant_id`` is ``None``; one actor's when ``actor_id`` is given."""
+        ...
+
+
+@runtime_checkable
 class UsageSetAsideRepo(Protocol):
     """Optional for a store: where cost sync records the usage rows it left out (#114, C13). The packaged
     SQL store has it. A supplied store without it still syncs: such a row is left out and logged once per

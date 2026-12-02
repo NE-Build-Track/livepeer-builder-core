@@ -2,7 +2,7 @@
 
 The wallet report says whether the clearinghouse's signer answers. The engine asks with the call every
 paid job starts with, ``POST /sign-orchestrator-info`` at the root of the signer address: it needs no
-credential at the pin (livepeer/node ``eee09c4``, ``signer/service.go``), signs no payment and costs
+credential at the pin (livepeer/node ``889d0fa``, ``signer/service.go``), signs no payment and costs
 nothing. The signer's own ``/readyz`` is on its metrics listener, which the engine is not given.
 
 The payment SDK remembers a signer's identity for the life of the process. The probe does not use what

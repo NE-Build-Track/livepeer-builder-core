@@ -183,16 +183,16 @@ that fails `finish_job` once (failed final save); `FixedClock`; the SDK's `PAYME
 **Starter test:** an unpaid `no_offering` job is `capacity` / `retry`.
 
 ```text
-[ ] no_offering → capacity / retry
-[ ] every runner refused, nothing paid → capacity / retry; after a paid failover → final
-[ ] runner 4xx → validation / fix_request; runner 5xx → execution / final
+[x] no_offering → capacity / retry
+[x] every runner refused, nothing paid → capacity / retry; after a paid failover → final
+[x] runner 4xx → validation / fix_request; runner 5xx → execution / final
 [ ] paid timeout → uncertain / check; unpaid timeout after send → failed / check; connect-phase → retry (Q2)
 [ ] signer 402 and 403 → payment / operator; signer 5xx before signing → payment / retry (ISS-12)
-[ ] payment_unknown → uncertain / check
-[ ] property: a job with any paid attempt is never retry; every uncertain job is check
-[ ] restart with an in_flight paid attempt → interrupted/restart, uncertain, check
+[x] payment_unknown → uncertain / check
+[x] property: a job with any paid attempt is never retry; every uncertain job is check
+[x] restart with an in_flight paid attempt → interrupted/restart, uncertain, check
 [ ] failed final save after a 2xx: restart gives interrupted/final_save_failed, uncertain, attempt kept succeeded
-[ ] failed final save: cost class uncertain (Q1)
+[x] failed final save: cost class uncertain (Q1)
 [ ] usage confirming an unknown session leaves an uncertain job uncertain (no success from payment)
 [ ] finish_job on an ended job changes nothing (store, both backends)
 [ ] stream: each D34–D40 end gives the documented category and recovery

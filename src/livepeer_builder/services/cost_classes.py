@@ -94,17 +94,15 @@ def _ended_class(
 
 
 def _delivered(job: Job) -> bool:
-    """Whether the answer of the job's succeeded attempt reached its owner.
+    """Whether the answer of the job's succeeded attempt reached its owner: only when the job succeeded.
+    The cost follows the job (D71 (1), ISS-28).
 
     An async job's owner reads the answer from where the engine stored it, in the transaction that
-    ended the job ``succeeded``. So a succeeded attempt on an async job that ended any other way is paid
-    for and not delivered, and the cost follows the job (D69 (4)): the answer was too large to store
-    (``result_not_stored``), the write of the job's end failed, or the engine stopped between the
-    answer and that write. An immediate job's answer went to the caller that waited for it: its
-    succeeded attempt is delivered, whatever became of the job's own record."""
-    if job.mode == "async":
-        return job.state == "succeeded"
-    return job.failure is None or job.failure.kind != "result_not_stored"
+    ended the job ``succeeded`` (D69 (4)). An immediate job's answer goes to its caller only after the
+    write of the job's end: when that write fails, the caller gets an error, and the job is resolved
+    ``interrupted`` with reason ``final_save_failed`` (G3). Either way a succeeded attempt on a job that
+    did not succeed was paid for and not delivered."""
+    return job.state == "succeeded"
 
 
 def _status(running: bool, attempts: Sequence[AttemptCost]) -> CostStatus:

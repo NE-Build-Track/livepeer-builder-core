@@ -905,7 +905,10 @@
                   "allowance_exhausted",
                   "signer_unavailable",
                   "signer_unknown",
-                  "cancelled"
+                  "cancelled",
+                  "restart",
+                  "final_save_failed",
+                  "queue_expired"
                 ],
                 "type": "string"
               },
@@ -1097,6 +1100,27 @@
             ],
             "title": "Capability"
           },
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "validation",
+                  "access",
+                  "capacity",
+                  "execution",
+                  "payment",
+                  "reporting"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the failure is about (ISS-28): ``None`` for a job that has not failed.",
+            "readOnly": true,
+            "title": "Category"
+          },
           "completed_at": {
             "anyOf": [
               {
@@ -1158,6 +1182,27 @@
               }
             ],
             "title": "Operation Ref"
+          },
+          "recovery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "retry",
+                  "resume",
+                  "check",
+                  "fix_request",
+                  "admin",
+                  "final"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is safe next (ISS-28): ``resume`` for a queued job; ``None`` for one running or succeeded.",
+            "readOnly": true,
+            "title": "Recovery"
           },
           "result": {
             "anyOf": [
@@ -1222,7 +1267,9 @@
           "result",
           "usage",
           "created_at",
-          "completed_at"
+          "completed_at",
+          "category",
+          "recovery"
         ],
         "title": "Job",
         "type": "object"

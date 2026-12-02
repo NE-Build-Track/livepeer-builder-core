@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, computed_field, field_validator, model_validator
 
 from livepeer_builder.contracts.common import Contract, StoredText
 from livepeer_builder.contracts.http import request_headers, request_path
@@ -182,18 +182,46 @@ FailureKind = Literal[
 # reached, or failed, before anything was signed. "signer_unknown": it was asked and gave no answer, so
 # it may have charged.
 PaymentReason = Literal["not_authorized", "allowance_exhausted", "signer_unavailable", "signer_unknown"]
-# Why a job failed, where its kind alone does not say: a payment reason, or "cancelled", the caller's
-# cancel of a job that was still queued (D69, ISS-26). Nothing ran and nothing was paid.
+# Why a job failed, where its kind alone does not say: a payment reason (D58); "cancelled", the caller's
+# cancel of a job that was still queued (D69, ISS-26), when nothing ran and nothing was paid; and, since
+# ISS-28 (D71), why a job was ``interrupted`` ("restart": the engine stopped while it ran;
+# "final_save_failed": the runner answered and the engine lost the job's end) and why a queued job failed
+# ``no_capacity`` ("queue_expired": it waited ``LPB_ASYNC_QUEUE_TTL_S`` and was never dispatched).
 FailureReason = Literal[
-    "not_authorized", "allowance_exhausted", "signer_unavailable", "signer_unknown", "cancelled"
+    "not_authorized",
+    "allowance_exhausted",
+    "signer_unavailable",
+    "signer_unknown",
+    "cancelled",
+    "restart",
+    "final_save_failed",
+    "queue_expired",
 ]
-_REASON_KINDS: dict[str, FailureKind] = {"signer_unknown": "payment_unknown", "cancelled": "abandoned"}
+_REASON_KINDS: dict[str, FailureKind] = {
+    "signer_unknown": "payment_unknown",
+    "cancelled": "abandoned",
+    "restart": "interrupted",
+    "final_save_failed": "interrupted",
+    "queue_expired": "no_capacity",
+}
 
 
 def reason_fits(kind: FailureKind, reason: FailureReason) -> bool:
-    """``signer_unknown`` belongs to ``payment_unknown`` and ``cancelled`` to ``abandoned`` (the caller
-    gave the job up); every other reason belongs to ``payment`` (D58)."""
+    """``signer_unknown`` belongs to ``payment_unknown``, ``cancelled`` to ``abandoned`` (the caller gave
+    the job up), ``restart`` and ``final_save_failed`` to ``interrupted``, and ``queue_expired`` to
+    ``no_capacity``; every other reason belongs to ``payment`` (D58)."""
     return kind == _REASON_KINDS.get(reason, "payment")
+
+
+# What a failure is about (ISS-28, D71), read from the job's own record: ``Job.category``.
+FailureCategory = Literal["validation", "access", "capacity", "execution", "payment", "reporting"]
+# What is safe next (ISS-28, D71): ``Job.recovery``. "retry": nothing reached a runner and nothing was paid,
+# so the same ``operation_ref`` dispatches again. "resume": the engine runs it by itself (a queued job).
+# "check": it may have run or been paid; read the job and its cost before sending anything again.
+# "fix_request": the request is wrong for this runner. "admin": an admin must act first (allot or top up an
+# allocation, re-authorize). "final": it ran and failed, or was given up; new work is the caller's choice.
+Recovery = Literal["retry", "resume", "check", "fix_request", "admin", "final"]
+_DERIVED = frozenset({"category", "recovery"})
 
 
 class Failure(Contract):
@@ -202,7 +230,7 @@ class Failure(Contract):
     status_code: int | None = None  # the runner's own status, or the signer's for a payment failure
     body: str | None = None  # the runner's own words, bounded; never the signer's (D58)
     payment_sent: bool = False
-    reason: FailureReason | None = None  # payment failures (D58) and a cancelled job (D69)
+    reason: FailureReason | None = None  # payment failures (D58), a cancel (D69), and since ISS-28 (D71)
 
     @model_validator(mode="after")
     def _reason_fits_kind(self) -> "Failure":
@@ -256,6 +284,31 @@ class Job(Contract):
     # When a worker claimed an async job (ISS-26): its timeout_s counts from here. None while it is queued,
     # and for an immediate job, which starts when it is created.
     started_at: datetime | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derived_fields_are_not_input(cls, data: Any) -> Any:
+        """``category`` and ``recovery`` are computed from the rest of the job, so a job read back from its
+        own JSON drops them and computes them again."""
+        if isinstance(data, dict) and not _DERIVED.isdisjoint(data):
+            return {key: value for key, value in data.items() if key not in _DERIVED}
+        return data
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def category(self) -> FailureCategory | None:
+        """What the failure is about (ISS-28): ``None`` for a job that has not failed."""
+        from livepeer_builder.contracts.recovery import classify  # it reads Job: imported when first used
+
+        return classify(self)[0]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def recovery(self) -> Recovery | None:
+        """What is safe next (ISS-28): ``resume`` for a queued job; ``None`` for one running or succeeded."""
+        from livepeer_builder.contracts.recovery import classify
+
+        return classify(self)[1]
 
 
 class RunnerReply(Contract):

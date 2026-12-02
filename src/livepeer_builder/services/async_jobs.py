@@ -305,7 +305,7 @@ class AsyncJobWorker:
         now = self._clock.now()
         limit = self.limits.queue_ttl_s
         message = f"the job was not dispatched within the queue's time limit ({limit:g} s)"
-        failure = Failure(kind="no_capacity", message=message)
+        failure = Failure(kind="no_capacity", message=message, reason="queue_expired")
         ended = await self._store.expire_queued(now - timedelta(seconds=limit), failure, now)
         if ended:
             _LOG.warning("queued jobs expired", extra={"event": "jobs.queue_expired", "count": ended})

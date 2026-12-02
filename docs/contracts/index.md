@@ -18,6 +18,24 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to failure categories and recovery (ISS-28)
+
+Every job now says what its failure is about (`category`) and what is safe next (`recovery`), read from
+its own record ([engine.md](engine.md#category-and-recovery)). The two fields are additive. Three new
+failure reasons and one changed cost class are what an application may have to look at.
+
+| What | Before | Now |
+| --- | --- | --- |
+| `Job` (in-process, REST, OpenAPI, FakeEngine) | | `category` and `recovery`, computed and never stored. A `Job` read back from its own JSON drops them and computes them again |
+| `Failure.reason` (`FailureReason`) | The four payment reasons and `cancelled` | Also `restart` and `final_save_failed` on `interrupted`, and `queue_expired` on `no_capacity`. A `match` on the reason needs a case for each, or a default |
+| A job whose runner answered and whose end the engine lost (the final write failed, or the engine stopped before it) | Resolved at the next start as `interrupted`, `uncertain` only when paid. An immediate job's paid attempt cost `delivered`, billable, although its caller got an error | `interrupted` / `final_save_failed`, always `uncertain`, `reporting` / `check`. The attempt cost `uncertain`: a succeeded attempt is `delivered` only when its job succeeded (D71 (1); [payments.md](payments.md#cost-classification)) |
+| A restart | `interrupted`, no reason | `interrupted` / `restart` |
+| A queued job that waited `LPB_ASYNC_QUEUE_TTL_S` | `no_capacity`, no reason | `no_capacity` / `queue_expired` |
+| Schema | Revision 0017 | 0018: no table and no column. A downgrade sets the three new reasons to `null` ([persistence.md](persistence.md#migrations)) |
+
+Jobs that ended before the upgrade keep the reason they had (none for these three) and read their
+`category` and `recovery` from their kind.
+
 ## Upgrading to query names that are refused (#158)
 
 On 29 November 2026 every route the engine registers began to refuse a query name it does not declare:

@@ -256,6 +256,8 @@ async def test_a_job_that_cannot_be_claimed_does_not_hold_up_the_jobs_behind_it(
     expired = await engine.jobs.get(alice, broken.id)
     assert expired.failure is not None
     assert (expired.state, expired.failure.kind, expired.attempts) == ("failed", "no_capacity", ())
+    assert expired.failure.reason == "queue_expired"
+    assert (expired.category, expired.recovery) == ("capacity", "retry")
 
 
 async def test_a_job_stopped_with_its_claims_used_up_ends_as_a_restart_would_end_it(

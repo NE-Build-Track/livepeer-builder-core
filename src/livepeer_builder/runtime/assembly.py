@@ -63,6 +63,7 @@ from livepeer_builder.services.keys import KeyService
 from livepeer_builder.services.ledger import OperationLedger
 from livepeer_builder.services.payments import PaymentsService
 from livepeer_builder.services.policy import DefaultPolicy
+from livepeer_builder.services.redaction import ManifestRedaction
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
 from livepeer_builder.services.runner_list import RunnerList
 from livepeer_builder.services.sessions import SessionService
@@ -373,10 +374,13 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
             drain_timeout_s=settings.async_drain_timeout_s,
         ),
     )
+    secret_key = settings.secret_key.get_secret_value() if settings.secret_key else None
+    redaction = ManifestRedaction.keyed_by(secret_key)  # what a reader sees of a session job (P2)
     jobs = JobService(
-        parts.store, dispatcher, parts.transport, parts.policy, admission, parts.clock, stream_limits, worker
-    )
-    session_service = built_sessions(settings, parts, dispatcher, runs_jobs)
+        parts.store, dispatcher, parts.transport, parts.policy, admission, parts.clock, stream_limits, worker,
+        redaction,
+    )  # fmt: skip
+    session_service = built_sessions(settings, parts, dispatcher, runs_jobs, redaction)
     # Cost sync attributes the provider's usage to this engine's jobs: an engine that runs none has no
     # worker. A tenant's usage route reads the provider itself (TenantUsage, above).
     source = parts.usage_source if runs_jobs else None

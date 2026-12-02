@@ -94,7 +94,8 @@ async def test_a_session_opens_on_a_persistent_runner_and_its_job_holds_the_rese
     assert (session.state, session.proxy_path) == ("open", f"/v1/sessions/{session.id}/app")
     job = await engine.jobs.get(ALICE, session.job_id)
     assert (job.mode, job.state, [a.outcome for a in job.attempts]) == ("session", "running", ["succeeded"])
-    assert job.attempts[0].sessions[0].manifest_id == "manifest-1"  # the payment evidence, as a job's
+    evidence = await engine.jobs.get(ADMIN, session.job_id)  # its owner reads a keyed hash (P2)
+    assert evidence.attempts[0].sessions[0].manifest_id == "manifest-1"  # the payment evidence, as a job's
     shown = session.model_dump_json() + job.model_dump_json()
     assert held.app_url not in shown and held.control_url not in shown  # P2: never on a record
     assert transport.calls == [(persistent().url, transport.calls[0][1])]

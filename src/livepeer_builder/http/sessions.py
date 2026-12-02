@@ -40,21 +40,21 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
     """Add the session routes to ``app``; the proxy only when the engine runs its own sessions."""
     Actor = Annotated[ActorContext, Depends(actor_dependency(engine))]
 
-    @app.post("/v1/sessions", response_model=Session)
+    @app.post("/v1/sessions")
     async def open_session(actor: Actor, body: SessionRequest, response: Response) -> Session:
         return replay(response, await engine.sessions.open(actor, body))
 
-    @app.get("/v1/sessions", response_model=list[Session])
+    @app.get("/v1/sessions")
     async def list_sessions(
         actor: Actor, limit: Annotated[int, Query(ge=1, le=500)] = 50, before: QueryInstant = None
     ) -> list[Session]:
         return list(await engine.sessions.list_sessions(actor, limit=limit, before=before))
 
-    @app.get("/v1/sessions/{session_id}", response_model=Session)
+    @app.get("/v1/sessions/{session_id}")
     async def get_session(actor: Actor, session_id: UUID) -> Session:
         return await engine.sessions.get(actor, session_id)
 
-    @app.post("/v1/sessions/{session_id}/close", response_model=Session)
+    @app.post("/v1/sessions/{session_id}/close")
     async def close_session(actor: Actor, session_id: UUID) -> Session:
         return await engine.sessions.close(actor, session_id)
 

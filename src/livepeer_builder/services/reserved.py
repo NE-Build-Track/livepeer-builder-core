@@ -22,24 +22,28 @@ class ReservedEventFeed:
         )
 
 
+def _sessions_reserved() -> NotImplementedInMilestone:
+    return NotImplementedInMilestone("persistent sessions", "M4", "ISS-27")
+
+
 class ReservedSessions:
     """SessionManager placeholder, for a fake or a supplied engine part without sessions. The engine's
     own is ``services/sessions.py`` (ISS-27)."""
 
     async def open(self, actor: ActorContext, request: SessionRequest) -> Session:
         del actor, request
-        raise NotImplementedInMilestone("persistent sessions", "M4", "ISS-27")
+        raise _sessions_reserved()
 
     async def close(self, actor: ActorContext, session_id: UUID) -> Session:
         del actor, session_id
-        raise NotImplementedInMilestone("persistent sessions", "M4", "ISS-27")
+        raise _sessions_reserved()
 
     async def get(self, actor: ActorContext, session_id: UUID) -> Session:
         del actor, session_id
-        raise NotImplementedInMilestone("persistent sessions", "M4", "ISS-27")
+        raise _sessions_reserved()
 
     async def list_sessions(
         self, actor: ActorContext, *, limit: int = 50, before: datetime | None = None
     ) -> Sequence[Session]:
         del actor, limit, before
-        raise NotImplementedInMilestone("persistent sessions", "M4", "ISS-27")
+        raise _sessions_reserved()

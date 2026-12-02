@@ -24,6 +24,16 @@ _LOG = logging.getLogger(__name__)
 # livepeer-node's collectors reject a stamp this far ahead (discovery/shared/inventory.go, ClockSkew).
 # The engine is deliberately looser: such a rate is kept, with the poll time instead of the stamp.
 _CLOCK_SKEW = timedelta(seconds=30)
+PERSISTENT = "persistent"  # the Runner.mode of a runner that a session reserves (ISS-27)
+
+
+def job_runners(runners: Sequence[Runner]) -> list[Runner]:
+    """The runners a job may be sent to: all but the persistent ones (ISS-27, defect P1).
+
+    A persistent runner's URL is its orchestrator's reserve route (livepeer/node
+    ``/apps/{runner_id}/session``): a job sent there would reserve a paid session and hand its caller the
+    session's addresses. Any other ``mode``, none included, runs jobs as it always has."""
+    return [runner for runner in runners if runner.mode != PERSISTENT]
 
 
 class MostCapacityFirst:

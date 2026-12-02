@@ -1,0 +1,66 @@
+# ISS-27: persistent application endpoints (sessions)
+
+## Status
+
+- **Owners:** Mike decides and reviews; John owns the engine design.
+- **Ticket:** ISS-27
+  ([Network-Engineering-SPE#41](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/41)), amended
+  on 13 November 2026 (the runner contract v1 criterion moved to ISS-48).
+- **Guide:** [iss-27-persistent-endpoints.md](../../design-docs/m4-guides/iss-27-persistent-endpoints.md),
+  with its test plan marked as slices land.
+- **Decisions:** D70 in [m4-decisions.md](../../design-docs/m4-decisions.md), and the guide's amendment of
+  18 November 2026 (sessions are the work half's; `tenant_id`).
+- **Branches:** one pull request per slice of the guide, stacked with ISS-28, ISS-29 and ISS-30 in
+  dependency order, each based on the one before it: P1 (`tasks/m4/iss-27-p1-persistent-runners`, on
+  `releases/m4`), then the reservation adapter, the session service, the routes and the WebSocket relay.
+- **Progress:** slice 1 of 5 (defect P1) is built.
+
+## Goal
+
+An actor opens a session on a persistent runner and uses it through the engine. The engine reserves the
+runner with one paid reservation, keeps it funded through the SDK's payment loop, proxies HTTP, SSE and
+WebSocket traffic to it, and ends it, while the job, its payment references and its cost stay owned and
+readable like any other job. No caller ever holds the session's runner addresses.
+
+## Acceptance
+
+From ISS-27, as amended on 13 November 2026.
+
+- [ ] Invoke supported discovered persistent endpoints with the agreed inputs and results contract, and
+  keep owned job, result and payment references.
+- [ ] Demonstrate a representative endpoint (`realtime-transcription`, or the agreed CPU-only WebSocket
+  runner, D70 point 4), and distinguish it from queued completion (ISS-26) and continuous streaming
+  (stretch scope).
+
+## Progress
+
+- [x] **13 November 2026.** Q1 to Q8 are locked (D70).
+- [x] **2 December 2026, slice 1: defect P1.** A job is never sent to a persistent runner, whose
+  address is its orchestrator's reserve route. Immediate, streamed and queued jobs leave persistent
+  runners out before their first attempt (`services/discovery.py` `job_runners`, used by
+  `services/job_runners.py`); an app only persistent runners serve fails `no_offering`, unpaid, with a
+  message to open a session, and a queued job for it waits. The catalog and the runner list still show
+  persistent runners. The FakeEngine records its attempt on a runner that takes jobs. Shown by
+  `tests/unit/test_persistent_runners.py` and `test_async_waiting.py`.
+- [ ] Slice 2: `adapters/reservation.py`, the engine-owned reserve over the paid call, reading the SDK
+  loop's result.
+- [ ] Slice 3: `SessionService`, the store, limits, endings, recovery, the embedded `SessionManager` and
+  the FakeEngine's parity.
+- [ ] Slice 4: the REST routes, the HTTP and SSE proxy, P2 redaction, the documents.
+- [ ] Slice 5: the WebSocket relay, `websockets` in `[server]`, and the live evidence.
+
+## Decision log
+
+- **13 November 2026, D70.** Q1 to Q8: the session core, the HTTP, SSE and WebSocket proxy,
+  `realtime-transcription` and the embedded `SessionManager`; engine `start` and `end` frames on a
+  relayed socket; `jobs.run` opens a session; the job's mode is `session` and a repeated open returns the
+  existing session; non-admin reads show a keyed hash for `manifest_id`; the matching fallback is built
+  only if a live run shows several Batteries sessions for one manifest; funding failures are what the
+  SDK loop reports. Source: Mike.
+- **18 November 2026.** Sessions are the work half's, and `application_id` is `tenant_id`. Source: the
+  guide's amendment (D82 to D86).
+- **2 December 2026, where the guide is silent (P1).** A queued job whose app only persistent runners
+  serve waits, as one whose app no runner serves does, rather than failing at the first claim: discovery
+  can list a runner that takes jobs later, and the queue's time limit bounds the wait. A runner whose
+  `mode` is missing or one the engine does not know still takes jobs (D63 forwards it unchanged); only
+  `persistent` is left out. Source: this pull request, for Mike's review.

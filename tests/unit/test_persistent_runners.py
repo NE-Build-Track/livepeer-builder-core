@@ -1,0 +1,111 @@
+"""ISS-27, defect P1: a job is never sent to a persistent runner.
+
+A persistent runner's discovery URL is its orchestrator's reserve route (livepeer/node
+``/apps/{runner_id}/session``). The job path never read a runner's ``mode``, so a job for an app that a
+persistent runner serves could be sent there: the paid request reserved a session, the caller got the
+session's ``app_url`` and ``control_url`` in the reply (which D9 keeps from callers), and funding stopped
+when the reply ended. Now every job, immediate, streamed or queued, leaves persistent runners out before
+its first attempt. An app that only persistent runners serve fails ``no_offering``, unpaid, with a message
+that says to open a session, and a queued job for it waits as one whose app no runner serves does
+(``test_async_waiting.py``). The catalog and an actor's runner list still show persistent runners: a
+session (ISS-27) is opened on them.
+"""
+
+import pytest
+
+from livepeer_builder.contracts import JobRequest, Runner
+from livepeer_builder.errors import JobFailed
+from livepeer_builder.testing import FakeEngine, ScriptedStreamTransport, ScriptedTransport
+from tests.unit.discovery_wire import ALICE, document
+from tests.unit.test_zero_capacity import APP, PRICED, engine_offering, refusal
+
+ORCHESTRATOR = "https://orch.example"
+SINGLE_SHOT_URL = f"{ORCHESTRATOR}/apps/batch/app"
+PERSISTENT_URL = f"{ORCHESTRATOR}/apps/live/session"  # the reserve route, as livepeer/node advertises it
+
+
+def runner(url: str, mode: str | None, **fields: object) -> dict[str, object]:
+    record: dict[str, object] = {"url": url, "app": APP, "observed_at": "2026-10-22T17:05:00Z", **fields}
+    if mode is not None:
+        record["mode"] = mode
+    return record
+
+
+# A persistent runner with more room than the single-shot one, so selection would try it first.
+PERSISTENT = runner(PERSISTENT_URL, "persistent", capacity_available=8, price_info=PRICED)
+SINGLE_SHOT = runner(SINGLE_SHOT_URL, "single-shot", capacity_available=1, price_info=PRICED)
+PERSISTENT_ONLY = document(PERSISTENT, address=ORCHESTRATOR)
+BOTH = document(PERSISTENT, SINGLE_SHOT, address=ORCHESTRATOR)
+
+
+def sent_to(transport: ScriptedTransport) -> list[str]:
+    return [url for url, _ in transport.calls]
+
+
+async def test_a_job_for_an_app_only_persistent_runners_serve_fails_no_offering_and_nothing_is_sent() -> None:
+    transport = ScriptedTransport()
+    async with engine_offering(PERSISTENT_ONLY, transport) as engine:
+        with pytest.raises(JobFailed, match="open a session") as failed:
+            await engine.jobs.run(ALICE, JobRequest(app=APP))
+    job = failed.value.job
+    assert job.failure is not None
+    assert (job.failure.kind, job.failure.payment_sent, job.attempts) == ("no_offering", False, ())
+    assert transport.calls == []  # no reserve request, so nothing was signed
+
+
+async def test_a_job_for_an_app_with_both_kinds_of_runner_goes_to_the_single_shot_one() -> None:
+    transport = ScriptedTransport(steps=[ScriptedTransport.ok()])
+    async with engine_offering(BOTH, transport) as engine:
+        result = await engine.jobs.run(ALICE, JobRequest(app=APP))
+    assert result.job.state == "succeeded"
+    assert sent_to(transport) == [SINGLE_SHOT_URL]
+    assert [attempt.runner_url for attempt in result.job.attempts] == [SINGLE_SHOT_URL]
+
+
+async def test_failover_never_reaches_a_persistent_runner() -> None:
+    transport = ScriptedTransport(steps=[refusal(), ScriptedTransport.ok()])
+    async with engine_offering(BOTH, transport) as engine:
+        with pytest.raises(JobFailed) as failed:
+            await engine.jobs.run(ALICE, JobRequest(app=APP, max_attempts=2))
+    assert failed.value.job.failure is not None and failed.value.job.failure.kind == "refused"
+    assert sent_to(transport) == [SINGLE_SHOT_URL]
+
+
+async def test_a_stream_for_an_app_only_persistent_runners_serve_fails_no_offering() -> None:
+    transport = ScriptedStreamTransport()
+    async with engine_offering(PERSISTENT_ONLY, transport) as engine:
+        streaming = engine.jobs.streaming
+        assert streaming is not None
+        with pytest.raises(JobFailed, match="open a session") as failed:
+            await streaming.stream(ALICE, JobRequest(app=APP))
+    assert failed.value.job.failure is not None and failed.value.job.failure.kind == "no_offering"
+    assert transport.calls == []
+
+
+@pytest.mark.parametrize("mode", [None, "single-shot", "batch"], ids=["no mode", "single-shot", "unknown"])
+async def test_a_runner_of_any_other_mode_runs_jobs_as_before(mode: str | None) -> None:
+    """Only ``persistent`` is left out: a mode the engine does not know is forwarded unchanged (D63)."""
+    transport = ScriptedTransport(steps=[ScriptedTransport.ok()])
+    inventory = document(runner(SINGLE_SHOT_URL, mode, price_info=PRICED), address=ORCHESTRATOR)
+    async with engine_offering(inventory, transport) as engine:
+        result = await engine.jobs.run(ALICE, JobRequest(app=APP))
+    assert (result.job.state, sent_to(transport)) == ("succeeded", [SINGLE_SHOT_URL])
+
+
+async def test_the_catalog_and_the_runner_list_still_show_persistent_runners() -> None:
+    async with engine_offering(BOTH, ScriptedTransport()) as engine:
+        listed = engine.discovery.runners(ALICE, APP)
+        (offering,) = engine.discovery.offerings(app=APP)
+    assert sorted(item.url for item in listed) == sorted([PERSISTENT_URL, SINGLE_SHOT_URL])
+    assert offering.modes == ("persistent", "single-shot")
+
+
+async def test_the_fake_engine_records_its_attempt_on_a_runner_that_takes_jobs() -> None:
+    engine = FakeEngine(
+        runners=[
+            Runner(url=PERSISTENT_URL, app=APP, mode="persistent"),
+            Runner(url=SINGLE_SHOT_URL, app=APP, mode="single-shot"),
+        ]
+    )
+    result = await engine.jobs.run(ALICE, JobRequest(app=APP))
+    assert [attempt.runner_url for attempt in result.job.attempts] == [SINGLE_SHOT_URL]

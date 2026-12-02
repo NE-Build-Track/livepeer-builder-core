@@ -4,7 +4,7 @@ attempt, and so before any payment (D52, D62, #114 C17, ISS-26). ``services/disp
 A job that waits for its answer (an immediate job, a stream) is failed by the first check that says
 no, in the order it always was: no runner listed (``no_offering``), no allocation
 (``not_provisioned``), every runner it would pay full (``no_capacity``), no runner selected
-(``no_offering``).
+(``no_offering``). A persistent runner is never listed for a job: a session reserves it (ISS-27, P1).
 
 A queued job is asked about its actor first, because that is an answer and the rest may pass: an actor
 with no allocation fails the job ``not_provisioned`` whatever the runners say. After that nothing fails
@@ -19,7 +19,7 @@ from uuid import UUID
 from livepeer_builder.contracts import ActorContext, FailureKind, JobRequest, PaymentKey, Runner
 from livepeer_builder.errors import NotProvisioned
 from livepeer_builder.protocols import CredentialResolver, RunnerTransport, SelectionPolicy
-from livepeer_builder.services.discovery import DiscoveryService, capped_first, paid_candidates
+from livepeer_builder.services.discovery import DiscoveryService, capped_first, job_runners, paid_candidates
 from livepeer_builder.services.failover import Candidates
 
 
@@ -63,7 +63,7 @@ class JobRunners:
         It is what can be known without the job's credential, so it is not the last word on one job:
         the async worker still claims one job of such an app each poll interval, and ``choose`` decides
         for that job (ISS-26)."""
-        candidates = self._discovery.candidates(app)
+        candidates = job_runners(self._discovery.candidates(app))
         return not candidates or (self._pays and not paid_candidates(candidates))
 
     async def choose(
@@ -92,9 +92,13 @@ class JobRunners:
         return Candidates(ordered, request.max_attempts, self._max_paid_attempts, job_id), credential
 
     def _listed(self, app: str, queued: bool) -> list[Runner]:
-        candidates = self._discovery.candidates(app)
+        listed = self._discovery.candidates(app)
+        candidates = job_runners(listed)
         if not candidates:
-            _nobody(queued, "no_offering", f"no runner advertises app {app!r}")
+            message = f"no runner advertises app {app!r}"
+            if listed:
+                message = f"only persistent runners serve app {app!r}: open a session to use it"
+            _nobody(queued, "no_offering", message)
         return candidates
 
     async def _provisioned(self, actor: ActorContext) -> PaymentKey:

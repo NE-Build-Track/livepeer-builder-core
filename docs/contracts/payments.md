@@ -941,7 +941,9 @@ left unfinished; a replay of a finished command is not a resume.
   which could not hold it, a bare 500. One such grant, by its id, its name or its status, fails the
   whole tenant list and the whole wallet report with that 502, and is not left out of them (Mike,
   2 December 2026): a list with a grant missing would add up to less than the wallet holds and say
-  nothing of it. Only the page a resumed onboarding searches reads past such a grant.
+  nothing of it. Only the page a resumed onboarding searches reads past such a grant. An
+  allocation's `status` is held to it too, since `GET /v1/allowance` and an actor's read pass it on,
+  and so are the `chain_id`, `contract_address` and `sender` of an escrow account on the wallet report.
   **An id the engine keeps** has to fit its records as well: a new key's `allocation_id` and `id`, and
   the `id` of a tenant's grant, are each at most 200 characters, with no NUL. A key or a grant with any
   other id is the same `ProviderError` ("an allocation id the engine cannot store"), whoever answered it:

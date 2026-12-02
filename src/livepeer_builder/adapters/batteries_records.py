@@ -40,14 +40,14 @@ def grant_from_item(item: dict[str, Any], *, on_a_page: bool = False) -> GrantRe
     page for every search, and the tagged grant on that page was never found. The engine checks the id
     of the grant it takes (``services.grants.tenant_id_of``) before a record or a path names it. A name
     or a status with one is served there the same way: the search reads a grant's tag and no more."""
-    currency = _optional(item, "currency").lower()
+    currency = _optional(item, "currency", text=not on_a_page).lower()
     total_key = "total_usd" if currency == "usd" else "total_eth"
     return GrantRecord(
         id=required(item, "id", text=not on_a_page),
         name=_optional(item, "name", text=not on_a_page),
         status=_optional(item, "status", text=not on_a_page),
         currency=currency.upper() or "USD",
-        total=_optional(item, total_key),
+        total=_optional(item, total_key, text=not on_a_page),
         metadata=_metadata(_optional(item, "metadata")),
     )
 
@@ -115,8 +115,9 @@ def required(body: dict[str, Any], key: str, *, text: bool = True) -> str:
 def _optional(body: dict[str, Any], key: str, *, text: bool = False) -> str:
     """A text the answer may leave out, ``""`` then. One that is no string is never turned into text.
     With ``text``, one with a lone surrogate is an answer the engine cannot read either, as an id with
-    one is (``required``): it is a grant's name or status, which the engine passes on in an answer, and
-    no JSON answer holds it. The tenant list answered a bare 500 for such a name (#158)."""
+    one is (``required``): it is a text the engine passes on in an answer, a grant's name or status or
+    an allocation's status, and no JSON answer holds it. The tenant list answered a bare 500 for such
+    a name, and ``GET /v1/allowance`` for such a status (#158)."""
     value = body.get(key, "")
     if not isinstance(value, str):
         raise ProviderError(200, f"Batteries answered with a {key} that is not a string")
@@ -143,7 +144,7 @@ def allowance_from_body(body: dict[str, Any]) -> Allowance:
     suffix = currency.lower()
     return Allowance(
         allocation_id=required(body, "id"),
-        status=_optional(body, "status"),
+        status=_optional(body, "status", text=True),
         granted=_money(body, f"allocated_{suffix}", currency),
         spent=_money(body, f"spent_{suffix}", currency),
         available=_money(body, f"available_{suffix}", currency),

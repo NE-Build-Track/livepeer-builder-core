@@ -9,6 +9,7 @@ confirmed, as a decimal string. With the listener off, which is Batteries' defau
 The addresses below are made up: no test holds a real one.
 """
 
+import json
 from decimal import Decimal
 from typing import Any
 
@@ -114,13 +115,17 @@ async def test_a_batteries_whose_on_chain_listener_is_off_reports_no_account() -
         [row(block="--1")],
         [row(block="-")],
         None,
+        # Text that is no text: the wallet report's JSON answer could not hold it, a 500 (#158).
+        [row(sender="0x\ud800")],
+        [row(chain_id="42161\ud800")],
+        [row(contract_address="0x\ud800")],
     ],
 )
 async def test_a_report_the_engine_cannot_read_is_an_error_and_never_a_zero(body: Any) -> None:
     """A deposit read as zero, or a report read as empty, would tell a clearinghouse admin the wallet is
     unfunded, or hide that it is. An answer that is not the report is a provider error (HTTP 502)."""
     with pytest.raises(ProviderError) as refused:
-        await client(httpx.Response(200, json=body)).escrow_accounts()
+        await client(httpx.Response(200, content=json.dumps(body).encode())).escrow_accounts()
     assert refused.value.status_code == 200
     assert SENDER not in str(refused.value) and CONTRACT not in str(refused.value)
 

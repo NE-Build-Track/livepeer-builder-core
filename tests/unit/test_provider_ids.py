@@ -211,9 +211,9 @@ def batteries() -> tuple[BatteriesClient, list[str]]:
     def handle(request: httpx.Request) -> httpx.Response:
         paths.append(request.url.raw_path.decode())
         if request.method == "POST" and request.url.raw_path == b"/v1/grants":
-            return httpx.Response(201, json={"id": "g/1"})
+            return httpx.Response(201, json={"id": "g 1&x"})
         if request.method == "GET":
-            return httpx.Response(200, json={"id": "g/1", "status": "active", "currency": "usd"})
+            return httpx.Response(200, json={"id": "g 1&x", "status": "active", "currency": "usd"})
         return httpx.Response(200, json={})
 
     client = httpx.AsyncClient(base_url="https://batteries.test", transport=httpx.MockTransport(handle))
@@ -256,6 +256,9 @@ async def test_every_id_in_a_provider_path_is_one_percent_encoded_segment(
 async def test_a_created_grant_is_read_back_by_its_encoded_id(
     batteries: tuple[BatteriesClient, list[str]],
 ) -> None:
+    """An id a route can name and a path cannot hold as it is: a space and an ampersand. An id with a
+    slash was read back so too, ``g%2F1``; it names no tenant, and is not read back at all now (#158,
+    ``test_a_grant_create_answer_without_a_usable_id_is_a_provider_error_and_nothing_is_read_back``)."""
     client, paths = batteries
     await client.create_grant("ops", USD)
-    assert paths == ["/v1/grants", "/v1/grants/g%2F1"]
+    assert paths == ["/v1/grants", "/v1/grants/g%201%26x"]

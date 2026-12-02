@@ -20,6 +20,14 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to audiences and the MCP resource (ISS-30)
+
+| What | Before | Now |
+| --- | --- | --- |
+| `LPB_JWT_AUDIENCE` | One value | A comma-separated list; a token for any of them is taken. One value reads as before |
+| `JwtSettings.audience` (embedding the JWT adapter) | `str` | `tuple[str, ...]` (a `str` is still taken as one); `mcp` names the MCP path and resource |
+| `LPB_MCP_RESOURCE` | | The MCP endpoint's URL: with `jwt`, RFC 9728 metadata at `/.well-known/oauth-protected-resource{LPB_MCP_PATH}`, `resource_metadata` on MCP's 401, and a token for it is taken at MCP alone, and REST's at REST alone |
+
 ## Upgrading to the MCP endpoint (ISS-30)
 
 Additive, and off by default ([mcp.md](mcp.md)).

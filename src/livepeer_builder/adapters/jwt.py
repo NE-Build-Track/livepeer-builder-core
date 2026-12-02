@@ -18,7 +18,7 @@ import binascii
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -43,7 +43,8 @@ GRANTABLE = frozenset(
 @dataclass(frozen=True)
 class JwtSettings:
     issuer: str
-    audience: str
+    audience: tuple[str, ...]  # REST's: a token for any of them (D73 point 2)
+    mcp: tuple[str, str] | None = None  # (path, resource): MCP takes only its resource, REST the rest (Q2)
     algorithms: tuple[str, ...] = ("RS256", "ES256")
     actor_claim: str = "sub"
     tenant_claim: str | None = None  # exactly one of these (#163 review): the claim naming the tenant,
@@ -325,7 +326,8 @@ class JwtBearerAuthenticator:
             header = jwt.get_unverified_header(token)
         except (jwt.PyJWTError, RecursionError) as exc:  # a nested header is unreadable too (#113, C22)
             raise NotAuthenticated(f"the token's header is invalid: {type(exc).__name__}") from exc
-        claims = await self._verified(token, header)
+        on_mcp = (mcp := self._settings.mcp) is not None and request.path.rstrip("/") == mcp[0]  # Q2
+        claims = await self._verified(token, header, [mcp[1]] if mcp and on_mcp else self._settings.audience)
         return self._actor(claims)
 
     def challenge(self) -> str | None:
@@ -343,7 +345,7 @@ class JwtBearerAuthenticator:
         if not isinstance(kind, str) or kind.lower() not in self._settings.token_types:
             raise NotAuthenticated(f"the token type {kind!r} is not an access token (at+jwt)")
 
-    async def _verified(self, token: str, header: dict[str, Any]) -> dict[str, Any]:
+    async def _verified(self, token: str, header: dict[str, Any], audience: Sequence[str]) -> dict[str, Any]:
         settings = self._settings
         algorithm = header.get("alg")
         if algorithm not in settings.algorithms:
@@ -368,7 +370,7 @@ class JwtBearerAuthenticator:
                 token,
                 signing.key.key,
                 algorithms=[algorithm],
-                audience=settings.audience,
+                audience=[audience] if isinstance(audience, str) else list(audience),  # one, or a list
                 issuer=settings.issuer,
                 leeway=settings.leeway_s,
                 options={"require": _required(settings), "enforce_minimum_key_length": True},
@@ -427,13 +429,12 @@ class JwtBearerAuthenticator:
 
 def jwt_authenticator(settings: EngineSettings, *, timeout_s: float = 3.0) -> JwtBearerAuthenticator:
     """The authenticator ``LPB_AUTH=jwt`` builds from ``LPB_JWT_*``; the caller closes it (``aclose``)."""
-    if settings.jwt_issuer is None or settings.jwt_audience is None:
-        raise ValueError(
-            "LPB_JWT_ISSUER and LPB_JWT_AUDIENCE are required for jwt"
-        )  # the settings check it first
+    if settings.jwt_issuer is None or not settings.jwt_audience:  # the settings check it first
+        raise ValueError("LPB_JWT_ISSUER and LPB_JWT_AUDIENCE are required for jwt")
     config = JwtSettings(
         issuer=settings.jwt_issuer,
         audience=settings.jwt_audience,
+        mcp=(settings.mcp_path, settings.mcp_resource) if settings.mcp_resource else None,
         algorithms=settings.jwt_algorithms,
         actor_claim=settings.jwt_actor_claim,
         tenant_claim=settings.jwt_tenant_claim,

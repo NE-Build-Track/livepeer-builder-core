@@ -169,8 +169,8 @@ Transport and auth
 [ ] an enterprise Authenticator reading another header is honored (no bearer needed)
 [ ] Origin outside LPB_MCP_ALLOWED_ORIGINS: 403; no Origin: allowed            (verify)
 [ ] GET /mcp: 405
-[ ] JWT on: PRM document fields; 401 carries resource_metadata
-[ ] token for the MCP resource accepted; token for another audience refused
+[x] JWT on: PRM document fields; 401 carries resource_metadata
+[x] token for the MCP resource accepted; token for another audience refused
 Tools
 [ ] list_offerings matches GET /v1/offerings
 [ ] get_rates without discover: tool error 403, as REST

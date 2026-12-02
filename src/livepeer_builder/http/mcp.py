@@ -18,7 +18,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from livepeer_builder.api import WorkApi
 from livepeer_builder.config import EngineSettings
@@ -37,6 +38,7 @@ def mount_mcp(app: FastAPI, engine: WorkApi, settings: EngineSettings | None = N
     which shuts the app's lifespan down itself once its requests have ended (``http/server.py``)."""
     try:
         from livepeer_builder.mcp_server import create_mcp_endpoint
+        from livepeer_builder.mcp_server.metadata import metadata_path, protected_resource
     except ImportError as exc:
         raise RuntimeError(MCP_EXTRA_HINT) from exc
     settings = settings or EngineSettings()
@@ -45,6 +47,13 @@ def mount_mcp(app: FastAPI, engine: WorkApi, settings: EngineSettings | None = N
     listener = getattr(app.state, "listener", None)
     endpoint = create_mcp_endpoint(engine, settings, accepts=None if listener is None else listener.check)
     app.router.add_route(settings.mcp_path, endpoint.asgi, include_in_schema=False)  # type: ignore[arg-type]
+    document = protected_resource(settings)
+    if document is not None:  # RFC 9728, with JWT and LPB_MCP_RESOURCE: no credential, as a discovery page
+
+        async def metadata(_: Request) -> JSONResponse:
+            return JSONResponse(document)
+
+        app.router.add_route(metadata_path(settings), metadata, methods=["GET"], include_in_schema=False)
 
     parent = app.router.lifespan_context
 

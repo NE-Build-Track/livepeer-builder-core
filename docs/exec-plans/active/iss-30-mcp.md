@@ -51,10 +51,21 @@ From ISS-30, as amended on 13 and 18 November 2026.
   extra pins `mcp==2.3.0` and `mcp-types==2.3.0` (the dev group too); the layer rules, the confined
   imports and the import weight name them. Shown by `tests/unit/test_mcp.py`, `test_mcp_mounting.py` and
   `test_mcp_serving.py`.
-- [ ] Slice 3: the JWT audience list, RFC 9728 metadata, `resource_metadata` on a 401; the documents;
-  the interoperability evidence.
+- [x] **2 December 2026, slice 3: the protected resource.** `LPB_JWT_AUDIENCE` is a list (D73 point 2).
+  `LPB_MCP_RESOURCE` names the endpoint's URL: with `jwt`, the engine serves RFC 9728 metadata at
+  `/.well-known/oauth-protected-resource{LPB_MCP_PATH}` (`mcp_server/metadata.py`), MCP's 401 adds
+  `resource_metadata`, and the JWT authenticator takes a token for that resource on the MCP path alone and
+  REST's audiences elsewhere (Q2's proposal). Shown by `tests/unit/test_mcp_resource.py`.
+- [ ] The interoperability evidence with the pinned host (Claude Code, D73 point 7): it needs a dev stack
+  with an identity provider. Then the tools D73 adds (`whoami`, `cancel_job`, the compact catalog).
 
 ## Decision log
+
+- **2 December 2026, slice 3 (Q2).** The proposal is built: the MCP endpoint takes only a token for
+  `LPB_MCP_RESOURCE`, and REST only one for `LPB_JWT_AUDIENCE`, so neither can be replayed at the other;
+  the resource is not one of REST's audiences. The authenticator tells them apart by the request's path.
+  `LPB_MCP_RESOURCE`'s path must be `LPB_MCP_PATH`, so the metadata's URL is the one the engine serves.
+  The metadata asks no credential. Source: this pull request, for Mike's review.
 
 - **2 December 2026, slice 2.** The spike's error codes of its own (`not_provisioned`, `cancelled`) give
   way to REST's code table (D72, ISS-29): such a job is `job_failed`, with its `kind` and `reason`. A tool

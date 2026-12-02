@@ -351,7 +351,7 @@ enterprise identity provider's concern.
 | --- | --- | --- |
 | Engine API key (`lpk_…`, hashed at rest, scoped, revocable) | `ApiKeyAuthenticator` | **Implemented**, on by default. `EngineSupply(api_keys=None)` turns keys off: `engine.keys` is `None`, the `/v1/keys` routes are absent and OpenAPI declares no bearer scheme |
 | JWT bearer: `iss`, `aud`, `exp`, resource (RFC 8707) via JWKS; claim mapping in config | `JwtBearerAuthenticator` | **Implemented** (D45): `LPB_AUTH=jwt` or `jwt,api_keys`. See [JWT bearer](#jwt-bearer) |
-| MCP OAuth (PKCE public clients) | Enterprise authorization server issues; engine verifies with JWT bearer and publishes RFC 9728 protected-resource metadata | Defined, with MCP (M3/M4) |
+| MCP OAuth (PKCE public clients) | Enterprise authorization server issues; engine verifies with JWT bearer and publishes RFC 9728 protected-resource metadata | Implemented with MCP (ISS-30): with `LPB_MCP_RESOURCE`, the metadata at `/.well-known/oauth-protected-resource{LPB_MCP_PATH}`, `resource_metadata` on MCP's 401, and the MCP endpoint takes only tokens for that resource ([mcp.md](mcp.md#authentication)) |
 | Trusted backend (see [service mode](#service-mode)) | `ServiceCredentialAuthenticator` | Defined, M4 |
 | CIMD and client catalog, device flow, token exchange | Enterprise authorization server or client (appendix) | Not engine work |
 | HTTP Basic for end users | An enterprise-supplied `Authenticator` | Example only |
@@ -370,7 +370,8 @@ mode, with no code:
 | `jwt,api_keys` | Both. The order does not matter, because each authenticator recognizes only its own credential | On. The migration mode, for example while the console still signs in with an `lpk_` admin key |
 
 **Setup:**
-- set `LPB_JWT_ISSUER` (matched exactly against `iss`) and `LPB_JWT_AUDIENCE` (must be in `aud`);
+- set `LPB_JWT_ISSUER` (matched exactly against `iss`) and `LPB_JWT_AUDIENCE` (one of them must be in
+  `aud`: a comma-separated list, D73 point 2);
 - the keys come from the issuer's metadata (OpenID Discovery, then RFC 8414), or from `LPB_JWT_JWKS_URL`;
 - the issuer and the key URL must be `https`. `LPB_JWT_ALLOW_HTTP=true` allows `http`, for local
   development only (a Keycloak in a compose stack);
@@ -489,7 +490,6 @@ token.
 
 **Not here:**
 - opaque tokens (RFC 7662 introspection);
-- RFC 9728 protected-resource metadata for MCP clients (phase 2);
 - the trusted backend, below.
 
 ## Service mode

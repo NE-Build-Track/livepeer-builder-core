@@ -19,6 +19,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from livepeer_builder.api import WorkApi
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.mcp_server.auth import Accepts, ASGIApp, McpGate
+from livepeer_builder.mcp_server.metadata import metadata_url
 from livepeer_builder.mcp_server.tools import Detached, register_tools
 
 INSTRUCTIONS = """\
@@ -76,7 +77,8 @@ def create_mcp_endpoint(
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     manager = server.session_manager
-    gate = McpGate(StreamableHTTPASGIApp(manager), engine, settings.mcp_allowed_origins, accepts)
+    metadata = metadata_url(settings)
+    gate = McpGate(StreamableHTTPASGIApp(manager), engine, settings.mcp_allowed_origins, accepts, metadata)
     return McpEndpoint(asgi=gate, run=lambda: _running(manager, detached), server=server)
 
 

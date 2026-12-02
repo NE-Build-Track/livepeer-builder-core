@@ -57,7 +57,11 @@ From ISS-30, as amended on 13 and 18 November 2026.
   `resource_metadata`, and the JWT authenticator takes a token for that resource on the MCP path alone and
   REST's audiences elsewhere (Q2's proposal). Shown by `tests/unit/test_mcp_resource.py`.
 - [ ] The interoperability evidence with the pinned host (Claude Code, D73 point 7): it needs a dev stack
-  with an identity provider. Then the tools D73 adds (`whoami`, `cancel_job`, the compact catalog).
+  with an identity provider.
+- [x] **2 December 2026, slice 4: the tools D73 adds.** `whoami` and `cancel_job` (D73 point 1, from
+  ISS-29 and ISS-26); `list_offerings` answers short rows, filtered by a part of the app's name or a mode,
+  with the count of matches, and `describe_offering(app)` gives one app's offerings in full, as REST lists
+  them. Shown by `tests/unit/test_mcp.py`.
 
 ## Decision log
 

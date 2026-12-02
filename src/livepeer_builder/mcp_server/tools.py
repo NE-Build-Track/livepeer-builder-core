@@ -30,6 +30,7 @@ from livepeer_builder.contracts import (
     CostSummary,
     JobCost,
     JobRequest,
+    Me,
     Offering,
     Runner,
 )
@@ -58,6 +59,26 @@ class Offerings(BaseModel):
     offerings: list[Offering]
 
 
+class OfferingRow(BaseModel):
+    """An offering in short (D73 point 1): the full catalog ran to 55 KB for 96 offerings in the spike."""
+
+    app: str
+    modes: tuple[str, ...]
+    rate_status: str  # available, or missing: describe_offering gives the range
+    ready_count: int
+    runner_count: int
+    stale: bool
+
+    @classmethod
+    def of(cls, offering: Offering) -> "OfferingRow":
+        return cls.model_validate(offering.model_dump(include=set(cls.model_fields)))
+
+
+class OfferingRows(BaseModel):
+    offerings: list[OfferingRow]
+    total: int  # the offerings that match, of which the first ``limit`` are listed
+
+
 class Runners(BaseModel):
     runners: list[Runner]
 
@@ -80,11 +101,42 @@ def register_tools(
 
     @server.tool(title="List offerings", annotations=READ)
     async def list_offerings(
-        app: Annotated[StoredText | None, Field(description="Only this app")] = None,
-    ) -> Annotated[CallToolResult, Offerings]:
-        """The live catalog: which apps the network offers, their modes, rate range and readiness.
-        Start here. Names no runner address and spends nothing."""
+        search: Annotated[StoredText | None, Field(description="Part of an app's name, any case")] = None,
+        mode: Annotated[StoredText | None, Field(description="Only apps that run in this mode")] = None,
+        limit: Annotated[int, Field(ge=1, le=500)] = 50,
+    ) -> Annotated[CallToolResult, OfferingRows]:
+        """The live catalog, one short row per offering: the app, its modes, whether it has a rate, how many
+        runners are ready. Start here, then describe_offering for one app's rates. Spends nothing."""
+        found = [
+            row
+            for row in engine.discovery.offerings()
+            if (search is None or search.lower() in row.app.lower()) and (mode is None or mode in row.modes)
+        ]
+        return answer(
+            OfferingRows(offerings=[OfferingRow.of(row) for row in found[:limit]], total=len(found))
+        )
+
+    @server.tool(title="Describe an offering", annotations=READ)
+    async def describe_offering(app: AppName) -> Annotated[CallToolResult, Offerings]:
+        """One app's offerings in full, as GET /v1/offerings?app= lists them: each currency and unit with its
+        rate range, its age and its readiness. Names no runner address and spends nothing."""
         return answer(Offerings(offerings=engine.discovery.offerings(app=app)))
+
+    @server.tool(title="Who am I", annotations=READ)
+    async def whoami(ctx: Ctx) -> Annotated[CallToolResult, Me]:
+        """The credential this session uses: your actor, tenant, kind of credential and permissions."""
+        return await _call(ctx, lambda actor: _model(engine.whoami(actor)))
+
+    @server.tool(
+        title="Cancel a queued job",
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False
+        ),
+    )
+    async def cancel_job(job_id: JobId, ctx: Ctx) -> Annotated[CallToolResult, JobOutput]:
+        """Cancel one of your async jobs that is still queued: nothing is dispatched or paid. A job a worker
+        took, or one that ended, is job_not_queued; cancelling a cancelled job answers it again."""
+        return await _call(ctx, lambda actor: _model(engine.jobs.cancel(actor, job_id)))
 
     @server.tool(title="Get rates", annotations=READ)
     async def get_rates(app: AppName, ctx: Ctx) -> Annotated[CallToolResult, Runners]:

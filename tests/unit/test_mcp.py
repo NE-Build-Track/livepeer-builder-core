@@ -26,6 +26,9 @@ from tests.conftest import EngineFactory, allot
 
 TOOLS = {
     "list_offerings",
+    "describe_offering",
+    "whoami",
+    "cancel_job",
     "get_rates",
     "run_job",
     "get_job",
@@ -160,19 +163,56 @@ async def test_tools_list_is_the_m4_table_with_schemas(stack: Stack) -> None:
     run_job = next(tool for tool in tools if tool.name == "run_job")
     assert run_job.input_schema["required"] == ["app"]
     assert run_job.output_schema is not None and "job" in run_job.output_schema["properties"]
+    writes = {"run_job", "cancel_job"}
     assert all(
-        tool.annotations and tool.annotations.read_only_hint for tool in tools if tool.name != "run_job"
+        tool.annotations and tool.annotations.read_only_hint for tool in tools if tool.name not in writes
     )
 
 
 # -- tools -----------------------------------------------------------------------------------------
 
 
-async def test_list_offerings_matches_rest(stack: Stack) -> None:
+async def test_list_offerings_is_short_and_describe_offering_matches_rest(stack: Stack) -> None:
+    """D73 point 1: the catalog in short rows, filtered by a part of the app's name or a mode, and one app
+    in full, as GET /v1/offerings?app= lists it."""
+    rest = (await stack.rest.get("/v1/offerings")).json()
+    app = rest[0]["app"]
     async with stack.connect(await key(stack.engine, "alice")) as client:
-        result = await client.call_tool("list_offerings", {})
-    assert not result.is_error
-    assert result.structured_content == {"offerings": (await stack.rest.get("/v1/offerings")).json()}
+        short = await client.call_tool("list_offerings", {})
+        found = await client.call_tool("list_offerings", {"search": app.upper()[2:], "limit": 1})
+        none = await client.call_tool("list_offerings", {"mode": "no-such-mode"})
+        full = await client.call_tool("describe_offering", {"app": app})
+    assert short.structured_content is not None and short.structured_content["total"] == len(rest)
+    assert set(short.structured_content["offerings"][0]) == {
+        "app", "modes", "rate_status", "ready_count", "runner_count", "stale",
+    }  # fmt: skip
+    assert found.structured_content is not None and [
+        row["app"] for row in found.structured_content["offerings"]
+    ] == [app]
+    assert none.structured_content == {"offerings": [], "total": 0}
+    expected = (await stack.rest.get("/v1/offerings", params={"app": app})).json()
+    assert full.structured_content == {"offerings": expected}
+
+
+async def test_whoami_and_cancel_job(stack: Stack) -> None:
+    """D73 point 1: who the session's credential is (ISS-29), and the cancel of a queued job (ISS-26)."""
+    token = await key(stack.engine, "alice")
+    await provision(stack.engine, "alice")
+    queued = await stack.rest.post(
+        "/v1/jobs",
+        json={"app": "example/echo", "mode": "async"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    async with stack.connect(token) as client:
+        me = await client.call_tool("whoami", {})
+        cancelled = await client.call_tool("cancel_job", {"job_id": queued.json()["id"]})
+        again = await client.call_tool("cancel_job", {"job_id": queued.json()["id"]})
+    assert me.structured_content is not None
+    assert (me.structured_content["actor_id"], me.structured_content["kind"]) == ("alice", "actor")
+    assert cancelled.structured_content is not None and not cancelled.is_error
+    job = cancelled.structured_content
+    assert (job["state"], job["failure"]["reason"], job["recovery"]) == ("failed", "cancelled", "final")
+    assert again.structured_content == cancelled.structured_content  # answered again, not refused
 
 
 async def test_run_job_round_trip_then_job_and_cost(stack: Stack, transport: ScriptedTransport) -> None:

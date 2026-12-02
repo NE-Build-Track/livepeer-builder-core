@@ -17,6 +17,7 @@ import pytest
 
 from livepeer_builder.contracts import JobRequest, Runner
 from livepeer_builder.errors import JobFailed
+from livepeer_builder.services.discovery import job_runners
 from livepeer_builder.testing import FakeEngine, ScriptedStreamTransport, ScriptedTransport
 from tests.unit.discovery_wire import ALICE, document
 from tests.unit.test_zero_capacity import APP, PRICED, engine_offering, refusal
@@ -140,6 +141,23 @@ async def test_an_unmarked_copy_of_a_persistent_url_alone_fails_no_offering() ->
     assert transport.calls == []
 
 
+@pytest.mark.parametrize(
+    "copy_url",
+    [f"{PERSISTENT_URL}/", "HTTPS://Orch.Example:443/apps/live/session"],
+    ids=["trailing slash", "case and default port"],
+)
+async def test_another_spelling_of_a_persistent_url_takes_no_job(copy_url: str) -> None:
+    """Review of #216: the call strips a trailing ``/`` and reads the scheme, the host and a default port as
+    any case and no port, so an unmarked copy spelled that way is the same reserve route and takes no job."""
+    transport = ScriptedTransport(steps=[ScriptedTransport.ok()])
+    copy = runner(copy_url, None, capacity_available=8, price_info=PRICED)
+    async with engine_offering(
+        document(PERSISTENT, copy, SINGLE_SHOT, address=ORCHESTRATOR), transport
+    ) as engine:
+        await engine.jobs.run(ALICE, JobRequest(app=APP, max_attempts=3))
+    assert sent_to(transport) == [SINGLE_SHOT_URL]
+
+
 class Cached:
     """A SelectionPolicy that returns runners it kept, whatever it was given (the contract allows a runner
     discovery did not list)."""
@@ -189,3 +207,13 @@ async def test_the_fake_engine_fails_a_job_only_persistent_runners_serve_as_the_
         False,
         (),
     )
+
+
+def test_only_the_same_address_is_the_reserve_route() -> None:
+    """Another port is another server, and a URL whose port cannot be read is compared as written, less a
+    trailing ``/``: neither is taken for the reserve route."""
+    reserved = Runner(url="https://orch.example/apps/live/session", app=APP, mode="persistent")
+    other_port = Runner(url="https://orch.example:8443/apps/live/session", app=APP)
+    bad_port = Runner(url="https://orch.example:x/apps/live/session/", app=APP)
+    assert job_runners([reserved, other_port, bad_port]) == [other_port, bad_port]
+    assert job_runners([bad_port], [bad_port.model_copy(update={"mode": "persistent"})]) == []

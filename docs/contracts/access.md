@@ -126,12 +126,64 @@ characters and no NUL, as every record keeps it. A longer one, or one holding a 
 request is parsed, after authentication (401) and before the permission check and any query, as a job id
 that is not a UUID already was. Such a lookup used to answer 404 (an empty 200 for a list filter or the
 catalog, 400 for a key's rotate or revoke), and a NUL was a 500 on PostgreSQL. `tests/structure/test_route_params.py` fails when a
-route declares a plain string path or query parameter.
+route declares a plain string path or query parameter. A JSON body that cannot be decoded is a 422 of
+its own, before authentication (see "The order" below).
 
 A time in a query string (`before` on `GET /v1/jobs`, `start` and `end` on `GET /v1/costs/summary`) is
 converted to UTC when the request is parsed. One that UTC cannot hold, because its offset puts it before
 year 1 or after year 9999 (`0001-01-01T00:00:00+14:00`), is a 422 at the same point; it was a 500. The
 same test fails when a route declares a plain `datetime` query parameter.
+
+**A query name a route does not declare is a 422 (#158).** Every route the engine registers refuses it,
+`/livez` and `/readyz` included, as every request body refuses a field it does not know (#163 review).
+Such a name used to be ignored: a key list that named its tenant under the name it had before #163
+answered a clearinghouse admin every tenant's keys, and an actor list with `?provisioned=false` the
+allotted actors too ([upgrade note](index.md#upgrading-to-query-names-that-are-refused-158)). The
+names a route declares are read from the route itself, its handler's parameters and its dependencies',
+under the name each has in a query string (`app` on the catalog and the runner list); they are the query
+parameters of its operation in the [published schema](../generated/openapi.json).
+
+- **The answer** is FastAPI's 422 for an extra query parameter. `detail` has one entry for each unknown
+  name, in the order the names were first sent:
+  `{"type": "extra_forbidden", "loc": ["query", "<name>"], "msg": "Extra inputs are not permitted", "input": "<value>"}`.
+  An unknown body field is the same entry at `["body", "<name>"]`. A name sent twice is one entry, whose
+  `input` is the list of the values sent.
+- **Everything the request got wrong is in one 422**, as for a body: the unknown query names first, then
+  whatever else was refused, such as a declared name with a bad value or a body field. This is for a
+  request whose body, if it has one, can be decoded.
+- **The order.** On a route that asks for a credential, a request with none, or a bad one, is 401
+  before its query is read, and a credential the listener or the route itself refuses is 403 ([Listeners](#listeners); a tenant's own
+  routes and the paths that name a tenant each take their own kinds). Then the 422, when the request is
+  parsed: before the permission check and before the route does anything, so no list is computed, no
+  job starts and no provider is called. An actor key at `GET /v1/keys?nope=1` is therefore 422, where
+  `GET /v1/keys` is its 403. A route that asks for no credential, such as `GET /v1/offerings` and the
+  two health routes, has only the 422 to answer. This is the order for an unknown body field. A body over the request limit
+  is 413 before any of it.
+- **A JSON body that cannot be decoded is outside that order.** FastAPI decodes a body sent as JSON
+  before it asks for a credential or reads the query. So a request whose JSON is malformed is answered
+  422 with one entry, `json_invalid` at `["body", <offset>]`, with any credential or with none: before
+  the 401, and without the unknown query names or anything else the request got wrong. This was so
+  before #158. A client that gets `json_invalid` mends its body and is then answered in the order
+  above. A body sent under another content type, such as `text/plain`, is not decoded at that point,
+  and the credential is asked for first.
+- **Not the engine's routes.** FastAPI's own schema and docs pages (`/openapi.json`, `/docs`, `/redoc`
+  and the docs' sign-in redirect page, which reads a query of its own) answer as before. So does a route
+  an application adds to the app, with `extend` or on what `create_app` answers: one that reads its
+  query freely still does ([extending-the-engine.md](../design-docs/extending-the-engine.md#service-mode)).
+- **On an app of an application's own.** A mount function (`mount_work_routes`, the clearinghouse's)
+  adds the engine's routes to an app directly. A dependency declared on that app before the mount
+  (`FastAPI(dependencies=[...])`) is read: its query parameters, the fields of its query parameter
+  model and the name of its `APIKeyQuery` scheme are names the engine's routes take, and what such a
+  dependency refuses is in the same 422. Including the engine's routes under a parent router whose
+  dependencies read a query (`include_router(..., dependencies=[...])`) is not supported: that
+  parameter is published for the engine's routes and refused by them
+  ([interfaces-and-http-servers.md](../design-docs/interfaces-and-http-servers.md#the-rest-service-http)).
+
+The check is one class, `EngineRoute` (`http/query_names.py`), and no list of names is kept: each
+function that adds the engine's routes to an app is marked `@engine_routes`, which makes the routes it
+adds that class. `tests/structure/test_request_names.py` fails for a route of the engine that is not one,
+and `tests/unit/test_query_name_sweep.py` calls every route of every role, on each listener and with
+engine API keys on and off, with a name it does not declare.
 
 A summary with no `start` starts 30 days before its `end`. An `end` before `0001-01-31T00:00:00Z` has no
 such start, so with no `start` it is a 400 that names `end` (`InvalidRequest` in process), after the

@@ -81,6 +81,7 @@ from livepeer_builder.http.bodies import (
 )
 from livepeer_builder.http.delivered import DeliveredAllocationBody, delivered_body
 from livepeer_builder.http.params import GrantTenantId, PathId, QueryId
+from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import replay, replayed
 
 CLEARINGHOUSE = "/v1/clearinghouse"
@@ -131,6 +132,7 @@ def mount_clearinghouse_routes(
     mount_clearinghouse_admin_routes(app, engine)
 
 
+@engine_routes
 def mount_clearinghouse_admin_routes(app: FastAPI, engine: ClearinghouseApi) -> None:
     """Add what only a clearinghouse admin does: onboarding, the tenant list, a grant's top-up, a
     tenant's status and the wallet report. Onboarding, the list and the status need the tenant desk."""
@@ -180,6 +182,7 @@ def mount_clearinghouse_admin_routes(app: FastAPI, engine: ClearinghouseApi) -> 
         return replay(response, state)
 
 
+@engine_routes
 def mount_runner_list_routes(app: FastAPI, engine: ClearinghouseApi) -> None:
     """Add the clearinghouse's runner list, which any credential of a tenant reads (#166)."""
     if engine.runner_list is None:  # needs a discovery source that holds the document it read
@@ -205,6 +208,7 @@ def mount_runner_list_routes(app: FastAPI, engine: ClearinghouseApi) -> None:
         return Response(content=document, media_type="application/json")
 
 
+@engine_routes
 def mount_tenant_routes(app: FastAPI, engine: ClearinghouseApi, *, deliver_allocation_keys: bool) -> None:
     """Add a tenant's own routes, at paths that name no tenant: the tenant is the credential's. A tenant
     admin or auditor credential is taken, and any other is refused (403) before the service is asked.
@@ -244,6 +248,7 @@ def mount_tenant_routes(app: FastAPI, engine: ClearinghouseApi, *, deliver_alloc
     _mount_tenant_scoped(app, engine, CLEARINGHOUSE, own_tenant, own_grant_tenant, deliver_allocation_keys)
 
 
+@engine_routes
 def mount_named_tenant_routes(
     app: FastAPI, engine: ClearinghouseApi, *, deliver_allocation_keys: bool
 ) -> None:

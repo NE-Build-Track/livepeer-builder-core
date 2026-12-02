@@ -234,6 +234,14 @@ With API keys on, it also declares the `lpk_` bearer scheme, so Swagger offers A
 `LPB_AUTH=jwt` it declares the JWT bearer scheme. With neither it declares none, because the engine
 cannot know what your authenticator expects; declare your scheme in `extend` if Swagger should send it.
 
+A route you add is yours, and reads its query as you wrote it. The engine's own routes refuse a query
+name they do not declare, a 422 ([access.md](../contracts/access.md#answers), #158), and that check is
+on the routes the engine adds, not on the app: a route of yours that takes `request: Request` and reads
+`request.query_params` freely is answered as before, and so is one that declares its names and is sent
+another. The mark that puts the check on a route, `@engine_routes`, is the engine's own and not for
+your routes: it reaches a route added with `@app.get` inside the marked function, and not one added
+through an `APIRouter` and `include_router`, as `corp_routes` below adds its route.
+
 <!-- example: tests/unit/test_service_mode_example.py#service-mode -->
 ```python
 def corp_supply() -> EngineSupply:

@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse, Response
 from livepeer_builder.api import WorkApi
 from livepeer_builder.contracts import ActorContext, Job, JobRequest
 from livepeer_builder.http.auth import actor_dependency
+from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import JOB_ID_HEADER, replayed
 
 JOB_LOCATION = "/v1/jobs/{job_id}"  # where a submitted job is read back
@@ -35,6 +36,7 @@ async def submitted(engine: WorkApi, actor: ActorContext, request: JobRequest) -
     return JSONResponse(job.model_dump(mode="json"), status_code=200 if replay else 202, headers=headers)
 
 
+@engine_routes
 def add_job_handle_routes(app: FastAPI, engine: WorkApi) -> None:
     """Add the result route and the cancel route to ``app``."""
     Actor = Annotated[ActorContext, Depends(actor_dependency(engine))]

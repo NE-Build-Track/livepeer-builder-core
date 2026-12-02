@@ -37,10 +37,12 @@ from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.bodies import IssueKeyBody, JobRequest, RotateKeyBody, UsageBody
 from livepeer_builder.http.job_handles import POLL_AFTER_S, add_job_handle_routes, submitted
 from livepeer_builder.http.params import PathId, QueryId, QueryInstant, QueryTime
+from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import JOB_ID_HEADER, replay
 from livepeer_builder.http.streaming import stream_response
 
 
+@engine_routes
 def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
     """Add the work half's routes to ``app``."""
     Actor = Annotated[ActorContext, Depends(actor_dependency(engine))]

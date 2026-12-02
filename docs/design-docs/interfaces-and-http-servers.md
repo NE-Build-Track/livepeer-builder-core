@@ -795,7 +795,25 @@ engine with both halves stores each payment key and returns none. Mounted by its
 `deliver_allocation_keys=True`, that set hands each key to the caller once. The keyword is required
 ([payments.md](../contracts/payments.md#payment-keys)). Every route is a closure over `engine`: nothing is looked up from a
 global or from `app.state`. `actor_dependency(engine)` is the authentication dependency, and routes you
-add with `extend` use the same one.
+add with `extend` use the same one. Each function that adds the engine's routes is marked
+`@engine_routes` (`http/query_names.py`), so every route it adds is an `EngineRoute`, which refuses a
+query name it does not declare with a 422 (#158, [access.md](../contracts/access.md#answers)). The
+routes you add are not.
+
+A mount function adds its routes to an app directly, and takes the app by position or by keyword
+(`mount_work_routes(app=app, engine=engine)`). The app may be your own:
+
+- A dependency you declared on the app before the mount (`FastAPI(dependencies=[Depends(trace)])`) is
+  read when each route is built. Its query parameters are names the engine's routes take: a parameter
+  under the name it has in a query string, a query parameter model (`Annotated[Filters, Query()]`) under
+  each of its fields' names, and an API key that `APIKeyQuery` reads from the query under the scheme's
+  name.
+- A route class you set on the app (`app.router.route_class`) is kept: the engine's routes there are
+  both your class and `EngineRoute`, so what your class does in `get_route_handler()` is done for them.
+- **Not supported:** including the engine's routes under a parent router whose dependencies read a
+  query (`host.include_router(sub.router, dependencies=[Depends(trace)])`). The dependency is added
+  after the routes were built: the schema publishes its query parameter for the engine's routes, and
+  they refuse it with the 422. Declare such a dependency on the app the routes are mounted on.
 
 ### Routes
 

@@ -946,9 +946,12 @@ left unfinished; a replay of a finished command is not a resume.
   and not in a log line or the command's record. A new grant with such an id is not read back from
   Batteries either (#158), so the id is in no path and the answer is this 502. Before, it was read
   back, and when that read failed the engine's 503 carried the provider's words for the failure: a 404
-  that named the grant it was asked for put the id in the answer a caller read. A new grant whose id
-  the engine keeps is read back as before, and when that read fails the 503 names the grant by its id
-  and carries the provider's words. What follows when a payment clearinghouse answered it
+  that named the grant it was asked for put the id in the answer a caller read. So is a new grant
+  whose id the engine keeps and no route of it can name a grant by, `a/b` or `..` for two (#158): it is
+  no tenant, it is not read back, and the answer is the 502 a resumed onboarding gives for such a
+  grant, with no id in it. A new grant whose id the engine keeps and a route can name is read back as
+  before, and when that read fails the 503 names the grant by its id and carries the provider's
+  words. What follows when a payment clearinghouse answered it
   is under [the key an enterprise's engine is handed](#the-key-an-enterprises-engine-is-handed).
   **A grant's id is its tenant's id** (D83), and the routes that act on a tenant's grant (its read, its
   top-up, its status and its usage) read that id as one path segment ([allotment](#allotment), #113, C10). So a grant the engine onboards a tenant
@@ -966,7 +969,11 @@ left unfinished; a replay of a finished command is not a resume.
   `spent` and `available` amounts are each `null` in the `Allowance` where the answer states none
   (`null`, `""`, `"[error]"`) or the engine reads none: unknown, never zero. One stated as `NaN` or
   `Infinity` is the same `ProviderError` ("no usable `available_usd`"), as a grant's total is (#158):
-  502 from `GET /v1/allowance` and from reconciliation. The error does not quote the
+  502 from `GET /v1/allowance` and from reconciliation. So is an amount of more than 64 digits written
+  out, whatever form it is stated in, in an allocation or in a grant's total: `9E+999999` is nine
+  characters and a million digits, and two such amounts cannot be added, so the tenant list and the
+  wallet report, which add what a grant's allocations hold and have spent, failed with a 500.
+  Batteries writes no exponent. The error does not quote the
   body. A usage item that is an object the engine cannot read as a usage row is not malformed in this
   sense: it is set aside ([cost classification](#cost-classification)).
 - **Fencing.** A resume takes the record over with a compare-and-set that bumps its `fencing_token`.

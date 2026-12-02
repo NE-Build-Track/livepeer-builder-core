@@ -126,6 +126,7 @@ ALLOCATION = {
     "allocated_usd": "5", "spent_usd": "1.25", "available_usd": "3.75",
 }  # fmt: skip
 NOT_FINITE = ["NaN", "sNaN", "Infinity", "-Infinity"]
+PAST_ANY_SUM = ["9E+999999", "1" + "0" * 64]  # finite, and more digits than any amount the engine keeps
 
 
 def allocation_desk(allocation: dict[str, object]) -> httpx.AsyncClient:
@@ -139,7 +140,7 @@ def allocation_desk(allocation: dict[str, object]) -> httpx.AsyncClient:
     return batteries(handle)
 
 
-@pytest.mark.parametrize("amount", NOT_FINITE)
+@pytest.mark.parametrize("amount", [*NOT_FINITE, *PAST_ANY_SUM])
 @pytest.mark.parametrize("field", ["allocated_usd", "spent_usd", "available_usd"])
 async def test_an_allocation_read_with_an_amount_that_is_no_finite_number_is_a_provider_error(
     field: str, amount: str

@@ -213,9 +213,15 @@ async def test_a_balance_between_two_reads_is_never_below_zero() -> None:
         ([grant("g1", "5") | {"total_usd": 5}], []),
         ([grant("g1", "5")], [allocation("a1", "g1", "[error]")]),
         ([grant("g1", "5")], [allocation("a1", "g1", "1") | {"allocated_usd": None}]),
+        # Finite, and past any sum: two of them raised decimal.Overflow, a 500 (#158).
+        ([grant("g1", "9E+999999")], []),
+        ([grant("g1", "5")], [allocation("a1", "g1", "9E+999999"), allocation("a2", "g1", "9E+999999")]),
+        ([grant("g1", "5")], [allocation(n, "g1", "1") | {"spent_usd": "9E+999999"} for n in ("a1", "a2")]),
+        ([grant("g1", "1" + "0" * 64)], []),
     ],
     ids=["total error", "total empty", "total NaN", "no total", "total a number", "allocated error",
-         "allocated null"],
+         "allocated null", "total past any sum", "two allocated past any sum", "two spent past any sum",
+         "total of 65 digits"],
 )  # fmt: skip
 async def test_an_amount_the_engine_cannot_read_is_never_a_zero(
     grants: list[dict[str, Any]], allocations: list[dict[str, Any]]

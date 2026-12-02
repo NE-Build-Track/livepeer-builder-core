@@ -21,6 +21,7 @@ from livepeer_builder.contracts import (
     NewAllocationKey,
     TenantGrant,
 )
+from livepeer_builder.contracts.costs import storable_fee
 from livepeer_builder.errors import ProviderError
 
 _NO_AMOUNT = ("", "[error]")  # what Batteries serves, with null, for an amount it has not or cannot convert
@@ -83,9 +84,17 @@ def amount_of(item: dict[str, Any], name: str) -> Decimal:
     key = f"{name}_{_optional(item, 'currency').lower() or 'usd'}"
     value = item.get(key)
     amount = _decimal(value) if isinstance(value, str) else None
-    if amount is None or not amount.is_finite():
+    if amount is None or not _addable(amount):
         raise ProviderError(200, f"Batteries answered with no usable {key}")
     return amount
+
+
+def _addable(amount: Decimal) -> bool:
+    """Whether the engine reads ``amount`` as an amount of money: a finite number whose digits, written
+    out, are no more than the 64 an amount is stored in (``storable_fee``). ``9E+999999`` is finite and
+    is not one: the engine adds what a grant's allocations hold and have spent, and two such amounts
+    cannot be added (``decimal.Overflow``, a 500; #158). Batteries writes no exponent."""
+    return storable_fee(amount)
 
 
 def required(body: dict[str, Any], key: str, *, text: bool = True) -> str:
@@ -145,10 +154,11 @@ def new_key(body: dict[str, Any]) -> NewAllocationKey:
 
 def _money(body: dict[str, Any], key: str, currency: Currency) -> Money | None:
     """An allocation's amount, or None where the answer states none or the engine reads none: unknown,
-    never zero. A stated amount that is no finite number (``NaN``, ``Infinity``) is an answer the engine
-    cannot read, as a grant's total is (``amount_of``): ``Money`` holds no such amount."""
+    never zero. A stated amount that is no finite number (``NaN``, ``Infinity``), or has more digits than
+    an amount the engine keeps (``_addable``), is an answer the engine cannot read, as a grant's total
+    is (``amount_of``)."""
     amount = _decimal(body.get(key))
-    if amount is not None and not amount.is_finite():
+    if amount is not None and not _addable(amount):
         raise ProviderError(200, f"Batteries answered with no usable {key}")
     return None if amount is None else Money(amount=amount, currency=currency)
 

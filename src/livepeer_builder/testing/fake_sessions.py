@@ -113,7 +113,12 @@ class FakeSessions:
             outcome="succeeded", status_code=200, started_at=now, ended_at=now,
         )  # fmt: skip
         self._jobs.keep(job.model_copy(update={"attempts": (attempt,)}))
-        session = opening_session(job, request).model_copy(update={"state": "open", "opened_at": now})
+        update = {
+            "state": "open",
+            "opened_at": now,
+            "keepalive_path": request.keepalive_path,
+        }  # a fake runner declares none
+        session = opening_session(job, request).model_copy(update=update)
         self._sessions[job.id] = session
         return session
 
@@ -167,6 +172,7 @@ class FakeSessions:
             raise NotFound(f"session {session_id} is not open")
         waiting = self.sockets.get(session.app) or []
         socket = (waiting.pop(0) if waiting else ScriptedSocket()).opened(request, self._ended(session.id))
+        socket.relay = session.relay
         self.connected.append((session.id, socket))
         return socket
 

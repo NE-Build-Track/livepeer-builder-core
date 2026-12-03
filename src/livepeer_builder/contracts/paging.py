@@ -20,7 +20,10 @@ SESSIONS = "sessions"  # GET /v1/sessions: a session's id (ISS-27)
 
 
 def encode(kind: str, *key: str) -> str:
-    raw = json.dumps({"k": kind, "v": list(key)}, separators=(",", ":")).encode()
+    # ``ensure_ascii=False``: a non-ASCII id is not written as ``\uXXXX`` first. A C0 control still is
+    # (``\u00XX``, six bytes). Two stored ids of 200 such characters are 3235, which is ``CursorText``'s
+    # bound (``contracts/common.py``). A non-BMP character is four UTF-8 bytes and encodes shorter.
+    raw = json.dumps({"k": kind, "v": list(key)}, separators=(",", ":"), ensure_ascii=False).encode()
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 

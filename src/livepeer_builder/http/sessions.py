@@ -27,12 +27,13 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
 from starlette.requests import HTTPConnection
+from starlette.types import Send
 
 from livepeer_builder.api import SessionSocket, WorkApi
 from livepeer_builder.contracts import ActorContext, ProxiedRequest, Session, SessionRequest
 from livepeer_builder.contracts.paging import SESSIONS, job_cursor
 from livepeer_builder.contracts.sessions import PROXY_PATH, to_app
-from livepeer_builder.errors import EngineError, InvalidRequest
+from livepeer_builder.errors import EngineError, InvalidRequest, SessionAppUnavailable
 from livepeer_builder.http.auth import actor_dependency, socket_actor
 from livepeer_builder.http.paging import QueryCursor, link_next
 from livepeer_builder.http.query_names import engine_routes, passes_its_query
@@ -49,6 +50,21 @@ _APP_PATH = {
     "description": "The path on the session's app, after `/app/` (empty: its root); the query is the app's",
 }
 _AFTER_APP = re.compile(r"/v1/sessions/[^/]+/app(/.*)?$")  # what follows /app, as the caller wrote it
+
+
+class _ProxiedResponse(StreamingResponse):
+    """The app's answer. One the app broke off ends without its closing message, so the caller sees a cut
+    transfer and not a short complete body, as a job stream does (``http/streaming.py``)."""
+
+    async def stream_response(self, send: Send) -> None:
+        await send({"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers})
+        try:
+            async for chunk in self.body_iterator:
+                body = chunk if isinstance(chunk, bytes | memoryview) else chunk.encode(self.charset)
+                await send({"type": "http.response.body", "body": body, "more_body": True})
+        except SessionAppUnavailable:
+            return  # the server closes the connection without the last chunk
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
 @engine_routes
@@ -97,7 +113,7 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
     async def proxy(actor: Actor, session_id: UUID, request: Request) -> StreamingResponse:
         proxied = to_the_app(request, request.method, await request.body())
         reply = await engine.sessions.forward(actor, session_id, proxied)
-        return StreamingResponse(
+        return _ProxiedResponse(
             reply.chunks(),
             status_code=reply.status_code,
             headers=dict(reply.headers),
@@ -110,19 +126,17 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
         an accepted socket begins with the engine's ``start`` frame and, unless its caller left, ends
         with its ``end`` frame. Every other frame is the app's or the caller's, as it was sent."""
         try:
-            actor = await socket_actor(engine, websocket)
-            session = await engine.sessions.get(actor, session_id)
+            actor = await socket_actor(engine, websocket)  # jobs.run alone, as the HTTP proxy asks (no get)
             socket = await engine.sessions.connect(actor, session_id, to_the_app(websocket, "GET", b""))
         except EngineError as refused:
             await refuse(websocket, describe(refused))
             return
         try:
             await websocket.accept(subprotocol=socket.protocol)
-            await websocket.send_json(
-                {"type": "start", "job_id": str(session.job_id), "session_id": str(session.id)}
-            )
+            job_id = str(session_id)  # a session's id is its job's (Session)
+            await websocket.send_json({"type": "start", "job_id": job_id, "session_id": job_id})
             if await relayed(websocket, socket):  # the app's side closed: by the app, or as the session ended
-                end = {"type": "end", "job_id": str(session.job_id), "reason": socket.ending or "app_closed"}
+                end = {"type": "end", "job_id": job_id, "reason": socket.ending or "app_closed"}
                 with contextlib.suppress(WebSocketDisconnect, RuntimeError):  # the caller may have left too
                     await websocket.send_json(end)
                     await websocket.close(code=closing_code(socket))

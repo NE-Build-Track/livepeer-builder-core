@@ -56,7 +56,7 @@ from livepeer_builder.adapters.runner_address import as_built, origin, runner_ad
 from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, stop_funding, translated
 from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner
 from livepeer_builder.contracts.sessions import from_app
-from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
+from livepeer_builder.errors import InvalidRequest, RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd
 
 _LOG = logging.getLogger(__name__)
@@ -115,18 +115,26 @@ class SdkReservation:
         ``SessionAppUnavailable``; the app's own answer, whatever its status, is the reply."""
         if self._stopped:
             raise SessionAppUnavailable("the session has ended")
+        target = request.path + (f"?{request.query}" if request.query else "")
+        try:  # built as a runner call's address is (#113, C3): sent as written, never decoded or resolved
+            address = runner_address(self.app_url, target)
+        except RunnerCallError:  # its words name the app's address (P2)
+            raise InvalidRequest("the proxied path or query cannot be sent as written") from None
         if self._client is None:
             timeout = aiohttp.ClientTimeout(total=None, sock_connect=PROXY_CONNECT_S)
-            self._client = aiohttp.ClientSession(timeout=timeout, auto_decompress=False)
-        url = self.app_url.rstrip("/") + request.path + (f"?{request.query}" if request.query else "")
+            # no cookie of its own: from_app and to_app keep the app's cookies from the caller and back
+            jar = aiohttp.DummyCookieJar()
+            self._client = aiohttp.ClientSession(timeout=timeout, auto_decompress=False, cookie_jar=jar)
+            self._client._retry_connection = False  # the caller's one attempt goes out once, never twice
         try:
             response = await self._client.request(
                 request.method,
-                url,
+                as_built(address),
                 headers=list(request.headers),
                 data=request.body or None,
                 allow_redirects=False,
-                skip_auto_headers=("Accept-Encoding", "User-Agent"),
+                # nothing the caller left out: no Content-Type for a body that had none
+                skip_auto_headers=("Accept-Encoding", "User-Agent", "Content-Type"),
             )
         except (aiohttp.ClientError, OSError) as error:  # TimeoutError is an OSError
             # the error's text names the address (P2): the caller is told what happened, not where
@@ -151,7 +159,10 @@ class SdkProxiedReply:
             async for chunk in self._response.content.iter_any():
                 yield chunk
         except (aiohttp.ClientError, OSError):
-            return  # the session ended under it, or the app dropped the connection: the body ends here
+            if self._stopped():
+                return  # the session ended under it: the body ends here
+            # the app dropped the connection mid-answer: not the end of its body, and not where it is (P2)
+            raise SessionAppUnavailable("the session's app broke off its answer") from None
         except RuntimeError:
             if not self._stopped():
                 raise

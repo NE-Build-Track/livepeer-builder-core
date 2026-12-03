@@ -7,6 +7,7 @@ and body, streamed, less any header that may name the runner's address (P2). Eve
 authenticated and owned: another actor's session is 404, and a key revoked mid-session is refused at once.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -162,3 +163,42 @@ async def test_a_key_revoked_mid_session_is_refused_on_the_next_request(served: 
     refused = await served.client.get(f"{session['proxy_path']}/x", headers=served.alice)
     assert refused.status_code == 401
     assert len(served.held[0].forwarded) == 1  # nothing more reached the app
+
+
+async def raw_get(app: object, path: str, headers: dict[str, str]) -> list[dict[str, object]]:
+    """GET ``path`` straight through ASGI, as uvicorn speaks it, recording every message the app sends."""
+    sent: list[dict[str, object]] = []
+    asked = False
+
+    async def receive() -> dict[str, object]:
+        nonlocal asked
+        if not asked:
+            asked = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()  # the caller stays: the response is cancelled only by its own end
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, object]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
+        "method": "GET", "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"",
+        "root_path": "", "client": ("127.0.0.1", 1), "server": ("engine", 80),
+        "headers": [(b"host", b"engine"), *((k.lower().encode(), v.encode()) for k, v in headers.items())],
+    }  # fmt: skip
+    await app(scope, receive, send)  # type: ignore[operator]
+    return sent
+
+
+async def test_an_answer_the_app_broke_off_is_cut_off_and_not_closed(served: Served) -> None:
+    """The app dropped its connection mid-answer: the caller's transfer ends without its closing message, so
+    it is visibly incomplete, as a job stream's is, and not a short body that looks finished."""
+    session = await opened(served)
+    served.held[0].replies.append(ScriptedReply(parts=(b"half", SessionAppUnavailable("broke off"))))
+    sent = await raw_get(
+        create_app(served.engine, manage_lifecycle=False), f"{session['proxy_path']}/x", served.alice
+    )
+    bodies = [m for m in sent if m["type"] == "http.response.body"]
+    assert [m["body"] for m in bodies] == [b"half"]
+    assert all(m["more_body"] for m in bodies)

@@ -169,8 +169,8 @@ async def test_a_paid_answer_that_a_restart_cut_from_its_job_is_never_billed_as_
 ) -> None:
     """The runner answered and was paid, the attempt was recorded ``succeeded``, and the engine died
     before the transaction that stores the answer and ends the job. The restart ends the job
-    ``uncertain``; nobody can read the answer, so its cost is ``failed_after_payment``, not
-    ``delivered`` (D69 (4))."""
+    ``uncertain`` / ``final_save_failed``. The caller may never have had the answer, so the cost is
+    ``uncertain``, not ``delivered`` and not a known loss (D71 (1))."""
     usage = FakeUsageSource()
     supply = EngineSupply(usage_source=usage)
     async with engine_on(database_url, clock, ScriptedStreamTransport(), supply=supply) as first:
@@ -186,15 +186,18 @@ async def test_a_paid_answer_that_a_restart_cut_from_its_job_is_never_billed_as_
         await second.start()
         left = await second.jobs.get(ALICE, job.id)
         assert left.failure is not None
-        assert (left.state, left.failure.kind, left.result) == ("uncertain", "interrupted", None)
+        assert (left.state, left.failure.kind, left.failure.reason, left.result) == (
+            "uncertain",
+            "interrupted",
+            "final_save_failed",
+            None,
+        )
         assert [(a.outcome, a.payment_sent) for a in left.attempts] == [("succeeded", True)]
 
         usage.rows = [row("u1", "sess-1", "0.25", allocation=allotted.allocation_id, manifest="m-1")]
         await second.costs.sync_now(ADMIN)
         cost = await second.costs.for_job(ALICE, job.id)
-        assert [(a.cost_class, a.fees.fee_eth) for a in cost.attempts] == [
-            ("failed_after_payment", Decimal("0.25"))
-        ]
+        assert [(a.cost_class, a.fees.fee_eth) for a in cost.attempts] == [("uncertain", Decimal("0.25"))]
         assert (cost.billable.fee_eth, cost.billable.row_count) == (Decimal(0), 0)
 
 

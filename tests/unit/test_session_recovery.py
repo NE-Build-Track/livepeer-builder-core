@@ -12,7 +12,7 @@ import asyncio
 
 import pytest
 
-from livepeer_builder.contracts import SessionRequest
+from livepeer_builder.contracts import SecretRef, SessionRequest
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.testing import MemorySecretStore, ScriptedReservation
 from tests.conftest import EngineFactory
@@ -65,3 +65,31 @@ async def test_a_session_a_restart_found_is_checked_never_resumed(make_engine: E
     assert (job.state, job.failure.reason, job.category, job.recovery) == (
         "uncertain", "restart", "execution", "check",
     )  # fmt: skip
+
+
+class LosesStopAddresses(MemorySecretStore):
+    """A SecretStore that keeps every secret but a session's stop address: that write fails."""
+
+    async def put(self, name: str, secret: str) -> SecretRef:
+        if name.startswith("session:"):
+            raise OSError("the secret store is down")
+        return await super().put(name, secret)
+
+
+async def test_an_engine_error_after_the_reserve_is_no_lost_answer(make_engine: EngineFactory) -> None:
+    """#218's G3 end (``final_save_failed``) is for a runner's answer the engine lost. A session's succeeded
+    attempt is its reservation, not an answer: an engine error after it is ``runner_error``, ``uncertain``
+    since the reservation was paid, and what it held is stopped."""
+    held = ScriptedReservation()
+    engine, _ = await session_engine(make_engine, [held], secrets=LosesStopAddresses())
+    with pytest.raises(OSError, match="secret store is down"):
+        await engine.sessions.open(ALICE, SessionRequest(app=APP))
+    (listed,) = await engine.sessions.list_sessions(ALICE)
+    job = await engine.jobs.get(ALICE, listed.job_id)
+    assert job.failure is not None
+    assert (job.state, job.failure.kind, job.failure.reason, held.stops) == (
+        "uncertain",
+        "runner_error",
+        None,
+        1,
+    )

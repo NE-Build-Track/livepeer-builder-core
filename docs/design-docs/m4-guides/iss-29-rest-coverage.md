@@ -107,7 +107,7 @@ the policy), matching `JobService.result`.
 `code` to every problem. Codes per error type: `not_authenticated`, `access_denied`, `not_found`,
 `invalid_request`, `validation_failed` (the 422, which also gets `{"error", "code", "detail"}`),
 `not_provisioned`, `operation_exists`, `operation_in_progress`, `operation_conflict` (idempotency guide),
-`no_capacity`, `provider_unavailable`, `provider_rejected` (a passed-through Batteries 4xx gains a code
+`no_capacity`, `provider_unavailable`, `provider_outcome_unknown` (a command was sent and no answer says whether it was applied), `provider_rejected` (a passed-through Batteries 4xx gains a code
 that says so), `job_failed` (with `kind` = `Failure.kind` and `reason` from the ISS-12 guide),
 `cursor_expired`, `not_implemented`, `internal` (a new catch-all `EngineError` handler, generic message).
 An `ErrorBody` model is declared app-wide through FastAPI's `responses=`, so the spec and the console's

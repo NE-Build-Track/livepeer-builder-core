@@ -2,8 +2,9 @@
 
 The reader takes the fields the engine stores; it does not validate node's schema. These tests anchor it
 to the node commit ``docs/references/upstream-baseline.md`` records: ``node_discovery_eee09c4.json`` is
-what that commit's ``livepeer-discovery`` served at ``/discovery`` for ai1 and xodeapp on 18 November.
-When the pin moves, capture that file again and keep these tests green.
+what ``eee09c4`` (v1.0.7) served at ``/discovery`` for ai1 and xodeapp on 18 November. The pin is now
+``889d0fa`` (v1.0.10), whose ``discovery/`` and ``go.mod`` are unchanged from ``eee09c4``, so the file still
+stands. When a pin changes ``discovery/``, capture that file again and keep these tests green.
 """
 
 import json
@@ -13,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from livepeer_builder.adapters.discovery_inventory import UnreadableInventory, read_inventory
-from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents
+from livepeer_builder.adapters.payment_events import PaymentEvents
+from livepeer_builder.adapters.runner_call import PaidRequest
 from livepeer_builder.contracts import Runner
 from livepeer_builder.errors import RunnerCallError
 

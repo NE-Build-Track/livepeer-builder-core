@@ -37,6 +37,7 @@ from livepeer_builder.contracts.http import OCTET_STREAM
 from livepeer_builder.errors import (
     AccessDenied,
     EngineError,
+    IdentityUnavailable,
     InvalidCursor,
     InvalidRequest,
     JobFailed,
@@ -98,6 +99,8 @@ PROBLEM_ERRORS: dict[str, Callable[[dict[str, Any]], EngineError]] = {
     "result_expired": lambda body: ResultExpired(_job(body), body["detail"]),
     "no_capacity": lambda body: NoCapacity(body["detail"]),
     "not_provisioned": lambda body: NotProvisioned(body["detail"]),
+    # answered at authentication, before any facade call, as not_authenticated is
+    "identity_unavailable": lambda body: IdentityUnavailable(body["detail"]),
     "provider_unavailable": lambda body: ProviderUnavailable(body["detail"]),
     "session_app_unavailable": lambda body: SessionAppUnavailable(body["detail"]),
 }

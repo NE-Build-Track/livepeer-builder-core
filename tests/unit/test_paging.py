@@ -196,21 +196,29 @@ async def test_the_fake_engine_pages_and_says_who_is_asking_as_the_engine_does()
     assert (await engine.whoami(ALICE)).actor_id == "alice"
 
 
-def _link_request(raw_path: bytes, query: bytes, root_path: str = "") -> Request:
-    return Request(
-        {
-            "type": "http",
-            "method": "GET",
-            "http_version": "1.1",
-            "scheme": "http",
-            "server": ("test", 80),
-            "headers": [(b"host", b"test")],
-            "path": raw_path.decode("ascii"),
-            "raw_path": raw_path,
-            "query_string": query,
-            "root_path": root_path,
-        }
-    )
+def _link_request(
+    raw_path: bytes,
+    query: bytes,
+    root_path: str = "",
+    *,
+    path: str | None = None,
+    app_root_path: str | None = None,
+) -> Request:
+    scope: dict[str, Any] = {
+        "type": "http",
+        "method": "GET",
+        "http_version": "1.1",
+        "scheme": "http",
+        "server": ("test", 80),
+        "headers": [(b"host", b"test")],
+        "path": raw_path.decode("ascii") if path is None else path,
+        "raw_path": raw_path,
+        "query_string": query,
+        "root_path": root_path,
+    }
+    if app_root_path is not None:  # a mount sets this; an unmounted --root-path does not
+        scope["app_root_path"] = app_root_path
+    return Request(scope)
 
 
 def test_a_mounted_app_does_not_repeat_its_prefix() -> None:
@@ -225,6 +233,28 @@ def test_a_mounted_app_does_not_repeat_its_prefix() -> None:
     )
     assert response.headers["Link"] == (
         '</engine/v1/clearinghouse/tenants/a%3Fb/actors?limit=1&cursor=CUR>; rel="next"'
+    )
+
+
+def test_a_mount_behind_a_stripped_proxy_prepends_the_proxy_prefix_once() -> None:
+    """uvicorn ``--root-path /api`` forwarding into ``mount("/engine", app)``: ``root_path`` is
+    ``/api/engine`` and ``app_root_path`` is ``/api``. Prepending ``root_path`` would repeat ``/engine``."""
+    response = Response()
+    link_next(
+        _link_request(
+            b"/engine/v1/clearinghouse/tenants/a%3Fb/actors",
+            b"limit=1",
+            root_path="/api/engine",
+            path="/engine/v1/clearinghouse/tenants/a?b/actors",
+            app_root_path="/api",
+        ),
+        response,
+        count=1,
+        limit=1,
+        cursor="CUR",
+    )
+    assert response.headers["Link"] == (
+        '</api/engine/v1/clearinghouse/tenants/a%3Fb/actors?limit=1&cursor=CUR>; rel="next"'
     )
 
 
@@ -251,13 +281,15 @@ def test_an_actors_cursor_of_two_longest_ids_is_one_the_next_request_accepts() -
     from livepeer_builder.contracts.common import CursorText
     from livepeer_builder.contracts.paging import ACTORS, decode
 
-    face = "\U0001f600" * 200  # one non-BMP character: four bytes of UTF-8, the longest a stored id gets
-    token = actor_cursor(face, face)
-    assert len(token) == 2168
+    # A C0 control is escaped as \u00XX (six bytes). A non-BMP character is four UTF-8 bytes, shorter.
+    control = "\u0001" * 200
+    token = actor_cursor(control, control)
+    assert len(token) == 3235
+    assert len(actor_cursor("\U0001f600" * 200, "\U0001f600" * 200)) < len(token)
     assert TypeAdapter(CursorText).validate_python(token) == token
-    assert decode(ACTORS, token, 2) == (face, face)
+    assert decode(ACTORS, token, 2) == (control, control)
     with pytest.raises(ValidationError):
-        TypeAdapter(CursorText).validate_python("x" * 2169)
+        TypeAdapter(CursorText).validate_python("x" * 3236)
 
 
 def test_a_short_page_has_no_next_link() -> None:

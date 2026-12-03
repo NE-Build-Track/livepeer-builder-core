@@ -3068,7 +3068,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 2168,
+                  "maxLength": 3235,
                   "type": "string"
                 },
                 {
@@ -4084,7 +4084,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 2168,
+                  "maxLength": 3235,
                   "type": "string"
                 },
                 {
@@ -5203,7 +5203,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 2168,
+                  "maxLength": 3235,
                   "type": "string"
                 },
                 {
@@ -5612,7 +5612,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 2168,
+                  "maxLength": 3235,
                   "type": "string"
                 },
                 {

@@ -20,9 +20,17 @@ from livepeer_builder.contracts.common import CursorText
 from livepeer_builder.http import create_app
 from tests.conftest import EngineFactory
 
-# The longest cursor encode() writes (two stored ids of 200 non-BMP characters). Hardcoded, not read
-# from the parameter: a QueryCursor narrowed to 200, or widened to 10000, must fail this file.
-CURSOR_MAX = 2168
+
+def longest_actor_cursor() -> str:
+    """The longest token ``actor_cursor`` emits for two stored ids: a control, a quote, or a non-BMP
+    character. Not read from ``QueryCursor``'s annotation, so narrowing or widening that bound fails."""
+    from livepeer_builder.contracts.paging import actor_cursor
+
+    control, quote, face = "\u0001" * 200, '"' * 200, "\U0001f600" * 200
+    return max(
+        (actor_cursor(left, right) for left, right in ((control, control), (quote, quote), (face, face))),
+        key=len,
+    )
 
 
 def parameters(dependant: Dependant) -> Iterator[tuple[str, Any]]:
@@ -75,15 +83,16 @@ async def test_no_route_declares_a_plain_string_path_or_query_parameter(make_eng
                 continue
             checked += 1
             # Every text parameter other than a paging cursor rejects 201 characters (stored text, 200).
-            # QueryCursor accepts 2168 and rejects 2169: the longest actors cursor, not whatever
-            # max_length the annotation currently declares. The usage cursor is also named ``cursor``.
+            # QueryCursor accepts the longest actors cursor and rejects one character past it. The usage
+            # cursor is also named ``cursor``.
             if is_query_cursor(field.field_info.annotation):
-                _, fits = field.validate("x" * CURSOR_MAX, {}, loc=(kind, field.alias))
-                _, over = field.validate("x" * (CURSOR_MAX + 1), {}, loc=(kind, field.alias))
+                token = longest_actor_cursor()
+                _, fits = field.validate(token, {}, loc=(kind, field.alias))
+                _, over = field.validate("x" * (len(token) + 1), {}, loc=(kind, field.alias))
                 if fits or not over:
                     plain.append(
                         f"{sorted(route.methods)} {route.path}: {kind} parameter {field.alias!r} "
-                        f"is not a paging cursor of {CURSOR_MAX} characters"
+                        f"does not accept an actors cursor of {len(token)} characters and reject one more"
                     )
             for bad in ("x" * 201, "a\x00b", "a\ud800b"):
                 if is_query_cursor(field.field_info.annotation) and bad == "x" * 201:

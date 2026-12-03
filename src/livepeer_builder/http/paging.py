@@ -28,14 +28,23 @@ def link_next(request: Request, response: Response, *, count: int, limit: int, c
 
 
 def _link_path(request: Request) -> str:
-    """The path a ``Link`` target names, including a mount prefix once.
+    """The path a ``Link`` target names, including a prefix that the server stripped, once.
 
-    A Starlette mount keeps the prefix on ``raw_path`` and also sets ``root_path`` to it, so prepending
-    always would write ``/engine/engine/...``. Prepend only when ``raw_path`` does not already begin with
-    ``root_path`` and a ``/`` (uvicorn ``--root-path``, where a proxy has stripped the prefix)."""
+    Starlette's ``get_route_path`` compares ``path`` with ``root_path``. When ``path`` already begins
+    with ``root_path`` (a mount the client addressed directly), ``raw_path`` is the public path and the
+    link uses it alone. Otherwise a proxy stripped a prefix: a mount records that prefix as
+    ``app_root_path`` and adds its own path onto ``root_path``, so prepending ``root_path`` would write
+    the mount twice (``/api/engine`` + ``/engine/v1/...``). With no mount, the stripped prefix is
+    ``root_path`` itself (uvicorn ``--root-path``)."""
     raw_path = str(request.scope["raw_path"].decode("ascii"))
+    path = str(request.scope.get("path", raw_path))
     root = request.scope.get("root_path") or ""
     root_path = root if isinstance(root, str) else ""
-    if root_path and not raw_path.startswith(f"{root_path}/"):
-        return f"{root_path}{raw_path}"
-    return raw_path
+    if root_path and (path == root_path or path.startswith(f"{root_path}/")):
+        return raw_path
+    if "app_root_path" in request.scope:
+        prefix = request.scope["app_root_path"] or ""
+        prefix = prefix if isinstance(prefix, str) else ""
+    else:
+        prefix = root_path
+    return f"{prefix}{raw_path}"

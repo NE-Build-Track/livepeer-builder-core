@@ -32,7 +32,7 @@ from livepeer_builder.errors import (
     OperationConflict,
     OperationInProgress,
     ProviderError,
-    ProviderUnavailable,
+    ProviderOutcomeUnknown,
 )
 from livepeer_builder.protocols import Clock, OperationRepo
 
@@ -198,7 +198,7 @@ class OperationLedger:
             return await self._recorded(record, answer)
         except Exception as refused:
             if budget.expired():
-                raise ProviderUnavailable(
+                raise ProviderOutcomeUnknown(
                     f"{command} ran past its {self._stale_s / 2:g} s budget; repeat it to resume"
                 ) from refused
             # Freed only when nothing was applied: a step noted in the context (by this run or an earlier

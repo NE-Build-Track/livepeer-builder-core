@@ -25,6 +25,7 @@ from livepeer_builder.errors import (
     InvalidRequest,
     NotFound,
     ProviderError,
+    ProviderOutcomeUnknown,
     ProviderUnavailable,
 )
 from livepeer_builder.store import SqlStore
@@ -132,7 +133,7 @@ async def test_a_created_grant_is_read_back_since_batteries_answers_with_its_id_
 
 async def test_a_grant_created_but_not_read_back_is_an_unknown_outcome_not_a_refusal() -> None:
     """The grant exists once the create answered, so a failed read must not free the reference (a 4xx is a
-    definite refusal to the ledger, D57): it is unavailable, and a resume adopts the grant by its tag."""
+    definite refusal to the ledger, D57): the outcome is unknown, and a resume adopts the grant by its tag."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
@@ -140,7 +141,7 @@ async def test_a_grant_created_but_not_read_back_is_an_unknown_outcome_not_a_ref
         return httpx.Response(404, json={"error": "not found"})
 
     client = BatteriesClient("https://batteries.test", "t", client=mock_client(httpx.MockTransport(handle)))
-    with pytest.raises(ProviderUnavailable, match="grant_9"):
+    with pytest.raises(ProviderOutcomeUnknown, match="grant_9"):
         await client.create_grant("ops", Money(amount=Decimal("2.5"), currency="USD"))
 
 
@@ -506,5 +507,18 @@ async def test_a_batteries_call_has_one_deadline_for_the_whole_request() -> None
     client = BatteriesClient(
         "https://batteries.test", "t", client=mock_client(httpx.MockTransport(slow)), timeout_s=0.05
     )
-    with pytest.raises(ProviderUnavailable, match=r"0\.05 s"):
+    with pytest.raises(ProviderUnavailable, match=r"0\.05 s") as unread:
         await client.list_grants()
+    assert not isinstance(unread.value, ProviderOutcomeUnknown)  # a read: nothing was sent
+
+
+async def test_a_timed_out_write_may_already_have_left() -> None:
+    async def slow(_: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(1)
+        return httpx.Response(201, json={"id": "grant_9"})
+
+    client = BatteriesClient(
+        "https://batteries.test", "t", client=mock_client(httpx.MockTransport(slow)), timeout_s=0.05
+    )
+    with pytest.raises(ProviderOutcomeUnknown, match=r"0\.05 s"):
+        await client.create_grant("ops", Money(amount=Decimal("1"), currency="USD"))

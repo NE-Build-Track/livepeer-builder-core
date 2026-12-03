@@ -181,7 +181,7 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
     ) -> EventPage:
         return await engine.events.after(actor, after, limit)
 
-    @app.post("/v1/sessions", response_model=Session)
+    @app.post("/v1/sessions", response_model=Session, status_code=201)
     async def open_session(actor: Actor, body: SessionRequest) -> Session:
         return await engine.sessions.open(actor, body)
 

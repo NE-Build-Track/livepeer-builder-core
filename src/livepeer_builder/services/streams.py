@@ -124,6 +124,7 @@ class JobStream:
         self._attempts = attempts
         self._stream = stream
         self._return_http_errors = request.return_http_errors
+        self._released = False  # the orchestrator released its paying session while it ran (T17)
         self._returned_http_error = False
         self._idle = request.idle_timeout_s
         self._slot = slot
@@ -248,6 +249,10 @@ class JobStream:
             )
             raise JobFailed(self._job) from exc
         await run_shielded(self._wait(self._begin(_SUCCEEDED)))
+        if self._released:
+            # released while it ran (T17): the caller has every byte, but not a complete answer, so the
+            # transfer is cut short as any failure after the first chunk is (http/streaming.py)
+            raise JobFailed(self._job)
 
     async def _ended_already(self) -> None:
         """Iterating a stream that already ended: nothing more, or the failure that ended it."""
@@ -379,12 +384,14 @@ class JobStream:
 
     async def _record(self, ending: _Ending) -> None:
         ending = self._as_http_error(ending)
-        # read before the runner stream closes, which stops its funding (T17): a stream whose paying session
-        # the orchestrator released may not have run to its end, however cleanly the runner ended it
+        await self._stop_runner()
+        # read once the runner stream is closed: a renewal 404 that lands as the runner ends the body is
+        # kept, so a stream whose paying session the orchestrator released, however cleanly the runner
+        # ended it, may not have run to its end (T17)
         released = ending.outcome == "succeeded" and self._stream.released
         if released:
+            self._released = True
             ending = _Ending("abandoned", _RELEASED)
-        await self._stop_runner()
         await self._store_attempt(ending.outcome, ending.status_code)
         if ending.outcome == "succeeded":
             result = ResultRef(

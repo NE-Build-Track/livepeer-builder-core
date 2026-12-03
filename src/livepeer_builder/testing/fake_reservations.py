@@ -28,7 +28,7 @@ from livepeer_builder.testing.fakes import ScriptedStreamTransport, report_signe
 class ScriptedReply:
     status_code: int = 200
     headers: tuple[tuple[str, str], ...] = (("content-type", "text/plain"),)
-    parts: tuple[bytes, ...] = (b"ok",)
+    parts: tuple[bytes | Exception, ...] = (b"ok",)  # an Exception is raised there: the app broke off
     held: asyncio.Event | None = None  # set by the test: the stream ends after its parts
 
 
@@ -40,6 +40,8 @@ class ScriptedProxiedReply:
 
     async def chunks(self) -> AsyncIterator[bytes]:
         for part in self._script.parts:
+            if isinstance(part, Exception):
+                raise part
             yield part
         if self._script.held is not None:
             ends = [asyncio.ensure_future(event.wait()) for event in (self._script.held, self._stopped)]

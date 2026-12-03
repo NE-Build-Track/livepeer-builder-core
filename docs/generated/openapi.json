@@ -2427,7 +2427,7 @@
       },
       "Session": {
         "additionalProperties": false,
-        "description": "A persistent runner session. The engine proxies all traffic; clients never see the app URL.",
+        "description": "A persistent runner session. The engine proxies all traffic; clients never see the app URL. Its\n``id`` is its job's: ``id == job_id``, from the session's open on.",
         "properties": {
           "actor_id": {
             "title": "Actor Id",

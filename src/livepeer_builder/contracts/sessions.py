@@ -45,7 +45,8 @@ SessionEnding = Literal[
 
 
 class Session(Contract):
-    """A persistent runner session. The engine proxies all traffic; clients never see the app URL."""
+    """A persistent runner session. The engine proxies all traffic; clients never see the app URL. Its
+    ``id`` is its job's: ``id == job_id``, from the session's open on."""
 
     id: UUID
     job_id: UUID
@@ -86,7 +87,10 @@ _HOP = frozenset(
     }
 )
 _NOT_TO_APP = _HOP | {"authorization", "proxy-authorization", "cookie", "x-api-key", "api-key", "forwarded"}
-_NOT_FROM_APP = _HOP | {"set-cookie", "location", "content-location", "refresh", "link", "server"}
+_NOT_FROM_APP = _HOP | {
+    *("set-cookie", "set-cookie2", "location", "content-location", "refresh", "link", "server"),
+    *("forwarded", "via", "alt-svc", "www-authenticate", "proxy-authenticate"),  # a host or realm URL (P2)
+}
 
 
 def _passes(name: str, refused: frozenset[str]) -> bool:

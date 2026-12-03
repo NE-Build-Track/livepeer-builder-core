@@ -61,6 +61,7 @@ class Net:
     release: asyncio.Event = field(default_factory=asyncio.Event)  # ends every hang at teardown
     on_challenge: Callable[[], Awaitable[None]] | None = None  # runs before each 402 challenge is sent
     stop_status: int = 200  # what a session's stop route answers (ISS-27)
+    stops: list[str] = field(default_factory=list)  # each stop's request target, as sent (raw_path)
     _challenges: int = 0
 
     async def hang(self, seconds: float) -> None:
@@ -144,6 +145,7 @@ class Net:
 
     async def _stop(self, request: web.Request) -> web.Response:
         self.log.append(f"stop {request.match_info['session']}")
+        self.stops.append(request.raw_path)
         return web.Response(status=self.stop_status)
 
     async def _renewal(self, request: web.Request) -> web.Response:

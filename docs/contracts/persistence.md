@@ -198,6 +198,16 @@ like a source checkout. Version table: `lpb_alembic_version`.
   database back to 0016 and migrate again: the step back changes no row, and the revision then runs
   again (`lpb` has no command for the step back;
   `livepeer_builder.store.migrate.downgrade(engine, "0016")` makes it).
+- **0018, failure reasons (ISS-28, D71):** it adds no table and no column and changes no row.
+  `Failure.reason` in `lpb_jobs.failure` gains three values this release writes: `restart` and
+  `final_save_failed` on an `interrupted` job, and `queue_expired` on an async job that failed
+  `no_capacity` because it was never dispatched. A job stored earlier keeps no reason
+  ([engine.md](engine.md#category-and-recovery)). The revision exists for the step back: the release at
+  0017 reads a reason only from its closed set, so a downgrade sets these three to `null`, a page of
+  jobs at a time, and keeps the kind, the message and `payment_sent`, which say what happened. Any
+  other reason, `cancelled` included, is left as it is (`tests/store/test_failure_reasons_migration.py`).
+  It can be applied under running replicas of the release at 0017: they keep reading every job until
+  one of them reads a job this release ended with a new reason, so upgrade them before long.
 - **Drift:** `tests/store/test_durability.py::test_migrations_match_the_schema` fails if `schema.py`
   and the migrations disagree.
 - **Retained records:** `test_upgrade_preserves_records_written_at_each_revision` writes rows at

@@ -16,6 +16,7 @@ from livepeer_builder.contracts import (
     Runner,
     reason_fits,
 )
+from livepeer_builder.contracts.recovery import NOT_RUN_STATUSES
 from livepeer_builder.errors import RunnerCallError
 from livepeer_builder.protocols import Clock, JobRepo, RunnerStream
 from livepeer_builder.utils import BODY_LIMIT
@@ -27,8 +28,6 @@ Verdict = Literal["failover", "failed", "uncertain"]
 FAILOVER_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"refused", "unreachable", "payment_refused"})
 UNCERTAIN_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"unreachable", "timeout"})  # paid: it may have run
 _PAID_FAILOVER_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"refused", "payment_refused"})
-# 404 and 409: the orchestrator refused before the app ran (a runner stop, gateway #83).
-NOT_RUN_STATUSES = frozenset({404, 409})
 # 502 and 504: the proxy lost the runner, so the work may have run. A 500 ran and failed.
 MAY_HAVE_RUN_STATUSES = frozenset({502, 504})
 # An async job claimed this often with no attempt ever written is not claimed again (D69 (2)). The
@@ -98,18 +97,39 @@ async def recover_interrupted(store: JobRepo, clock: Clock) -> int:
 def interrupted_end(attempts: Sequence[Attempt]) -> tuple[JobState, Failure]:
     """How a job ends that the engine stopped running and will not run again: ``uncertain`` if it may
     hold a payment for work with an unknown outcome. A restart ends a ``running`` job so, and the async
-    worker ends so a job it stopped before its first attempt that cannot go back to the queue."""
+    worker ends so a job it stopped before its first attempt that cannot go back to the queue.
+
+    The reason says which (ISS-28, D71): ``final_save_failed`` when the last attempt had succeeded, so the
+    runner answered and the engine lost the job's end (G3), and ``restart`` otherwise. A failed final save
+    is never ``succeeded``: the caller may never have had the answer."""
+    last = max(attempts, key=lambda attempt: attempt.number, default=None)
+    answered = last is not None and last.outcome == "succeeded"
     failure = Failure(
         kind="interrupted",
-        message="the engine stopped while this job was running",
+        message=(
+            "the runner answered and the engine stopped before it recorded the job's end"
+            if answered
+            else "the engine stopped while this job was running"
+        ),
         payment_sent=any(attempt.payment_sent for attempt in attempts),
+        reason="final_save_failed" if answered else "restart",
     )
-    return ("uncertain" if payment_unresolved(attempts) else "failed"), failure
+    state: JobState = "uncertain" if answered or payment_unresolved(attempts) else "failed"
+    return state, failure
 
 
 def error_end(attempts: Sequence[Attempt], cause: str) -> tuple[JobState, Failure]:
-    """How a job ends that an error of the engine's own stopped, ``cause`` being the error's name: as
-    ``interrupted_end``, with kind ``runner_error``."""
+    """How a job ends that an error of the engine's own stopped, ``cause`` being the error's name.
+
+    When the last attempt had succeeded, the runner answered and this error is the write of the job's
+    end failing while the process is still up (G3). That is the same end as a restart that finds the
+    attempt already ``succeeded``: ``interrupted`` / ``final_save_failed``, ``uncertain`` even when
+    nothing was paid, because the caller may never have had the answer (D71). Any other error of the
+    engine's own stays ``runner_error``, ``uncertain`` only when a payment may be unresolved.
+    """
+    last = max(attempts, key=lambda attempt: attempt.number, default=None)
+    if last is not None and last.outcome == "succeeded":
+        return interrupted_end(attempts)
     failure = Failure(
         kind="runner_error",
         message=f"engine error: {cause}",

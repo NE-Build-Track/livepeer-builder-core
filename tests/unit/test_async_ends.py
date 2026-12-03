@@ -65,7 +65,8 @@ async def test_an_end_the_store_refused_is_written_by_a_later_step(
 ) -> None:
     """The runner answered and was paid, and then neither the job's result nor its end as a failure
     could be written. The task is over; the job is still the worker's. The step after the store is
-    back ends it, as the first write would have: ``uncertain``, since it was paid, and never run again."""
+    back ends it, as the first write would have: ``interrupted`` / ``final_save_failed``, ``uncertain``,
+    and never run again."""
     engine = await make_engine()
     await allot(engine, alice)
     job = await engine.jobs.submit(alice, queued())
@@ -80,13 +81,20 @@ async def test_an_end_the_store_refused_is_written_by_a_later_step(
 
     ended = await engine.jobs.get(alice, job.id)
     assert ended.failure is not None
-    assert (ended.state, ended.failure.kind, ended.failure.payment_sent, ended.result) == (
+    assert (
+        ended.state,
+        ended.failure.kind,
+        ended.failure.reason,
+        ended.failure.payment_sent,
+        ended.result,
+    ) == (
         "uncertain",
-        "runner_error",
+        "interrupted",
+        "final_save_failed",
         True,
         None,
     )
-    assert ended.failure.message == "engine error: OSError"
+    assert "recorded the job's end" in ended.failure.message
     assert [a.outcome for a in ended.attempts] == ["succeeded"]
     assert await engine.store.read_result(job.id, clock.now()) is None  # the reply was not kept for a retry
     assert (len(transport.calls), engine.admission.running) == (1, 0)
@@ -256,6 +264,8 @@ async def test_a_job_that_cannot_be_claimed_does_not_hold_up_the_jobs_behind_it(
     expired = await engine.jobs.get(alice, broken.id)
     assert expired.failure is not None
     assert (expired.state, expired.failure.kind, expired.attempts) == ("failed", "no_capacity", ())
+    assert expired.failure.reason == "queue_expired"
+    assert (expired.category, expired.recovery) == ("capacity", "retry")
 
 
 async def test_a_job_stopped_with_its_claims_used_up_ends_as_a_restart_would_end_it(

@@ -422,14 +422,58 @@ the last kind alone.
 | `timeout` | | maybe → `uncertain` when paid, else `failed` | 504 | The runner did not answer in time; it may still have run the work. Read the job: when `uncertain`, wait for its cost before running it again. A repeat under the same `operation_ref` is 409, so a new attempt needs a new reference. It is also the end, `failed`, of a job whose `timeout_s` was up before a further attempt after a failover: no runner was called then ([behavior](#behavior-the-contract-fixes), 6) |
 | `runner_rejected` (4xx) | | yes | the runner's own 4xx | The runner ran and refused the request; `failure.body` holds its words. Fix the request and send it with a new `operation_ref`. A paid attempt is `failed_after_payment`, never billable ([payments.md](payments.md#cost-classification)) |
 | `runner_error` (5xx) | | yes | 502 | The runner failed after it ran, or the engine did (`engine error: …`). Not run again automatically: try later with a new `operation_ref`. Every `runner_error` answers HTTP 502; the runner's own status is `failure.status_code`. A paid runner **500** ran and is `failed_after_payment`, never billable, and the job is `failed`. A paid runner **502 or 504** may still be running behind the orchestrator's proxy, so that attempt is `uncertain` until usage settles it (D52). Read `job.state`: when it is `uncertain`, wait for the cost before running it again |
-| `interrupted` (restart) | | maybe | 502 | The engine stopped while the job ran; the next start resolves it `uncertain` when anything may have paid, else `failed`. Read the job: the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): no attempt, or every attempt refused before the app ran with nothing paid, as after a restart mid-failover. Otherwise treat it as `timeout`. An async job the engine's stop found on its third claim, before its first attempt, ends so too, `failed` ([restart and stop](#restart-and-stop)) |
+| `interrupted` | `restart` | maybe | 502 | The engine stopped while the job ran; the next start resolves it `uncertain` when anything may have paid, else `failed`. Read the job: the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): no attempt, or every attempt refused before the app ran with nothing paid, as after a restart mid-failover. Otherwise treat it as `timeout`. An async job the engine's stop found on its third claim, before its first attempt, ends so too, `failed` ([restart and stop](#restart-and-stop)). Jobs resolved before ISS-28 have no `reason` |
+| `interrupted` | `final_save_failed` | yes, when the runner was paid | 502 | The runner answered, and the engine stopped, or failed to write the job's end, before it recorded it: the next start resolves the job `uncertain`, never `succeeded`, because the caller may never have had the answer (ISS-28, G3). The last attempt keeps its outcome `succeeded` and its payment, and the cost follows the job: the charge is `uncertain`, not `delivered` (D71 (1); [payments.md](payments.md#cost-classification)). Read the job and its cost; a new `operation_ref` is new paid work |
 | `abandoned` (the caller stopped reading a stream) | | maybe → `uncertain` when paid, else `failed` | n/a: the response had already started | The caller left the stream before its end ([how a stream ends](#how-a-stream-ends)); the bytes it did not read are gone. Read the job for the outcome and cost. To get the result, run it again with a new `operation_ref` |
+| `no_capacity` (an async job never dispatched) | `queue_expired` | no | 503 + `Retry-After` from `GET /v1/jobs/{id}/result` | It waited `LPB_ASYNC_QUEUE_TTL_S` for a worker, a listed runner or one with room, and was never dispatched ([running](#running)). Nothing ran and nothing was paid: submit it again, under the same `operation_ref` if you like. Jobs that expired before ISS-28 have no `reason` |
 | `abandoned` (an async job cancelled while queued) | `cancelled` | no | 410 from `GET /v1/jobs/{id}/result` | Its owner cancelled it before a worker claimed it ([cancel](#cancel)): nothing ran, nothing was paid, and its cost is `none`. Submit it again to run it: the same `operation_ref` queues a new job, since it never reached a runner |
 | `result_not_stored` (async) | | yes | 502 | The runner answered an async job and was paid, and the answer was larger than `LPB_ASYNC_RESULT_MAX_BYTES`, so the engine kept none of it ([results](#results-of-an-async-job)). The job's `ResultRef` keeps the answer's size and `sha256`. The payment is `failed_after_payment`, never billable. Ask for a smaller answer (a runner's own option, a smaller output), or run it as an immediate job, whose answer is returned inline. A repeat under the same `operation_ref` answers with this job |
 
 `not_provisioned` and `allowance_exhausted` are both 402: `kind` tells them apart. A 403 from
 `POST /v1/jobs` is either the access policy (`AccessDenied`, no job in the body) or `not_authorized`
 (the job in the body).
+
+### Category and recovery
+
+Every `Job` carries two fields read from its own record (ISS-28, D71): `category`, what a failure is
+about, and `recovery`, what is safe next. They are computed whenever a job is read, in-process, over
+REST and from the FakeEngine, and never stored, so a rule corrected later corrects every job read after
+it. A job read back from its own JSON computes them again. **Branch on `recovery` for what to do next**,
+and on `kind` and `reason` for the detail.
+
+| `recovery` | Meaning | Who acts |
+| --- | --- | --- |
+| `retry` | Nothing reached a runner and nothing was paid. The same `operation_ref` dispatches again | The caller, after any `Retry-After` |
+| `resume` | The job is queued; the engine runs it by itself | Nobody |
+| `check` | It may have run or been paid. Read the job and its cost before sending anything again; a new `operation_ref` is new paid work | The caller, then an admin if the cost stays `uncertain` |
+| `fix_request` | The runner refused the request | The caller |
+| `admin` | An admin must act first: allot or top up an allocation, re-authorize. `reason` says which | The tenant admin, or the clearinghouse admin for a paused tenant or an empty grant |
+| `final` | It ran and failed, or it was given up. New work is the caller's choice | The caller |
+
+A running or succeeded job has neither field (`null`), and a queued one has `recovery` `resume` only.
+
+| `kind` (`reason`) | `category` | `recovery` |
+| --- | --- | --- |
+| `no_offering`, `no_capacity` (`queue_expired` too) | `capacity` | `retry` |
+| `refused`: nothing paid, every attempt refused before the app ran | `capacity` | `retry` |
+| `refused` after a paid failover | `capacity` | `final` |
+| `refused` after an unpaid `unreachable` or `timeout` attempt | `capacity` | `check` |
+| `unreachable`, `timeout` | `execution` | `check` |
+| `runner_rejected` (a runner's own 4xx) | `validation` | `fix_request` (D71 (3): also after payment, until the runner standard, ISS-48) |
+| `runner_error` | `execution` | `final` |
+| `abandoned`, `interrupted` (`restart`, `cancelled`) | `execution` | `check` when anything was paid, else `final` |
+| `interrupted` (`final_save_failed`) | `reporting` | `check` |
+| `result_not_stored` | `reporting` | `check` |
+| `not_provisioned`; `payment` (`not_authorized`, `allowance_exhausted`) | `payment` | `admin` |
+| `payment` (`signer_unavailable`, or none: the signer refused every orchestrator) | `payment` | `retry` |
+| `payment_unknown` (`signer_unknown`) | `payment` | `check` |
+| Any job left `uncertain` | as its kind | `check` |
+
+Three rules hold for every job, and are tested as properties: a job anything was paid for is never
+`retry`; an `uncertain` job is always `check`; and a `retry` job never reached a runner, so its
+reference dispatches again ([the closed list](#idempotency)). The converse of the last does not hold: a
+job an admin must act on first never reached a runner either, and its reference dispatches again once
+the admin has acted. `recovery` is advice; the repeat rule is still the closed list.
 
 ## Streaming
 
@@ -808,18 +852,18 @@ owner is then answered:
 **A paid answer the engine could not store.** An answer larger than `LPB_ASYNC_RESULT_MAX_BYTES` is not
 stored: the job ends `failed`, `result_not_stored`, and its `ResultRef` keeps the answer's `size_bytes`
 and `sha256` with no `location`. The attempt keeps outcome `succeeded` and its payment, and its cost class
-is `failed_after_payment`, never billable: the cost follows the job (D69 (4)). The same holds when the
-transaction that ends the job fails: no bytes are stored, and the job ends as an immediate job that
-lost its end does, `runner_error` and `uncertain` when it was paid. It is never `succeeded` without its
-bytes. And the same holds when the engine stops between the runner's answer and that transaction: the
-next start ends the job `interrupted`.
+is `failed_after_payment`, never billable: the cost follows the job (D69 (4)). When the transaction
+that ends the job fails, no bytes are stored and the job is never `succeeded`. That lost end is the
+same one an immediate job records, and the same one the next start records when the engine stops
+between the runner's answer and that transaction: `interrupted` / `final_save_failed`, `uncertain`
+even when nothing was paid (G3, D71).
 
 **The cost rule.** An async job's owner reads the answer from where the engine stored it. So a
-`succeeded` attempt of an async job is `delivered` only when the job itself ended `succeeded`. On a
-job that ended any other way it is `failed_after_payment`, in each of the three cases above: the
-runner answered and was paid, so nothing about the charge is in doubt, and nobody can read the answer
-([payments.md](payments.md#cost-classification)). An immediate job's answer went to the caller that
-waited for it, and its cost is as before.
+`succeeded` attempt of an async job is `delivered` only when the job itself ended `succeeded`. When
+the answer was too large to store, the charge is `failed_after_payment`: the runner answered and was
+paid, so nothing about it is in doubt. When the job's end was lost (`final_save_failed`), the charge
+is `uncertain`, for an async job as well as an immediate one: the caller may never have had the answer
+(D71 (1), [payments.md](payments.md#cost-classification)).
 
 **A job's end that could not be written.** The end of a claimed job is the worker's to write. When the
 store refuses it (the database is away as the job finishes), the worker keeps the job, with its worker
@@ -827,7 +871,8 @@ and its slot, and writes the end again at its next steps, every `LPB_ASYNC_POLL_
 written (`jobs.async_end_failed` in the log each time it is not). No restart is needed, and the job
 is not left `running` once the store answers again. The worker keeps the job and its attempts for
 this, at most `LPB_ASYNC_WORKERS` of them, and never the runner's answer: an answer whose storing
-transaction failed is dropped, and the job ends `uncertain`, `runner_error`, as said above.
+transaction failed is dropped, and the job ends `uncertain`, `interrupted` / `final_save_failed`, as
+said above.
 
 **What the worker holds of an answer.** `LPB_ASYNC_RESULT_MAX_BYTES` also bounds the memory an async
 job's answer takes. The worker hands the limit to a transport that is a `BoundedRunnerTransport`

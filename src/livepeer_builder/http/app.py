@@ -114,7 +114,7 @@ def _health_routes(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:
 
     Caller = Annotated[ActorContext, Depends(actor_dependency(engine))]
 
-    @app.get("/v1/me", response_model=Me)
+    @app.get("/v1/me")
     async def me(caller: Caller) -> Me:
         """Who is asking: the actor the credential stands for, its tenant, the kind of credential and what
         it may do (ISS-29). Any authenticated caller, of either half; never the credential itself."""

@@ -14,6 +14,7 @@ from livepeer_gateway import remote_signer
 
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
 from livepeer_builder.contracts import ActorContext, JobRequest
+from livepeer_builder.errors import JobFailed
 from livepeer_builder.testing import ScriptedStreamTransport, StreamScript
 from tests.conftest import EngineFactory
 from tests.unit.livepeer_net import Net, Reply
@@ -27,7 +28,11 @@ async def test_a_stream_ended_after_a_release_is_uncertain_and_says_so(
     engine = await allotted(make_engine, admin)
     transport.opens = [StreamScript(events=list(CHUNKS), released=True)]
     stream = await engine.jobs.streaming.stream(alice, JobRequest(app=APP))
-    assert await read_all(stream) == b"".join(CHUNKS)  # the caller got every byte the runner sent
+    received: list[bytes] = []
+    with pytest.raises(JobFailed) as failed:  # not a clean end: the transfer is cut short (Cursor, #230)
+        await drained(stream, received)
+    assert b"".join(received) == b"".join(CHUNKS)  # the caller got every byte the runner sent
+    assert failed.value.job.state == "uncertain"
     stored = await engine.jobs.get(alice, stream.job.id)
     assert stored.failure is not None
     assert (stored.state, stored.failure.kind, stored.failure.reason) == (
@@ -69,3 +74,28 @@ async def test_the_sdk_stream_reads_a_release_from_its_payment_loop(
     await asyncio.sleep(0.1)
     assert released.released
     await released.aclose()
+    assert released.released  # kept after the engine's stop, which cancels a loop that had returned True
+
+
+async def drained(stream: object, into: list[bytes]) -> None:
+    async for chunk in stream:  # type: ignore[attr-defined]
+        into.append(chunk)
+
+
+async def test_a_release_that_lands_as_the_stream_closes_is_still_the_release(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedStreamTransport
+) -> None:
+    """The orchestrator releases and the runner closes the body together: the renewal's 404 lands while the
+    engine closes the runner's stream. The release is read after that close, so it is not lost (T17)."""
+    engine = await allotted(make_engine, admin)
+    transport.opens = [StreamScript(events=list(CHUNKS), released_at_close=True)]
+    stream = await engine.jobs.streaming.stream(alice, JobRequest(app=APP))
+    with pytest.raises(JobFailed):
+        await drained(stream, [])
+    stored = await engine.jobs.get(alice, stream.job.id)
+    assert stored.failure is not None
+    assert (stored.state, stored.failure.kind, stored.failure.reason) == (
+        "uncertain",
+        "abandoned",
+        "released",
+    )

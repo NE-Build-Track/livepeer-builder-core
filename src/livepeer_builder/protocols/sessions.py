@@ -7,7 +7,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
-from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner, SecretRef, SessionEnding
+from livepeer_builder.contracts import (
+    CallTimings,
+    ProxiedRequest,
+    Runner,
+    SecretRef,
+    SessionEnding,
+    SessionRelay,
+)
 
 OnSigned = Callable[[str], Awaitable[None]]  # as livepeer_builder.protocols names it
 
@@ -30,6 +37,13 @@ class Reservation(Protocol):
 
     async def ended(self) -> FundingEnd | None:
         """Wait for the funding to end and say how: ``None`` for an unfunded runner or the engine's stop."""
+        ...
+
+    keepalive: str | None  # the keepalive path the runner declares, or None (ISS-27)
+
+    async def kept_alive(self, path: str, in_flight: Callable[[], bool]) -> None:
+        """Keep the session alive through its proxy with ``GET {app_url}{path}`` every 10 s while
+        ``in_flight()`` is false; return once livepeer/node answers 404 ``session not found``."""
         ...
 
     async def stop(self) -> None:
@@ -78,6 +92,11 @@ class SessionSocket(AppSocket, Protocol):
 
     @property
     def ending(self) -> SessionEnding | None: ...
+
+    @property
+    def relay(self) -> SessionRelay:
+        """How its session's relayed socket carries its start and end."""
+        ...
 
 
 class ProxiedReply(Protocol):

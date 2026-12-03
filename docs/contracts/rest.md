@@ -143,6 +143,7 @@ Each breaking change to `/v1`, with its decision. The consumers re-pin with the 
 
 | Change | Decision | Where |
 | --- | --- | --- |
+| Persistent sessions (`POST /v1/sessions`): `idle_timeout_s` defaults to 30 s, not 300, and counts the caller's traffic only (paused while the engine's keepalive holds the session); the relayed WebSocket is `verbatim` by default, with no engine `start` and `end` frames (ask for `relay: "frames"` to keep them), and each ending closes it with its own code; a renewal or keepalive 404 nobody asked for ends a session `interrupted`, not `released` | D70 points 2, 8 and 9 as amended (ISS-27, Mike and John, 2 and 3 December 2026) | [persistent sessions](engine.md#persistent-sessions) |
 | Error answers are RFC 9457 problems: `error` is `detail`, the content type is `application/problem+json`, a 422 lists its fields under `errors`, and a failed job's `Retry-After` follows its `recovery` | D72 point 2 (ISS-29) | [upgrade notes](index.md#upgrading-to-rfc-9457-problems-iss-29) |
 | A query name a route does not declare is a 422 on every route | #158, #205 | [upgrade notes](index.md#upgrading-to-query-names-that-are-refused-158) |
 | Tenants at the clearinghouse; a tenant's routes take the tenant from the credential | D83, D87 (ISS-31, #165, #185) | [upgrade notes](index.md#upgrading-to-a-tenants-routes-that-name-no-tenant) |

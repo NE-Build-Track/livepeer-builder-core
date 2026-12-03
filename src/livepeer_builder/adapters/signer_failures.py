@@ -118,10 +118,11 @@ def signer_message(error: LivepeerGatewayError, reason: PaymentReason | None, *,
 # The errors that mean the engine never had a connection to the runner, so no byte of the request was
 # written (D71 Q2), as ``never_reached_signer`` reads them for the signer: aiohttp's
 # ``ClientConnectorError`` (a refused connection, a name that did not resolve, a failed TLS handshake), a
-# bare ``ConnectionRefusedError``, and aiohttp's ``ConnectionTimeoutError``, raised only where a call
-# bounds the connect on its own (a stream's ``sock_connect``). Each call opens its own session, so no
-# pooled connection is reused. A closed list: a timeout of the whole call, or a connection lost after the
-# request went out, may follow a request the runner ran.
+# bare ``ConnectionRefusedError``, and aiohttp's ``ConnectionTimeoutError``. A stream's first-byte
+# deadline starts before ``sock_connect`` and usually wins that race; ``SdkRunnerTransport.open`` reads
+# that ``TimeoutError`` as ``not_connected`` when no connection exists. Each call opens its own session,
+# so no pooled connection is reused. A closed list: a timeout after the connection exists, or a
+# connection lost after the request went out, may follow a request the runner ran.
 _NOT_CONNECTED = (aiohttp.ClientConnectorError, ConnectionRefusedError, aiohttp.ConnectionTimeoutError)
 
 

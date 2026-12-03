@@ -117,9 +117,13 @@ Additive for a REST client and for an embedded application ([engine.md](engine.m
 | `jobs.list_jobs`, `costs.recent`, `payments.list_actors` | | Take `cursor=` |
 
 **A supplied store** (`JobRepo`, `CostSnapshot`): the engine passes `after` to `list_jobs` and
-`recent_with_projections` only when a caller sends a cursor, so a store whose methods do not take it lists
-first pages as before. To page, the methods take `after: UUID | None`, return the jobs after that one in
-`(created_at, id)` order, newest first, and raise `InvalidCursor` when the list's scope holds no such job.
+`recent_with_projections` only when a caller sends a cursor. A first page never sends one, so a store
+whose methods do not take `after` still serves first pages. But a full page advertises `Link: rel="next"`
+whatever the store is, and following that link sends `cursor=`, so the engine then calls the method with
+`after`: a store that does not accept it raises `TypeError` and the client gets a 500, not a second page.
+A store that serves these lists must therefore accept `after: UUID | None`, return the items after that
+one in `(created_at, id)` order, newest first, and raise `InvalidCursor` when the list's scope holds no
+such item.
 
 ## Upgrading to RFC 9457 problems (ISS-29)
 

@@ -135,9 +135,16 @@ FULL = failed("no_capacity")
 REFUSED_PAYER = failed("payment", "payment", reason="not_authorized")
 SIGNER_AWAY = failed("payment", "payment", reason="signer_unavailable")
 REJECTED = failed("runner_rejected", "http", status_code=418)
+REJECTED_PLAIN = failed("runner_rejected")
 LOST = failed("unreachable", "unreachable")  # the request may have gone out: check, no Retry-After
 NOT_CONNECTED = failed("unreachable", "not_connected", reason="not_connected")
+TIMED_OUT = failed("timeout")
+REFUSED = failed("refused")
+UNPROVISIONED = failed("not_provisioned")
+EXHAUSTED = failed("payment", reason="allowance_exhausted")
+PAYMENT = failed("payment")
 CANCELLED = failed("abandoned", reason="cancelled")
+NO_FAILURE = job("failed")
 FOR_AN_ADMIN = {"category": "payment", "recovery": "admin"}
 FIX_IT = {"category": "validation", "recovery": "fix_request"}
 WHO = {"category": "access", "recovery": "fix_request"}
@@ -148,9 +155,25 @@ CASES = [
     case(JobFailed(REFUSED_PAYER), 403, "job_failed", **job_failed(REFUSED_PAYER)),
     case(JobFailed(SIGNER_AWAY), 503, "job_failed", retry_after="10", **job_failed(SIGNER_AWAY)),
     case(JobFailed(REJECTED), 418, "job_failed", **job_failed(REJECTED)),  # a runner's own 4xx passes through
+    case(JobFailed(REJECTED_PLAIN), 422, "job_failed", **job_failed(REJECTED_PLAIN)),
     case(JobFailed(LOST), 503, "job_failed", **job_failed(LOST)),
     case(JobFailed(NOT_CONNECTED), 503, "job_failed", retry_after="5", **job_failed(NOT_CONNECTED)),
+    case(JobFailed(TIMED_OUT), 504, "job_failed", **job_failed(TIMED_OUT)),
+    case(JobFailed(REFUSED), 503, "job_failed", retry_after="5", **job_failed(REFUSED)),
+    case(JobFailed(UNPROVISIONED), 402, "job_failed", **job_failed(UNPROVISIONED)),
+    case(JobFailed(EXHAUSTED), 402, "job_failed", **job_failed(EXHAUSTED)),
+    case(JobFailed(PAYMENT), 503, "job_failed", retry_after="10", **job_failed(PAYMENT)),
     case(JobFailed(CANCELLED), 410, "job_failed", **job_failed(CANCELLED)),
+    case(
+        JobFailed(NO_FAILURE),
+        502,
+        "job_failed",
+        kind="runner_error",
+        reason=None,
+        category=None,
+        recovery=None,
+        job=dumped(NO_FAILURE),
+    ),
     case(OperationExists(SUCCEEDED), 409, "operation_exists", job=dumped(SUCCEEDED)),
     case(OperationInProgress(RUNNING, 7), 409, "operation_in_progress", retry_after="7", job=dumped(RUNNING)),
     case(OperationConflict(SUCCEEDED, "different request"), 409, "operation_conflict"),
@@ -167,7 +190,7 @@ CASES = [
     case(InvalidRequest("bad"), 400, "invalid_request", **FIX_IT),
     case(NotProvisioned("no allocation"), 402, "not_provisioned", **FOR_AN_ADMIN),
     case(ProviderUnavailable("away"), 503, "provider_unavailable"),
-    case(ProviderOutcomeUnknown("lost the answer"), 503, "provider_unavailable"),
+    case(ProviderOutcomeUnknown("lost the answer"), 503, "provider_outcome_unknown"),
     case(ProviderError(409, "conflict at the provider"), 409, "provider_rejected"),  # 400, 404, 409, 422 pass
     case(ProviderError(418, "odd answer"), 502, "provider_error"),
     case(RunnerCallError("refused", "https://runner.example/x", payment_sent=False), 500, "internal"),

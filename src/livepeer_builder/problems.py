@@ -34,6 +34,7 @@ from livepeer_builder.errors import (
     OperationExists,
     OperationInProgress,
     ProviderError,
+    ProviderOutcomeUnknown,
     ProviderUnavailable,
     ResultExpired,
     SecretReferenceNotKept,
@@ -71,6 +72,7 @@ _TITLES = {
     "validation_failed": "Validation failed",
     "not_provisioned": "No allocation",
     "provider_unavailable": "Payment provider unavailable",
+    "provider_outcome_unknown": "Payment provider outcome unknown",
     "provider_rejected": "Refused by the payment provider",
     "provider_error": "Payment provider error",
     "job_failed": "Job failed",
@@ -196,6 +198,10 @@ def describe(exc: EngineError) -> Problem:
         if exc.status_code in (400, 404, 409, 422):
             return problem(exc.status_code, "provider_rejected", message)
         return problem(502, "provider_error", message)
+    if isinstance(exc, ProviderOutcomeUnknown):
+        # The command may have been applied, so a repeat uses the same operation_ref (D87).
+        # provider_unavailable means nothing was sent.
+        return problem(503, "provider_outcome_unknown", message)
     for error_type, status, code in _SIMPLE:
         if isinstance(exc, error_type):
             return problem(status, code, message)

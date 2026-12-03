@@ -149,7 +149,13 @@ class AlreadyAllotted(EngineError):
 
 
 class ProviderUnavailable(EngineError):
-    """The payment provider or its usage feed cannot be reached or is not configured (503)."""
+    """The payment provider or its usage feed cannot be reached or is not configured (503). Nothing
+    was sent."""
+
+
+class IdentityUnavailable(ProviderUnavailable):
+    """The identity provider's signing keys cannot be read (503). A retry, and not a payment: nothing
+    was sent. A ``ProviderUnavailable``, so callers that catch that keep working."""
 
 
 class ProviderOutcomeUnknown(ProviderUnavailable):

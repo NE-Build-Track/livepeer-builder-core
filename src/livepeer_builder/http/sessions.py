@@ -38,6 +38,7 @@ from livepeer_builder.http.auth import actor_dependency, socket_actor
 from livepeer_builder.http.paging import QueryCursor, link_next
 from livepeer_builder.http.query_names import engine_routes, passes_its_query
 from livepeer_builder.http.replies import JOB_ID_HEADER, replayed
+from livepeer_builder.http.session_relay import RelayPlan
 from livepeer_builder.problems import PROBLEM_CONTENT_TYPE, Problem, describe
 
 SESSION_LOCATION = "/v1/sessions/{session_id}"
@@ -122,24 +123,27 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
 
     @app.websocket(PROXY_PATH + "/{path:path}")
     async def relay(websocket: WebSocket, session_id: UUID) -> None:
-        """A WebSocket to the session's app (D70 point 2). A refusal answers the upgrade with its problem;
-        an accepted socket begins with the engine's ``start`` frame and, unless its caller left, ends
-        with its ``end`` frame. Every other frame is the app's or the caller's, as it was sent."""
+        """A WebSocket to the session's app (D70 point 2 as amended). A refusal answers the upgrade with
+        its problem. An accepted socket carries its start and end by the session's ``relay``
+        (``http/session_relay.py``); every other frame is the app's or the caller's, as it was sent."""
         try:
             actor = await socket_actor(engine, websocket)  # jobs.run alone, as the HTTP proxy asks (no get)
             socket = await engine.sessions.connect(actor, session_id, to_the_app(websocket, "GET", b""))
         except EngineError as refused:
             await refuse(websocket, describe(refused))
             return
+        plan = RelayPlan(socket.relay, session_id)
         try:
-            await websocket.accept(subprotocol=socket.protocol)
-            job_id = str(session_id)  # a session's id is its job's (Session)
-            await websocket.send_json({"type": "start", "job_id": job_id, "session_id": job_id})
+            await websocket.accept(subprotocol=socket.protocol, headers=plan.upgrade_headers())
+            if (start := plan.start_frame()) is not None:
+                await websocket.send_text(start)
             if await relayed(websocket, socket):  # the app's side closed: by the app, or as the session ended
-                end = {"type": "end", "job_id": job_id, "reason": socket.ending or "app_closed"}
+                ended = socket.ending or "app_closed"
+                code, reason = plan.close(ended, socket.close_code)
                 with contextlib.suppress(WebSocketDisconnect, RuntimeError):  # the caller may have left too
-                    await websocket.send_json(end)
-                    await websocket.close(code=closing_code(socket))
+                    if (end := plan.end_frame(ended)) is not None:
+                        await websocket.send_text(end)
+                    await websocket.close(code=code, reason=reason)
         finally:
             await socket.close()
 
@@ -200,14 +204,6 @@ async def relayed(websocket: WebSocket, socket: SessionSocket) -> bool:
             side.cancel()
         await asyncio.gather(app_side, caller_side, return_exceptions=True)
     return app_side.done() and not app_side.cancelled() and app_side.exception() is None
-
-
-def closing_code(socket: SessionSocket) -> int:
-    """The app's own close code when it closed the socket; 1000 when the session ended. A code no
-    endpoint may send (1005, 1006, 1015) is 1011."""
-    if socket.ending is not None or socket.close_code is None:
-        return 1000
-    return 1011 if socket.close_code in (1005, 1006, 1015) else socket.close_code
 
 
 async def refuse(websocket: WebSocket, problem: Problem) -> None:

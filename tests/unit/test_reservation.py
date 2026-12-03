@@ -12,6 +12,7 @@ and posts to the stop address once, as the SDK's ``stop_runner_session`` does; i
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 
 import pytest
@@ -138,6 +139,20 @@ async def test_a_free_runner_is_reserved_unpaid_and_has_no_funding_to_end(net: N
     assert net.log.count("stop s-free") == 1
 
 
+async def test_an_answer_over_the_reserve_limit_is_refused_for_its_size(net: Net) -> None:
+    """A reserve answer is three addresses. One past 64 KiB is refused as too large, not read as one
+    with no session_id, and its funding is stopped: its stop address went with the body."""
+    body = json.loads(net.reserved("s-1").body) | {"padding": "x" * (64 * 1024)}
+    net.replies = [Reply(body=json.dumps(body).encode())]
+    with pytest.raises(RunnerCallError) as failed:
+        await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert (failed.value.kind, failed.value.payment_sent) == ("http", True)
+    assert "larger than" in str(failed.value) and "missing" not in str(failed.value)
+    counted = net.log.count("renewal m-1")
+    await asyncio.sleep(0.08)
+    assert net.log.count("renewal m-1") == counted  # nothing is funded
+
+
 @pytest.mark.parametrize("missing", ["session_id", "app_url", "control_url"])
 async def test_an_answer_without_its_three_addresses_is_a_paid_failure(net: Net, missing: str) -> None:
     body = json.loads(net.reserved("s-1").body) | {missing: "  "}
@@ -177,3 +192,72 @@ async def test_a_stop_the_orchestrator_refuses_is_logged_and_not_raised(net: Net
     net.stop_status = 500
     await reservation.stop()  # best effort: the session lapses when its credit runs out
     assert net.log.count("stop s-1") == 1
+
+
+async def test_a_second_ending_waits_for_the_first_ones_stop(net: Net) -> None:
+    """Every ending awaits the one stop: the second returns once the session is stopped, and the
+    orchestrator is asked once (ported from John's 893b235c)."""
+    net.replies = [net.reserved("s-1")]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    first = asyncio.ensure_future(reservation.stop())
+    await asyncio.sleep(0)
+    await reservation.stop()
+    assert net.log.count("stop s-1") == 1
+    await first
+    assert net.log.count("stop s-1") == 1
+
+
+async def test_a_caller_cancelled_while_it_stops_still_stops_the_funding_and_the_session(net: Net) -> None:
+    """The engine's drain or a deadline may cancel the caller mid-stop. The SDK's loop never stops by
+    itself while the signer skips cycles, so a stop cut short would leave it paying: it runs to its end."""
+    net.replies = [net.reserved("s-1")]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert await renewals(net, at_least=1) >= 1
+    stopping = asyncio.ensure_future(reservation.stop())
+    await asyncio.sleep(0)
+    stopping.cancel()
+    await asyncio.gather(stopping, return_exceptions=True)
+    for _ in range(100):
+        if net.log.count("stop s-1"):
+            break
+        await asyncio.sleep(0.01)
+    counted = net.log.count("renewal m-1")
+    await asyncio.sleep(0.08)
+    assert (net.log.count("stop s-1"), net.log.count("renewal m-1")) == (1, counted)
+
+
+async def test_a_stop_answered_404_is_a_session_already_released(
+    net: Net, caplog: pytest.LogCaptureFixture
+) -> None:
+    net.replies = [net.reserved("s-1")]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    net.stop_status = 404
+    with caplog.at_level(logging.INFO, logger="livepeer_builder"):
+        await reservation.stop()
+    assert net.log.count("stop s-1") == 1
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+async def test_the_reservation_keeps_the_keepalive_path_its_runner_declares(net: Net) -> None:
+    net.replies = [net.reserved("s-1")]
+    declaring = net.persistent().model_copy(update={"metadata": '{"keepalive": "/healthz"}'})
+    reservation = await SdkRunnerTransport(net.url).reserve(declaring, "lpg_k", Recorder(net))
+    assert reservation.keepalive == "/healthz"
+    net.replies = [net.reserved("s-2")]
+    silent = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert silent.keepalive is None  # declared nowhere: no keepalive unless the caller names a path
+
+
+async def test_a_kept_alive_session_ends_when_the_node_says_it_is_gone(net: Net) -> None:
+    net.replies = [net.reserved("s-1")]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert isinstance(reservation, SdkReservation)
+    reservation.keepalive_interval_s = 0.02
+    keeping = asyncio.ensure_future(reservation.kept_alive("/healthz", lambda: False))
+    for _ in range(100):
+        if net.log.count("app s-1 GET /healthz") >= 2:
+            break
+        await asyncio.sleep(0.01)
+    assert not keeping.done() and net.log.count("app s-1 GET /healthz") >= 2
+    net.gone.add("s-1")
+    await asyncio.wait_for(keeping, 1)

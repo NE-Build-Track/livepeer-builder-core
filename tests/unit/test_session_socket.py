@@ -71,10 +71,11 @@ async def served(make_engine: EngineFactory) -> AsyncIterator[Served]:
         await serving
 
 
-async def opened(served: Served) -> dict[str, str]:
+async def opened(served: Served, relay: str = "frames") -> dict[str, str]:
+    """A session of alice's; ``frames`` unless asked, for the cases that read the engine's frames."""
     async with aiohttp.ClientSession() as client:
         answer = await client.post(
-            f"http://{served.base}/v1/sessions", json={"app": APP}, headers=served.alice
+            f"http://{served.base}/v1/sessions", json={"app": APP, "relay": relay}, headers=served.alice
         )
         assert answer.status == 201, await answer.text()
         return await answer.json()  # type: ignore[no-any-return]
@@ -167,3 +168,49 @@ async def test_a_socket_asks_only_jobs_run_as_the_proxy_does(served: Served) -> 
     async with aiohttp.ClientSession() as client, client.ws_connect(url, headers=headers) as socket:
         start = await socket.receive_json()
     assert start == {"type": "start", "job_id": session["job_id"], "session_id": session["id"]}
+
+
+async def test_a_verbatim_socket_carries_only_the_apps_frames_and_ends_in_its_close(served: Served) -> None:
+    """The default: no engine frame, so the app's protocol reaches its caller unchanged. The ids are in the
+    upgrade's headers (and in the open's answer), the ending in the close code and reason (ISS-27)."""
+    session = await opened(served, relay="verbatim")
+    assert session["relay"] == "verbatim"
+    served.held[0].sockets.append(ScriptedSocket(greeting=("session.created",)))
+    url = f"ws://{served.base}{session['proxy_path']}/stream"
+    async with aiohttp.ClientSession() as client, client.ws_connect(url, headers=served.alice) as socket:
+        headers = socket._response.headers  # the upgrade's answer
+        assert (headers["Livepeer-Job-Id"], headers["Livepeer-Session-Id"]) == (
+            session["job_id"],
+            session["id"],
+        )
+        assert await socket.receive_str() == "session.created"  # the app's own first frame comes first
+        await socket.send_str("hello")
+        assert await socket.receive_str() == "hello"
+        closed = await client.post(
+            f"http://{served.base}/v1/sessions/{session['id']}/close", headers=served.alice
+        )
+        assert closed.status == 200
+        message = await socket.receive()
+        assert (message.type, socket.close_code, message.extra) == (aiohttp.WSMsgType.CLOSE, 1000, "closed")
+
+
+@pytest.mark.parametrize("relay", ["verbatim", "frames"])
+async def test_a_released_session_closes_its_socket_with_its_own_code(served: Served, relay: str) -> None:
+    """The orchestrator released the session (a renewal 404 nobody asked for): every ending stops the
+    reservation, which closes the app's socket, and the caller's closes with the ending's code (Cursor,
+    #229: the socket stayed up)."""
+    session = await opened(served, relay=relay)
+    url = f"ws://{served.base}{session['proxy_path']}/stream"
+    async with aiohttp.ClientSession() as client, client.ws_connect(url, headers=served.alice) as socket:
+        if relay == "frames":
+            assert (await socket.receive_json())["type"] == "start"
+        served.held[0].release()
+        if relay == "frames":
+            end = await asyncio.wait_for(socket.receive_json(), 2)
+            assert end == {"type": "end", "job_id": session["job_id"], "reason": "interrupted"}
+        message = await asyncio.wait_for(socket.receive(), 2)
+        assert (message.type, socket.close_code, message.extra) == (
+            aiohttp.WSMsgType.CLOSE,
+            1012,
+            "interrupted",
+        )

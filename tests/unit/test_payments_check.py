@@ -62,7 +62,7 @@ class Recorder:
         if path == "/sign-orchestrator-info":
             if "signer" in self.answers:
                 return self.answers["signer"]
-            # livepeer/node at eee09c4 registers "POST /sign-orchestrator-info": any other method is 405
+            # livepeer/node at 889d0fa registers "POST /sign-orchestrator-info": any other method is 405
             return (405, None) if method != "POST" else (200, {"address": "0x00", "signature": "0x00"})
         return self.answers.get(path, (404, {"error": "no such route"}))
 

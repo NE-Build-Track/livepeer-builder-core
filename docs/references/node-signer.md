@@ -1,6 +1,6 @@
 # livepeer/node signer (as relied on by the engine)
 
-Baseline livepeer/node `eee09c4` (v1.0.7; was `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). Since `f970be6` the signer takes the orchestrator's identity from `TicketParams.Recipient` and ignores `OrchestratorInfo.Address`; payment state and the `orch_address` in events are the recipient. Source: `signer/service.go`, `signer/events.go`, `docs/http-api.md`,
+Baseline livepeer/node `889d0fa` (v1.0.10; was `eee09c4` / v1.0.7, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). Since `f970be6` the signer takes the orchestrator's identity from `TicketParams.Recipient` and ignores `OrchestratorInfo.Address`; payment state and the `orch_address` in events are the recipient. Source: `signer/service.go`, `signer/events.go`, `docs/http-api.md`,
 `docs/signer.md`.
 
 - **Authorization webhook:** before signing, the signer POSTs `{headers, state}` to the configured
@@ -19,12 +19,16 @@ Baseline livepeer/node `eee09c4` (v1.0.7; was `f45d83f`, 10 commits after v1.0.6
   in memory: the block, the round and its block hash, the ticket validity period, and each known
   payer's deposit and reserve. A background task refreshes it every 5 seconds and treats it as expired
   after 30 seconds without a refresh; both are fixed in `eth/payment_observer.go`, and no flag or config
-  option changes them. Measured on the dev stack on 17 and 18 November: about 28 RPC requests per
+  option changes them. From v1.0.10 (node #97), an observer that started on a chain reporting L1 block
+  numbers (Arbitrum) allows 60 seconds without L1 progress, because Arbitrum's L1 height can stay flat
+  across many L2 blocks; the view and head ages keep the 30-second limit. From v1.0.8 (node #92),
+  readiness names the reason a view is rejected (`chain_view_stale`, `chain_l1_progress_stale`,
+  `recipient_inactive`, and so on). Measured on the dev stack on 17 and 18 November: about 28 RPC requests per
   refresh with no jobs running (about 480,000 a day), most of them one `eth_getBlockByNumber` per
   Arbitrum block; the first payment to an orchestrator added 2 foreground requests
   (`livepeer_rpc_work_total{work="foreground",kind="transport"}` on the metrics port). An operator's RPC
   plan must allow for the idle traffic. When the signer has no usable observation (the RPC provider is
-  down or lags by 30 seconds, or four first reads of a new payer and orchestrator pair are already running), signing fails
+  down or lags by 30 seconds, L1 progress stalls for 60 seconds on Arbitrum, or four first reads of a new payer and orchestrator pair are already running), signing fails
   400 `payer funds unavailable`, as it did before when a direct read failed, and `/readyz` on the
   metrics port answers 503.
 - **At a clearinghouse (#166):** the signer is published, and each enterprise's engine calls it itself,

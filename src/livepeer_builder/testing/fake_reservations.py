@@ -97,12 +97,12 @@ class ScriptedSocket:
             return None
         return frame
 
-    async def send(self, frame: str | bytes) -> None:
+    async def send(self, frame: str | bytes) -> None:  # NOSONAR - async by protocol (AppSocket)
         self.received.append(frame)
         if self.echo and self.close_code is None:
             self._frames.put_nowait(frame)
 
-    async def close(self) -> None:
+    async def close(self) -> None:  # NOSONAR - async by protocol (AppSocket)
         if self.close_code is None:
             self.close_code = 1000
 
@@ -163,7 +163,9 @@ class ScriptedReservation:
             raise step
         return ScriptedProxiedReply(step, self._stopped)
 
-    async def connect(self, request: ProxiedRequest) -> ScriptedSocket:
+    async def connect(  # NOSONAR - async by protocol (Reservation)
+        self, request: ProxiedRequest
+    ) -> ScriptedSocket:
         if self._stopped.is_set():
             raise SessionAppUnavailable("the session has ended")
         step = self.sockets.pop(0) if self.sockets else ScriptedSocket()

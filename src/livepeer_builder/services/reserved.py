@@ -88,7 +88,9 @@ class ReservedSessions:
         del session_id, request
         raise self._refused(actor, Operation.JOBS_RUN)
 
-    async def connect(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> SessionSocket:
+    async def connect(  # NOSONAR - async by protocol (SessionManager); a refusal, as forward's is
+        self, actor: ActorContext, session_id: UUID, request: ProxiedRequest
+    ) -> SessionSocket:
         del session_id, request
         raise self._refused(actor, Operation.JOBS_RUN)
 

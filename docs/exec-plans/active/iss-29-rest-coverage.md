@@ -83,3 +83,12 @@ From ISS-29.
   JWT actor does, is ISS-46's (D75 point 2), so `GET /v1/events` answers such an actor 403 until then.
   The journey pin follows today's routes, the M3 journey's renamed ones listed in `rest.md`. Source:
   this pull request, for Mike's review.
+- **3 December 2026, the review of slice 1.** A command that may already have been applied answers
+  `provider_outcome_unknown` (`payment` / `check`, no `Retry-After`): a grant created but not read back,
+  a Batteries write that timed out, and a ledger run that outlasts its budget. A provider that was never
+  reached stays `provider_unavailable` (`payment` / `retry`, `Retry-After: 5`). A JWKS outage is
+  `identity_unavailable` (`access` / `retry`), not a payment failure. `cursor_mismatch` is `validation` /
+  `fix_request` and `runner_list_unread` is `capacity` / `retry`. The published schema declares a specific
+  4xx or 5xx with no body as a problem, keeps `GET /readyz` 503 as `EngineHealth`, and lets a streamed
+  `POST /v1/jobs` return the runner's body beside the problem. The failure table's `Retry-After` follows
+  `recovery`.

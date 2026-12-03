@@ -49,7 +49,12 @@ from livepeer_builder.contracts import (
 )
 from livepeer_builder.contracts.common import names_a_grant
 from livepeer_builder.contracts.costs import storable_text
-from livepeer_builder.errors import CursorMismatch, ProviderError, ProviderUnavailable
+from livepeer_builder.errors import (
+    CursorMismatch,
+    ProviderError,
+    ProviderOutcomeUnknown,
+    ProviderUnavailable,
+)
 from livepeer_builder.utils import BODY_LIMIT, CursorTrail
 
 TOKEN_HEADER = "Livepeer-Clearinghouse-Token"  # noqa: S105 - a header name
@@ -167,7 +172,7 @@ class BatteriesClient:
         try:
             return grant_from_item(await self._request("GET", f"/v1/grants/{segment(grant_id)}"))
         except ProviderError as exc:
-            raise ProviderUnavailable(f"grant {grant_id} created but not read back: {exc}") from exc
+            raise ProviderOutcomeUnknown(f"grant {grant_id} created but not read back: {exc}") from exc
 
     async def read_grant(self, grant_id: str) -> TenantGrant:
         """The grant, with what is left of it to allot (``tenant_grant``): two reads, the grant first."""
@@ -258,7 +263,10 @@ class BatteriesClient:
                 except httpx.DecodingError as exc:  # no TransportError: it answered, as in the usage feed
                     raise ProviderError(response.status_code, f"the body did not decode: {exc}") from exc
         except TimeoutError as exc:
-            raise ProviderUnavailable(f"Batteries call timed out after {self._timeout_s:g} s") from exc
+            # A write may already have left. A read timed out before anything was applied.
+            lost = method not in ("GET", "HEAD")
+            outcome = ProviderOutcomeUnknown if lost else ProviderUnavailable
+            raise outcome(f"Batteries call timed out after {self._timeout_s:g} s") from exc
         except httpx.TransportError as exc:
             raise ProviderUnavailable(f"Batteries unreachable: {exc}") from exc
         if response.status_code >= 400:

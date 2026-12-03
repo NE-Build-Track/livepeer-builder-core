@@ -105,7 +105,11 @@ def _health_routes(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:
     async def livez() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/readyz", response_model=EngineHealth)
+    @app.get(
+        "/readyz",
+        response_model=EngineHealth,
+        responses={503: {"model": EngineHealth, "description": "The engine is not ready."}},
+    )
     async def readyz(response: Response) -> EngineHealth:
         health = engine.health()
         response.status_code = 200 if health.ready else 503
@@ -153,12 +157,40 @@ def _problems_in_the_schema(app: FastAPI) -> None:
         if app.openapi_schema is not None:
             return app.openapi_schema
         schema = generate()
-        for path in schema.get("paths", {}).values():
-            for operation in path.values():
-                for status, answer in operation.get("responses", {}).items():
-                    if status in ("4XX", "5XX"):
-                        answer["content"] = dict(as_problem)
+        for path, operations in schema.get("paths", {}).items():
+            for method, operation in operations.items():
+                _declare_problems(path, method, operation, as_problem)
         app.openapi_schema = schema
         return schema
 
     app.openapi = openapi  # type: ignore[method-assign]
+
+
+# A streamed job can answer with the runner's own status and bytes (return_http_errors).
+_RUNNER_BODY = {
+    "schema": {
+        "type": "string",
+        "format": "binary",
+        "description": "The runner's body, with the runner's status and content type.",
+    }
+}
+
+
+def _declare_problems(path: str, method: str, operation: dict[str, Any], as_problem: dict[str, Any]) -> None:
+    """A specific status that already names a body wins. ``/readyz`` answers 503 with ``EngineHealth``.
+    A 4xx or 5xx with no body is the problem the handler sends. ``POST /v1/jobs`` also returns the
+    runner's body when a stream stops on the runner's status."""
+    for status, answer in operation.get("responses", {}).items():
+        if not _error_status(status):
+            continue
+        if status not in ("4XX", "5XX") and answer.get("content"):
+            continue
+        content = dict(as_problem)
+        if path == "/v1/jobs" and method == "post" and status in ("4XX", "5XX"):
+            content["*/*"] = dict(_RUNNER_BODY)
+        answer["content"] = content
+
+
+def _error_status(status: str) -> bool:
+    """A wildcard error range, or one HTTP error status."""
+    return status in ("4XX", "5XX") or (len(status) == 3 and status.isdigit() and status[0] in "45")

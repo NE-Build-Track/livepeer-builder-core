@@ -21,6 +21,7 @@ from livepeer_builder.errors import (
     AlreadyAllotted,
     CursorMismatch,
     EngineError,
+    IdentityUnavailable,
     InvalidRequest,
     JobFailed,
     JobNotFinished,
@@ -66,6 +67,7 @@ REFUSAL_STATUS = {"not_authorized": 403, "allowance_exhausted": 402, "cancelled"
 _HELD = {"command", "operation_ref", "state"}  # what a 409 shows of an admin command holding the reference
 _TITLES = {
     "not_authenticated": "Not authenticated",
+    "identity_unavailable": "Identity provider unavailable",
     "access_denied": "Access denied",
     "not_found": "Not found",
     "invalid_request": "Invalid request",
@@ -96,8 +98,11 @@ _SIMPLE: tuple[tuple[type[EngineError], int, str], ...] = (
     (NotFound, 404, "not_found"),
     (InvalidRequest, 400, "invalid_request"),
     (NotProvisioned, 402, "not_provisioned"),
+    (IdentityUnavailable, 503, "identity_unavailable"),  # before its parent: the title is not a payment
     (ProviderUnavailable, 503, "provider_unavailable"),
 )
+# A boundary error whose recovery is retry asks the caller to come back. A job's wait is its own.
+_RETRY_AFTER = {"provider_unavailable": "5", "identity_unavailable": "5"}
 # What an error with no job record says to do next (ISS-28): the same two words a job carries.
 BOUNDARY: dict[str, tuple[FailureCategory, Recovery]] = {
     "not_authenticated": ("access", "fix_request"),
@@ -107,6 +112,11 @@ BOUNDARY: dict[str, tuple[FailureCategory, Recovery]] = {
     "validation_failed": ("validation", "fix_request"),
     "not_provisioned": ("payment", "admin"),
     "no_capacity": ("capacity", "retry"),
+    "cursor_mismatch": ("validation", "fix_request"),
+    "identity_unavailable": ("access", "retry"),
+    "provider_unavailable": ("payment", "retry"),
+    "provider_outcome_unknown": ("payment", "check"),
+    "runner_list_unread": ("capacity", "retry"),
 }
 # The errors about one job, answered with the job and a code of their own (ISS-26).
 _ABOUT_A_JOB: tuple[tuple[type[JobNotFinished | JobNotQueued | ResultExpired], int, str], ...] = (
@@ -232,7 +242,8 @@ def _provider_error(exc: ProviderError, message: str) -> Problem:
 def _simple(exc: EngineError, message: str) -> Problem | None:
     for error_type, status, code in _SIMPLE:
         if isinstance(exc, error_type):
-            return problem(status, code, message)
+            wait = _RETRY_AFTER.get(code)
+            return problem(status, code, message, {"Retry-After": wait} if wait else None)
     return None
 
 

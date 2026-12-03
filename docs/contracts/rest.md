@@ -50,7 +50,7 @@ Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITE
 | `GET /v1/jobs/{job_id}/cost` | `costs.for_job` | `costs.read` | 200 `JobCost` | `not_found` |
 | `GET /v1/costs/summary` | `costs.summary` | `costs.read` | 200 `CostSummary` | `invalid_request` |
 | `GET /v1/costs/projections` | `costs.recent` | `costs.read` | 200 `JobCost[]` | |
-| `GET /v1/costs/reconciliation` | `costs.reconcile` | `admin.read` | 200 `Reconciliation` | `not_found`, `provider_unavailable` |
+| `GET /v1/costs/reconciliation` | `costs.reconcile` | `admin.read` | 200 `Reconciliation`. An unreachable spent read is still 200, with `provider_spent` null | `provider_unavailable`, `provider_error`, `provider_rejected` |
 | `POST /v1/costs/sync` | `costs.sync_now` | `admin.costs` | 200 `SyncReport` | `provider_unavailable`, `provider_error`, `cursor_mismatch` |
 | `GET /v1/allowance` | `payments.allowance` | `costs.read` | 200 `Allowance` | `not_found`, `provider_unavailable`, `provider_rejected`, `provider_error` |
 | `GET /v1/events` | `events.after` | `events.read` | 200 `EventPage` (ISS-46) | `not_implemented` until ISS-46 |
@@ -74,17 +74,17 @@ own routes are on the public listener, the clearinghouse admin's on the private 
 | `GET /v1/clearinghouse/usage` | `payments.usage.page` | `admin.read` | public | 200 `UsagePage` | `cursor_mismatch`, `provider_error`, `provider_unavailable` |
 | `GET /v1/clearinghouse/actors` | `payments.list_actors` | `admin.read` | public | 200 `KnownActor[]` | |
 | `GET /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.get_allocation` | `admin.read` | public | 200 `AllocationRead` | `not_found` |
-| `POST /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.allot`, `payments.allot_for_delivery` | `admin.allocations` | public | 201 `ActorAllocation`; at a standalone clearinghouse `DeliveredAllocation`, with the key handed over once | `already_allotted`, `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `secret_reference_not_kept` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.allot`, `payments.allot_for_delivery` | `admin.allocations` | public | 201 `ActorAllocation`; at a standalone clearinghouse `DeliveredAllocation`, with the key handed over once | `already_allotted`, `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `secret_reference_not_kept` |
 | `POST /v1/clearinghouse/actors/{actor_id}/allocation/top-up` | `payments.top_up` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected` |
-| `POST /v1/clearinghouse/actors/{actor_id}/allocation/status` | `payments.set_status` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `invalid_request` |
-| `POST /v1/clearinghouse/actors/{actor_id}/allocation/rotate-payment-key` | `payments.rotate_payment_key`, `payments.rotate_for_delivery` | `admin.allocations` | public | 200 `ActorAllocation` or `DeliveredAllocation` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_outcome_unknown`, `secret_reference_not_kept` |
-| `POST /v1/clearinghouse/actors/{actor_id}/allocation/revoke` | `payments.revoke` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation/status` | `payments.set_status` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `invalid_request`, `provider_rejected` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation/rotate-payment-key` | `payments.rotate_payment_key`, `payments.rotate_for_delivery` | `admin.allocations` | public | 200 `ActorAllocation` or `DeliveredAllocation` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `provider_outcome_unknown`, `secret_reference_not_kept` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation/revoke` | `payments.revoke` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `provider_rejected` |
 | `GET /v1/clearinghouse/keys` | `keys.list_keys` | `admin.read` | public | 200 `AccessKey[]` | |
 | `POST /v1/clearinghouse/keys` | `keys.issue` | `admin.keys` | public | 201 `IssuedKey` | `operation_conflict`, `invalid_request` |
 | `GET /v1/clearinghouse/keys/{key_id}` | `keys.get` | `admin.read` | public | 200 `AccessKey` | `not_found` |
 | `POST /v1/clearinghouse/keys/{key_id}/revoke` | `keys.revoke` | `admin.keys` | public | 204 | `invalid_request` |
 | `POST /v1/clearinghouse/keys/{key_id}/rotate` | `keys.rotate` | `admin.keys` | public | 201 `IssuedKey` | `invalid_request`, `operation_conflict` |
-| `GET /v1/clearinghouse/tenants` | `payments.tenants.list_tenants` | `admin.tenants` | private | 200 `TenantGrant[]` | `provider_unavailable` |
+| `GET /v1/clearinghouse/tenants` | `payments.tenants.list_tenants` | `admin.tenants` | private | 200 `TenantGrant[]` | `provider_unavailable`, `provider_rejected`, `provider_error` |
 | `POST /v1/clearinghouse/tenants` | `payments.tenants.onboard` | `admin.tenants` | private | 201 `OnboardedTenant` | `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `provider_outcome_unknown` |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/status` | `payments.tenants.set_status` | `admin.tenants` | private | 200 `TenantState` | `invalid_request`, `operation_*`, `provider_rejected` |
 | `GET /v1/clearinghouse/tenants/{tenant_id}/grant` | `payments.tenants.grant` | `admin.read` | private | 200 `TenantGrant` | `provider_rejected`, `provider_unavailable` |
@@ -96,13 +96,13 @@ own routes are on the public listener, the clearinghouse admin's on the private 
 | `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation/top-up` | `payments.top_up` | `admin.allocations` | private | 200 `ActorAllocation` | as the tenant's own route |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation/status` | `payments.set_status` | `admin.allocations` | private | 200 `ActorAllocation` | as the tenant's own route |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation/rotate-payment-key` | `payments.rotate_payment_key`, `payments.rotate_for_delivery` | `admin.allocations` | private | as the tenant's own route | as the tenant's own route |
-| `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation/revoke` | `payments.revoke` | `admin.allocations` | private | 200 `ActorAllocation` | `not_found` |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation/revoke` | `payments.revoke` | `admin.allocations` | private | 200 `ActorAllocation` | `not_found`, `provider_rejected` |
 | `GET /v1/clearinghouse/tenants/{tenant_id}/keys` | `keys.list_keys` | `admin.read` | private | 200 `AccessKey[]` | |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/keys` | `keys.issue` | `admin.keys` | private | 201 `IssuedKey` | `operation_conflict`, `invalid_request` |
 | `GET /v1/clearinghouse/tenants/{tenant_id}/keys/{key_id}` | `keys.get` | `admin.read` | private | 200 `AccessKey` | `not_found` |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/keys/{key_id}/revoke` | `keys.revoke` | `admin.keys` | private | 204 | `invalid_request` |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/keys/{key_id}/rotate` | `keys.rotate` | `admin.keys` | private | 201 `IssuedKey` | `invalid_request`, `operation_conflict` |
-| `GET /v1/clearinghouse/wallet` | `payments.wallet.report` | `admin.tenants` | private | 200 `WalletReport` | `provider_unavailable` |
+| `GET /v1/clearinghouse/wallet` | `payments.wallet.report` | `admin.tenants` | private | 200 `WalletReport` | `provider_unavailable`, `provider_rejected`, `provider_error` |
 
 `operation_*` on a ledger command is `operation_in_progress` (while its record is `started`) and
 `operation_conflict` (a different body under the same reference); a finished same-body repeat is the

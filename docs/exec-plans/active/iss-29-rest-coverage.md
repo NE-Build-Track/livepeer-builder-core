@@ -97,3 +97,7 @@ From ISS-29.
   and `provider_rejected`. Discovery's permission is a clearinghouse admin, a tenant admin, or an
   auditor. Key issue and rotate are `operation_conflict` only in `engine.md`. A write that may already
   have left is `provider_outcome_unknown` on those rows.
+- **3 December 2026, the next review of slice 2.** Reconciliation names `provider_error` and
+  `provider_rejected`, and an unreachable spent read stays 200 with `provider_spent` null. Allocation
+  status and revoke name `provider_rejected`. Allot and rotation name `provider_error` for an id the
+  records cannot keep. Listing tenants and the wallet name `provider_rejected` and `provider_error`.

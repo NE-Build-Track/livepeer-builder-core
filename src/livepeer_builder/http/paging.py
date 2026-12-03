@@ -20,5 +20,31 @@ QueryCursor = Annotated[
 def link_next(request: Request, response: Response, *, count: int, limit: int, cursor: str | None) -> None:
     if cursor is None or count < limit:
         return
-    url = request.url.include_query_params(cursor=cursor)
-    response.headers["Link"] = f'<{url.path}?{url.query}>; rel="next"'
+    # The target keeps the path exactly as the client sent it: ``raw_path`` is still percent-encoded, so a
+    # path parameter with ``?``, ``>`` or a code point above U+00FF does not break the RFC 8288 URI or
+    # raise while the latin-1 header is set (``request.url.path`` is decoded and would do both).
+    query = request.url.include_query_params(cursor=cursor).query
+    response.headers["Link"] = f'<{_link_path(request)}?{query}>; rel="next"'
+
+
+def _link_path(request: Request) -> str:
+    """The path a ``Link`` target names, including a prefix that the server stripped, once.
+
+    Starlette's ``get_route_path`` compares ``path`` with ``root_path``. When ``path`` already begins
+    with ``root_path`` (a mount the client addressed directly), ``raw_path`` is the public path and the
+    link uses it alone. Otherwise a proxy stripped a prefix: a mount records that prefix as
+    ``app_root_path`` and adds its own path onto ``root_path``, so prepending ``root_path`` would write
+    the mount twice (``/api/engine`` + ``/engine/v1/...``). With no mount, the stripped prefix is
+    ``root_path`` itself (uvicorn ``--root-path``)."""
+    raw_path = str(request.scope["raw_path"].decode("ascii"))
+    path = str(request.scope.get("path", raw_path))
+    root = request.scope.get("root_path") or ""
+    root_path = root if isinstance(root, str) else ""
+    if root_path and (path == root_path or path.startswith(f"{root_path}/")):
+        return raw_path
+    if "app_root_path" in request.scope:
+        prefix = request.scope["app_root_path"] or ""
+        prefix = prefix if isinstance(prefix, str) else ""
+    else:
+        prefix = root_path
+    return f"{prefix}{raw_path}"

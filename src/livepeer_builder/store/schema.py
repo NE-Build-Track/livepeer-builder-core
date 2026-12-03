@@ -304,6 +304,7 @@ sessions = Table(
     Column("ending", String(16), nullable=True),
     Column("max_duration_s", Integer, nullable=False),
     Column("idle_timeout_s", Integer, nullable=False),
+    Column("keepalive_path", Text, nullable=True),
     Column("control_secret_ref", Text, nullable=True),
     Column("created_at", UTCDateTime, nullable=False),
     Column("opened_at", UTCDateTime, nullable=True),

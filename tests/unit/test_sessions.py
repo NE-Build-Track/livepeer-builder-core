@@ -7,6 +7,7 @@ evidence as any job does, and ends ``succeeded`` once the session it held ends.
 """
 
 import asyncio
+import logging
 from collections.abc import Sequence
 from uuid import UUID, uuid4
 
@@ -215,7 +216,10 @@ async def test_a_close_stops_the_reservation_once_and_ends_the_job(make_engine: 
 
 
 @pytest.mark.parametrize(
-    ("end", "ending", "stops"), [("release", "released", 0), ("stop_funding", "funding_stopped", 1)]
+    ("end", "ending", "stops"),
+    # a renewal 404 nobody asked for is "interrupted": the 404 carries no reason, and an orchestrator that
+    # restarted answers it too. Every ending stops, and a released session's stop is answered 404.
+    [("release", "interrupted", 1), ("stop_funding", "funding_stopped", 1)],
 )
 async def test_the_end_of_the_funding_ends_the_session(
     make_engine: EngineFactory, end: str, ending: str, stops: int
@@ -330,3 +334,135 @@ async def test_an_engine_whose_transport_cannot_reserve_builds_no_session_servic
     assert engine.session_service is None
     with pytest.raises(NotImplementedInMilestone):
         await engine.sessions.open(ALICE, SessionRequest(app=APP))
+
+
+async def test_the_keepalive_path_is_the_callers_then_the_runners_then_none(
+    make_engine: EngineFactory,
+) -> None:
+    """The open reply names the path the engine keeps the session alive with; None means only an open
+    request or socket holds it, so the caller knows to hold one (ISS-27)."""
+    declares = [ScriptedReservation(session_id=f"s-{n}", keepalive="/healthz") for n in range(2)]
+    engine, _ = await session_engine(make_engine, [*declares, ScriptedReservation(session_id="s-2")])
+    sessions = engine.session_service
+    assert sessions is not None
+    callers = await sessions.open(ALICE, SessionRequest(app=APP, keepalive_path="/ping"))
+    runners = await sessions.open(ALICE, SessionRequest(app=APP))
+    nobodys = await sessions.open(BOB, SessionRequest(app=APP))
+    assert (callers.keepalive_path, runners.keepalive_path, nobodys.keepalive_path) == (
+        "/ping",
+        "/healthz",
+        None,
+    )
+    await settled()
+    assert (declares[0].kept, declares[1].kept) == (["/ping"], ["/healthz"])
+    assert (await sessions.get(ALICE, callers.id)).keepalive_path == "/ping"  # stored, as the reply said
+
+
+async def test_the_node_saying_the_session_is_gone_ends_it_interrupted(make_engine: EngineFactory) -> None:
+    held = ScriptedReservation(keepalive="/healthz")
+    engine, _ = await session_engine(make_engine, [held])
+    assert engine.session_service is not None
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    watcher = watcher_of(engine.session_service, session.id)
+    held.gone()  # a keepalive answered 404 "session not found", which nobody asked for
+    ended = await asyncio.wait_for(watcher, 2)
+    assert (ended.state, ended.ending, held.stops) == ("closed", "interrupted", 1)
+
+
+async def test_idle_does_not_run_while_the_keepalive_holds_a_session(
+    make_engine: EngineFactory,
+    loop_time: LoopTime,  # noqa: F811
+) -> None:
+    """A peer-to-peer call sends the engine nothing: while the keepalive holds the session the idle limit
+    does not run, and max_duration_s ends a session its caller left."""
+    kept, bare = (
+        ScriptedReservation(session_id="s-kept", keepalive="/healthz"),
+        ScriptedReservation(session_id="s-bare"),
+    )
+    engine, _ = await session_engine(make_engine, [kept, bare])
+    sessions = engine.session_service
+    assert sessions is not None
+    held = await sessions.open(ALICE, SessionRequest(app=APP, max_duration_s=600))
+    idle = await sessions.open(BOB, SessionRequest(app=APP, max_duration_s=600))
+    held_end, idle_end = (watcher_of(sessions, opened.id) for opened in (held, idle))
+    sessions.touch(held.id)  # each caller's first traffic: the setup deadline is met
+    sessions.touch(idle.id)
+    loop_time.advance(31)
+    await settled()
+    assert (await asyncio.wait_for(idle_end, 2)).ending == "idle"  # 30 s, the default
+    assert not held_end.done()
+    loop_time.advance(600)
+    assert (await asyncio.wait_for(held_end, 2)).ending == "max_duration"
+
+
+async def test_a_session_its_caller_never_uses_ends_idle_after_the_setup_deadline(
+    make_engine: EngineFactory,
+    loop_time: LoopTime,  # noqa: F811
+) -> None:
+    """The keepalive starts at the reservation, so a session whose work never starts would be held and paid
+    for: with no caller traffic within 10 s of the open it ends idle, keepalive or not."""
+    held = ScriptedReservation(keepalive="/healthz")
+    engine, _ = await session_engine(make_engine, [held])
+    assert engine.session_service is not None
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    watcher = watcher_of(engine.session_service, session.id)
+    loop_time.advance(9)
+    await settled()
+    assert not watcher.done()
+    loop_time.advance(2)
+    ended = await asyncio.wait_for(watcher, 2)
+    assert (ended.ending, held.stops) == ("idle", 1)
+
+
+async def test_a_session_held_by_its_keepalive_alone_for_long_is_logged_once(
+    make_engine: EngineFactory,
+    loop_time: LoopTime,  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    held = ScriptedReservation(keepalive="/healthz")
+    engine, _ = await session_engine(make_engine, [held])
+    assert engine.session_service is not None
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP, max_duration_s=7200))
+    engine.session_service.touch(session.id)
+    with caplog.at_level(logging.WARNING, logger="livepeer_builder"):
+        for _ in range(3):
+            loop_time.advance(600)
+            await settled()
+    held_alone = [r for r in caplog.records if getattr(r, "event", "") == "sessions.held_by_keepalive"]
+    assert len(held_alone) == 1 and getattr(held_alone[0], "session_id", "") == str(session.id)
+
+
+async def test_an_ending_whose_write_failed_is_written_by_a_later_close(make_engine: EngineFactory) -> None:
+    """The session stays live until its row and its job are written: a close after a failed write writes
+    the ending and finishes the job, and the reservation is stopped once (Cursor, #225)."""
+    held = ScriptedReservation()
+    engine, _ = await session_engine(make_engine, [held])
+    sessions = engine.session_service
+    assert isinstance(sessions, SessionService)
+    session = await sessions.open(ALICE, SessionRequest(app=APP))
+    watcher = watcher_of(sessions, session.id)
+    save, failed = sessions._sessions.save_session, []
+
+    async def fails_once(*args: object) -> None:
+        if not failed:
+            failed.append(True)
+            raise OSError("the store is down")
+        await save(*args)  # type: ignore[arg-type]
+
+    sessions._sessions.save_session = fails_once  # type: ignore[method-assign]
+    held.stop_funding()
+    with pytest.raises(OSError, match="store is down"):
+        await asyncio.wait_for(watcher, 2)
+    assert (await sessions.get(ALICE, session.id)).state == "open"
+    closed = await sessions.close(ALICE, session.id)
+    assert (closed.state, closed.ending) == ("closed", "funding_stopped")
+    assert (await engine.jobs.get(ALICE, session.job_id)).state == "succeeded"
+    assert held.stops == 2  # the failed end's, and the close's: a second stop is harmless
+
+
+def test_a_keepalive_path_is_a_normal_path_and_the_idle_default_is_the_nodes() -> None:
+    assert SessionRequest(app=APP).idle_timeout_s == 30  # livepeer/node's own 30 s
+    assert SessionRequest(app=APP, keepalive_path="/healthz").keepalive_path == "/healthz"
+    for refused in ("healthz", "/a?x=1", "/a/../b", "/a#b"):
+        with pytest.raises(ValueError, match=r"path"):
+            SessionRequest(app=APP, keepalive_path=refused)

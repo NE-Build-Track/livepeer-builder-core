@@ -9,6 +9,7 @@ or the engine stops it.
 """
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from livepeer_builder.contracts import CallTimings, Runner
@@ -26,7 +27,10 @@ class ScriptedReservation:
     control_url: str = "https://orch.example/session/s-1/control"
     timings: CallTimings = field(default_factory=CallTimings)
     stops: int = 0  # how often the engine stopped it
+    keepalive: str | None = None  # the keepalive path the runner declares
+    kept: list[str] = field(default_factory=list)  # the paths the engine kept it alive with
     _funding: "asyncio.Future[FundingEnd | None] | None" = None
+    _gone: asyncio.Event = field(default_factory=asyncio.Event)
 
     def _funded(self) -> "asyncio.Future[FundingEnd | None]":
         if self._funding is None:
@@ -38,6 +42,10 @@ class ScriptedReservation:
         if not self._funded().done():
             self._funded().set_result("released")
 
+    def gone(self) -> None:
+        """The node answered a keepalive 404 ``session not found``: the session is gone."""
+        self._gone.set()
+
     def stop_funding(self) -> None:
         """A renewal was refused for good."""
         if not self._funded().done():
@@ -45,6 +53,10 @@ class ScriptedReservation:
 
     async def ended(self) -> FundingEnd | None:
         return await asyncio.shield(self._funded())
+
+    async def kept_alive(self, path: str, in_flight: Callable[[], bool]) -> None:
+        self.kept.append(path)
+        await self._gone.wait()
 
     async def stop(self) -> None:  # NOSONAR - async by protocol (Reservation)
         self.stops += 1

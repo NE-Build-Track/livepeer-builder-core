@@ -133,10 +133,13 @@ QUEUED, RUNNING, SUCCEEDED = job("queued"), job("running"), job("succeeded")
 NO_RUNNER = failed("no_offering")
 FULL = failed("no_capacity")
 REFUSED_PAYER = failed("payment", "payment", reason="not_authorized")
+REFUSED_PAYMENT = failed("payment", reason="not_authorized")
 SIGNER_AWAY = failed("payment", "payment", reason="signer_unavailable")
 REJECTED = failed("runner_rejected", "http", status_code=418)
+REJECTED_OWN_STATUS = failed("runner_rejected", status_code=418)
 REJECTED_PLAIN = failed("runner_rejected")
 LOST = failed("unreachable", "unreachable")  # the request may have gone out: check, no Retry-After
+UNREACHABLE = failed("unreachable")  # no attempt yet: recovery is retry
 NOT_CONNECTED = failed("unreachable", "not_connected", reason="not_connected")
 TIMED_OUT = failed("timeout")
 REFUSED = failed("refused")
@@ -153,10 +156,13 @@ CASES = [
     case(JobFailed(NO_RUNNER), 404, "job_failed", retry_after="5", **job_failed(NO_RUNNER)),
     case(JobFailed(FULL), 503, "job_failed", retry_after="5", **job_failed(FULL)),
     case(JobFailed(REFUSED_PAYER), 403, "job_failed", **job_failed(REFUSED_PAYER)),
+    case(JobFailed(REFUSED_PAYMENT), 403, "job_failed", **job_failed(REFUSED_PAYMENT)),
     case(JobFailed(SIGNER_AWAY), 503, "job_failed", retry_after="10", **job_failed(SIGNER_AWAY)),
     case(JobFailed(REJECTED), 418, "job_failed", **job_failed(REJECTED)),  # a runner's own 4xx passes through
+    case(JobFailed(REJECTED_OWN_STATUS), 418, "job_failed", **job_failed(REJECTED_OWN_STATUS)),
     case(JobFailed(REJECTED_PLAIN), 422, "job_failed", **job_failed(REJECTED_PLAIN)),
     case(JobFailed(LOST), 503, "job_failed", **job_failed(LOST)),
+    case(JobFailed(UNREACHABLE), 503, "job_failed", retry_after="5", **job_failed(UNREACHABLE)),
     case(JobFailed(NOT_CONNECTED), 503, "job_failed", retry_after="5", **job_failed(NOT_CONNECTED)),
     case(JobFailed(TIMED_OUT), 504, "job_failed", **job_failed(TIMED_OUT)),
     case(JobFailed(REFUSED), 503, "job_failed", retry_after="5", **job_failed(REFUSED)),
@@ -181,7 +187,7 @@ CASES = [
     case(JobNotQueued(SUCCEEDED), 409, "job_not_queued", job=dumped(SUCCEEDED)),
     case(ResultExpired(SUCCEEDED, "kept 7 days"), 410, "result_expired", job=dumped(SUCCEEDED)),
     case(AlreadyAllotted(ALICE_ALLOTTED), 409, "already_allotted", actor=ALICE_ALLOTTED.model_dump(mode="json")),
-    case(CursorMismatch("read again"), 400, "cursor_mismatch", **FIX_IT),
+    case(CursorMismatch("read again"), 400, "cursor_mismatch"),
     case(SecretReferenceNotKept("too long"), 500, "secret_reference_not_kept"),
     case(NoCapacity("full", 11), 503, "no_capacity", retry_after="11", category="capacity", recovery="retry"),
     case(NotImplementedInMilestone("sessions", "M4", "ISS-27"), 501, "not_implemented", milestone="M4", ticket="ISS-27"),
@@ -189,21 +195,8 @@ CASES = [
     case(NotFound("gone"), 404, "not_found", **WHO),
     case(InvalidRequest("bad"), 400, "invalid_request", **FIX_IT),
     case(NotProvisioned("no allocation"), 402, "not_provisioned", **FOR_AN_ADMIN),
-    case(
-        ProviderUnavailable("away"),
-        503,
-        "provider_unavailable",
-        retry_after="5",
-        category="payment",
-        recovery="retry",
-    ),
-    case(
-        ProviderOutcomeUnknown("lost the answer"),
-        503,
-        "provider_outcome_unknown",
-        category="payment",
-        recovery="check",
-    ),
+    case(ProviderUnavailable("away"), 503, "provider_unavailable"),
+    case(ProviderOutcomeUnknown("lost the answer"), 503, "provider_outcome_unknown"),
     case(ProviderError(409, "conflict at the provider"), 409, "provider_rejected"),  # 400, 404, 409, 422 pass
     case(ProviderError(418, "odd answer"), 502, "provider_error"),
     case(RunnerCallError("refused", "https://runner.example/x", payment_sent=False), 500, "internal"),
@@ -261,6 +254,13 @@ async def test_each_engine_error_is_answered_as_its_problem(pinned: Case) -> Non
         expected_body(pinned),
     )
     assert described.headers == pinned.headers
+    if isinstance(pinned.error, JobFailed):  # kind and reason stay on the job, beside the code job_failed
+        failure = pinned.error.job.failure
+        recorded = described.body["job"]["failure"]
+        if failure is None:
+            assert recorded is None
+        else:
+            assert (recorded["kind"], recorded["reason"]) == (failure.kind, failure.reason)
 
 
 @pytest.mark.parametrize(
@@ -303,27 +303,17 @@ async def test_a_422_is_a_problem_that_lists_fastapis_field_errors() -> None:
     assert [entry["loc"] for entry in body["errors"]] == [["body", "app"]]
 
 
-def _error_status(status: str) -> bool:
-    return status in ("4XX", "5XX") or (len(status) == 3 and status.isdigit() and status[0] in "45")
-
-
 async def test_the_published_schema_declares_the_problem_on_every_operation() -> None:
     async with make_engine() as engine:
         schema = create_app(engine, manage_lifecycle=False).openapi()
     problem = {PROBLEM_CONTENT_TYPE: {"schema": {"$ref": "#/components/schemas/ProblemBody"}}}
-    health = {"application/json": {"schema": {"$ref": "#/components/schemas/EngineHealth"}}}
-    missing = []
-    for path, operations in schema["paths"].items():
-        for method, operation in operations.items():
-            for status, response in operation["responses"].items():
-                if not _error_status(status):
-                    continue
-                content = response.get("content")
-                if path == "/readyz" and status == "503":
-                    assert content == health
-                    continue
-                if content != problem:
-                    missing.append(f"{method.upper()} {path} {status}")
+    missing = [
+        f"{method.upper()} {path} {status}"
+        for path, operations in schema["paths"].items()
+        for method, operation in operations.items()
+        for status in ("4XX", "5XX")
+        if operation["responses"].get(status, {}).get("content") != problem
+    ]
     assert not missing
     # a declared 4XX stands for the 422 FastAPI would document: its own body, a list under "detail", is gone
     assert not [

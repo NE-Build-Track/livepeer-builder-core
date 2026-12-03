@@ -154,6 +154,7 @@ classDiagram
     class Reservation {
         <<interface>>
         +async ended() enum?
+        +async kept_alive(path, in_flight) None
         +async stop() None
     }
     class CostSnapshot {

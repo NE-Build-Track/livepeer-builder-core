@@ -236,3 +236,28 @@ async def test_a_stop_answered_404_is_a_session_already_released(
         await reservation.stop()
     assert net.log.count("stop s-1") == 1
     assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+async def test_the_reservation_keeps_the_keepalive_path_its_runner_declares(net: Net) -> None:
+    net.replies = [net.reserved("s-1")]
+    declaring = net.persistent().model_copy(update={"metadata": '{"keepalive": "/healthz"}'})
+    reservation = await SdkRunnerTransport(net.url).reserve(declaring, "lpg_k", Recorder(net))
+    assert reservation.keepalive == "/healthz"
+    net.replies = [net.reserved("s-2")]
+    silent = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert silent.keepalive is None  # declared nowhere: no keepalive unless the caller names a path
+
+
+async def test_a_kept_alive_session_ends_when_the_node_says_it_is_gone(net: Net) -> None:
+    net.replies = [net.reserved("s-1")]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert isinstance(reservation, SdkReservation)
+    reservation.keepalive_interval_s = 0.02
+    keeping = asyncio.ensure_future(reservation.kept_alive("/healthz", lambda: False))
+    for _ in range(100):
+        if net.log.count("app s-1 GET /healthz") >= 2:
+            break
+        await asyncio.sleep(0.01)
+    assert not keeping.done() and net.log.count("app s-1 GET /healthz") >= 2
+    net.gone.add("s-1")
+    await asyncio.wait_for(keeping, 1)

@@ -83,7 +83,9 @@ def _ended_class(
     if attempt.outcome == "succeeded":
         if _delivered(job):
             return "delivered"
-        if job.mode == "async":  # the runner answered and was paid: nothing about the charge is in doubt
+        # A stored-nothing async answer is a known loss (D69 (4)). A lost final write is not: the
+        # caller may never have had the answer, so it falls through and is ``uncertain`` (D71 (1)).
+        if _known_async_loss(job):
             return "failed_after_payment"
     last = max((each.number for each in job.attempts), default=0)
     last_word = attempt.outcome in ("in_flight", "payment_unknown") or (
@@ -91,6 +93,18 @@ def _ended_class(
     )
     # only the last attempt can leave a job uncertain (D52)
     return "uncertain" if last_word else "failed_after_payment"
+
+
+def _known_async_loss(job: Job) -> bool:
+    """An async job whose succeeded attempt left no readable answer, other than a lost final write.
+
+    ``result_not_stored`` (and any other async end that is not ``final_save_failed``) is
+    ``failed_after_payment``: the runner answered and was paid, and nothing about the charge is in
+    doubt (D69 (4)). ``final_save_failed`` is the exception D71 (1) names, for an async job as well as
+    an immediate one, and is classified with the job's other attempts.
+    """
+    lost_end = job.failure is not None and job.failure.reason == "final_save_failed"
+    return job.mode == "async" and not lost_end
 
 
 def _delivered(job: Job) -> bool:

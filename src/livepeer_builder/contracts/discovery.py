@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import yarl
 from pydantic import model_validator
@@ -129,6 +129,24 @@ def is_callable_url(value: str) -> bool:
     if not parts.netloc.isascii():  # the host as written; ``hostname`` is it lowercased
         return False
     return dialed.raw_host == host and 1 <= (dialed.port or 0) <= 65535
+
+
+def route_of(url: str) -> str:
+    """The route a call to ``url`` reaches, to tell two spellings of one runner apart from two runners.
+
+    The host is the one yarl dials (lowercase, a non-ASCII host by its IDNA name, so ``①27.0.0.1`` is
+    ``127.0.0.1``), with its port, a default one included. The path is what a Go ``ServeMux`` matches (the
+    pinned livepeer/node routes ``/apps/{app_id}/session`` with one): each element unescaped, so ``%73``
+    is ``s``, and no trailing ``/``, which the call strips. A query is no part of a route. A URL yarl
+    cannot read is compared as written, less its trailing ``/``.
+    """
+    try:
+        parsed = yarl.URL(url.rstrip("/"))
+        host, port = parsed.raw_host, parsed.port
+    except ValueError:
+        return url.rstrip("/")
+    path = "/".join(unquote(element) for element in parsed.raw_path.split("/")).rstrip("/")
+    return f"{parsed.scheme}://{host}:{port}{path}"
 
 
 def is_app(value: str) -> bool:

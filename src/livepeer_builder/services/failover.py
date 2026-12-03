@@ -124,8 +124,17 @@ def interrupted_end(attempts: Sequence[Attempt]) -> tuple[JobState, Failure]:
 
 
 def error_end(attempts: Sequence[Attempt], cause: str) -> tuple[JobState, Failure]:
-    """How a job ends that an error of the engine's own stopped, ``cause`` being the error's name: as
-    ``interrupted_end``, with kind ``runner_error``."""
+    """How a job ends that an error of the engine's own stopped, ``cause`` being the error's name.
+
+    When the last attempt had succeeded, the runner answered and this error is the write of the job's
+    end failing while the process is still up (G3). That is the same end as a restart that finds the
+    attempt already ``succeeded``: ``interrupted`` / ``final_save_failed``, ``uncertain`` even when
+    nothing was paid, because the caller may never have had the answer (D71). Any other error of the
+    engine's own stays ``runner_error``, ``uncertain`` only when a payment may be unresolved.
+    """
+    last = max(attempts, key=lambda attempt: attempt.number, default=None)
+    if last is not None and last.outcome == "succeeded":
+        return interrupted_end(attempts)
     failure = Failure(
         kind="runner_error",
         message=f"engine error: {cause}",
@@ -179,7 +188,13 @@ def stream_timings(stream: object) -> CallTimings | None:
     return timings if isinstance(timings, CallTimings) else None
 
 
-def failure_of(error: RunnerCallError, paid: bool, tried: int = 1) -> Failure:
+def failure_of(
+    error: RunnerCallError,
+    paid: bool,
+    tried: int = 1,
+    *,
+    attempts: Sequence[Attempt] | None = None,
+) -> Failure:
     """A 404 or 409 is reported as ``refused``. ``status_code`` keeps the orchestrator's status.
 
     ``payment_unknown`` means the signer was asked and may have charged. It is not a retryable refusal,
@@ -194,8 +209,11 @@ def failure_of(error: RunnerCallError, paid: bool, tried: int = 1) -> Failure:
     else:
         kind = failure_kind(error.kind, error.status_code)
     reason: FailureReason | None = "signer_unknown" if error.payment_unknown else error.reason
-    if reason is None and error.kind == "not_connected" and kind == "unreachable":
-        reason = "not_connected"  # no runner could be connected to (D71 Q2)
+    # The reason means every attempt failed to connect. One that may have sent its request leaves no
+    # reason, so the reference stays held (D71 Q2).
+    every_connect = attempts is None or all(item.outcome == "not_connected" for item in attempts)
+    if reason is None and error.kind == "not_connected" and kind == "unreachable" and every_connect:
+        reason = "not_connected"
     if reason is not None and not reason_fits(kind, reason):
         reason = None  # a transport's reason that does not fit what the engine made of its error
     return Failure(

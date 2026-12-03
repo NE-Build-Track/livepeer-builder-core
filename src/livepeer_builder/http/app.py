@@ -125,9 +125,10 @@ def _install_error_handlers(app: FastAPI, engine: WorkApi | ClearinghouseApi) ->
     """Every engine error is answered as its problem (``problems.describe``), the MCP adapter's too."""
     install_unprocessable_handler(app)
 
-    async def answer(_: Request, exc: Exception) -> Response:
-        assert isinstance(exc, EngineError)  # registered for EngineError and its subclasses only
-        problem = describe(exc)
+    def answer(_: Request, exc: Exception) -> Response:
+        problem = describe(exc) if isinstance(exc, EngineError) else None
+        if problem is None:  # registered for EngineError only; kept for the type checker
+            raise exc
         headers = dict(problem.headers)
         if isinstance(exc, NotAuthenticated) and (challenge := engine.authenticator.challenge()):
             headers["WWW-Authenticate"] = challenge

@@ -53,10 +53,22 @@ ALLOWED: dict[str, set[str]] = {
 
 # third-party package -> the only modules (path prefixes under src/livepeer_builder) that may import it
 CONFINED: dict[str, tuple[str, ...]] = {
-    # adapters/signer_failures.py is runner_call's reading of the SDK's signer errors (D58)
-    "livepeer_gateway": ("adapters/sdk.py", "adapters/runner_call.py", "adapters/signer_failures.py"),
-    # adapters/reservation.py is the engine's reserve and stop of a persistent runner (ISS-27)
-    "aiohttp": ("adapters/runner_call.py", "adapters/signer_failures.py", "adapters/reservation.py"),
+    # adapters/signer_failures.py is runner_call's reading of the SDK's signer errors (D58), and
+    # adapters/payment_events.py turns them into the engine's
+    "livepeer_gateway": (
+        "adapters/sdk.py",
+        "adapters/runner_call.py",
+        "adapters/payment_events.py",
+        "adapters/signer_failures.py",
+    ),
+    # adapters/reservation.py is the engine's reserve and stop of a persistent runner (ISS-27);
+    # adapters/payment_events.py is runner_call's account of a call's network failures
+    "aiohttp": (
+        "adapters/runner_call.py",
+        "adapters/payment_events.py",
+        "adapters/signer_failures.py",
+        "adapters/reservation.py",
+    ),
     # The engine keeps a runner URL only when aiohttp's parser connects to the host it names: the rule is
     # contracts/discovery.py's, so the reader and the discovery service ask one function (#158). A runner
     # call's address is handed to aiohttp as built, so yarl cannot re-normalize it (#113, C3).

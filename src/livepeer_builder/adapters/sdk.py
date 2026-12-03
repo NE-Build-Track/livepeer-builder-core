@@ -18,10 +18,11 @@ from pydantic import SecretStr
 
 from livepeer_builder.adapters.clean_errors import bare, raised
 from livepeer_builder.adapters.discovery_inventory import read_inventory
+from livepeer_builder.adapters.payment_events import PaymentEvents
 from livepeer_builder.adapters.reply_body import json_object
 from livepeer_builder.adapters.reservation import SdkReservation, post_stop, reserve
 from livepeer_builder.adapters.runner_address import runner_address
-from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, SdkRunnerStream
+from livepeer_builder.adapters.runner_call import PaidRequest, SdkRunnerStream
 from livepeer_builder.adapters.signer_failures import unavailable_before_signing
 from livepeer_builder.contracts import JobRequest, Runner, RunnerReply, SignerNotReady, SignerReadiness
 from livepeer_builder.contracts.payments import payable_rate
@@ -317,8 +318,10 @@ class SdkRunnerTransport:
         events = PaymentEvents(on_signed)
         paid = self._request(runner, request, credential, events)
         try:
+            # sock_connect is the first-byte budget. The deadline above starts first, so a dropped
+            # handshake is usually this TimeoutError; no connection yet means nothing was sent (D71 Q2).
             async with asyncio.timeout(request.first_byte_timeout_s):
-                return await paid.open(connect_timeout_s=request.timeout_s)
+                return await paid.open(connect_timeout_s=request.first_byte_timeout_s)
         except TimeoutError as error:  # the deadline; the call's own timeouts are already RunnerCallError
             if paid.identifying:  # the signer never answered: nothing signed, no runner asked (D58 (4))
                 message = f"the signer did not identify itself within {request.first_byte_timeout_s:g}s"
@@ -327,5 +330,8 @@ class SdkRunnerTransport:
                 raise events.error(
                     "timeout", "the signer gave no answer while signing; it may have charged"
                 ) from error
+            if not paid.connected:  # the handshake never finished: nothing was written (D71 Q2)
+                message = f"could not connect to {paid.url} within {request.first_byte_timeout_s:g}s"
+                raise events.error("not_connected", message) from error
             message = f"no response from {paid.url} within {request.first_byte_timeout_s:g}s"
             raise events.error("timeout", message) from error

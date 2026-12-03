@@ -46,7 +46,7 @@ class ScriptedReservation:
     async def ended(self) -> FundingEnd | None:
         return await asyncio.shield(self._funded())
 
-    async def stop(self) -> None:
+    async def stop(self) -> None:  # NOSONAR - async by protocol (Reservation)
         self.stops += 1
         if not self._funded().done():
             self._funded().set_result(None)  # the engine's own stop: no funding end to report
@@ -77,5 +77,7 @@ class ScriptedReservations(ScriptedStreamTransport):
         self.reserved.append(step)
         return step
 
-    async def stop_reserved(self, control_url: str) -> None:
+    async def stop_reserved(  # NOSONAR - async by protocol (ReservationTransport)
+        self, control_url: str
+    ) -> None:
         self.stopped_addresses.append(control_url)

@@ -84,13 +84,10 @@ class SdkReservation:
         funding = self._funding
         if funding is None:
             return None
-        try:
-            released = await asyncio.shield(funding)
-        except asyncio.CancelledError:
-            if funding.cancelled():
-                return None  # the engine's own stop
-            raise
-        return "released" if released else "funding_stopped"
+        await asyncio.wait([funding])  # a cancel of the caller stays the caller's; the funding runs on
+        if funding.cancelled():
+            return None  # the engine's own stop
+        return "released" if funding.result() else "funding_stopped"
 
     async def stop(self) -> None:
         """End the funding, then tell the orchestrator, once. Best effort: errors are logged."""

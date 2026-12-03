@@ -520,8 +520,10 @@ The admission slot is held until the stream ends.
 | `idle_timeout_s` | 60 s | The longest gap between chunks once data flows. `null` turns it off. |
 
 `first_byte_timeout_s` and `idle_timeout_s` measure the runner's silence, so they count only while
-the caller waits for data; a slow reader is not the runner's fault. A timeout never fails over to
-another runner, paid or not, exactly as for `run`. The Live Runner transport enforces the first-byte
+the caller waits for data; a slow reader is not the runner's fault. A timeout after a connection
+exists never fails over to another runner, paid or not, exactly as for `run`. A first-byte deadline
+that fires before any connection exists is `not_connected` and does fail over
+([failures](#failures), D71 Q2). The Live Runner transport enforces the first-byte
 limit itself and keeps the sessions signed so far: a timeout after the signer's payment was validated
 has `payment_sent=True` (job `uncertain`). A timeout or other non-refusal during signing leaves the
 stored manifest `unknown`, and the cost stays `pending` until usage matches it; the job is
@@ -538,7 +540,8 @@ cannot know.
 | The runner closes the stream normally | `succeeded` (a `ResultRef` for the bytes received) | `succeeded` |
 | The caller calls `complete()` (D38) | `succeeded` (a `ResultRef` for the bytes the caller read, not the engine's read-ahead) | `succeeded` |
 | The runner fails mid-stream (reset, 5xx trailer) | `http` or `unreachable`, `payment_sent` as known | `uncertain` when paid, else `failed` |
-| A deadline above runs out | `timeout`; `payment` / `signer_unavailable` when the first-byte deadline runs out during signer identity, before any runner is asked (nothing was signed, D58 (4)); `payment_unknown` when it runs out while signing | `uncertain` when paid or `payment_unknown`, else `failed` |
+| A deadline above runs out after a connection exists | `timeout`; `payment` / `signer_unavailable` when the first-byte deadline runs out during signer identity, before any runner is asked (nothing was signed, D58 (4)); `payment_unknown` when it runs out while signing | `uncertain` when paid or `payment_unknown`, else `failed`. No failover |
+| The first-byte deadline fires before a connection exists | `not_connected` | Unpaid: fail over. The job is `unreachable` / `not_connected` and `retry` when every attempt is that. Paid: `uncertain`, and it is not tried again (D71 Q2) |
 | The caller calls `aclose()`, leaves `async with` before the end, or stops iterating (`break`, `return`, an error in the loop) | `abandoned`, at once | `uncertain` when paid, else `failed` (D30, D40) |
 | The caller is cancelled, or calls `disconnected()` because its HTTP client went away | `succeeded` if the runner ends the stream within `LPB_STREAM_SETTLE_S` (the `ResultRef` then includes what it sent in that window); `http` or `unreachable` if the runner fails inside that window; else `abandoned` | `succeeded`; for a runner failure or `abandoned`, `uncertain` when paid, else `failed` (D38) |
 | `engine.stop()` while the stream is open | `abandoned` after `LPB_STREAM_DRAIN_TIMEOUT_S`; ends already being written finish first (D36) | `uncertain` when paid, else `failed` |
@@ -603,9 +606,10 @@ runner's body unbuffered, with `Livepeer-Job-Id` in the headers.
 **Transports:** streaming needs a `StreamingRunnerTransport` (`open` beside `call`). The SDK
 transport implements it. With a transport that has no `open`, `jobs.streaming` is `None` in-process and
 the REST streaming route answers 400 (D33).
-`open` must honour `request.first_byte_timeout_s` and raise `RunnerCallError("timeout")` with the
-payment evidence so far; a deadline during signer identity, before the runner is asked, is `payment` /
-`signer_unavailable` instead.
+`open` must honour `request.first_byte_timeout_s` and raise `RunnerCallError("timeout")` once a
+connection exists, or `RunnerCallError("not_connected")` when that deadline fires before any
+connection exists, with the payment evidence so far; a deadline during signer identity, before the
+runner is asked, is `payment` / `signer_unavailable` instead.
 
 ## Inputs and results in M3
 

@@ -397,6 +397,20 @@ async def test_a_stream_cut_mid_way_is_a_runner_error_that_keeps_the_payment(net
     assert (cut.value.payment_sent, cut.value.manifest_ids) == (True, ("m-1",))
 
 
+def test_noting_a_connection_returns_without_yielding() -> None:
+    """The trace callback runs inside ``TCPConnector.connect``. An await there drops the new connection."""
+    holder = PaidRequest.__new__(PaidRequest)
+    holder.connected = False
+    coro = holder._note_connected()
+    try:
+        coro.send(None)
+    except StopIteration:
+        assert holder.connected is True
+        return
+    coro.close()
+    raise AssertionError("noting a connection suspended the task")
+
+
 async def test_a_stream_whose_connect_never_finishes_is_not_connected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

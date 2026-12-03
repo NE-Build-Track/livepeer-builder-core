@@ -205,9 +205,13 @@ class PaidRequest:
         return SdkRunnerStream(session, response, funding, self._events)
 
     async def _note_connected(self, *_args: object, **_kwargs: object) -> None:
-        """The runner connection exists. The trace signal only accepts a coroutine."""
+        """The runner connection exists. The trace signal only accepts a coroutine.
+
+        This must not await. It runs inside aiohttp's ``TCPConnector.connect``, after the transport
+        exists and before that transport replaces the placeholder. An await there lets the first-byte
+        deadline cancel the task and drop the new connection unclosed.
+        """
         self.connected = True
-        await asyncio.sleep(0)
 
     def _session(self, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:
         trace = aiohttp.TraceConfig()

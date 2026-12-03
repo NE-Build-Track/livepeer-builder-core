@@ -16,8 +16,13 @@ from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 from pydantic import AwareDatetime, FutureDatetime, NaiveDatetime, PastDatetime
 
+from livepeer_builder.contracts.common import CursorText
 from livepeer_builder.http import create_app
 from tests.conftest import EngineFactory
+
+# The longest cursor encode() writes (two stored ids of 200 non-BMP characters). Hardcoded, not read
+# from the parameter: a QueryCursor narrowed to 200, or widened to 10000, must fail this file.
+CURSOR_MAX = 2168
 
 
 def parameters(dependant: Dependant) -> Iterator[tuple[str, Any]]:
@@ -39,31 +44,17 @@ def is_text(annotation: Any) -> bool:
     return holds(annotation, (str,))
 
 
-def max_lengths(item: Any) -> Iterator[int]:
-    """Every ``max_length`` a type, ``FieldInfo`` or constraint ``item`` declares, however it is nested:
-    a bare ``max_length`` (a ``MaxLen`` constraint), a ``FieldInfo``'s own ``metadata``, and the members
-    of an ``Annotated`` or a ``Union``/``Optional``."""
-    bound = getattr(item, "max_length", None)
-    if isinstance(bound, int):
-        yield bound
-    for inner in getattr(item, "metadata", ()):  # a FieldInfo carries its constraints here
-        yield from max_lengths(inner)
-    origin = typing.get_origin(item)
+def is_query_cursor(annotation: Any) -> bool:
+    """A paging cursor (``CursorText``), as opposed to the usage cursor, which is stored text and is
+    also named ``cursor``."""
+    if annotation is CursorText:
+        return True
+    origin = typing.get_origin(annotation)
     if origin is typing.Annotated:
-        args = typing.get_args(item)
-        yield from max_lengths(args[0])
-        for meta in args[1:]:
-            yield from max_lengths(meta)
-    elif origin in (typing.Union, types.UnionType):
-        for arg in typing.get_args(item):
-            yield from max_lengths(arg)
-
-
-def field_max_length(field: Any) -> int | None:
-    """The smallest ``max_length`` a text parameter declares (``StoredText`` is 200, ``CursorText``
-    1024), so each parameter is checked at its own bound rather than by its name."""
-    found = list(max_lengths(field.field_info)) + list(max_lengths(field.field_info.annotation))
-    return min(found) if found else None
+        return is_query_cursor(typing.get_args(annotation)[0])
+    if origin in (typing.Union, types.UnionType):
+        return any(is_query_cursor(arg) for arg in typing.get_args(annotation))
+    return False
 
 
 def is_time(annotation: Any) -> bool:
@@ -83,11 +74,20 @@ async def test_no_route_declares_a_plain_string_path_or_query_parameter(make_eng
             if not is_text(field.field_info.annotation):
                 continue
             checked += 1
-            # Each text parameter is checked at its own declared bound, not by its name: both the paging
-            # cursor (ISS-29, CursorText, 1024, so a two-id token fits) and the payment-provider usage
-            # cursor (QueryId, StoredText, 200) are aliased ``cursor`` but must each 422 one over their cap.
-            longest = field_max_length(field) or 200
-            for bad in ("x" * (longest + 1), "a\x00b", "a\ud800b"):
+            # Every text parameter other than a paging cursor rejects 201 characters (stored text, 200).
+            # QueryCursor accepts 2168 and rejects 2169: the longest actors cursor, not whatever
+            # max_length the annotation currently declares. The usage cursor is also named ``cursor``.
+            if is_query_cursor(field.field_info.annotation):
+                _, fits = field.validate("x" * CURSOR_MAX, {}, loc=(kind, field.alias))
+                _, over = field.validate("x" * (CURSOR_MAX + 1), {}, loc=(kind, field.alias))
+                if fits or not over:
+                    plain.append(
+                        f"{sorted(route.methods)} {route.path}: {kind} parameter {field.alias!r} "
+                        f"is not a paging cursor of {CURSOR_MAX} characters"
+                    )
+            for bad in ("x" * 201, "a\x00b", "a\ud800b"):
+                if is_query_cursor(field.field_info.annotation) and bad == "x" * 201:
+                    continue  # a paging cursor is longer than stored text; the bound above pins it
                 _, errors = field.validate(bad, {}, loc=(kind, field.alias))
                 if not errors:
                     plain.append(f"{sorted(route.methods)} {route.path}: {kind} parameter {field.alias!r}")

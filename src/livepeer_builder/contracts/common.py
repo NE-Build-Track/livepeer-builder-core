@@ -44,8 +44,10 @@ def _no_nul(value: str) -> str:
 # Unicode (``string_unicode``). ``tests/unit/test_stored_text.py`` pins that.
 StoredText = Annotated[str, Field(max_length=200), AfterValidator(_no_nul)]
 # A paging cursor (ISS-29): text the engine wrote and reads back, never stored. It names up to two ids, so
-# it may be longer than one; the same NUL and Unicode rules hold, under a bound of its own.
-CursorText = Annotated[str, Field(max_length=1024), AfterValidator(_no_nul)]
+# it may be longer than one; the same NUL and Unicode rules hold. The bound is the longest cursor
+# ``contracts/paging.py`` writes: base64url of the UTF-8 JSON of two stored ids, each 200 non-BMP
+# characters (2168). A shorter bound would make ``Link`` hand the caller a cursor the next request 422s.
+CursorText = Annotated[str, Field(max_length=2168), AfterValidator(_no_nul)]
 
 
 def _one_path_segment(value: str) -> str:

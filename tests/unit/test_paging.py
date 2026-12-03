@@ -213,6 +213,21 @@ def _link_request(raw_path: bytes, query: bytes, root_path: str = "") -> Request
     )
 
 
+def test_a_mounted_app_does_not_repeat_its_prefix() -> None:
+    """A Starlette mount leaves the prefix on ``raw_path`` and sets ``root_path`` to the same prefix."""
+    response = Response()
+    link_next(
+        _link_request(b"/engine/v1/clearinghouse/tenants/a%3Fb/actors", b"limit=1", root_path="/engine"),
+        response,
+        count=1,
+        limit=1,
+        cursor="CUR",
+    )
+    assert response.headers["Link"] == (
+        '</engine/v1/clearinghouse/tenants/a%3Fb/actors?limit=1&cursor=CUR>; rel="next"'
+    )
+
+
 def test_the_next_link_keeps_the_path_as_sent_and_adds_root_path() -> None:
     """The Link target is built from the still-encoded ``raw_path`` (with ``root_path`` in front), so a
     path parameter with ``?``, ``>`` or a non-latin-1 code point does not break the RFC 8288 URI or raise
@@ -228,6 +243,21 @@ def test_the_next_link_keeps_the_path_as_sent_and_adds_root_path() -> None:
     assert response.headers["Link"] == (
         '</api/v1/clearinghouse/tenants/a%3Fb/actors?limit=1&cursor=CUR>; rel="next"'
     )
+
+
+def test_an_actors_cursor_of_two_longest_ids_is_one_the_next_request_accepts() -> None:
+    from pydantic import TypeAdapter, ValidationError
+
+    from livepeer_builder.contracts.common import CursorText
+    from livepeer_builder.contracts.paging import ACTORS, decode
+
+    face = "\U0001f600" * 200  # one non-BMP character: four bytes of UTF-8, the longest a stored id gets
+    token = actor_cursor(face, face)
+    assert len(token) == 2168
+    assert TypeAdapter(CursorText).validate_python(token) == token
+    assert decode(ACTORS, token, 2) == (face, face)
+    with pytest.raises(ValidationError):
+        TypeAdapter(CursorText).validate_python("x" * 2169)
 
 
 def test_a_short_page_has_no_next_link() -> None:

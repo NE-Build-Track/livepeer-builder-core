@@ -19,7 +19,10 @@ ACTORS = "actors"  # the actors lists: a tenant's and an actor's id
 
 
 def encode(kind: str, *key: str) -> str:
-    raw = json.dumps({"k": kind, "v": list(key)}, separators=(",", ":")).encode()
+    # ``ensure_ascii=False``: the cursor is base64 of the UTF-8, so a non-ASCII id is not written as
+    # ``\uXXXX`` first. Two stored ids of 200 non-BMP characters are still 2168 characters, which is
+    # ``CursorText``'s bound (``contracts/common.py``).
+    raw = json.dumps({"k": kind, "v": list(key)}, separators=(",", ":"), ensure_ascii=False).encode()
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 

@@ -92,7 +92,8 @@ From ISS-29.
 - **2 December 2026, the open points of Q3 (slice 3), for Mike's review.** The cursor is base64url of
   `{"k": <list>, "v": [<ids>]}`, unsigned: it holds only ids the caller was given, and the store looks the
   named job up in the list's own scope, so it can reach nothing else. Its code is `invalid_cursor`. A
-  cursor is `CursorText` (1024 characters), since an actors cursor names two ids and is never stored, and
-  `tests/structure/test_route_params.py` bounds a `cursor` parameter by it. A supplied store is passed
+  cursor is `CursorText` (2168 characters: base64url of two stored ids of 200 non-BMP characters), since
+  an actors cursor names two ids and is never stored, and `tests/structure/test_route_params.py` bounds
+  a paging `cursor` at that length rather than at whatever its annotation declares. A supplied store is passed
   `after` only for a next page, so one without it lists first pages as before. T38 can now read
   `GET /v1/me` at the clearinghouse in place of `LPB_CLEARINGHOUSE_TENANT_ID`: a change of its own.

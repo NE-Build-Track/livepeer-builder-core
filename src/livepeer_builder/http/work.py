@@ -44,6 +44,29 @@ from livepeer_builder.http.sessions import add_session_routes
 from livepeer_builder.http.streaming import stream_response
 
 
+async def run_or_stream(
+    engine: WorkApi, actor: ActorContext, body: JobRequest, *, streamed: bool
+) -> Response:
+    """Dispatch ``POST /v1/jobs``: a queued async job, a streamed response, or the runner's own reply.
+    Lifted out of ``mount_work_routes`` so its branches do not weigh on that function's complexity."""
+    if body.mode == "async":  # queued: the answer is the job, and its result is read back later
+        if streamed:
+            raise InvalidRequest("an async job is not streamed: read its result once it has ended")
+        return await submitted(engine, actor, body)
+    if streamed:
+        streaming = engine.jobs.streaming
+        if streaming is None:
+            raise InvalidRequest("the configured runner transport does not support streaming")
+        opened = await streaming.stream(actor, body)
+        return await stream_response(opened, {JOB_ID_HEADER: str(opened.job.id), "Cache-Control": "no-cache"})
+    result = await engine.jobs.run(actor, body)
+    return Response(  # the runner's content type as a header: media_type would add a charset (C27)
+        content=result.content,
+        status_code=result.status_code,
+        headers={"Content-Type": result.content_type, JOB_ID_HEADER: str(result.job.id)},
+    )
+
+
 @engine_routes
 def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
     """Add the work half's routes to ``app``."""
@@ -82,24 +105,7 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
         stream: Annotated[bool, Query(description="stream the runner's response as it arrives")] = False,
     ) -> Response:
         streamed = stream or "text/event-stream" in request.headers.get("accept", "")
-        if body.mode == "async":  # queued: the answer is the job, and its result is read back later
-            if streamed:
-                raise InvalidRequest("an async job is not streamed: read its result once it has ended")
-            return await submitted(engine, actor, body)
-        if streamed:
-            streaming = engine.jobs.streaming
-            if streaming is None:
-                raise InvalidRequest("the configured runner transport does not support streaming")
-            opened = await streaming.stream(actor, body)
-            return await stream_response(
-                opened, {JOB_ID_HEADER: str(opened.job.id), "Cache-Control": "no-cache"}
-            )
-        result = await engine.jobs.run(actor, body)
-        return Response(  # the runner's content type as a header: media_type would add a charset (C27)
-            content=result.content,
-            status_code=result.status_code,
-            headers={"Content-Type": result.content_type, JOB_ID_HEADER: str(result.job.id)},
-        )
+        return await run_or_stream(engine, actor, body, streamed=streamed)
 
     @app.get("/v1/jobs", response_model=list[Job])
     async def list_jobs(

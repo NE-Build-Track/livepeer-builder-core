@@ -1619,7 +1619,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 1024,
+                  "maxLength": 3235,
                   "type": "string"
                 },
                 {
@@ -2635,7 +2635,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 1024,
+                  "maxLength": 3235,
                   "type": "string"
                 },
                 {

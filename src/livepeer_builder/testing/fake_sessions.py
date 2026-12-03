@@ -40,7 +40,7 @@ from livepeer_builder.errors import (
     NotFound,
     OperationConflict,
 )
-from livepeer_builder.protocols import ProxiedReply, SessionSocket
+from livepeer_builder.protocols import SessionSocket
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
 from livepeer_builder.services.paging import after_job
 from livepeer_builder.services.request_identity import request_fingerprint
@@ -150,7 +150,7 @@ class FakeSessions:
 
     async def forward(  # NOSONAR - async by protocol (SessionManager); the fake awaits nothing
         self, actor: ActorContext, session_id: UUID, request: ProxiedRequest
-    ) -> ProxiedReply:
+    ) -> ScriptedProxiedReply:
         session = self._owned(actor, Operation.JOBS_RUN, session_id)
         if session.state != "open":
             raise NotFound(f"session {session_id} is not open")

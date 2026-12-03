@@ -17,6 +17,8 @@ from collections.abc import AsyncIterator
 import pytest
 from livepeer_gateway import remote_signer
 
+from livepeer_builder.adapters.reservation import SdkReservation
+from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
 from livepeer_builder.errors import RunnerCallError
 from livepeer_builder.protocols import ReservationTransport
@@ -81,6 +83,26 @@ async def test_another_4xx_renewal_stops_the_funding(net: Net, status: int) -> N
     reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
     net.renewal_status = status
     assert await asyncio.wait_for(reservation.ended(), 2) == "funding_stopped"
+
+
+async def test_a_caller_cancelled_while_the_funding_is_stopped_stays_cancelled() -> None:
+    """``ended()`` answers ``None`` when the engine's own stop cancelled the funding. A cancel of the
+    caller that lands in the same turn is the caller's own: it is not swallowed into that ``None``."""
+    funding: asyncio.Task[bool] = asyncio.create_task(asyncio.sleep(3600, result=True))
+    reservation = SdkReservation("s-1", "http://app", "http://stop", PaymentEvents(), funding)
+    waiting = asyncio.create_task(reservation.ended())
+    await asyncio.sleep(0)  # it waits on the funding
+    funding.cancel()  # the engine's stop, then the caller's cancel, in the same turn
+    waiting.cancel()
+    await asyncio.wait([waiting, funding])
+    assert waiting.cancelled()
+
+    alone = asyncio.create_task(asyncio.sleep(3600, result=True))
+    stopped = SdkReservation("s-2", "http://app", "http://stop", PaymentEvents(), alone)
+    caller = asyncio.create_task(stopped.ended())
+    await asyncio.sleep(0)
+    alone.cancel()
+    assert await caller is None  # the engine's own stop alone is still no funding end
 
 
 async def test_a_free_runner_is_reserved_unpaid_and_has_no_funding_to_end(net: Net) -> None:

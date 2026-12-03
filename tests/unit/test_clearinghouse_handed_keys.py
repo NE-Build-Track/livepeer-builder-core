@@ -43,7 +43,6 @@ from livepeer_builder.errors import (
     OperationInProgress,
     ProviderError,
     ProviderOutcomeUnknown,
-    ProviderUnavailable,
     SecretReferenceNotKept,
 )
 from livepeer_builder.http.app import shared_app
@@ -736,7 +735,7 @@ async def test_an_overtaken_rotation_cut_short_at_its_third_call_wrote_nothing_a
             await asyncio.Event().wait()
 
         a_whole_before_b_reaches_the_clearinghouse(ports, monkeypatch, when_b_asks=never)
-        with pytest.raises(ProviderUnavailable, match="ran past its 1 s budget"):
+        with pytest.raises(ProviderOutcomeUnknown, match="ran past its 1 s budget"):
             await rotate(ports, "r-b")
         sent = len(ports.sent())
         assert ports.provider.calls.count("create_key") == 2

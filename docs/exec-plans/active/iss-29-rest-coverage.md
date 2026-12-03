@@ -113,3 +113,22 @@ From ISS-29.
   character past it. A supplied store is passed
   `after` only for a next page, so one without it lists first pages as before. T38 can now read
   `GET /v1/me` at the clearinghouse in place of `LPB_CLEARINGHOUSE_TENANT_ID`: a change of its own.
+- **3 December 2026, the review of slice 1.** A command that may already have been applied answers
+  `provider_outcome_unknown` (`payment` / `check`, no `Retry-After`): a grant created but not read back,
+  a Batteries write that timed out, and a ledger run that outlasts its budget. A provider that was never
+  reached stays `provider_unavailable` (`payment` / `retry`, `Retry-After: 5`). A JWKS outage is
+  `identity_unavailable` (`access` / `retry`), not a payment failure. `cursor_mismatch` is `validation` /
+  `fix_request` and `runner_list_unread` is `capacity` / `retry`. The published schema declares a specific
+  4xx or 5xx with no body as a problem, keeps `GET /readyz` 503 as `EngineHealth`, and lets a streamed
+  `POST /v1/jobs` return the runner's body beside the problem. The failure table's `Retry-After` follows
+  `recovery`.
+- **3 December 2026, the review of slice 2.** `not_found` in the errors introduction is an engine-owned
+  id. Onboard names `invalid_request` and `provider_error`. Payment-key rotation names `invalid_request`
+  and `provider_rejected`. Discovery's permission is a clearinghouse admin, a tenant admin, or an
+  auditor. Key issue and rotate are `operation_conflict` only in `engine.md`. A write that may already
+  have left is `provider_outcome_unknown` on those rows.
+- **3 December 2026, the next review of slice 2.** Reconciliation names `provider_error` and
+  `provider_rejected`, and an unreachable spent read stays 200 with `provider_spent` null. Allocation
+  status and revoke name `provider_rejected`. Allot and rotation name `provider_error` for an id the
+  records cannot keep. Listing tenants and the wallet name `provider_rejected` and `provider_error`.
+  Reconciliation also names `not_found`: no allocation pays for the actor, or the named one never did.

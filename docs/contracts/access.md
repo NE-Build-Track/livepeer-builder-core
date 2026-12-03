@@ -454,7 +454,7 @@ mode, with no code:
 | --- | --- |
 | Not a JWT (an `lpk_` key, Basic, garbage), or a JWT from another issuer | `None`: the next authenticator gets a turn. A payload that cannot be read, a deeply nested one that makes JSON parsing raise `RecursionError` included, names no issuer (#113, C22) |
 | From this issuer, failing a check | `NotAuthenticated` (401), with the reason: expired, not yet valid, audience, signature, algorithm, token type, lifetime, unknown key, a key the algorithm cannot use or one that is too short, missing claim, or a header PyJWT refuses (an unknown `crit`, a `kid` that is not text) or that cannot be read, a deeply nested one included (`RecursionError`, #113, C22). The issuer is read from the payload before the header, so a bad header cannot make this issuer's token look like another's |
-| The provider's keys cannot be read, or its discovery document names another issuer | `ProviderUnavailable` (503) with a fixed message, because no token can be checked. The details are logged |
+| The provider's keys cannot be read, or its discovery document names another issuer | `IdentityUnavailable` (a `ProviderUnavailable`, 503, code `identity_unavailable`) with a fixed message, because no token can be checked. `category` is `access` and `recovery` is `retry`. The details are logged |
 
 **Claims become an `ActorContext`:**
 

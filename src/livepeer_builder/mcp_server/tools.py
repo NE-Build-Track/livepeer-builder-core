@@ -19,7 +19,7 @@ from uuid import UUID
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp_types import CallToolResult, ToolAnnotations
-from pydantic import AwareDatetime, BaseModel, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, ValidationError
 
 from livepeer_builder.api import WorkApi
 from livepeer_builder.config import EngineSettings
@@ -66,10 +66,42 @@ class Jobs(BaseModel):
     next_before: datetime | None = None  # pass as ``before`` for the next page; None on the last one
 
 
+# Plain text in the tools' schema, so the SDK refuses none of them first: its refusal quotes the value back
+# to the model (SDK 2.3). The tool checks them by the contract's rules (_Arguments), naming the field only.
 AppName = Annotated[
-    StoredText, Field(description="A runner app as the catalog names it, such as livepeer-example/hello")
+    str, Field(description="A runner app as the catalog names it, such as livepeer-example/hello")
 ]
-JobId = Annotated[UUID, Field(description="A job id from run_job or list_jobs")]
+JobId = Annotated[str, Field(description="A job id from run_job or list_jobs")]
+
+
+def _job_id(value: object) -> UUID:
+    try:
+        return value if isinstance(value, UUID) else UUID(str(value))
+    except ValueError:
+        raise ValueError("is not a job id") from None  # pydantic's own words quote a character of it
+
+
+class _Arguments(BaseModel):
+    app: StoredText | None = None
+    job_id: Annotated[UUID, BeforeValidator(_job_id)] | None = None
+
+
+def _app(value: str) -> str | CallToolResult:
+    try:
+        checked = _Arguments(app=value).app
+    except ValidationError as exc:
+        return invalid_arguments(exc)
+    assert checked is not None
+    return checked
+
+
+def _job(value: str) -> UUID | CallToolResult:
+    try:
+        checked = _Arguments(job_id=value).job_id
+    except ValidationError as exc:
+        return invalid_arguments(exc)
+    assert checked is not None
+    return checked
 
 
 def register_tools(
@@ -79,16 +111,22 @@ def register_tools(
 
     @server.tool(title="List offerings", annotations=READ)
     async def list_offerings(
-        app: Annotated[StoredText | None, Field(description="Only this app")] = None,
+        app: Annotated[str | None, Field(description="Only this app")] = None,
     ) -> Annotated[CallToolResult, Offerings]:
         """The live catalog: which apps the network offers, their modes, rate range and readiness.
         Start here. Names no runner address and spends nothing."""
-        return answer(Offerings(offerings=engine.discovery.offerings(app=app)))
+        only = None if app is None else _app(app)
+        if isinstance(only, CallToolResult):
+            return only
+        return answer(Offerings(offerings=engine.discovery.offerings(app=only)))
 
     @server.tool(title="Get rates", annotations=READ)
     async def get_rates(app: AppName, ctx: Ctx) -> Annotated[CallToolResult, Runners]:
         """Each runner's advertised rate for one app (unit, currency, source and age), before you pay."""
-        return await _call(ctx, lambda actor: _sync(Runners(runners=engine.discovery.runners(actor, app))))
+        named = _app(app)
+        if isinstance(named, CallToolResult):
+            return named
+        return await _call(ctx, lambda actor: _sync(Runners(runners=engine.discovery.runners(actor, named))))
 
     @server.tool(
         title="Run a job",
@@ -150,7 +188,10 @@ def register_tools(
     @server.tool(title="Get a job", annotations=READ)
     async def get_job(job_id: JobId, ctx: Ctx) -> Annotated[CallToolResult, JobOutput]:
         """One of your jobs: state, attempts, failure (kind and reason) and result shape."""
-        return await _call(ctx, lambda actor: _model(engine.jobs.get(actor, job_id)))
+        job = _job(job_id)
+        if isinstance(job, CallToolResult):
+            return job
+        return await _call(ctx, lambda actor: _model(engine.jobs.get(actor, job)))
 
     @server.tool(title="List jobs", annotations=READ)
     async def list_jobs(
@@ -173,15 +214,22 @@ def register_tools(
         job_not_finished while it is queued or running; 410 result_expired once it is gone, and for an
         immediate job, whose result run_job returned once and the engine did not keep."""
 
+        job = _job(job_id)
+        if isinstance(job, CallToolResult):
+            return job
+
         async def fetch(actor: ActorContext) -> CallToolResult:
-            return job_result(await engine.jobs.result(actor, job_id), max_bytes, kept=True)
+            return job_result(await engine.jobs.result(actor, job), max_bytes, kept=True)
 
         return await _call(ctx, fetch)
 
     @server.tool(title="Get a job's cost", annotations=READ)
     async def get_job_cost(job_id: JobId, ctx: Ctx) -> Annotated[CallToolResult, JobCost]:
         """The network cost of one job: pending until the payment provider reports it, then observed."""
-        return await _call(ctx, lambda actor: _model(engine.costs.for_job(actor, job_id)))
+        job = _job(job_id)
+        if isinstance(job, CallToolResult):
+            return job
+        return await _call(ctx, lambda actor: _model(engine.costs.for_job(actor, job)))
 
     @server.tool(title="Get a cost summary", annotations=READ)
     async def get_cost_summary(

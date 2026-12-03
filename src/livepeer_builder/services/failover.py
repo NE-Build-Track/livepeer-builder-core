@@ -124,8 +124,17 @@ def interrupted_end(attempts: Sequence[Attempt]) -> tuple[JobState, Failure]:
 
 
 def error_end(attempts: Sequence[Attempt], cause: str) -> tuple[JobState, Failure]:
-    """How a job ends that an error of the engine's own stopped, ``cause`` being the error's name: as
-    ``interrupted_end``, with kind ``runner_error``."""
+    """How a job ends that an error of the engine's own stopped, ``cause`` being the error's name.
+
+    When the last attempt had succeeded, the runner answered and this error is the write of the job's
+    end failing while the process is still up (G3). That is the same end as a restart that finds the
+    attempt already ``succeeded``: ``interrupted`` / ``final_save_failed``, ``uncertain`` even when
+    nothing was paid, because the caller may never have had the answer (D71). Any other error of the
+    engine's own stays ``runner_error``, ``uncertain`` only when a payment may be unresolved.
+    """
+    last = max(attempts, key=lambda attempt: attempt.number, default=None)
+    if last is not None and last.outcome == "succeeded":
+        return interrupted_end(attempts)
     failure = Failure(
         kind="runner_error",
         message=f"engine error: {cause}",

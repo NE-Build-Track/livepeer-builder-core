@@ -144,7 +144,7 @@ def _health_routes(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:
 def _install_error_handlers(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:
     install_unprocessable_handler(app)
 
-    async def answer(_: Request, exc: Exception) -> Response:
+    def answer(_: Request, exc: Exception) -> Response:
         problem = describe(exc) if isinstance(exc, EngineError) else None
         if problem is None:  # registered for the answered types only; kept for the type checker
             raise exc

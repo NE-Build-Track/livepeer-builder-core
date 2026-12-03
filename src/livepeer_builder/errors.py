@@ -304,25 +304,12 @@ def describe(exc: EngineError) -> Problem | None:
     if isinstance(exc, JobFailed):
         return _job_failed(exc)
     if isinstance(exc, OperationExists):
-        # Both carry what holds the reference; one still running asks the caller to come back (D57).
-        headers, held = _holder(exc)
-        code = "operation_exists"
-        if isinstance(exc, OperationInProgress):
-            headers["Retry-After"] = str(exc.retry_after_s)
-            code = "operation_in_progress"
-        return Problem(409, code, {"error": message, "code": code, **held}, headers)
+        return _operation_exists(exc, message)
     if isinstance(exc, OperationConflict):
-        headers, held = _holder(exc)
-        held.pop("job", None)
-        body = {"error": message, "code": "operation_conflict", **held}
-        return Problem(409, "operation_conflict", body, headers)
-    for job_error, status, code in _ABOUT_A_JOB:
-        if isinstance(exc, job_error):
-            headers = {JOB_ID_HEADER: str(exc.job.id)}
-            if isinstance(exc, JobNotFinished):
-                headers["Retry-After"] = str(exc.retry_after_s)
-            body = {"error": message, "code": code, "job": exc.job.model_dump(mode="json")}
-            return Problem(status, code, body, headers)
+        return _operation_conflict(exc, message)
+    about_a_job = _about_a_job(exc, message)
+    if about_a_job is not None:
+        return about_a_job
     if isinstance(exc, AlreadyAllotted):
         body = {"error": message, "code": "already_allotted", "actor": exc.actor.model_dump(mode="json")}
         return Problem(409, "already_allotted", body)
@@ -339,8 +326,52 @@ def describe(exc: EngineError) -> Problem | None:
         body = {"error": message, "milestone": exc.milestone, "ticket": exc.ticket}
         return Problem(501, "not_implemented", body)
     if isinstance(exc, ProviderError):
-        status = exc.status_code if exc.status_code in (400, 404, 409, 422) else 502
-        return Problem(status, "provider_error", {"error": message})
+        return _provider_error(exc, message)
+    if isinstance(exc, ProviderOutcomeUnknown):
+        # A ProviderUnavailable for in-process callers, and a different code: the command may have been
+        # applied, so a repeat uses the same operation_ref. provider_unavailable means nothing was.
+        return Problem(503, "provider_outcome_unknown", {"error": message})
+    return _simple(exc, message)
+
+
+def _operation_exists(exc: OperationExists, message: str) -> Problem:
+    """A repeat of a reference. One still running asks the caller to come back (D57)."""
+    headers, held = _holder(exc)
+    code = "operation_exists"
+    if isinstance(exc, OperationInProgress):
+        headers["Retry-After"] = str(exc.retry_after_s)
+        code = "operation_in_progress"
+    return Problem(409, code, {"error": message, "code": code, **held}, headers)
+
+
+def _operation_conflict(exc: OperationConflict, message: str) -> Problem:
+    headers, held = _holder(exc)
+    held.pop("job", None)
+    body = {"error": message, "code": "operation_conflict", **held}
+    return Problem(409, "operation_conflict", body, headers)
+
+
+def _about_a_job(exc: EngineError, message: str) -> Problem | None:
+    for job_error, status, code in _ABOUT_A_JOB:
+        if isinstance(exc, job_error):
+            headers = {JOB_ID_HEADER: str(exc.job.id)}
+            if isinstance(exc, JobNotFinished):
+                headers["Retry-After"] = str(exc.retry_after_s)
+            body = {"error": message, "code": code, "job": exc.job.model_dump(mode="json")}
+            return Problem(status, code, body, headers)
+    return None
+
+
+def _provider_error(exc: ProviderError, message: str) -> Problem:
+    """A status Batteries already sends passes through as ``provider_rejected`` (the ISS-29 table). Any
+    other status is the engine's own 502, ``provider_error``: one code cannot cover both."""
+    passed_through = exc.status_code in (400, 404, 409, 422)
+    status = exc.status_code if passed_through else 502
+    code = "provider_rejected" if passed_through else "provider_error"
+    return Problem(status, code, {"error": message})
+
+
+def _simple(exc: EngineError, message: str) -> Problem | None:
     for error_type, status, code in _SIMPLE:
         if isinstance(exc, error_type):
             return Problem(status, code, {"error": message})
@@ -360,8 +391,9 @@ def _job_failed(exc: JobFailed) -> Problem:
     headers = {JOB_ID_HEADER: str(exc.job.id)}
     if kind in RETRY_AFTER and refusal is None:
         headers["Retry-After"] = RETRY_AFTER[kind]
-    code = failure.reason if refusal is not None and failure and failure.reason else kind
-    return Problem(status, code, {"error": str(exc), "job": exc.job.model_dump(mode="json")}, headers)
+    # job_failed, never the kind or the reason: those stay on the job, and a kind such as no_capacity
+    # is already another error's code (the ISS-29 table). REST still omits code from this body (ISS-29).
+    return Problem(status, "job_failed", {"error": str(exc), "job": exc.job.model_dump(mode="json")}, headers)
 
 
 def _holder(exc: OperationExists | OperationConflict) -> tuple[dict[str, str], dict[str, Any]]:

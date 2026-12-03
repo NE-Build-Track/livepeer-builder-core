@@ -60,3 +60,11 @@ From ISS-30, as amended on 13 and 18 November 2026.
 - **2 December 2026, the stack's order.** The shared error description lands before ISS-28 and ISS-29,
   which add `category`, `recovery` and the RFC 9457 body to the same mapping, and the MCP server after
   ISS-29, so it is written against the final error shape. Source: Mike.
+- **2 December 2026, the codes this slice names.** `Problem.code` follows the ISS-29 table that Q2 left
+  standing. REST's body stays as `releases/m4` sent it, so a caller sees no change. A failed job is
+  `job_failed`; `kind` and `reason` stay on the job in the body, and are not the code (a kind such as
+  `no_capacity` is already `NoCapacity`'s code). A provider status of 400, 404, 409 or 422 is
+  `provider_rejected`; any other provider status is the engine's own 502, `provider_error`.
+  `ProviderOutcomeUnknown` is `provider_outcome_unknown` at 503: in-process callers still catch it as
+  `ProviderUnavailable`, and the code is how an adapter tells it from one where nothing was applied.
+  Source: review of #217, against the ISS-29 code table.

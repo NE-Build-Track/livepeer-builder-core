@@ -81,7 +81,22 @@ class ManifestRedaction:
             carried = getattr(exc, "job", None)
             if isinstance(carried, Job):
                 exc.job = self.job(reader, carried)  # type: ignore[attr-defined]
+                if carried.mode == "session" and not sees_every_actor(reader):
+                    self._causes(exc)
             raise
+
+    def _causes(self, error: BaseException) -> None:
+        """Every error behind a session job's names its manifests hashed, as the job does: the
+        ``RunnerCallError`` a ``JobFailed`` was raised from holds the raw ``manifest_ids`` (P2)."""
+        seen: list[BaseException] = []
+        behind: BaseException | None = error
+        while behind is not None and behind not in seen:
+            seen.append(behind)
+            named = getattr(behind, "manifest_ids", None)
+            if isinstance(named, tuple) and named:
+                hashed = tuple(n if n.startswith(HASHED) else self.hashed(n) for n in named)
+                behind.manifest_ids = hashed  # type: ignore[attr-defined]
+            behind = behind.__cause__ or behind.__context__
 
 
 class Redacts(Protocol):

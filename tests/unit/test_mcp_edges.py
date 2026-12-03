@@ -72,6 +72,29 @@ async def test_arguments_the_job_contract_refuses_are_named_never_echoed(stack: 
     assert not_base64.is_error and body(not_base64)["code"] == "invalid_request"
 
 
+async def test_an_app_or_a_job_id_the_contract_refuses_is_named_never_echoed(stack: Stack) -> None:  # noqa: F811
+    """``app`` and ``job_id`` reach the tool as text and are checked there, by the contract's rules: the
+    SDK's own refusal of its schema would quote the value back to the model (Cursor, #236)."""
+    token = await key(stack.engine, "alice")
+    cases = [
+        ("get_rates", {"app": "x" * 201 + "secret-a"}, "app"),
+        ("get_rates", {"app": "secret-b\u0000"}, "app"),
+        ("list_offerings", {"search": "secret-c\u0000"}, "search"),
+        ("list_offerings", {"mode": "x" * 201 + "secret-h"}, "mode"),
+        ("describe_offering", {"app": "secret-i\u0000"}, "app"),
+        ("cancel_job", {"job_id": "secret-j"}, "job_id"),
+        ("run_job", {"app": "secret-d\u0000"}, "app"),
+        ("get_job", {"job_id": "secret-e"}, "job_id"),
+        ("get_job_result", {"job_id": "secret-f\u0000"}, "job_id"),
+        ("get_job_cost", {"job_id": "12345678-secret-g"}, "job_id"),
+    ]
+    for tool, arguments, field in cases:
+        refused = await _call(stack, token, tool, arguments)
+        answered = body(refused)
+        assert refused.is_error and (answered["status"], answered["code"]) == (422, "invalid_arguments"), tool
+        assert answered["fields"] == [field] and "secret" not in json.dumps(answered), tool
+
+
 async def test_the_read_tools_answer_as_rest(stack: Stack, transport: ScriptedTransport) -> None:  # noqa: F811
     token = await key(stack.engine, "alice")
     await provision(stack.engine, "alice")

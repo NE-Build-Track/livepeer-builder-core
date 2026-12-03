@@ -80,7 +80,9 @@ URL, whose path is `LPB_MCP_PATH`), the engine serves RFC 9728 metadata, with no
 `resource_metadata="…"` to the chain's `Bearer` challenge, so a client that only speaks OAuth finds the
 issuer and asks it for a token for the resource (RFC 8707). The endpoint then takes only a JWT whose `aud`
 holds `LPB_MCP_RESOURCE`, and REST only one whose `aud` holds one of `LPB_JWT_AUDIENCE`: a token issued
-for one is refused at the other. Other credentials (`lpk_` keys, an enterprise's own) are unchanged.
+for one is refused at the other. The engine refuses to start with `LPB_MCP_RESOURCE` in `LPB_JWT_AUDIENCE`,
+which would let REST take a token issued for the endpoint alone; a token whose `aud` names both is taken
+on both, as its issuer granted. Other credentials (`lpk_` keys, an enterprise's own) are unchanged.
 
 ## Tools
 
@@ -134,7 +136,7 @@ adapters cannot drift: the codes are REST's ([rest.md](rest.md), [engine.md](eng
 | `mode: "async"`, and any request `jobs.run` refuses | 400 | `invalid_request` |
 | Result of a job that has not ended | 409 | `job_not_finished` (with the job) |
 | Result the engine does not hold: expired, or an immediate job's | 410 | `result_expired` (with the job) |
-| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed` |
+| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. `app` and `job_id` are plain text in the tools' schema and checked by the tool, so the SDK never refuses one first in words that would quote it |
 
 ## Not yet
 

@@ -58,29 +58,39 @@ class ReservedSessions:
     def checked_by(self, policy: AccessPolicy) -> "ReservedSessions":
         return ReservedSessions(policy)
 
-    async def open(self, actor: ActorContext, request: SessionRequest) -> Session:
+    async def open(  # NOSONAR - async by protocol (SessionManager)
+        self, actor: ActorContext, request: SessionRequest
+    ) -> Session:
         del request
         raise self._refused(actor, Operation.JOBS_RUN)
 
-    async def close(self, actor: ActorContext, session_id: UUID) -> Session:
+    async def close(  # NOSONAR - async by protocol (SessionManager)
+        self, actor: ActorContext, session_id: UUID
+    ) -> Session:
         del session_id
         raise self._refused(actor, Operation.JOBS_RUN)
 
-    async def get(self, actor: ActorContext, session_id: UUID) -> Session:
+    async def get(  # NOSONAR - async by protocol (SessionManager)
+        self, actor: ActorContext, session_id: UUID
+    ) -> Session:
         del session_id
         raise self._refused(actor, Operation.JOBS_READ)
 
-    async def list_sessions(
+    async def list_sessions(  # NOSONAR - async by protocol (SessionManager)
         self, actor: ActorContext, *, limit: int = 50, cursor: str | None = None
     ) -> Sequence[Session]:
         del limit, cursor
         raise self._refused(actor, Operation.JOBS_READ)
 
-    async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> ProxiedReply:
+    async def forward(  # NOSONAR - async by protocol (SessionManager)
+        self, actor: ActorContext, session_id: UUID, request: ProxiedRequest
+    ) -> ProxiedReply:
         del session_id, request
         raise self._refused(actor, Operation.JOBS_RUN)
 
-    async def connect(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> SessionSocket:
+    async def connect(  # NOSONAR - async by protocol (SessionManager); a refusal, as forward's is
+        self, actor: ActorContext, session_id: UUID, request: ProxiedRequest
+    ) -> SessionSocket:
         del session_id, request
         raise self._refused(actor, Operation.JOBS_RUN)
 

@@ -12,7 +12,6 @@ That is not inference streaming: no runner bytes ever ride a progress notice.
 
 import asyncio
 import base64
-import binascii
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Annotated, Any
@@ -264,7 +263,7 @@ async def _model(pending: Awaitable[BaseModel]) -> CallToolResult:
     return answer(await pending)
 
 
-async def _sync(model: BaseModel) -> CallToolResult:
+async def _sync(model: BaseModel) -> CallToolResult:  # NOSONAR - async: _call awaits each tool's work
     return answer(model)
 
 
@@ -294,5 +293,5 @@ def _decoded(text: str) -> bytes:
     try:
         normal = text.strip().replace("-", "+").replace("_", "/")
         return base64.b64decode(normal + "=" * (-len(normal) % 4), validate=True)
-    except (binascii.Error, ValueError) as exc:
+    except ValueError as exc:  # binascii.Error is a ValueError
         raise InvalidRequest("raw_body_base64 is not base64") from exc

@@ -410,19 +410,18 @@ class EngineSettings(Contract):
 
     @model_validator(mode="after")
     def _jwt_is_configured(self) -> "EngineSettings":
-        if "jwt" in self.auth:
-            for name in ("jwt_issuer", "jwt_audience"):
-                if not getattr(self, name):
-                    raise ValueError(f"LPB_{name.upper()} is required when LPB_AUTH includes jwt")
+        missing = next((name for name in ("jwt_issuer", "jwt_audience") if not getattr(self, name)), None)
+        if "jwt" in self.auth and missing:
+            raise ValueError(f"LPB_{missing.upper()} is required when LPB_AUTH includes jwt")
         if self.mcp_resource is not None and urlsplit(self.mcp_resource).path != self.mcp_path:
             raise ValueError("LPB_MCP_RESOURCE must be the MCP endpoint's URL: its path is LPB_MCP_PATH")
-        if not self.jwt_allow_http:
-            for name in ("jwt_issuer", "jwt_jwks_url"):
-                value = getattr(self, name)
-                if value and not value.startswith("https://"):
-                    raise ValueError(
-                        f"LPB_{name.upper()} must be https (LPB_JWT_ALLOW_HTTP=true for local development)"
-                    )
+        plain = [
+            n for n in ("jwt_issuer", "jwt_jwks_url") if (url := getattr(self, n)) and url[:8] != "https://"
+        ]
+        if plain and not self.jwt_allow_http:
+            raise ValueError(
+                f"LPB_{plain[0].upper()} must be https (LPB_JWT_ALLOW_HTTP=true for local development)"
+            )
         if self.jwt_admin_scope is not None and reserved_scope(self.jwt_admin_scope, self.jwt_scope_prefix):
             raise ValueError(f"jwt_admin_scope is {_ORDINARY_SCOPE}, so every user would be an admin")
         read = self.jwt_admin_read_scope

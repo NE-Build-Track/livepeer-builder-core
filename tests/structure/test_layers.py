@@ -70,6 +70,7 @@ CONFINED: dict[str, tuple[str, ...]] = {
         "adapters/payment_events.py",
         "adapters/signer_failures.py",
         "adapters/reservation.py",
+        "adapters/session_keepalive.py",  # a session's keepalive through its proxy (ISS-27)
     ),
     # The engine keeps a runner URL only when aiohttp's parser connects to the host it names: the rule is
     # contracts/discovery.py's, so the reader and the discovery service ask one function (#158). A runner

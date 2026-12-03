@@ -56,7 +56,7 @@ from livepeer_builder.services.discovery import MostCapacityFirst
 from livepeer_builder.services.payments import PaymentsService
 from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
-from livepeer_builder.services.sessions import RelayedSocket
+from livepeer_builder.services.session_live import RelayedSocket
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store.cost_reads import SqlCostSnapshot
 from livepeer_builder.store.maintenance import SqlMaintenance

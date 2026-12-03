@@ -35,6 +35,7 @@ from livepeer_builder.errors import (
     OperationExists,
     OperationInProgress,
     ProviderError,
+    ProviderOutcomeUnknown,
     ProviderUnavailable,
     ResultExpired,
     SecretReferenceNotKept,
@@ -74,6 +75,7 @@ _TITLES = {
     "validation_failed": "Validation failed",
     "not_provisioned": "No allocation",
     "provider_unavailable": "Payment provider unavailable",
+    "provider_outcome_unknown": "Payment provider outcome unknown",
     "provider_rejected": "Refused by the payment provider",
     "provider_error": "Payment provider error",
     "job_failed": "Job failed",
@@ -169,23 +171,12 @@ def describe(exc: EngineError) -> Problem:
     if isinstance(exc, JobFailed):
         return _job_failed(exc)
     if isinstance(exc, OperationExists):
-        # Both carry what holds the reference; one still running asks the caller to come back (D57).
-        headers, held = _holder(exc)
-        code = "operation_exists"
-        if isinstance(exc, OperationInProgress):
-            headers["Retry-After"] = str(exc.retry_after_s)
-            code = "operation_in_progress"
-        return problem(409, code, message, headers, **held)
+        return _operation_exists(exc, message)
     if isinstance(exc, OperationConflict):
-        headers, held = _holder(exc)
-        held.pop("job", None)
-        return problem(409, "operation_conflict", message, headers, **held)
-    for job_error, status, code in _ABOUT_A_JOB:
-        if isinstance(exc, job_error):
-            headers = {JOB_ID_HEADER: str(exc.job.id)}
-            if isinstance(exc, JobNotFinished):
-                headers["Retry-After"] = str(exc.retry_after_s)
-            return problem(status, code, message, headers, job=exc.job.model_dump(mode="json"))
+        return _operation_conflict(exc, message)
+    about_a_job = _about_a_job(exc, message)
+    if about_a_job is not None:
+        return about_a_job
     if isinstance(exc, AlreadyAllotted):
         return problem(409, "already_allotted", message, actor=exc.actor.model_dump(mode="json"))
     if isinstance(exc, CursorMismatch):
@@ -201,14 +192,57 @@ def describe(exc: EngineError) -> Problem:
     if isinstance(exc, NotImplementedInMilestone):
         return problem(501, "not_implemented", message, milestone=exc.milestone, ticket=exc.ticket)
     if isinstance(exc, ProviderError):
-        # The provider's own 400, 404, 409 or 422 passes through with a code that says whose it is.
-        if exc.status_code in (400, 404, 409, 422):
-            return problem(exc.status_code, "provider_rejected", message)
-        return problem(502, "provider_error", message)
+        return _provider_error(exc, message)
+    if isinstance(exc, ProviderOutcomeUnknown):
+        # The command may have been applied, so a repeat uses the same operation_ref (D87).
+        # provider_unavailable means nothing was sent.
+        return problem(503, "provider_outcome_unknown", message)
+    found = _simple(exc, message)
+    if found is not None:
+        return found
+    return problem(500, "internal", INTERNAL_DETAIL)
+
+
+def _operation_exists(exc: OperationExists, message: str) -> Problem:
+    """A repeat of a reference. One still running asks the caller to come back (D57)."""
+    headers, held = _holder(exc)
+    code = "operation_exists"
+    if isinstance(exc, OperationInProgress):
+        headers["Retry-After"] = str(exc.retry_after_s)
+        code = "operation_in_progress"
+    return problem(409, code, message, headers, **held)
+
+
+def _operation_conflict(exc: OperationConflict, message: str) -> Problem:
+    headers, held = _holder(exc)
+    held.pop("job", None)
+    return problem(409, "operation_conflict", message, headers, **held)
+
+
+def _about_a_job(exc: EngineError, message: str) -> Problem | None:
+    for job_error, status, code in _ABOUT_A_JOB:
+        if isinstance(exc, job_error):
+            headers = {JOB_ID_HEADER: str(exc.job.id)}
+            if isinstance(exc, JobNotFinished):
+                headers["Retry-After"] = str(exc.retry_after_s)
+            return problem(status, code, message, headers, job=exc.job.model_dump(mode="json"))
+    return None
+
+
+def _provider_error(exc: ProviderError, message: str) -> Problem:
+    """A status Batteries already sends passes through as ``provider_rejected``. Any other status is
+    the engine's own 502, ``provider_error``: one code cannot cover both."""
+    passed_through = exc.status_code in (400, 404, 409, 422)
+    status = exc.status_code if passed_through else 502
+    code = "provider_rejected" if passed_through else "provider_error"
+    return problem(status, code, message)
+
+
+def _simple(exc: EngineError, message: str) -> Problem | None:
     for error_type, status, code in _SIMPLE:
         if isinstance(exc, error_type):
             return problem(status, code, message)
-    return problem(500, "internal", INTERNAL_DETAIL)
+    return None
 
 
 def _job_failed(exc: JobFailed) -> Problem:

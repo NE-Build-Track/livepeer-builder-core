@@ -19,6 +19,7 @@ from tests.unit.rest_client import PROBLEM_ERRORS
 NOT_ON_THE_ACTOR_FACADE = {
     "provider_rejected": "the provider refused an admin's command (allotment, a tenant's grant)",
     "provider_error": "the provider answered an admin's command with an error",
+    "provider_outcome_unknown": "an admin's command left for the provider and no answer says if it applied",
     "already_allotted": "an admin's allotment",
     "cursor_mismatch": "a tenant's usage page, read by a tenant admin",
     "secret_reference_not_kept": "a payment key handed over to an engine, at allotment",

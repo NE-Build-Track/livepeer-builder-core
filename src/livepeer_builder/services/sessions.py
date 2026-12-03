@@ -190,7 +190,7 @@ class SessionService:
         """The engine stops: close every open session, waiting at most the drain timeout; what is left
         is ended by the next start (``recover``)."""
         watchers = []
-        for live in list(self._live.values()):
+        for live in self._live.values():
             live.ending = "engine_stopped"
             live.closing.set()
             if live.watcher is not None:

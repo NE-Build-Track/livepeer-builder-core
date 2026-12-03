@@ -216,6 +216,13 @@ class Reservation(Protocol):
         """Wait for the funding to end and say how: ``None`` for an unfunded runner or the engine's stop."""
         ...
 
+    keepalive: str | None  # the keepalive path the runner declares, or None (ISS-27)
+
+    async def kept_alive(self, path: str, in_flight: Callable[[], bool]) -> None:
+        """Keep the session alive through its proxy with ``GET {app_url}{path}`` every 10 s while
+        ``in_flight()`` is false; return once livepeer/node answers 404 ``session not found``."""
+        ...
+
     async def stop(self) -> None:
         """End the funding and tell the orchestrator, once. Never raises."""
         ...

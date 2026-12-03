@@ -22,16 +22,28 @@ class SessionRequest(Contract):
     app: StoredText = Field(min_length=1)
     operation_ref: OperationRef | None = None  # as a job's: never "", at most 200 characters (#113, C19)
     max_duration_s: int = Field(default=3600, gt=0)  # at most LPB_SESSION_MAX_DURATION_S
-    idle_timeout_s: int = Field(default=300, gt=0)  # at most LPB_SESSION_MAX_IDLE_S; traffic resets it
+    idle_timeout_s: int = Field(default=30, gt=0)  # at most LPB_SESSION_MAX_IDLE_S; caller traffic resets it
+    # The path the engine's keepalive asks under the session's app while nothing is open through the proxy:
+    # a GET with no side effect. Given, it comes before the one the runner declares; neither, no keepalive.
+    keepalive_path: str | None = None
+
+    @field_validator("keepalive_path")
+    @classmethod
+    def _normal(cls, value: str | None) -> str | None:
+        if value is not None and (not value.startswith("/") or "?" in value or "#" in value):
+            raise ValueError("a keepalive path starts with '/' and carries no query")
+        return None if value is None else request_path(value)
 
 
 # "opening": reserving, before the runner answered. "open": reserved and funded. "closed": ended after it
 # was open. "failed": never opened (its job says why).
 SessionState = Literal["opening", "open", "closed", "failed"]
-# Why a session ended. "closed": its owner closed it. "idle": no traffic for idle_timeout_s.
-# "max_duration": it reached max_duration_s. "released": the orchestrator released it (a renewal answered
-# 404). "funding_stopped": a renewal was refused for good. "engine_stopped": the engine stopped and closed
-# it. "interrupted": the engine stopped without closing it (a restart). "open_failed": it never opened.
+# Why a session ended. "closed": its owner closed it. "idle": no traffic from its caller for idle_timeout_s,
+# or none within 10 s of the open. "max_duration": it reached max_duration_s. "released": kept for a 404 the
+# engine or its caller asked for (ISS-28 will name more). "funding_stopped": a renewal was refused for good.
+# "engine_stopped": the engine stopped and closed it. "interrupted": the engine stopped without closing it
+# (a restart), or the orchestrator answered a renewal or keepalive 404 nobody asked for: the 404 carries no
+# reason, and an orchestrator that restarted answers it too. "open_failed": it never opened.
 SessionEnding = Literal[
     "closed",
     "idle",
@@ -58,7 +70,11 @@ class Session(Contract):
     opened_at: datetime | None
     closed_at: datetime | None
     max_duration_s: int = 3600
-    idle_timeout_s: int = 300
+    idle_timeout_s: int = 30
+    # The path the engine keeps it alive with while nothing is open through the proxy, or None: then only an
+    # open request or socket holds it at the node, and idle_timeout_s counts. While a keepalive holds it,
+    # idle_timeout_s does not run and max_duration_s is what ends a session its caller left (ISS-27).
+    keepalive_path: str | None = None
     ending: SessionEnding | None = None  # set when the session ended
 
 

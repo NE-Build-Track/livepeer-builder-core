@@ -170,6 +170,7 @@ classDiagram
         <<interface>>
         +async ended() enum?
         +async forward(request) ProxiedReply
+        +async kept_alive(path, in_flight) None
         +async stop() None
     }
     class ProxiedReply {

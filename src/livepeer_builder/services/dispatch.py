@@ -237,7 +237,9 @@ class Dispatcher:
                 candidates.paid_failover(runner)
             return None
         state: JobState = "uncertain" if verdict == "uncertain" else "failed"
-        failure = failure_of(error, any(attempt.payment_sent for attempt in attempts))  # earlier ones too
+        failure = failure_of(
+            error, any(attempt.payment_sent for attempt in attempts), attempts=attempts
+        )  # earlier ones too
         return JobFailed(await self.finish(job, state, failure, None, attempts, claim=claim))
 
     async def _exhausted(
@@ -245,7 +247,12 @@ class Dispatcher:
     ) -> JobFailed:
         """Every runner tried failed over, so none ran the work: the job is ``failed`` with the last
         runner's words. ``last`` is set: ``_candidates`` fails a job with no runner to try."""
-        failure = failure_of(last, any(attempt.payment_sent for attempt in attempts), tried=len(attempts))
+        failure = failure_of(
+            last,
+            any(attempt.payment_sent for attempt in attempts),
+            tried=len(attempts),
+            attempts=attempts,
+        )
         return JobFailed(await self.finish(job, "failed", failure, None, attempts, claim=claim))
 
     async def dispatch(

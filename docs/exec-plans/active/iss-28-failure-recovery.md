@@ -12,9 +12,10 @@
   18 November 2026 (the recovery value `operator` is `admin`, D83).
 - **Branches:** one pull request per slice, stacked with ISS-27, ISS-29 and ISS-30 in dependency order,
   each based on the one before it. Slice 3a (`tasks/m4/iss-28-classification`) follows ISS-30's shared
-  error description; slice 3b (the connect-phase split and the pending-cost count) follows it. The rows
+  error description, and slice 3b (`tasks/m4/iss-28-connect-phase`, the connect-phase split) follows
+  it. The pending-cost count (Q4) comes later in the stack. The rows
   for streams after a release (T17) and for sessions come after ISS-27's sessions.
-- **Progress:** slice 3a (the classification) is built.
+- **Progress:** slices 3a (the classification) and 3b (the connect-phase split) are built.
 
 ## Goal
 
@@ -48,8 +49,16 @@ From ISS-28, as amended on 13 November 2026.
   job is `check`, a `retry` job never reached a runner). Migration 0018 changes no row; its downgrade
   sets the three new reasons to `null`, which the release at 0017 reads
   (`tests/store/test_failure_reasons_migration.py`), and the upgrade notes are in `contracts/index.md`.
-- [ ] Slice 3b: the connect-phase split (Q2) and health's count of costs left `pending` (Q4), with the
-  set-aside usage count.
+- [x] **2 December 2026, slice 3b: the connect-phase split (Q2).** A runner request the engine could not
+  connect (aiohttp's `ClientConnectorError`, a bare `ConnectionRefusedError`, or aiohttp's
+  `ConnectionTimeoutError`) records the attempt outcome `not_connected`, which fails over as
+  `unreachable` does; a job such attempts end fails `unreachable` / `not_connected`, `retry`, and is on
+  D57's closed list, so the same `operation_ref` dispatches again. A paid one stays `uncertain`.
+  Migration 0019 changes no row and its downgrade writes the outcome back as `unreachable`. Shown by
+  `tests/unit/test_connect_phase.py` (a real refused connection in `test_runner_call.py`) and
+  `tests/store/test_not_connected_migration.py`.
+- [ ] Later in the stack: health's count of costs left `pending` past a threshold, and their listing
+  in reconciliation (Q4). Health already counts the usage rows cost sync set aside (#114).
 - [ ] After ISS-27's sessions: T17 from the SDK loop's result, the stream rows after a release, and the
   session rows; then the consumers.
 
@@ -79,6 +88,15 @@ From ISS-28, as amended on 13 November 2026.
     earlier release cannot read, so that release refuses to start against a database this one wrote.
   - A failed final save is `uncertain` also when the runner was free: the work ran and its answer is
     lost. Its cost is `none`.
+  - The connect phase (Q2) is a new attempt outcome, `not_connected`, and a failure reason of the same
+    name on `unreachable`: D57's closed list reads attempts, so the fact has to be on each one. The
+    errors that count are the signer's rule (ISS-12, Q3) plus aiohttp's own connect timeout, which only
+    a stream's call raises; a timeout of a whole immediate call stays `timeout`. A paid attempt that could
+    not connect stays `uncertain`, as a paid `unreachable` one: Q2 is about unpaid ones, and how a signed
+    payment is treated is not changed here.
+  - Q4 (costs left `pending`) moves after ISS-29's error model. Cost sync stores a projection only for
+    a job new usage touched, so an ended job whose usage never came, or came while it ran, has none,
+    and a count needs a pass that classifies those jobs live at each sync. It is its own slice.
   - The guide's test "a same-ref retry re-dispatches only when recovery == retry" holds one way only: a
     `retry` job's reference dispatches again, and so does a `not_provisioned` (`admin`) job's once an
     admin allots. The repeat rule stays D57's closed list, and the property is tested one way.
@@ -88,3 +106,7 @@ From ISS-28, as amended on 13 November 2026.
   up takes the same end as a restart that finds a `succeeded` attempt: `error_end` returns
   `interrupted_end`. An async `final_save_failed` is `uncertain`, and `result_not_stored` stays
   `failed_after_payment`. Source: review of this pull request, against D71 (1) and G3.
+- **2 December 2026, a stream connect the first-byte deadline cuts off.** That deadline starts before
+  `sock_connect`, so a handshake that never finishes is a plain `TimeoutError`. It is `not_connected`
+  when no connection exists, and `timeout` once one does. `not_connected` is the job's reason only
+  when every attempt is that outcome. Source: review of this pull request, against D71 Q2.

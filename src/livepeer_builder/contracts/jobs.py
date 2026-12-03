@@ -98,11 +98,15 @@ class JobRequest(Contract):
 # (docs/contracts/engine.md#streaming).
 # "payment_unknown": the signer was asked and gave neither a validated payment nor a refusal (a lost or
 # malformed reply, a 5xx, a cancel), so it may have charged; the job is uncertain (D53).
+# "not_connected": the engine never had a connection to the runner (a name that did not resolve, a refused
+# connection, a failed TLS handshake, a connect timeout), so no byte of the request was written (D71 Q2).
+# It fails over as "unreachable" does, and a job it ends fails "unreachable" with reason "not_connected".
 AttemptOutcome = Literal[
     "in_flight",
     "succeeded",
     "refused",
     "unreachable",
+    "not_connected",
     "payment_refused",
     "payment",
     "timeout",
@@ -185,8 +189,9 @@ PaymentReason = Literal["not_authorized", "allowance_exhausted", "signer_unavail
 # Why a job failed, where its kind alone does not say: a payment reason (D58); "cancelled", the caller's
 # cancel of a job that was still queued (D69, ISS-26), when nothing ran and nothing was paid; and, since
 # ISS-28 (D71), why a job was ``interrupted`` ("restart": the engine stopped while it ran;
-# "final_save_failed": the runner answered and the engine lost the job's end) and why a queued job failed
-# ``no_capacity`` ("queue_expired": it waited ``LPB_ASYNC_QUEUE_TTL_S`` and was never dispatched).
+# "final_save_failed": the runner answered and the engine lost the job's end), why a queued job failed
+# ``no_capacity`` ("queue_expired": it waited ``LPB_ASYNC_QUEUE_TTL_S`` and was never dispatched), and
+# that a job failed ``unreachable`` because no runner could be connected to ("not_connected", Q2).
 FailureReason = Literal[
     "not_authorized",
     "allowance_exhausted",
@@ -196,6 +201,7 @@ FailureReason = Literal[
     "restart",
     "final_save_failed",
     "queue_expired",
+    "not_connected",
 ]
 _REASON_KINDS: dict[str, FailureKind] = {
     "signer_unknown": "payment_unknown",
@@ -203,13 +209,15 @@ _REASON_KINDS: dict[str, FailureKind] = {
     "restart": "interrupted",
     "final_save_failed": "interrupted",
     "queue_expired": "no_capacity",
+    "not_connected": "unreachable",
 }
 
 
 def reason_fits(kind: FailureKind, reason: FailureReason) -> bool:
     """``signer_unknown`` belongs to ``payment_unknown``, ``cancelled`` to ``abandoned`` (the caller gave
-    the job up), ``restart`` and ``final_save_failed`` to ``interrupted``, and ``queue_expired`` to
-    ``no_capacity``; every other reason belongs to ``payment`` (D58)."""
+    the job up), ``restart`` and ``final_save_failed`` to ``interrupted``, ``queue_expired`` to
+    ``no_capacity``, and ``not_connected`` to ``unreachable``; every other reason belongs to ``payment``
+    (D58)."""
     return kind == _REASON_KINDS.get(reason, "payment")
 
 

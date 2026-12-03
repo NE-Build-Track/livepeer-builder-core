@@ -187,10 +187,10 @@ before this, or from a transport that doesn't measure. Each call also logs them 
 
    | Attempt | Outcome | Next |
    | --- | --- | --- |
-   | Not paid | `refused`, `unreachable`, `payment_refused`, or `http` 404 or 409 | Fail over |
+   | Not paid | `refused`, `unreachable`, `not_connected`, `payment_refused`, or `http` 404 or 409 | Fail over |
    | Not paid | Anything else | `failed` |
    | Paid | `refused` (503), `payment_refused`, or `http` 404 or 409 | Fail over to **another orchestrator** |
-   | Paid | `timeout`, `unreachable`, or `http` 502 or 504 | `uncertain`: the runner may have run the work |
+   | Paid | `timeout`, `unreachable`, `not_connected`, or `http` 502 or 504 | `uncertain`: the runner may have run the work. A paid `not_connected` attempt (the signer signed, then the paid request could not connect) is kept with them: how a signed payment is treated is unchanged by ISS-28 |
    | Paid | `http` 500 or any other status, `payment` | `failed`: the runner ran and failed, or the request would fail, and be charged, everywhere |
    | Any | The signer gave no validated answer (`payment_unknown`) | `uncertain`: the signer may have charged, so no one else is paid |
 
@@ -362,10 +362,13 @@ a caller that catches `OperationExists` keeps working; branch on `code` to tell 
 **Never reached a runner** is a closed list. The job failed before dispatch (`no_offering`,
 `no_capacity`, `not_provisioned`), or was `interrupted` by a restart before its first attempt (an attempt
 is written before any runner is called), or every attempt was refused before the app ran: `refused` (the
-orchestrator answered 503), an orchestrator 404 or 409, or a signer refusal (`payment`, or
-`payment_refused` for this orchestrator). No attempt has `payment_sent`. `unreachable` and an unpaid
-`timeout` are **not** on the list: a disconnect after the request went out is `unreachable`, and a free
-runner may have run the work.
+orchestrator answered 503), an orchestrator 404 or 409, a signer refusal (`payment`, or
+`payment_refused` for this orchestrator), or a runner the engine could not connect to (`not_connected`,
+D71 Q2: its name did not resolve, the connection was refused, the TLS handshake failed, or a stream's
+connect timed out, so no byte of the request was written). No attempt has `payment_sent`. `unreachable`
+and an unpaid `timeout` are **not** on the list: a disconnect after the request went out is
+`unreachable`, a timeout of the whole call may follow a request that was sent, and a free runner may have
+run the work.
 
 **Why a job that ran answers 409, not its result.** Immediate output is returned inline and not
 retained ([results](#results)), so the engine cannot replay the first answer, and a 2xx with another
@@ -413,6 +416,7 @@ the last kind alone.
 | `no_offering` | | no | 404 | No runner serves the app, or only persistent runners do: a job is never sent to a persistent runner, whose address reserves a paid session, so a job for such an app is not served yet: use a [session](#persistent-sessions) (ISS-27). Check the name against `GET /v1/offerings`; nothing ran, so the same `operation_ref` runs again. A queued async job is not failed because no runner that takes jobs is listed when a worker reaches it: it waits ([running](#running)) |
 | `no_capacity` | | no | 503 + `Retry-After` | Every runner for the app advertises zero capacity, and the job would pay each of them. Nothing was tried and nothing was signed: an attempt on a full priced runner can cost a ticket, because livepeer/node before v1.0.7 asks for payment before it checks capacity (#114, C17; [discovery.md](discovery.md#advertised-capacity)). Retry after the header, with the same `operation_ref`. An unpaid job tries such runners anyway, since advertised capacity can lag, and fails `refused` if they all refuse. The engine's own admission limits are not this kind: a full engine or app raises `NoCapacity`, 503 + `Retry-After`, before any job is written. A queued async job is not failed for this either: it waits, and `no_capacity` is how it ends when it was not dispatched within `LPB_ASYNC_QUEUE_TTL_S`, whatever it waited for ([running](#running)) |
 | `not_provisioned` | | no | 402 | The actor has no allocation. An operator allots one; retrying alone does not help. Then the same `operation_ref` runs again |
+| `unreachable` (no runner could be connected to) | `not_connected` | no | 503 + `Retry-After` | Every attempt failed to connect: a name that did not resolve, a refused connection, a failed TLS handshake or a stream's connect timeout (D71 Q2). Nothing was sent, so nothing ran, and the same `operation_ref` dispatches again. The attempts' outcome is `not_connected`. When any attempt may have sent its request (`unreachable`, `timeout`), the job has no reason and reads as the next row. Jobs from before ISS-28 read `unreachable` with no reason |
 | `refused`, `unreachable` (all runners) | | no | 503 + `Retry-After` | Every runner tried refused or could not be reached. Retry after the header. When every attempt was `refused`, nothing ran and the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first; after `unreachable` the request may have reached a free runner, so a repeat under the same reference is 409: read the job and send a new reference |
 | `payment` | `not_authorized` | no | **403**, no `Retry-After` | The signer refused the payer: Batteries answered 401 (invalid or revoked key) or 403 (grant or allocation inactive, paused included, or a session binding mismatch). The manifest is `unpaid`. An operator checks the actor's allocation and key; retrying before that does not help. Once it is fixed, the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first |
 | `payment` | `allowance_exhausted` | no | **402**, no `Retry-After` | The signer refused because the allocation is spent (Batteries 402). The manifest is `unpaid`. An operator tops up the allocation; then the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first |
@@ -458,6 +462,7 @@ A running or succeeded job has neither field (`null`), and a queued one has `rec
 | `refused`: nothing paid, every attempt refused before the app ran | `capacity` | `retry` |
 | `refused` after a paid failover | `capacity` | `final` |
 | `refused` after an unpaid `unreachable` or `timeout` attempt | `capacity` | `check` |
+| `unreachable` (`not_connected`): nothing paid, no runner could be connected to | `execution` | `retry` |
 | `unreachable`, `timeout` | `execution` | `check` |
 | `runner_rejected` (a runner's own 4xx) | `validation` | `fix_request` (D71 (3): also after payment, until the runner standard, ISS-48) |
 | `runner_error` | `execution` | `final` |
@@ -515,8 +520,10 @@ The admission slot is held until the stream ends.
 | `idle_timeout_s` | 60 s | The longest gap between chunks once data flows. `null` turns it off. |
 
 `first_byte_timeout_s` and `idle_timeout_s` measure the runner's silence, so they count only while
-the caller waits for data; a slow reader is not the runner's fault. A timeout never fails over to
-another runner, paid or not, exactly as for `run`. The Live Runner transport enforces the first-byte
+the caller waits for data; a slow reader is not the runner's fault. A timeout after a connection
+exists never fails over to another runner, paid or not, exactly as for `run`. A first-byte deadline
+that fires before any connection exists is `not_connected` and does fail over
+([failures](#failures), D71 Q2). The Live Runner transport enforces the first-byte
 limit itself and keeps the sessions signed so far: a timeout after the signer's payment was validated
 has `payment_sent=True` (job `uncertain`). A timeout or other non-refusal during signing leaves the
 stored manifest `unknown`, and the cost stays `pending` until usage matches it; the job is
@@ -533,7 +540,8 @@ cannot know.
 | The runner closes the stream normally | `succeeded` (a `ResultRef` for the bytes received) | `succeeded` |
 | The caller calls `complete()` (D38) | `succeeded` (a `ResultRef` for the bytes the caller read, not the engine's read-ahead) | `succeeded` |
 | The runner fails mid-stream (reset, 5xx trailer) | `http` or `unreachable`, `payment_sent` as known | `uncertain` when paid, else `failed` |
-| A deadline above runs out | `timeout`; `payment` / `signer_unavailable` when the first-byte deadline runs out during signer identity, before any runner is asked (nothing was signed, D58 (4)); `payment_unknown` when it runs out while signing | `uncertain` when paid or `payment_unknown`, else `failed` |
+| A deadline above runs out after a connection exists | `timeout`; `payment` / `signer_unavailable` when the first-byte deadline runs out during signer identity, before any runner is asked (nothing was signed, D58 (4)); `payment_unknown` when it runs out while signing | `uncertain` when paid or `payment_unknown`, else `failed`. No failover |
+| The first-byte deadline fires before a connection exists | `not_connected` | Unpaid: fail over. The job is `unreachable` / `not_connected` and `retry` when every attempt is that. Paid: `uncertain`, and it is not tried again (D71 Q2) |
 | The caller calls `aclose()`, leaves `async with` before the end, or stops iterating (`break`, `return`, an error in the loop) | `abandoned`, at once | `uncertain` when paid, else `failed` (D30, D40) |
 | The caller is cancelled, or calls `disconnected()` because its HTTP client went away | `succeeded` if the runner ends the stream within `LPB_STREAM_SETTLE_S` (the `ResultRef` then includes what it sent in that window); `http` or `unreachable` if the runner fails inside that window; else `abandoned` | `succeeded`; for a runner failure or `abandoned`, `uncertain` when paid, else `failed` (D38) |
 | `engine.stop()` while the stream is open | `abandoned` after `LPB_STREAM_DRAIN_TIMEOUT_S`; ends already being written finish first (D36) | `uncertain` when paid, else `failed` |
@@ -598,9 +606,10 @@ runner's body unbuffered, with `Livepeer-Job-Id` in the headers.
 **Transports:** streaming needs a `StreamingRunnerTransport` (`open` beside `call`). The SDK
 transport implements it. With a transport that has no `open`, `jobs.streaming` is `None` in-process and
 the REST streaming route answers 400 (D33).
-`open` must honour `request.first_byte_timeout_s` and raise `RunnerCallError("timeout")` with the
-payment evidence so far; a deadline during signer identity, before the runner is asked, is `payment` /
-`signer_unavailable` instead.
+`open` must honour `request.first_byte_timeout_s` and raise `RunnerCallError("timeout")` once a
+connection exists, or `RunnerCallError("not_connected")` when that deadline fires before any
+connection exists, with the payment evidence so far; a deadline during signer identity, before the
+runner is asked, is `payment` / `signer_unavailable` instead.
 
 ## Inputs and results in M3
 

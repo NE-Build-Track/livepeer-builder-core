@@ -50,7 +50,7 @@ async def test_the_downgrade_clears_only_the_reasons_revision_0017_cannot_read(
     engine = create_engine(database_url)
     try:
         await upgrade(engine)
-        assert await current_revision(engine) == head_revision() == "0018"
+        assert await current_revision(engine) == head_revision()
         store = SqlStore(engine)
         ids: dict[str, UUID] = {}
         for name, failure in ENDED.items():
@@ -77,7 +77,10 @@ async def test_the_downgrade_clears_only_the_reasons_revision_0017_cannot_read(
         await engine.dispose()
 
 
-def test_the_downgrade_clears_every_reason_added_since_0017() -> None:
-    """A reason added to ``FailureReason`` later needs a revision of its own: this pins the set 0018 clears."""
-    migration = import_module("livepeer_builder.store.migrations.versions.0018_failure_reasons")
-    assert set(get_args(FailureReason)) - REASONS_AT_0017 == migration.REASONS_SINCE_0017
+def test_a_downgrade_to_0017_clears_every_reason_added_since() -> None:
+    """A reason added to ``FailureReason`` later needs a revision whose downgrade clears it: 0018 clears
+    three, and 0019 ``not_connected``."""
+    since_0017 = import_module("livepeer_builder.store.migrations.versions.0018_failure_reasons")
+    since_0018 = import_module("livepeer_builder.store.migrations.versions.0019_not_connected")
+    cleared = since_0017.REASONS_SINCE_0017 | since_0018.REASONS_SINCE_0018
+    assert set(get_args(FailureReason)) - REASONS_AT_0017 == cleared

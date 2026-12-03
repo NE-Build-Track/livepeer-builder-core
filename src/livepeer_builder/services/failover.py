@@ -12,6 +12,7 @@ from livepeer_builder.contracts import (
     CallTimings,
     Failure,
     FailureKind,
+    FailureReason,
     JobState,
     Runner,
     reason_fits,
@@ -25,8 +26,12 @@ _LOG = logging.getLogger(__name__)
 
 Verdict = Literal["failover", "failed", "uncertain"]
 
-FAILOVER_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"refused", "unreachable", "payment_refused"})
-UNCERTAIN_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"unreachable", "timeout"})  # paid: it may have run
+FAILOVER_OUTCOMES: frozenset[AttemptOutcome] = frozenset(
+    {"refused", "unreachable", "not_connected", "payment_refused"}
+)
+# Paid, it may have run. A paid attempt that never connected is kept with them: its payment was signed for
+# a request that never went out, and how the engine treats a payment stays as it was (D71 Q2 is unpaid).
+UNCERTAIN_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"unreachable", "not_connected", "timeout"})
 _PAID_FAILOVER_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"refused", "payment_refused"})
 # 502 and 504: the proxy lost the runner, so the work may have run. A 500 ran and failed.
 MAY_HAVE_RUN_STATUSES = frozenset({502, 504})
@@ -147,6 +152,8 @@ def failure_kind(outcome: AttemptOutcome, status_code: int | None) -> FailureKin
         return "payment_unknown"
     if outcome == "payment_refused":
         return "payment"
+    if outcome == "not_connected":
+        return "unreachable"
     if outcome in ("in_flight", "succeeded"):
         return "runner_error"
     return cast(FailureKind, outcome)
@@ -181,7 +188,13 @@ def stream_timings(stream: object) -> CallTimings | None:
     return timings if isinstance(timings, CallTimings) else None
 
 
-def failure_of(error: RunnerCallError, paid: bool, tried: int = 1) -> Failure:
+def failure_of(
+    error: RunnerCallError,
+    paid: bool,
+    tried: int = 1,
+    *,
+    attempts: Sequence[Attempt] | None = None,
+) -> Failure:
     """A 404 or 409 is reported as ``refused``. ``status_code`` keeps the orchestrator's status.
 
     ``payment_unknown`` means the signer was asked and may have charged. It is not a retryable refusal,
@@ -195,7 +208,12 @@ def failure_of(error: RunnerCallError, paid: bool, tried: int = 1) -> Failure:
         kind = "refused"
     else:
         kind = failure_kind(error.kind, error.status_code)
-    reason = "signer_unknown" if error.payment_unknown else error.reason
+    reason: FailureReason | None = "signer_unknown" if error.payment_unknown else error.reason
+    # The reason means every attempt failed to connect. One that may have sent its request leaves no
+    # reason, so the reference stays held (D71 Q2).
+    every_connect = attempts is None or all(item.outcome == "not_connected" for item in attempts)
+    if reason is None and error.kind == "not_connected" and kind == "unreachable" and every_connect:
+        reason = "not_connected"
     if reason is not None and not reason_fits(kind, reason):
         reason = None  # a transport's reason that does not fit what the engine made of its error
     return Failure(

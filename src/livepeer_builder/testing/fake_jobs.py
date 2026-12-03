@@ -305,7 +305,9 @@ def _outcome(state: JobState, failure: Failure | None) -> AttemptOutcome:
     """The outcome of the one attempt of a job recorded in ``state``."""
     if state == "running":
         return "in_flight"
-    return "succeeded" if failure is None else attempt_outcome(failure.kind)
+    if failure is None:
+        return "succeeded"
+    return "not_connected" if failure.reason == "not_connected" else attempt_outcome(failure.kind)
 
 
 def _status(reply: Reply | None, failure: Failure | None) -> int | None:

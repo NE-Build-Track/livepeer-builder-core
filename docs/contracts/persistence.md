@@ -208,6 +208,13 @@ like a source checkout. Version table: `lpb_alembic_version`.
   other reason, `cancelled` included, is left as it is (`tests/store/test_failure_reasons_migration.py`).
   It can be applied under running replicas of the release at 0017: they keep reading every job until
   one of them reads a job this release ended with a new reason, so upgrade them before long.
+- **0019, a runner the engine could not connect to (ISS-28, D71 Q2):** it adds no table and no column and
+  changes no row. `lpb_attempts.outcome` gains `not_connected`, for an attempt whose request never went
+  out because the engine could not connect to the runner, and `Failure.reason` gains `not_connected`, for
+  the `unreachable` job such attempts end. An attempt stored earlier keeps `unreachable`. A downgrade
+  writes `not_connected` attempts as `unreachable`, the outcome the release at 0018 gave them, and sets
+  that reason to `null`; the kind, the message and `payment_sent` stay
+  (`tests/store/test_not_connected_migration.py`). It can be applied under running replicas as 0018 can.
 - **Drift:** `tests/store/test_durability.py::test_migrations_match_the_schema` fails if `schema.py`
   and the migrations disagree.
 - **Retained records:** `test_upgrade_preserves_records_written_at_each_revision` writes rows at

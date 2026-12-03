@@ -48,16 +48,17 @@ import json
 import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 
 from livepeer_builder.adapters.payment_events import PaymentEvents, translated
 from livepeer_builder.adapters.reply_body import ReplyBody, read_reply
-from livepeer_builder.adapters.runner_address import origin
+from livepeer_builder.adapters.runner_address import as_built, origin, runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, stop_funding
 from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner
 from livepeer_builder.contracts.sessions import from_app
-from livepeer_builder.errors import SessionAppUnavailable
+from livepeer_builder.errors import InvalidRequest, RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd
 
 _LOG = logging.getLogger(__name__)
@@ -115,16 +116,17 @@ class SdkReservation:
         ``SessionAppUnavailable``; the app's own answer, whatever its status, is the reply."""
         if self._stopped:
             raise SessionAppUnavailable("the session has ended")
+        address = self._app_address(request)
         client = self._proxy_client()
-        url = self.app_url.rstrip("/") + request.path + (f"?{request.query}" if request.query else "")
         try:
             response = await client.request(
                 request.method,
-                url,
+                as_built(address),
                 headers=list(request.headers),
                 data=request.body or None,
                 allow_redirects=False,
-                skip_auto_headers=("Accept-Encoding", "User-Agent"),
+                # nothing the caller left out: no Content-Type for a body that had none
+                skip_auto_headers=("Accept-Encoding", "User-Agent", "Content-Type"),
             )
         except (aiohttp.ClientError, OSError) as error:  # TimeoutError is an OSError
             # the error's text names the address (P2): the caller is told what happened, not where
@@ -138,9 +140,9 @@ class SdkReservation:
         relayed as they are; aiohttp answers pings. The caller's subprotocols are offered to the app."""
         if self._stopped:
             raise SessionAppUnavailable("the session has ended")
+        address = self._app_address(request)
         client = self._proxy_client()
-        address = self.app_url.rstrip("/") + request.path + (f"?{request.query}" if request.query else "")
-        url = "ws" + address.removeprefix("http")  # http → ws, https → wss
+        url = as_built("ws" + address.removeprefix("http"))  # http → ws, https → wss; sent as written
         offered = dict(request.headers).get("sec-websocket-protocol", "")
         protocols = tuple(name.strip() for name in offered.split(",") if name.strip())
         sent = [(name, value) for name, value in request.headers if name != "sec-websocket-protocol"]
@@ -148,16 +150,47 @@ class SdkReservation:
             socket = await client.ws_connect(
                 url, headers=sent, protocols=protocols, max_msg_size=SOCKET_FRAME_LIMIT, autoping=True
             )
+        except _Redirected:
+            redirected = "the session's app answered the socket with a redirect, which is not followed"
+            raise SessionAppUnavailable(redirected) from None
         except (aiohttp.ClientError, OSError) as error:  # a refused upgrade is a WSServerHandshakeError
             unreached = f"the session's app refused or did not answer the socket ({type(error).__name__})"
             raise SessionAppUnavailable(unreached) from None
         return SdkAppSocket(socket)
 
+    def _app_address(self, request: ProxiedRequest) -> str:
+        """The app's address with the request's path and query, built as a runner call's is (#113, C3):
+        sent as written, never decoded or resolved. One that cannot be sent is the caller's 400, in words
+        that do not name the app (P2)."""
+        target = request.path + (f"?{request.query}" if request.query else "")
+        try:
+            return runner_address(self.app_url, target)
+        except RunnerCallError:
+            raise InvalidRequest("the proxied path or query cannot be sent as written") from None
+
     def _proxy_client(self) -> aiohttp.ClientSession:
         if self._client is None:
             timeout = aiohttp.ClientTimeout(total=None, sock_connect=PROXY_CONNECT_S)
-            self._client = aiohttp.ClientSession(timeout=timeout, auto_decompress=False)
+            # no cookie of its own: from_app and to_app keep the app's cookies from the caller and back
+            jar = aiohttp.DummyCookieJar()
+            # ws_connect follows redirects and takes no allow_redirects: this refuses each one before it is
+            # followed, so a handshake never leaves the app's address (requests pass allow_redirects=False)
+            hops = aiohttp.TraceConfig()
+            hops.on_request_redirect.append(_refuse_redirect)
+            self._client = aiohttp.ClientSession(
+                timeout=timeout, auto_decompress=False, cookie_jar=jar, trace_configs=[hops]
+            )
+            self._client._retry_connection = False  # the caller's one attempt goes out once, never twice
         return self._client
+
+
+class _Redirected(Exception):
+    """A redirect the session proxy does not follow: it follows none, a socket's handshake included."""
+
+
+async def _refuse_redirect(_: object, __: object, hop: aiohttp.TraceRequestRedirectParams) -> None:
+    hop.response.close()  # nothing more is read from it, and nothing is sent where it points
+    raise _Redirected
 
 
 class SdkAppSocket:
@@ -206,7 +239,10 @@ class SdkProxiedReply:
             async for chunk in self._response.content.iter_any():
                 yield chunk
         except (aiohttp.ClientError, OSError):
-            return  # the session ended under it, or the app dropped the connection: the body ends here
+            if self._stopped():
+                return  # the session ended under it: the body ends here
+            # the app dropped the connection mid-answer: not the end of its body, and not where it is (P2)
+            raise SessionAppUnavailable("the session's app broke off its answer") from None
         except RuntimeError:
             if not self._stopped():
                 raise
@@ -273,11 +309,20 @@ def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def stop_address(control_url: str) -> str:
+    """``{control_url}/stop`` as the SDK's ``_join_endpoint`` builds it: ``/stop`` ends the path, a query
+    stays and a fragment goes. Built by ``runner_address`` (#113, C3), so it is sent as written, never
+    decoded or resolved, and stays under the control URL's path; a ``RunnerCallError`` when it cannot."""
+    parts = urlsplit(control_url)
+    query = f"?{parts.query}" if parts.query else ""
+    return runner_address(urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")), "/stop" + query)
+
+
 async def post_stop(control_url: str) -> None:
     """``POST {control_url}/stop``, as ``stop_runner_session`` sends it: no body, no credential (the node
     checks none), no redirect followed. Logged, never raised."""
-    url = control_url.rstrip("/") + "/stop"
     try:
+        url = as_built(stop_address(control_url))
         timeout = aiohttp.ClientTimeout(total=STOP_TIMEOUT_S)
         async with (
             aiohttp.ClientSession(timeout=timeout) as session,
@@ -288,7 +333,7 @@ async def post_stop(control_url: str) -> None:
                     "a session stop was refused",
                     extra={"event": "sessions.stop_refused", "status": answer.status},
                 )
-    except (aiohttp.ClientError, OSError) as error:  # TimeoutError is an OSError
+    except (aiohttp.ClientError, OSError, RunnerCallError) as error:  # TimeoutError is an OSError
         _LOG.warning(
             "a session stop could not be sent",
             extra={"event": "sessions.stop_failed", "error_type": type(error).__name__},

@@ -15,10 +15,61 @@ implements it with SQLAlchemy Core (async) for **SQLite (default)** and **Postgr
   Applications never write them.
 - **Money and fees** are exact decimal strings, summed in Python.
 - **Timestamps** are UTC. Lists that are queried (payment sessions) live in child tables.
-- **Payment keys** are not stored. `lpb_actors.secret_ref` holds a `SecretRef`. The
+- **Payment keys** are not stored. `lpb_actors.secret_ref` holds a `SecretRef`: opaque text of any
+  length, in an unbounded `text` column (migration 0013, #115; it was `varchar(200)`, which PostgreSQL
+  enforced after the provider key was funded), so a supplied secret store may return a long path. A
+  reference with a NUL or a lone surrogate is never written: the engine checks it where the store
+  returns it ([payments.md](payments.md#allotment), #158). The
   encrypted-database `SecretStore` keeps Fernet ciphertext in `lpb_secrets`, with the key outside the
   database.
+- **Who holds a payment key** is `lpb_actors.credential_custody` (migration 0015, #166), beside the
+  `secret_ref` it describes. `secret_store`: the configured `SecretStore` issued the reference, and
+  resolves and deletes it. `work_engine`: a standalone clearinghouse handed the key to the enterprise's
+  engine once and kept none, and the reference is a receipt that no store resolves. The column is never
+  derived from the reference's text ([payments.md](payments.md#payment-keys)).
+- **An async job's request and result** (ISS-26, migration 0016). `lpb_jobs` is the queue: an async
+  job waits there `queued`, and `started_at`, `claims` and `claims_given_back` record a worker's
+  claim. `claims` after a claim is that claim's number: `claim_job` answers with it, and the writes
+  the worker makes for the job afterwards (`start_attempt`, `requeue_unstarted`, `finish_job`,
+  `finish_job_with_result`, each with `claim=`) apply only while the job is `running` with that
+  count, in the same statement or transaction. A worker that lost the job to a requeue or to another
+  writer's end therefore writes nothing, and is told so. **`claims` only ever grows, so a claim's
+  number is issued once**: no later claim of the job has the number of an earlier one, whatever
+  became of that one. A claim given back for a job that only has to wait
+  (`requeue_unstarted(..., counted=False)`) adds one to `claims_given_back` and leaves `claims` as
+  it is. The three claims a job has are the ones that were not given back
+  (`claims - claims_given_back`), so waiting never uses them up ([engine.md](engine.md#running)). A
+  write that names no claim, an immediate job's or a stream's, is guarded by the job's state alone,
+  as before. `lpb_job_requests`
+  holds what a queued job will run with: its request (a raw body as its bytes) and the actor it was
+  authorized for (id, tenant, permissions, credential kind and attributes; never the credential's
+  provenance or a display name). The transaction that ends the job deletes the row. `lpb_job_results`
+  holds the answer of a succeeded async job, its content type, size and SHA-256, and when it expires,
+  written in the transaction that ends the job. **Neither table is encrypted by the engine** (D69
+  (5)): a request or an answer may hold anything the caller or the runner put in it, a URL that grants
+  access included, so protect the database, its backups and its replicas as you would those requests
+  and answers themselves. How long each is kept is under [Retention](#retention); the worst case for
+  stored requests is `LPB_ASYNC_MAX_QUEUED` requests at the request limit, about 16 GiB at the defaults.
 - **Default URL:** `sqlite+aiosqlite:///./livepeer-builder.db`. There is no silent in-memory store.
+- **Optional store protocols.** A store may also implement these; the engine asks with `isinstance`
+  and falls back for a supplied store that does not. `SqlStore` implements all of them.
+
+  | Protocol | Adds | Without it |
+  | --- | --- | --- |
+  | `UsageSetAsideRepo` (#114, C13) | the record of usage rows cost sync left out | the row is left out and logged once per process ([payments.md](payments.md#cost-classification)) |
+  | `AllocationCostSnapshot` (#115, C9), on the cost snapshot | `attempt_allocations`: which allocation paid each attempt, so reconciliation counts one allocation at a time | reconciliation counts every attempt of the actor against the current allocation, as before, and knows no earlier allocation ([payments.md](payments.md#cost-classification)) |
+  | `UsageOnceRepo` (#115, C20) | `set_usage_once`: a job's usage is written only where it has none and is `succeeded`, in one statement | the engine checks the job it read and calls `set_usage` (unconditional); two usage reports at the same moment can still both succeed ([engine.md](engine.md#measured-usage)) |
+  | `ActorCommandRepo` (#115, C4) | `set_actor_status`, `set_actor_key`: each admin command writes only its own actor columns, with its condition in the statement | the engine reads the actor again, checks the condition itself and saves the whole row with `save_actor`; two commands on one actor at the same moment can still overwrite each other ([payments.md](payments.md#allotment)) |
+
+  `ActorCommandRepo` has a third write, `allot_actor`, and its key write takes the key the rotation
+  began from (`only_from`). A rotation writes only over that key, and allotment writes its row only
+  where the actor has none or still has the revoked row it read. A store has all three writes or is
+  treated as having none.
+
+  Since #166 the key write also takes `credential_custody`, a keyword the engine always passes, and
+  writes it with `api_key_id` and `secret_ref` in the one statement. Every store keeps
+  `ActorAllocation.credential_custody` with the rest of the actor it saves and returns: a store that
+  drops it reads every key back as `secret_store`, the field's default.
 
 ## Migrations
 
@@ -26,7 +77,144 @@ Alembic migrations are **package data** (`store/migrations/`), so an installed w
 like a source checkout. Version table: `lpb_alembic_version`.
 
 - **Apply:** `lpb migrate`. Settings `auto_migrate=true` (the default) also migrate on start.
+- **Refuse a mismatch:** with `auto_migrate=false`, `BuilderEngine.start()` compares the store's
+  revision with the package head before anything else and raises `RuntimeError` on any mismatch,
+  behind or ahead (#112, C8). The message names both revisions and the database that was checked, by
+  its URL with the password hidden: `lpb migrate` migrates `LPB_DATABASE_URL`, and a supplied SQL
+  store may be another database. For a database behind this package it says to run `lpb migrate`
+  with `LPB_DATABASE_URL` pointing at that database. For a revision this package does not know, it
+  says another release migrated the database and that release should be started: `lpb migrate`
+  from this package cannot change it. Otherwise the engine would start
+  ready, pay a runner, then fail to record. It checks at start only: a replica already running keeps
+  running while another one migrates. Revision 0017 is not applied that way: every process of the
+  earlier release is stopped first (below). Only the packaged migrations are checked: a supplied store whose
+  `maintenance` is its own reports revisions of its own schema and is not compared, and neither is one
+  with no `maintenance`. A wrapper that keeps the SQL store's `maintenance` is still checked.
 - **Check:** `lpb revision` (exit code 2 when behind).
+- **A run is one transaction** (#158), on SQLite and on PostgreSQL, up and down: the tables, columns
+  and rows it changes are committed with the revision it reaches, across every revision it goes
+  through, or not at all. A run that dies after any statement leaves the database as it was, at the
+  revision it had, and the next `lpb migrate` starts again from there. PostgreSQL does that by itself.
+  SQLite's driver opens a transaction only at the first row a run writes, so the migration environment
+  opens it (`BEGIN IMMEDIATE`) before it reads the revision
+  (`tests/store/test_interrupted_migrations.py` kills each revision's step, up and down, after each
+  of its statements). That takes SQLite's one write lock for the run: a second migrate at the same
+  moment waits for the first, as long as the 5 s busy timeout, and goes on from the revision it
+  wrote. A database already at the revision asked for is only read, so an engine that starts on a
+  migrated database takes no lock.
+- **A SQLite database that an interrupted run of an earlier release left half-migrated** is not
+  repaired. Those releases committed a migration's `CREATE TABLE` and `ALTER TABLE` statements one by
+  one on SQLite, so a run that died could leave tables or columns of the next revision under the old
+  one: 0011's `challenge_ms`, `signing_ms` and `response_ms` on `lpb_attempts` at revision 0010, or
+  `_alembic_tmp_lpb_attempts`, the copy its step down makes. `lpb migrate` fails on such a database
+  with the name that is in its way ("duplicate column name: challenge_ms", "table
+  _alembic_tmp_lpb_attempts already exists") and changes nothing. Restore the backup taken before the
+  upgrade, or drop what the dead run left and migrate again: `ALTER TABLE lpb_attempts DROP COLUMN
+  challenge_ms` for each column it added (SQLite 3.35 or later), `DROP TABLE
+  _alembic_tmp_lpb_attempts` for the copy. Neither holds anything: the release that writes those
+  columns never started on that database, and the copy's rows were rolled back with the run. Drop a
+  copy only while the table it copies is there.
+- **A copy an interrupted 0013 left** is the one leftover a migration removes itself. 0013 copies the
+  actors into `_alembic_tmp_lpb_actors` on SQLite, and drops a copy an earlier run left when it
+  starts, up or down, and only while `lpb_actors` itself exists, so the next `lpb migrate` goes
+  through (#115).
+- **0014, the domain-language names (#163):** it renames the tenant column to `tenant_id` in the
+  five tables that have it, in place; the kind of every stored admin key, to `clearinghouse_admin`,
+  with `lpb_access_keys.kind` grown to 32 characters to hold it; three of the ledger's commands; and
+  the same names inside the result each ledger record holds. The names are listed under
+  [Upgrading to the domain-language names](index.md#upgrading-to-the-domain-language-names). Every row
+  is kept, and a downgrade puts the old names back. The run is one transaction on SQLite and on
+  PostgreSQL: one that dies before its commit changes nothing
+  (`tests/store/test_domain_language_names.py`).
+- **0015, credential custody (#166):** it adds `lpb_actors.credential_custody` (16 characters, not
+  null) and changes nothing else. Every existing row becomes `secret_store`, whatever its `secret_ref`
+  reads: each was written through the configured store, and a supplied store may issue any handle. A
+  downgrade drops the column and keeps every row
+  (`tests/store/test_credential_custody_migration.py`). No revision creates `lpb_payment_keys`: the
+  migration that did was never released, and it is deleted, not undone by a later revision (Mike, 23
+  November 2026). A database that ran it is recreated, and the revision check does not find it. The
+  withdrawn migration was numbered 0015 too, so a database that stopped there records 0015 as a sound
+  one does: `lpb migrate` takes it on to the head and the engine starts without a refusal, yet it has
+  `lpb_payment_keys` and no `lpb_actors.credential_custody`. Look at the tables, not the revision: a
+  database that has `lpb_payment_keys` is recreated. One that also ran the withdrawn 0016, which
+  dropped that table again, records 0016, the number async jobs have now (below): it is the head, so
+  the engine starts on it without a refusal and `lpb migrate` changes nothing, yet it has no
+  `lpb_actors.credential_custody` and neither of the async jobs' tables. It is recreated too. A
+  database at 0014 or earlier has neither the table nor the column, and is migrated as usual.
+- **0016, async jobs (ISS-26):** it adds `lpb_jobs.started_at`, `lpb_jobs.claims` and
+  `lpb_jobs.claims_given_back` (both counts 0 for every job already stored) and the tables
+  `lpb_job_requests` and `lpb_job_results`, and changes no existing row. A downgrade drops both
+  tables and the three columns. A job still `queued` then could never run, since its request goes
+  with its table and the earlier release has no worker: the downgrade ends it `failed`,
+  `interrupted`, so its `operation_ref` may run again. Stored results are deleted; the jobs keep
+  their record.
+
+  The downgrade also rewrites each kept job's `result` and `failure` into what the release at 0015
+  reads. That release refuses an unknown field or value, so a job left as this one wrote it would
+  fail to load there, with every page of `GET /v1/jobs` that holds it:
+
+  | Written since 0016 | After the downgrade | Why |
+  | --- | --- | --- |
+  | `ResultRef.expires_at`, on every reference, an immediate job's too | Removed | 0015 has no such field |
+  | `ResultRef.location` of a stored result | `null`; `storage` stays `stored` | The bytes went with their table, and 0015 answers the path with 501. The reference still says the engine kept the result, and its type, size and hash. A later upgrade reads it as a result that expired (410) |
+  | Failure kind `result_not_stored` | `runner_error`; the message, `payment_sent` and the job's reference are kept | The kind this release gives a paid answer it could not store when the finishing write failed. The message says the answer was over the size the engine stores |
+  | Failure reason `cancelled` | `null`; the kind stays `abandoned` and the message ("cancelled before it ran") is kept | 0015 allows a reason only on a payment failure. `abandoned` is the caller giving the job up |
+
+  Nothing else a job of this release holds is new to 0015: `mode="async"` and the state `queued`
+  were in its contracts already. The run is one transaction on SQLite and on PostgreSQL, in both
+  directions, so a run that dies changes no table, no column and no document
+  (`tests/store/test_async_migration.py`).
+- **0017, usage fees set aside (#158):** it adds no table and no column. It deletes from
+  `lpb_usage_rows` every row with a fee a new row may not have (a `computed_fee_eth` or
+  `computed_fee_usd` whose digits written out with no exponent are more than 64 characters, such as
+  `9E+999999`), whatever the row's status, records each in `lpb_usage_set_aside` unless a record for
+  its id is there, and deletes from `lpb_cost_projections` the projection of each job that had a
+  payment session matched to such an `applied` row. It then deletes every projection that holds
+  such a fee itself, in its own `fee_eth` or `fee_usd` or in the fees of an attempt inside
+  `attempts`, judged in Python from the JSON as the driver decodes it: usage retention deletes usage
+  rows and leaves projections, so one can hold the fee with no row left to find it by. Two such
+  applied rows, or two such projections, could not be added, and every cost read that summed them
+  answered 500; after the migration each of those reads answers
+  ([payments.md](payments.md#rows-an-earlier-release-stored)). A job whose usage rows retention
+  deleted cannot be computed again: with its projection deleted it reads `pending`, with no fee. Each deleted row and projection is
+  logged at WARNING with all it held (`costs.usage_set_aside`, `costs.projection_removed`), in the
+  message itself, which is what `lpb migrate` prints on standard error: the table keeps a row's id,
+  reason and fees and not its content, so that output is the content's only copy. Every other row is
+  kept as it is. The migration states the rule itself, as each one states what it needs, and
+  `tests/store/test_usage_fee_migration.py` fails when it and `contracts.costs.storable_fee` give
+  different answers. Usage rows, and then projections, are read 500 at a time by id and judged in
+  Python, so the run takes one pass over each of the two tables. The run is one transaction on SQLite and on
+  PostgreSQL: one that dies before its commit changes nothing, and has logged rows it did not
+  remove. A downgrade changes nothing and brings no row back; the release at 0016 reads the
+  database as it is, and its cost sync stores such a row again when it reads the row's page again.
+
+  **Every process of the release at 0016 is stopped before 0017 is applied.** The revision adds no
+  column and no constraint, so the database refuses nothing that release writes, and the revision
+  runs once: a row its cost sync stores afterwards stays `applied`. A process of that release
+  cannot start against a database at 0017: with `auto_migrate=false` it refuses the revision, and
+  with `auto_migrate=true` its own migration fails on a revision it does not know. One that was
+  started before the migration keeps running, with its cost sync every `LPB_COST_SYNC_INTERVAL_S`:
+  that is the process to stop. If one stored such a row after the migration, stop it, step the
+  database back to 0016 and migrate again: the step back changes no row, and the revision then runs
+  again (`lpb` has no command for the step back;
+  `livepeer_builder.store.migrate.downgrade(engine, "0016")` makes it).
+- **0018, failure reasons (ISS-28, D71):** it adds no table and no column and changes no row.
+  `Failure.reason` in `lpb_jobs.failure` gains three values this release writes: `restart` and
+  `final_save_failed` on an `interrupted` job, and `queue_expired` on an async job that failed
+  `no_capacity` because it was never dispatched. A job stored earlier keeps no reason
+  ([engine.md](engine.md#category-and-recovery)). The revision exists for the step back: the release at
+  0017 reads a reason only from its closed set, so a downgrade sets these three to `null`, a page of
+  jobs at a time, and keeps the kind, the message and `payment_sent`, which say what happened. Any
+  other reason, `cancelled` included, is left as it is (`tests/store/test_failure_reasons_migration.py`).
+  It can be applied under running replicas of the release at 0017: they keep reading every job until
+  one of them reads a job this release ended with a new reason, so upgrade them before long.
+- **0019, a runner the engine could not connect to (ISS-28, D71 Q2):** it adds no table and no column and
+  changes no row. `lpb_attempts.outcome` gains `not_connected`, for an attempt whose request never went
+  out because the engine could not connect to the runner, and `Failure.reason` gains `not_connected`, for
+  the `unreachable` job such attempts end. An attempt stored earlier keeps `unreachable`. A downgrade
+  writes `not_connected` attempts as `unreachable`, the outcome the release at 0018 gave them, and sets
+  that reason to `null`; the kind, the message and `payment_sent` stay
+  (`tests/store/test_not_connected_migration.py`). It can be applied under running replicas as 0018 can.
 - **Drift:** `tests/store/test_durability.py::test_migrations_match_the_schema` fails if `schema.py`
   and the migrations disagree.
 - **Retained records:** `test_upgrade_preserves_records_written_at_each_revision` writes rows at
@@ -36,11 +224,24 @@ like a source checkout. Version table: `lpb_alembic_version`.
 
 | Setting | Effect | Default |
 | --- | --- | --- |
-| `LPB_RETENTION_JOBS_DAYS` | Deletes `succeeded`/`failed` jobs (attempts, payment sessions, projections) completed before the cutoff. **`uncertain` jobs are kept** until resolved | keep forever |
+| `LPB_RETENTION_JOBS_DAYS` | Deletes `succeeded`/`failed` jobs (attempts, payment sessions, projections, and an async job's stored result and any request left beside it) completed before the cutoff. **`uncertain` jobs are kept** until resolved, and `queued` and `running` ones are never taken | keep forever |
 | `LPB_RETENTION_USAGE_DAYS` | Deletes cached Batteries usage rows older than the cutoff | keep forever |
+| `LPB_RETENTION_RESULTS_DAYS` | Gives an async job's stored result an `expires_at` that many days after the job ended (ISS-26). The purge deletes the bytes once it has passed, and the result route answers 410 from that moment, purged or not. The job and its `ResultRef` stay until `LPB_RETENTION_JOBS_DAYS` takes the job. In code, `retention_results_days=None` keeps a result as long as its job | 7 days (D69 (6)) |
 
-The purge runs every `LPB_RETENTION_INTERVAL_S` (default 21600 s, 6 h) when a retention setting is on,
-or on demand with `lpb purge` (it prints a `PurgeReport`). It runs through the store's `maintenance`
+Neither setting deletes from `lpb_operations` (the operation ledger) or from `lpb_usage_set_aside`,
+the record of usage rows cost sync left out (#114, C13; migration 0012;
+[payments.md](payments.md#cost-classification)): each row there is an id, a reason and two fees.
+
+The purge runs every `LPB_RETENTION_INTERVAL_S` (default 21600 s, 6 h) in every engine that runs jobs,
+whether or not a retention setting is on, or on demand with `lpb purge` (it prints a `PurgeReport`: `jobs_deleted`, `usage_rows_deleted` and,
+since ISS-26, `results_deleted`). With job or usage retention on, the first purge runs at start.
+Otherwise (results retention alone, the default, or no retention setting at all) it runs one interval
+after start, so an engine with the default settings writes nothing at start beside its caller's own
+first writes; an expired result is never served meanwhile. With no setting on, a purge deletes only
+the results whose time has passed: a result stored while `LPB_RETENTION_RESULTS_DAYS` was set keeps
+its `expires_at` after the setting is turned off, and is deleted when that time comes. Every purge deletes the results whose time has passed: a result keeps the
+`expires_at` it was given when its job ended, whatever the setting is now, and `lpb purge` deletes
+them whatever the settings. It runs through the store's `maintenance`
 capability, which `SqlStore` provides; a store without one purges nothing. Batteries stays the
 authority for network accounting. Purging the engine cache never changes provider balances.
 

@@ -1,12 +1,14 @@
-"""Engine errors. Each maps to one HTTP status in livepeer_builder.http (see docs/contracts/engine.md)."""
+"""Engine errors. ``livepeer_builder.problems`` says how each answers a caller: an RFC 9457 problem with
+one HTTP status and a stable code, on every adapter (docs/contracts/engine.md#problems).
+"""
 
 from livepeer_builder.contracts import (
+    ActorAllocation,
     AttemptOutcome,
     CallTimings,
     Job,
     OperationRecord,
     PaymentReason,
-    ProvisionedActor,
 )
 
 
@@ -30,8 +32,13 @@ class InvalidRequest(EngineError):
     """The request is malformed or names an unsupported option (400)."""
 
 
+class InvalidCursor(InvalidRequest):
+    """A paging cursor the engine did not write, written for another list, or naming an item that is not
+    in the caller's list (400, ``invalid_cursor``; ISS-29). List again from the first page."""
+
+
 class OperationExists(EngineError):
-    """This (application, actor, operation_ref) already dispatched a job with the same request (409).
+    """This (tenant, actor, operation_ref) already dispatched a job with the same request (409).
 
     ``job`` is that job. ``operation`` is set instead when the reference names an admin command (D57,
     ISS-11); such a repeat is answered with the command's result, so only ``OperationInProgress`` carries one.
@@ -58,11 +65,16 @@ class OperationInProgress(OperationExists):
 
 
 class OperationConflict(EngineError):
-    """The operation_ref was reused with a different request body (409). ``job`` or ``operation`` holds it."""
+    """The operation_ref was reused with a different request body (409). ``job`` or ``operation`` holds it.
 
-    def __init__(self, holder: Job | OperationRecord) -> None:
+    Also the answer to an allotment or a payment key rotation that would resume a run the other kind of
+    command began (docs/contracts/payments.md, "Payment keys"): ``message`` then says which command began
+    it."""
+
+    def __init__(self, holder: Job | OperationRecord, message: str | None = None) -> None:
         super().__init__(
-            f"operation_ref {holder.operation_ref!r} was used by {_name(holder)} with another request"
+            message
+            or f"operation_ref {holder.operation_ref!r} was used by {_name(holder)} with another request"
         )
         self.job, self.operation = _held(holder)
 
@@ -84,6 +96,35 @@ class JobFailed(EngineError):
         self.job = job
 
 
+class JobNotFinished(EngineError):
+    """The job has not ended, so it has no result yet (409, ``job_not_finished``, ``Retry-After``; ISS-26).
+    ``job`` is the job as it is now, ``queued`` or ``running``. Ask again later."""
+
+    def __init__(self, job: Job, retry_after_s: int = 1) -> None:
+        super().__init__(f"job {job.id} is {job.state}: it has no result yet")
+        self.job = job
+        self.retry_after_s = retry_after_s
+
+
+class ResultExpired(EngineError):
+    """The job succeeded and the engine no longer holds its result, or never did (410, ``result_expired``;
+    ISS-26): a stored result past its time, or the result of an immediate job, which was returned once
+    and not kept. ``job`` still records the result's size and hash."""
+
+    def __init__(self, job: Job, why: str) -> None:
+        super().__init__(f"the result of job {job.id} is gone: {why}")
+        self.job = job
+
+
+class JobNotQueued(EngineError):
+    """A cancel of a job that is not waiting in the queue (409, ``job_not_queued``; D69): it is running,
+    or it has ended. Only a queued job is cancelled; ``job`` is the job as it is now."""
+
+    def __init__(self, job: Job) -> None:
+        super().__init__(f"job {job.id} is {job.state}: only a queued job can be cancelled")
+        self.job = job
+
+
 class NoCapacity(EngineError):
     """Admission limits refused the job before dispatch (503 with Retry-After)."""
 
@@ -93,23 +134,38 @@ class NoCapacity(EngineError):
 
 
 class NotProvisioned(EngineError):
-    """per_actor mode and this actor has no allocation. Provisioning is always explicit."""
+    """per_actor mode and this actor has no allocation. Allotment is always explicit."""
 
 
-class AlreadyProvisioned(EngineError):
-    """Provisioning an actor that already has an allocation, under a new reference (409; D57). Nothing is
-    applied, the amount included: funding an existing actor is ``fund``."""
+class AlreadyAllotted(EngineError):
+    """Allotting to an actor that already has an allocation, under a new reference (409; D57). Nothing is
+    applied, the amount included: adding to an allocation is ``top_up``."""
 
-    def __init__(self, actor: ProvisionedActor) -> None:
+    def __init__(self, actor: ActorAllocation) -> None:
         super().__init__(
-            f"actor {actor.actor_id!r} is already provisioned (allocation {actor.allocation_id}); "
-            "fund it instead"
+            f"actor {actor.actor_id!r} already has an allocation ({actor.allocation_id}); top it up instead"
         )
         self.actor = actor
 
 
 class ProviderUnavailable(EngineError):
-    """The payment provider or its usage feed cannot be reached or is not configured (503)."""
+    """The payment provider or its usage feed cannot be reached or is not configured (503). Nothing
+    was sent."""
+
+
+class IdentityUnavailable(ProviderUnavailable):
+    """The identity provider's signing keys cannot be read (503). A retry, and not a payment: nothing
+    was sent. A ``ProviderUnavailable``, so callers that catch that keep working."""
+
+
+class ProviderOutcomeUnknown(ProviderUnavailable):
+    """A command was sent to the payment provider and no answer says whether it was applied (503; D87,
+    #168): the answer was lost, timed out, or was a server error. It may have been applied. Repeat the
+    same request under the same ``operation_ref``: the operation ledger kept the reference, and the
+    provider answers the repeat from its own record. Under a new reference it could apply twice.
+
+    A ``ProviderUnavailable``, so callers that catch that keep working. That one alone says nothing
+    was applied when a clearinghouse raises it."""
 
 
 class ProviderError(EngineError):
@@ -119,6 +175,18 @@ class ProviderError(EngineError):
         super().__init__(f"provider HTTP {status_code}: {message}")
         self.status_code = status_code
         self.message = message
+
+
+class SecretReferenceNotKept(EngineError):
+    """The secret store returned, for a new payment key, a reference the engine's records cannot keep:
+    one with a NUL or a lone surrogate (500, ``secret_reference_not_kept``; #158). The store's fault,
+    not the caller's, and no refusal: the provider has minted the key, so to the operation ledger the
+    outcome is unknown and the reference stays held, with nothing noted.
+
+    The message says what was done (the copy stored under that reference was deleted again) and what
+    to do next, which depends on the payment provider: repeat the same ``operation_ref`` where the
+    provider replays the key, or replace a key a clearinghouse handed over once. It quotes no
+    reference and no id. The REST service answers it as JSON, so its caller reads that message."""
 
 
 class CursorMismatch(EngineError):

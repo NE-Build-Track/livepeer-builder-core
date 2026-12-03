@@ -15,6 +15,8 @@ ALLOWED: dict[str, set[str]] = {
     "utils": set(),
     "contracts": set(),
     "errors": {"contracts"},
+    # how an error answers a caller: the RFC 9457 problem every adapter sends (ISS-29, ISS-30)
+    "problems": {"contracts", "errors"},
     "protocols": {"contracts", "errors"},
     "api": {"contracts", "errors", "protocols"},
     "config": {"contracts", "errors"},
@@ -45,7 +47,7 @@ ALLOWED: dict[str, set[str]] = {
         "store",
         "adapters",
     },
-    "http": {"contracts", "errors", "api", "runtime", "config"},
+    "http": {"contracts", "errors", "problems", "api", "runtime", "config"},
     "entry": {"*"},
 }
 
@@ -54,10 +56,19 @@ CONFINED: dict[str, tuple[str, ...]] = {
     # adapters/signer_failures.py is runner_call's reading of the SDK's signer errors (D58)
     "livepeer_gateway": ("adapters/sdk.py", "adapters/runner_call.py", "adapters/signer_failures.py"),
     "aiohttp": ("adapters/runner_call.py", "adapters/signer_failures.py"),
-    # The discovery reader keeps a runner URL only when aiohttp's parser connects to the host it names.
-    "yarl": ("adapters/discovery_inventory.py",),
+    # The engine keeps a runner URL only when aiohttp's parser connects to the host it names: the rule is
+    # contracts/discovery.py's, so the reader and the discovery service ask one function (#158). A runner
+    # call's address is handed to aiohttp as built, so yarl cannot re-normalize it (#113, C3).
+    "yarl": ("contracts/discovery.py", "adapters/runner_address.py"),
     # sdk.py fetches /discovery itself so price_usd stays a Decimal (livepeer-python-gateway#88).
-    "httpx": ("adapters/batteries.py", "adapters/jwt.py", "adapters/sdk.py"),
+    # adapters/clearinghouse_wire.py is the one module that calls a payment clearinghouse's routes (#168).
+    "httpx": (
+        "adapters/batteries.py",
+        "adapters/jwt.py",
+        "adapters/sdk.py",
+        "adapters/clearinghouse_wire.py",
+        "adapters/payment_probes.py",  # `lpb payments check`: GET requests only
+    ),
     "jwt": ("adapters/jwt.py",),
     "cryptography": ("adapters/secrets.py",),
     "sqlalchemy": ("store/",),
@@ -138,7 +149,7 @@ def test_layer_edges(path: Path) -> None:
 
 @pytest.mark.parametrize("path", module_files(), ids=lambda p: str(p.relative_to(SRC)))
 def test_third_party_packages_are_confined(path: Path) -> None:
-    relative = str(path.relative_to(SRC))
+    relative = path.relative_to(SRC).as_posix()
     for module, line in imports_of(path):
         package = module.split(".")[0]
         homes = CONFINED.get(package)

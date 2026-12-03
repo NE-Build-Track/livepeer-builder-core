@@ -1,0 +1,112 @@
+# ISS-28: failure classification and recovery across baseline modes
+
+## Status
+
+- **Owners:** Mike decides and reviews; John owns the engine design.
+- **Ticket:** ISS-28
+  ([Network-Engineering-SPE#42](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/42)), amended
+  on 13 November 2026 (the runner contract v1 criterion moved to ISS-48).
+- **Guide:** [iss-28-failure-recovery.md](../../design-docs/m4-guides/iss-28-failure-recovery.md), with its
+  test plan marked as slices land.
+- **Decisions:** D71 in [m4-decisions.md](../../design-docs/m4-decisions.md), and the guide's amendment of
+  18 November 2026 (the recovery value `operator` is `admin`, D83).
+- **Branches:** one pull request per slice, stacked with ISS-27, ISS-29 and ISS-30 in dependency order,
+  each based on the one before it. Slice 3a (`tasks/m4/iss-28-classification`) follows ISS-30's shared
+  error description, and slice 3b (`tasks/m4/iss-28-connect-phase`, the connect-phase split) follows
+  it. The pending-cost count (Q4) comes later in the stack. The rows
+  for streams after a release (T17) and for sessions come after ISS-27's sessions.
+- **Progress:** slices 3a (the classification) and 3b (the connect-phase split) are built.
+
+## Goal
+
+A failed job says what its failure is about and what is safe next, the same way in every mode, through
+every interface and from the FakeEngine, and keeps the evidence for a timeout, a restart, an uncertain
+outcome and a failed final save. Recovery reads the existing job before anything is sent again, and
+success is never inferred from payment.
+
+## Acceptance
+
+From ISS-28, as amended on 13 November 2026.
+
+- [ ] Distinguish validation, access, capacity, execution, payment and reporting failures across the
+  baseline modes (immediate, streamed, async, persistent); keep the evidence for a timeout, a restart, an
+  uncertain outcome and a failed final save.
+- [ ] Recovery checks existing work before supported retries and does not infer success from payment
+  alone. Generic cancellation, automatic failover and exactly-once execution are not promised.
+
+## Progress
+
+- [x] **13 November 2026.** Q1 to Q4 are locked (D71).
+- [x] **2 December 2026, slice 3a: the classification.** `Job.category` and `Job.recovery`, computed
+  from the job's own record by `contracts/recovery.py` and never stored; the guide's table for every
+  kind and reason; a job read back from its JSON computes them again. `FailureReason` gains `restart`,
+  `final_save_failed` and `queue_expired`: a restart names its reason, a job whose runner answered and
+  whose end the engine lost is `interrupted` / `final_save_failed`, `uncertain` and never `succeeded`
+  (G3), and a queue expiry is `no_capacity` / `queue_expired` (T47, closed). The cost class follows the
+  job (Q1): a succeeded attempt is `delivered` only when its job succeeded (G4). D57's closed list moves
+  to `contracts/recovery.py`, beside the classifier. Shown by `tests/unit/test_recovery.py`: one row per
+  line of the table, and three properties under Hypothesis (a paid job is never `retry`, an `uncertain`
+  job is `check`, a `retry` job never reached a runner). Migration 0018 changes no row; its downgrade
+  sets the three new reasons to `null`, which the release at 0017 reads
+  (`tests/store/test_failure_reasons_migration.py`), and the upgrade notes are in `contracts/index.md`.
+- [x] **2 December 2026, slice 3b: the connect-phase split (Q2).** A runner request the engine could not
+  connect (aiohttp's `ClientConnectorError`, a bare `ConnectionRefusedError`, or aiohttp's
+  `ConnectionTimeoutError`) records the attempt outcome `not_connected`, which fails over as
+  `unreachable` does; a job such attempts end fails `unreachable` / `not_connected`, `retry`, and is on
+  D57's closed list, so the same `operation_ref` dispatches again. A paid one stays `uncertain`.
+  Migration 0019 changes no row and its downgrade writes the outcome back as `unreachable`. Shown by
+  `tests/unit/test_connect_phase.py` (a real refused connection in `test_runner_call.py`) and
+  `tests/store/test_not_connected_migration.py`.
+- [ ] Later in the stack: health's count of costs left `pending` past a threshold, and their listing
+  in reconciliation (Q4). Health already counts the usage rows cost sync set aside (#114).
+- [ ] After ISS-27's sessions: T17 from the SDK loop's result, the stream rows after a release, and the
+  session rows; then the consumers.
+
+## Decision log
+
+- **13 November 2026, D71.** Q1: the cost class follows the job. Q2: a connect-phase failure with
+  nothing paid is `retry`, on a closed list. Q3: a runner's own 4xx is `validation` / `fix_request`,
+  revisited with the runner standard. Q4: health and reconciliation report costs left `pending` past a
+  threshold. Source: Mike.
+- **18 November 2026, D83.** The recovery value `operator` is `admin`. Source: the guide's amendment.
+- **2 December 2026, where the guide is silent (slice 3a).**
+  - The classifier lives in `contracts/recovery.py`, not `services/recovery.py`: `Job.category` and
+    `Job.recovery` are computed fields, and a contract may not import a service. D57's closed list
+    moved with it, and `services/operations.py` re-exports it.
+  - A queued job reads `recovery` `resume` and no category; a running or succeeded job reads neither.
+    The engine does not record that a queued job was requeued by a restart, so every queued job reads
+    the same.
+  - A cancelled queued job is `execution` / `final`: its owner gave it up, and `GET .../result` answers
+    410 for it. Its reference still queues a new job (D57).
+  - A `payment` failure with no reason (the signer refused every orchestrator) is `retry`, as REST
+    already answers it with `Retry-After: 10`.
+  - A `refused` or `payment` job that is not on the closed list is `final` when anything was paid and
+    `check` when not, since an earlier unpaid `unreachable` or `timeout` attempt may have reached a free
+    runner.
+  - The new reasons come with migration 0018, which changes nothing on the way up. The release at
+    0017 cannot read them, and ISS-26 set the precedent: a revision whose downgrade rewrites what the
+    earlier release cannot read, so that release refuses to start against a database this one wrote.
+  - A failed final save is `uncertain` also when the runner was free: the work ran and its answer is
+    lost. Its cost is `none`.
+  - The connect phase (Q2) is a new attempt outcome, `not_connected`, and a failure reason of the same
+    name on `unreachable`: D57's closed list reads attempts, so the fact has to be on each one. The
+    errors that count are the signer's rule (ISS-12, Q3) plus aiohttp's own connect timeout, which only
+    a stream's call raises; a timeout of a whole immediate call stays `timeout`. A paid attempt that could
+    not connect stays `uncertain`, as a paid `unreachable` one: Q2 is about unpaid ones, and how a signed
+    payment is treated is not changed here.
+  - Q4 (costs left `pending`) moves after ISS-29's error model. Cost sync stores a projection only for
+    a job new usage touched, so an ended job whose usage never came, or came while it ran, has none,
+    and a count needs a pass that classifies those jobs live at each sync. It is its own slice.
+  - The guide's test "a same-ref retry re-dispatches only when recovery == retry" holds one way only: a
+    `retry` job's reference dispatches again, and so does a `not_provisioned` (`admin`) job's once an
+    admin allots. The repeat rule stays D57's closed list, and the property is tested one way.
+
+  Source: this pull request, for Mike's review.
+- **2 December 2026, the in-process lost end.** A final write that fails while the process is still
+  up takes the same end as a restart that finds a `succeeded` attempt: `error_end` returns
+  `interrupted_end`. An async `final_save_failed` is `uncertain`, and `result_not_stored` stays
+  `failed_after_payment`. Source: review of this pull request, against D71 (1) and G3.
+- **2 December 2026, a stream connect the first-byte deadline cuts off.** That deadline starts before
+  `sock_connect`, so a handshake that never finishes is a plain `TimeoutError`. It is `not_connected`
+  when no connection exists, and `timeout` once one does. `not_connected` is the job's reason only
+  when every attempt is that outcome. Source: review of this pull request, against D71 Q2.

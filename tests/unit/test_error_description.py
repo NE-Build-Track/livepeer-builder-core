@@ -135,11 +135,21 @@ QUEUED, RUNNING, SUCCEEDED = job("queued"), job("running"), job("succeeded")
 NO_RUNNER = failed("no_offering")
 FULL = failed("no_capacity")
 REFUSED_PAYER = failed("payment", "payment", reason="not_authorized")
+REFUSED_PAYMENT = failed("payment", reason="not_authorized")
 SIGNER_AWAY = failed("payment", "payment", reason="signer_unavailable")
 REJECTED = failed("runner_rejected", "http", status_code=418)
+REJECTED_OWN_STATUS = failed("runner_rejected", status_code=418)
+REJECTED_PLAIN = failed("runner_rejected")
 LOST = failed("unreachable", "unreachable")  # the request may have gone out: check, no Retry-After
+UNREACHABLE = failed("unreachable")  # no attempt yet: recovery is retry
 NOT_CONNECTED = failed("unreachable", "not_connected", reason="not_connected")
+TIMED_OUT = failed("timeout")
+REFUSED = failed("refused")
+UNPROVISIONED = failed("not_provisioned")
+EXHAUSTED = failed("payment", reason="allowance_exhausted")
+PAYMENT = failed("payment")
 CANCELLED = failed("abandoned", reason="cancelled")
+NO_FAILURE = job("failed")
 FOR_AN_ADMIN = {"category": "payment", "recovery": "admin"}
 FIX_IT = {"category": "validation", "recovery": "fix_request"}
 WHO = {"category": "access", "recovery": "fix_request"}
@@ -148,11 +158,30 @@ CASES = [
     case(JobFailed(NO_RUNNER), 404, "job_failed", retry_after="5", **job_failed(NO_RUNNER)),
     case(JobFailed(FULL), 503, "job_failed", retry_after="5", **job_failed(FULL)),
     case(JobFailed(REFUSED_PAYER), 403, "job_failed", **job_failed(REFUSED_PAYER)),
+    case(JobFailed(REFUSED_PAYMENT), 403, "job_failed", **job_failed(REFUSED_PAYMENT)),
     case(JobFailed(SIGNER_AWAY), 503, "job_failed", retry_after="10", **job_failed(SIGNER_AWAY)),
     case(JobFailed(REJECTED), 418, "job_failed", **job_failed(REJECTED)),  # a runner's own 4xx passes through
+    case(JobFailed(REJECTED_OWN_STATUS), 418, "job_failed", **job_failed(REJECTED_OWN_STATUS)),
+    case(JobFailed(REJECTED_PLAIN), 422, "job_failed", **job_failed(REJECTED_PLAIN)),
     case(JobFailed(LOST), 503, "job_failed", **job_failed(LOST)),
+    case(JobFailed(UNREACHABLE), 503, "job_failed", retry_after="5", **job_failed(UNREACHABLE)),
     case(JobFailed(NOT_CONNECTED), 503, "job_failed", retry_after="5", **job_failed(NOT_CONNECTED)),
+    case(JobFailed(TIMED_OUT), 504, "job_failed", **job_failed(TIMED_OUT)),
+    case(JobFailed(REFUSED), 503, "job_failed", retry_after="5", **job_failed(REFUSED)),
+    case(JobFailed(UNPROVISIONED), 402, "job_failed", **job_failed(UNPROVISIONED)),
+    case(JobFailed(EXHAUSTED), 402, "job_failed", **job_failed(EXHAUSTED)),
+    case(JobFailed(PAYMENT), 503, "job_failed", retry_after="10", **job_failed(PAYMENT)),
     case(JobFailed(CANCELLED), 410, "job_failed", **job_failed(CANCELLED)),
+    case(
+        JobFailed(NO_FAILURE),
+        502,
+        "job_failed",
+        kind="runner_error",
+        reason=None,
+        category=None,
+        recovery=None,
+        job=dumped(NO_FAILURE),
+    ),
     case(OperationExists(SUCCEEDED), 409, "operation_exists", job=dumped(SUCCEEDED)),
     case(OperationInProgress(RUNNING, 7), 409, "operation_in_progress", retry_after="7", job=dumped(RUNNING)),
     case(OperationConflict(SUCCEEDED, "different request"), 409, "operation_conflict"),
@@ -173,7 +202,7 @@ CASES = [
     case(  # a session's app beyond the proxy (ISS-27): the session stays open, so sending again may work
         SessionAppUnavailable("unreached"), 502, "session_app_unavailable", category="execution", recovery="retry"
     ),
-    case(ProviderOutcomeUnknown("lost the answer"), 503, "provider_unavailable"),
+    case(ProviderOutcomeUnknown("lost the answer"), 503, "provider_outcome_unknown"),
     case(ProviderError(409, "conflict at the provider"), 409, "provider_rejected"),  # 400, 404, 409, 422 pass
     case(ProviderError(418, "odd answer"), 502, "provider_error"),
     case(RunnerCallError("refused", "https://runner.example/x", payment_sent=False), 500, "internal"),
@@ -231,6 +260,13 @@ async def test_each_engine_error_is_answered_as_its_problem(pinned: Case) -> Non
         expected_body(pinned),
     )
     assert described.headers == pinned.headers
+    if isinstance(pinned.error, JobFailed):  # kind and reason stay on the job, beside the code job_failed
+        failure = pinned.error.job.failure
+        recorded = described.body["job"]["failure"]
+        if failure is None:
+            assert recorded is None
+        else:
+            assert (recorded["kind"], recorded["reason"]) == (failure.kind, failure.reason)
 
 
 @pytest.mark.parametrize(

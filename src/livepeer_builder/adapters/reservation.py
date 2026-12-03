@@ -79,6 +79,7 @@ class SdkReservation:
         self.timings: CallTimings = events.timer.timings
         self._funding = funding
         self._stopped = False
+        self._stopping: asyncio.Future[None] | None = None
 
     async def ended(self) -> FundingEnd | None:
         """How the funding ended, once it has: ``released`` or ``funding_stopped``. ``None`` for a free
@@ -92,10 +93,18 @@ class SdkReservation:
         return "released" if funding.result() else "funding_stopped"
 
     async def stop(self) -> None:
-        """End the funding, then tell the orchestrator, once. Best effort: errors are logged."""
-        if self._stopped:
-            return
+        """End the funding, then tell the orchestrator, once. Best effort: errors are logged.
+
+        Every caller awaits the one stop, whichever ending asked first, and a caller cancelled while it
+        waits does not cancel it: while the session's credit covers the next interval the signer answers
+        482 and the SDK's loop skips the cycle without asking the orchestrator, so it never stops by
+        itself, and a stop cut short would leave it paying (ported from John's 893b235c)."""
         self._stopped = True
+        if self._stopping is None:
+            self._stopping = asyncio.ensure_future(self._stop())
+        await asyncio.shield(self._stopping)
+
+    async def _stop(self) -> None:
         await stop_funding(self._funding)
         await post_stop(self.control_url)
 
@@ -174,7 +183,9 @@ async def post_stop(control_url: str) -> None:
             aiohttp.ClientSession(timeout=timeout) as session,
             session.post(url, allow_redirects=False) as answer,
         ):
-            if answer.status >= 300:
+            if answer.status == 404:  # the orchestrator released it already: stopped all the same
+                _LOG.info("a session was already released", extra={"event": "sessions.stop_released"})
+            elif answer.status >= 300:
                 _LOG.warning(
                     "a session stop was refused",
                     extra={"event": "sessions.stop_refused", "status": answer.status},

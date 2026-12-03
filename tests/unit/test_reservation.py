@@ -12,6 +12,7 @@ and posts to the stop address once, as the SDK's ``stop_runner_session`` does; i
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 
 import pytest
@@ -177,3 +178,47 @@ async def test_a_stop_the_orchestrator_refuses_is_logged_and_not_raised(net: Net
     net.stop_status = 500
     await reservation.stop()  # best effort: the session lapses when its credit runs out
     assert net.log.count("stop s-1") == 1
+
+
+async def test_a_second_ending_waits_for_the_first_ones_stop(net: Net) -> None:
+    """Every ending awaits the one stop: the second returns once the session is stopped, and the
+    orchestrator is asked once (ported from John's 893b235c)."""
+    net.replies = [net.reserved("s-1")]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    first = asyncio.ensure_future(reservation.stop())
+    await asyncio.sleep(0)
+    await reservation.stop()
+    assert net.log.count("stop s-1") == 1
+    await first
+    assert net.log.count("stop s-1") == 1
+
+
+async def test_a_caller_cancelled_while_it_stops_still_stops_the_funding_and_the_session(net: Net) -> None:
+    """The engine's drain or a deadline may cancel the caller mid-stop. The SDK's loop never stops by
+    itself while the signer skips cycles, so a stop cut short would leave it paying: it runs to its end."""
+    net.replies = [net.reserved("s-1")]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert await renewals(net, at_least=1) >= 1
+    stopping = asyncio.ensure_future(reservation.stop())
+    await asyncio.sleep(0)
+    stopping.cancel()
+    await asyncio.gather(stopping, return_exceptions=True)
+    for _ in range(100):
+        if net.log.count("stop s-1"):
+            break
+        await asyncio.sleep(0.01)
+    counted = net.log.count("renewal m-1")
+    await asyncio.sleep(0.08)
+    assert (net.log.count("stop s-1"), net.log.count("renewal m-1")) == (1, counted)
+
+
+async def test_a_stop_answered_404_is_a_session_already_released(
+    net: Net, caplog: pytest.LogCaptureFixture
+) -> None:
+    net.replies = [net.reserved("s-1")]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    net.stop_status = 404
+    with caplog.at_level(logging.INFO, logger="livepeer_builder"):
+        await reservation.stop()
+    assert net.log.count("stop s-1") == 1
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]

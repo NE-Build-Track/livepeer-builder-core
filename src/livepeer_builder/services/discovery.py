@@ -15,7 +15,7 @@ from livepeer_builder.contracts import (
     Operation,
     Runner,
 )
-from livepeer_builder.contracts.discovery import ObservedBy, UnreadableInventory, is_kept
+from livepeer_builder.contracts.discovery import ObservedBy, UnreadableInventory, is_kept, route_of
 from livepeer_builder.contracts.payments import is_payable, payable_rate, signable
 from livepeer_builder.protocols import AccessPolicy, Clock, DiscoverySource
 from livepeer_builder.services.failure_codes import source_failure
@@ -27,13 +27,25 @@ _CLOCK_SKEW = timedelta(seconds=30)
 PERSISTENT = "persistent"  # the Runner.mode of a runner that a session reserves (ISS-27)
 
 
-def job_runners(runners: Sequence[Runner]) -> list[Runner]:
+def job_runners(runners: Sequence[Runner], listed: Sequence[Runner] = ()) -> list[Runner]:
     """The runners a job may be sent to: all but the persistent ones (ISS-27, defect P1).
 
     A persistent runner's URL is its orchestrator's reserve route (livepeer/node
     ``/apps/{runner_id}/session``): a job sent there would reserve a paid session and hand its caller the
-    session's addresses. Any other ``mode``, none included, runs jobs as it always has."""
-    return [runner for runner in runners if runner.mode != PERSISTENT]
+    session's addresses. A URL that any record of ``runners`` or ``listed`` marks ``persistent`` is that
+    route whatever another record for it says, so every record for it is left out: discovery keeps every
+    record, and one that names no mode is no proof. Any other ``mode``, none included, runs jobs as it
+    always has. Until a job for a persistent app takes the session path, such a job is not served."""
+    reserved = {route_of(runner.url) for runner in (*runners, *listed) if runner.mode == PERSISTENT}
+    return [runner for runner in runners if route_of(runner.url) not in reserved]
+
+
+def persistent_only(app: str) -> str:
+    """The ``no_offering`` message for an app only persistent runners serve: not served as a job yet."""
+    return (
+        f"only persistent runners serve app {app!r}, and a job for a persistent app is not served yet: "
+        "open a session to use it (ISS-27)"
+    )
 
 
 class MostCapacityFirst:

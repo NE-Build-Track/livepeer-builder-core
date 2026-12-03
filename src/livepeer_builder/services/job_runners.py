@@ -19,7 +19,13 @@ from uuid import UUID
 from livepeer_builder.contracts import ActorContext, FailureKind, JobRequest, PaymentKey, Runner
 from livepeer_builder.errors import NotProvisioned
 from livepeer_builder.protocols import CredentialResolver, RunnerTransport, SelectionPolicy
-from livepeer_builder.services.discovery import DiscoveryService, capped_first, job_runners, paid_candidates
+from livepeer_builder.services.discovery import (
+    DiscoveryService,
+    capped_first,
+    job_runners,
+    paid_candidates,
+    persistent_only,
+)
 from livepeer_builder.services.failover import Candidates
 
 
@@ -73,9 +79,9 @@ class JobRunners:
         the job fails before payment, and ``NotNow`` when a queued job has to wait."""
         if queued:
             credential = await self._readable(actor)
-            candidates = self._listed(request.app, queued)
+            listed, candidates = self._listed(request.app, queued)
         else:
-            candidates = self._listed(request.app, queued)
+            listed, candidates = self._listed(request.app, queued)
             credential = await self._provisioned(actor)
         paid = credential.token is not None and self._pays
         # A runner advertising zero capacity stays a candidate (#114, C17): the hint can lag, selection
@@ -84,22 +90,25 @@ class JobRunners:
         # ticket.
         if paid and not (candidates := paid_candidates(candidates)):
             _nobody(queued, "no_capacity", f"every runner for {request.app!r} is busy")
-        ordered = tuple(self._selection.order(candidates, request))
+        # A policy may return a runner discovery did not list, but never a persistent one: checked again,
+        # by the same rule, so a runner it kept cannot put a reserve route back on the job path (#216).
+        ordered = tuple(job_runners(self._selection.order(candidates, request), listed))
         if paid:  # a runner with no usable ceiling is refused at its 402 (D62)
             ordered = capped_first(ordered)
         if not ordered:  # an enterprise SelectionPolicy may filter every runner out
             raise Nobody("no_offering", f"no runner for {request.app!r} selected")
         return Candidates(ordered, request.max_attempts, self._max_paid_attempts, job_id), credential
 
-    def _listed(self, app: str, queued: bool) -> list[Runner]:
+    def _listed(self, app: str, queued: bool) -> tuple[list[Runner], list[Runner]]:
+        """Every runner discovery lists for ``app``, and those a job may be sent to."""
         listed = self._discovery.candidates(app)
         candidates = job_runners(listed)
         if not candidates:
             message = f"no runner advertises app {app!r}"
             if listed:
-                message = f"only persistent runners serve app {app!r}: open a session to use it"
+                message = persistent_only(app)
             _nobody(queued, "no_offering", message)
-        return candidates
+        return listed, candidates
 
     async def _provisioned(self, actor: ActorContext) -> PaymentKey:
         """The actor's credential. An actor with no allocation fails the job; any other error is the

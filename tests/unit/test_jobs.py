@@ -69,6 +69,40 @@ async def test_success_records_attempt_payment_and_result_reference(
     assert transport.calls[0][1] is not None and transport.calls[0][1].startswith("lpg_")  # actor's own key
 
 
+async def test_a_final_write_that_fails_after_a_2xx_is_a_failed_final_save(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    alice: ActorContext,
+    transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runner answered and the write of the job's end failed while the process was still up (G3).
+    That is ``interrupted`` / ``final_save_failed`` and ``uncertain``, the same end a restart records,
+    and the caller is the one who sees the error."""
+    engine = await allotted(make_engine, admin, "alice")
+    transport.steps = [ScriptedTransport.ok(b'{"echo": 1}')]
+    real = engine.store.finish_job
+
+    async def fails_once(*args: object, **kwargs: object) -> bool:
+        monkeypatch.setattr(engine.store, "finish_job", real)
+        await asyncio.sleep(0)  # the store method is async; the failure is the write itself
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(engine.store, "finish_job", fails_once)
+    with pytest.raises(OSError, match="disk is full"):
+        await engine.jobs.run(alice, JobRequest(app=APP))
+
+    stored = (await engine.jobs.list_jobs(alice))[0]
+    assert stored.failure is not None
+    assert (stored.state, stored.failure.kind, stored.failure.reason) == (
+        "uncertain",
+        "interrupted",
+        "final_save_failed",
+    )
+    assert (stored.category, stored.recovery) == ("reporting", "check")
+    assert [item.outcome for item in stored.attempts] == ["succeeded"]
+
+
 async def test_fails_over_and_never_pays_the_same_orchestrator_twice(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedTransport
 ) -> None:

@@ -52,12 +52,15 @@ def free_port() -> int:
     """A loopback port nothing listens on, closed again at once so the test can bind it.
 
     Each worker draws from its own band. A port given out during a test is not given out again until
-    the next one, so two calls in one test cannot collide, and neither can two workers.
+    the next test, so two calls in one test cannot collide, and neither can two workers.
     """
     global _issued_for, _issued
-    current = os.environ.get("PYTEST_CURRENT_TEST")
-    if current != _issued_for:
-        _issued_for = current
+    # ``PYTEST_CURRENT_TEST`` is ``<nodeid> (setup|call|teardown)``. The phase is not part of the key:
+    # a port taken while a fixture is setting up stays taken through the test body.
+    current = os.environ.get("PYTEST_CURRENT_TEST", "")
+    node = current.split(" ", 1)[0]
+    if node != _issued_for:
+        _issued_for = node
         _issued = set()
     worker = os.environ.get("PYTEST_XDIST_WORKER", "gw0")
     index = int(worker[2:]) if worker.startswith("gw") and worker[2:].isdigit() else 0

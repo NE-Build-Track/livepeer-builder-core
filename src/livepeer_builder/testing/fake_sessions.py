@@ -113,7 +113,12 @@ class FakeSessions:
             outcome="succeeded", status_code=200, started_at=now, ended_at=now,
         )  # fmt: skip
         self._jobs.keep(job.model_copy(update={"attempts": (attempt,)}))
-        session = opening_session(job, request).model_copy(update={"state": "open", "opened_at": now})
+        update = {
+            "state": "open",
+            "opened_at": now,
+            "keepalive_path": request.keepalive_path,
+        }  # a fake runner declares none
+        session = opening_session(job, request).model_copy(update=update)
         self._sessions[job.id] = session
         return session
 

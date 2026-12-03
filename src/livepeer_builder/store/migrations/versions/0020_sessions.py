@@ -48,6 +48,7 @@ def upgrade() -> None:
         sa.Column("ending", sa.String(16), nullable=True),
         sa.Column("max_duration_s", sa.Integer(), nullable=False),
         sa.Column("idle_timeout_s", sa.Integer(), nullable=False),
+        sa.Column("keepalive_path", sa.Text(), nullable=True),
         sa.Column("control_secret_ref", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("opened_at", sa.DateTime(timezone=True), nullable=True),

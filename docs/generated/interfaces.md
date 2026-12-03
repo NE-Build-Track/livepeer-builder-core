@@ -171,6 +171,7 @@ classDiagram
         +async connect(request) AppSocket
         +async ended() enum?
         +async forward(request) ProxiedReply
+        +async kept_alive(path, in_flight) None
         +async stop() None
     }
     class ProxiedReply {
@@ -344,7 +345,7 @@ classDiagram
 | `Reservation` | `SdkReservation` | `livepeer_builder.adapters.reservation` |
 | `ProxiedReply` | `SdkProxiedReply` | `livepeer_builder.adapters.reservation` |
 | `AppSocket` | `SdkAppSocket` | `livepeer_builder.adapters.reservation` |
-| `SessionSocket` | `RelayedSocket` | `livepeer_builder.services.sessions` |
+| `SessionSocket` | `RelayedSocket` | `livepeer_builder.services.session_live` |
 | `CostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `AllocationCostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `Clock` | `SystemClock` | `livepeer_builder.adapters.clock` |

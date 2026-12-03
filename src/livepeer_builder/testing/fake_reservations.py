@@ -14,7 +14,7 @@ reservation is stopped, as a server-sent event stream does.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner, SessionEnding
@@ -129,6 +129,9 @@ class ScriptedReservation:
     connected: list[ScriptedSocket] = field(default_factory=list)
     _funding: "asyncio.Future[FundingEnd | None] | None" = None
     _stopped: asyncio.Event = field(default_factory=asyncio.Event)
+    keepalive: str | None = None  # the keepalive path the runner declares
+    kept: list[str] = field(default_factory=list)  # the paths the engine kept it alive with
+    _gone: asyncio.Event = field(default_factory=asyncio.Event)
 
     def _funded(self) -> "asyncio.Future[FundingEnd | None]":
         if self._funding is None:
@@ -140,6 +143,10 @@ class ScriptedReservation:
         if not self._funded().done():
             self._funded().set_result("released")
 
+    def gone(self) -> None:
+        """The node answered a keepalive 404 ``session not found``: the session is gone."""
+        self._gone.set()
+
     def stop_funding(self) -> None:
         """A renewal was refused for good."""
         if not self._funded().done():
@@ -147,6 +154,10 @@ class ScriptedReservation:
 
     async def ended(self) -> FundingEnd | None:
         return await asyncio.shield(self._funded())
+
+    async def kept_alive(self, path: str, in_flight: Callable[[], bool]) -> None:
+        self.kept.append(path)
+        await self._gone.wait()
 
     async def stop(self) -> None:  # NOSONAR - async by protocol (Reservation)
         self.stops += 1

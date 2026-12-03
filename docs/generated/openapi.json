@@ -2480,7 +2480,7 @@
             "type": "string"
           },
           "idle_timeout_s": {
-            "default": 300,
+            "default": 30,
             "title": "Idle Timeout S",
             "type": "integer"
           },
@@ -2488,6 +2488,17 @@
             "format": "uuid",
             "title": "Job Id",
             "type": "string"
+          },
+          "keepalive_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keepalive Path"
           },
           "max_duration_s": {
             "default": 3600,
@@ -2550,10 +2561,21 @@
             "type": "string"
           },
           "idle_timeout_s": {
-            "default": 300,
+            "default": 30,
             "exclusiveMinimum": 0.0,
             "title": "Idle Timeout S",
             "type": "integer"
+          },
+          "keepalive_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keepalive Path"
           },
           "max_duration_s": {
             "default": 3600,

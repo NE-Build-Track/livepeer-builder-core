@@ -149,6 +149,9 @@ class SdkReservation:
             socket = await client.ws_connect(
                 url, headers=sent, protocols=protocols, max_msg_size=SOCKET_FRAME_LIMIT, autoping=True
             )
+        except _Redirected:
+            redirected = "the session's app answered the socket with a redirect, which is not followed"
+            raise SessionAppUnavailable(redirected) from None
         except (aiohttp.ClientError, OSError) as error:  # a refused upgrade is a WSServerHandshakeError
             unreached = f"the session's app refused or did not answer the socket ({type(error).__name__})"
             raise SessionAppUnavailable(unreached) from None
@@ -169,9 +172,24 @@ class SdkReservation:
             timeout = aiohttp.ClientTimeout(total=None, sock_connect=PROXY_CONNECT_S)
             # no cookie of its own: from_app and to_app keep the app's cookies from the caller and back
             jar = aiohttp.DummyCookieJar()
-            self._client = aiohttp.ClientSession(timeout=timeout, auto_decompress=False, cookie_jar=jar)
+            # ws_connect follows redirects and takes no allow_redirects: this refuses each one before it is
+            # followed, so a handshake never leaves the app's address (requests pass allow_redirects=False)
+            hops = aiohttp.TraceConfig()
+            hops.on_request_redirect.append(_refuse_redirect)
+            self._client = aiohttp.ClientSession(
+                timeout=timeout, auto_decompress=False, cookie_jar=jar, trace_configs=[hops]
+            )
             self._client._retry_connection = False  # the caller's one attempt goes out once, never twice
         return self._client
+
+
+class _Redirected(Exception):
+    """A redirect the session proxy does not follow: it follows none, a socket's handshake included."""
+
+
+async def _refuse_redirect(_: object, __: object, hop: aiohttp.TraceRequestRedirectParams) -> None:
+    hop.response.close()  # nothing more is read from it, and nothing is sent where it points
+    raise _Redirected
 
 
 class SdkAppSocket:

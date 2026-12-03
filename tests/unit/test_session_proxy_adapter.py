@@ -78,6 +78,11 @@ async def seen(request: web.Request) -> web.Response:
     return web.json_response(said, headers={"Set-Cookie": "runner=1; Path=/"})
 
 
+async def hops(request: web.Request) -> web.Response:
+    """Answers a socket's handshake with a redirect to wherever ``to`` names."""
+    raise web.HTTPFound(request.query["to"])
+
+
 async def calls(request: web.Request) -> web.Response:
     return web.json_response(request.app[CALLS])
 
@@ -116,6 +121,7 @@ async def app_url() -> AsyncIterator[tuple[str, asyncio.Event]]:
     app.router.add_route("*", "/app/seen{tail:.*}", seen)
     app.router.add_put("/app/drops", drops_first)
     app.router.add_get("/calls", calls)
+    app.router.add_get("/app/hops", hops)
     app.router.add_get("/app/breaks", breaks_off)
     server = TestServer(app, host="127.0.0.1")
     await server.start_server()
@@ -314,3 +320,28 @@ def test_no_header_back_names_where_the_app_runs() -> None:
         ("X-App", "kept"),
     ]
     assert from_app(sent) == (("x-app", "kept"),)
+
+
+async def test_a_socket_follows_no_redirect(app_url: tuple[str, asyncio.Event]) -> None:
+    """The proxy follows no redirect (engine.md), a socket's handshake included: a 3xx to another origin is
+    the app unavailable, and the engine never connects there (Cursor, #229: SSRF through the upgrade)."""
+    reached: list[str] = []
+
+    async def elsewhere(request: web.Request) -> web.Response:
+        reached.append(request.path)
+        return web.Response(text="reached")
+
+    other = web.Application()
+    other.router.add_get("/{tail:.*}", elsewhere)
+    server = TestServer(other, host="127.0.0.1")
+    await server.start_server()
+    try:
+        target = str(server.make_url("/internal"))
+        with pytest.raises(SessionAppUnavailable) as refused:
+            await reservation(app_url[0]).connect(
+                ProxiedRequest(method="GET", path="/hops", query=f"to={target}")
+            )
+    finally:
+        await server.close()
+    assert reached == []
+    assert "127.0.0.1" not in str(refused.value)

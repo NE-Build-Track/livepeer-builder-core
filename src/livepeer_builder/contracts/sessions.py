@@ -45,7 +45,8 @@ SessionEnding = Literal[
 
 
 class Session(Contract):
-    """A persistent runner session. The engine proxies all traffic; clients never see the app URL."""
+    """A persistent runner session. The engine proxies all traffic; clients never see the app URL. Its
+    ``id`` is its job's: ``id == job_id``, from the session's open on."""
 
     id: UUID
     job_id: UUID

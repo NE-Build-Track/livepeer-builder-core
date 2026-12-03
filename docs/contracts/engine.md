@@ -1130,9 +1130,12 @@ still streaming ends there.
 (`sessions.connect` in-process; `jobs.run`, the session's own actor). The upgrade is authenticated as
 any request; one the engine refuses (no credential, another actor's or a closed session, an app that
 refuses or does not answer the socket) is answered with its problem and status, as HTTP would answer it.
-The app is asked at `ws(s)://` for its `app_url` plus the path and query, with the headers the proxy
-passes and the subprotocols the caller offered; the caller's socket takes the one the app chose. The
-first frame the caller receives is the engine's `{"type": "start", "job_id", "session_id"}`; every frame
+The app is asked at `ws(s)://` for its `app_url` plus the path and query, sent as written as an HTTP
+request's target is, with the headers the proxy passes and the subprotocols the caller offered; the
+caller's socket takes the one the app chose. The handshake follows no redirect: a 3xx to it is 502
+`session_app_unavailable`, and the engine connects nowhere else. The upgrade asks `jobs.run` alone, as the
+HTTP proxy does. The first frame the caller receives is the engine's `{"type": "start", "job_id",
+"session_id"}` (one value: a session's id is its job's); every frame
 after it is the app's, and every frame the caller sends reaches the app, text as text and binary as
 binary, unchanged. Neither side's frames queue in the engine: each is sent before the next is read. When
 the app's side closes, the caller receives the engine's `{"type": "end", "job_id", "reason"}`, with the

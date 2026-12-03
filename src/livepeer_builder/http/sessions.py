@@ -126,19 +126,17 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
         an accepted socket begins with the engine's ``start`` frame and, unless its caller left, ends
         with its ``end`` frame. Every other frame is the app's or the caller's, as it was sent."""
         try:
-            actor = await socket_actor(engine, websocket)
-            session = await engine.sessions.get(actor, session_id)
+            actor = await socket_actor(engine, websocket)  # jobs.run alone, as the HTTP proxy asks (no get)
             socket = await engine.sessions.connect(actor, session_id, to_the_app(websocket, "GET", b""))
         except EngineError as refused:
             await refuse(websocket, describe(refused))
             return
         try:
             await websocket.accept(subprotocol=socket.protocol)
-            await websocket.send_json(
-                {"type": "start", "job_id": str(session.job_id), "session_id": str(session.id)}
-            )
+            job_id = str(session_id)  # a session's id is its job's (Session)
+            await websocket.send_json({"type": "start", "job_id": job_id, "session_id": job_id})
             if await relayed(websocket, socket):  # the app's side closed: by the app, or as the session ended
-                end = {"type": "end", "job_id": str(session.job_id), "reason": socket.ending or "app_closed"}
+                end = {"type": "end", "job_id": job_id, "reason": socket.ending or "app_closed"}
                 with contextlib.suppress(WebSocketDisconnect, RuntimeError):  # the caller may have left too
                     await websocket.send_json(end)
                     await websocket.close(code=closing_code(socket))

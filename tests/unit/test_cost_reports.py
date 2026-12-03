@@ -277,10 +277,19 @@ async def test_the_events_feed_answers_501_naming_the_hold(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext
 ) -> None:  # the feed stays held in M3 (decision of 21 October, item 4; D60)
     engine = await make_engine()
+    reader = alice.model_copy(update={"permissions": alice.permissions | {"events.read"}})
     with pytest.raises(NotImplementedInMilestone) as held:
-        await engine.events.after(alice, 0)
+        await engine.events.after(reader, 0)
     assert held.value.milestone == "held" and held.value.ticket == "ISS-18"
-    key = await engine.keys.issue(admin, kind="actor", actor_id="alice", operation_ref="issue-events")
+    with pytest.raises(AccessDenied):  # the permission first (ISS-29): an actor key holds no events.read
+        await engine.events.after(alice, 0)
+    key = await engine.keys.issue(
+        admin,
+        kind="actor",
+        actor_id="alice",
+        operation_ref="issue-events",
+        permissions=frozenset({"events.read"}),
+    )
     app = create_app(engine, manage_lifecycle=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
         answer = await client.get("/v1/events", headers={"Authorization": f"Bearer {key.token}"})

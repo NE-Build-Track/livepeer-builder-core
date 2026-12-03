@@ -278,7 +278,8 @@ async def test_every_name_a_route_declares_is_read_as_before(
     page = await get(NAMED + "/usage", params={"cursor": "", "limit": "1"}, headers=desk.admin)
     assert page.status_code == 200
     assert (
-        await get("/v1/events", params={"after": "0", "limit": "1"}, headers=desk.alice)
+        # the admin, who may read events: the feed checks the permission before its 501 (ISS-29)
+        await get("/v1/events", params={"after": "0", "limit": "1"}, headers=desk.admin)
     ).status_code == 501
 
 

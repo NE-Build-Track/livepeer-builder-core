@@ -1,0 +1,134 @@
+# REST contract
+
+Every operation the engine's REST service serves, with the facade call it makes, the permission the
+service checks, where it is served and what it answers (ISS-29). The facade is the same engine an
+application embeds, so an operation and its facade call share one behavior: the same access policy and
+ownership rules ([access.md](access.md)), the same repeat rules ([engine.md](engine.md#idempotency)) and
+the same errors. `tests/structure/test_rest_coverage.py` keeps this document equal to the routes the
+engine serves in each role and to every facade member: a route or a facade member with no row fails it.
+
+**Errors.** Every error answer is an RFC 9457 problem with a stable `code`
+([engine.md](engine.md#problems)). Each row names the codes particular to its operation. Any operation
+may also answer `not_authenticated` (401), `access_denied` (403), `validation_failed` (422),
+`request_too_large` (413, a body over the limit) and `internal` (500). An operation that takes an id
+of an engine-owned record answers `not_found` (404) when that id is not there or not the caller's
+(D44): a job, an access key read, an actor's allocation. A missing key on revoke or rotate, and a
+grant the provider does not hold, are not that code; those rows name their own. A JWT check whose
+signing keys cannot be read is `identity_unavailable`. A payment write that may already have left,
+or a command past the ledger's budget, is `provider_outcome_unknown`; a provider that was never
+reached is `provider_unavailable`.
+
+**Permissions** are the access policy's operations ([access.md](access.md)). A route of a tenant's own
+(no tenant in its path) takes the tenant from the credential and refuses a clearinghouse admin; a route
+that names a tenant is the clearinghouse admin's and refuses a tenant credential (D87 point 3).
+
+**Versioning.** Every route is under `/v1`. Within `/v1` a change is additive: a new route, a new
+optional member or field, a new code or enum value, all of which a client tolerates. Until the M5 release
+(ISS-38) a breaking change needs a decision record and a re-pin of the consumers, and is listed under
+[breaking changes](#breaking-changes); after it, a changed resource gets a `/v2` path.
+
+## Health
+
+| Operation | Facade | Permission | Served by | Success | Codes |
+| --- | --- | --- | --- | --- | --- |
+| `GET /readyz` | `health` | none | every role and listener | 200; 503 while not ready, with the same body | |
+
+## Work routes
+
+Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITECTURE.md#the-two-halves)).
+
+| Operation | Facade | Permission | Success | Codes |
+| --- | --- | --- | --- | --- |
+| `GET /v1/offerings` | `discovery.offerings` | none: the public catalog (D51) | 200 `Offering[]` | |
+| `GET /v1/runners` | `discovery.runners` | `discover` | 200 `Runner[]` | |
+| `POST /v1/jobs` | `jobs.run`; `jobs.streaming.stream` with `?stream=true` or `Accept: text/event-stream`; `jobs.submit` with `mode="async"` | `jobs.run` | the runner's own status and body; a stream as it arrives; 202 `Job` for an async job, 200 with `Idempotent-Replayed` for a repeat | `job_failed`, `operation_exists`, `operation_in_progress`, `operation_conflict`, `no_capacity`, `invalid_request` |
+| `GET /v1/jobs` | `jobs.list_jobs` | `jobs.read` | 200 `Job[]`, newest first | |
+| `GET /v1/jobs/{job_id}` | `jobs.get` | `jobs.read` | 200 `Job` | `not_found` |
+| `POST /v1/jobs/{job_id}/cancel` | `jobs.cancel` | `jobs.run` | 200 `Job` | `not_found`, `job_not_queued` |
+| `GET /v1/jobs/{job_id}/result` | `jobs.result` | `jobs.read`, the job's own actor only | 200, the stored bytes and content type | `not_found`, `job_not_finished`, `job_failed`, `result_expired` |
+| `POST /v1/jobs/{job_id}/usage` | `jobs.report_usage` | `jobs.run` | 200 `Job` | `not_found`, `invalid_request` |
+| `GET /v1/jobs/{job_id}/cost` | `costs.for_job` | `costs.read` | 200 `JobCost` | `not_found` |
+| `GET /v1/costs/summary` | `costs.summary` | `costs.read` | 200 `CostSummary` | `invalid_request` |
+| `GET /v1/costs/projections` | `costs.recent` | `costs.read` | 200 `JobCost[]` | |
+| `GET /v1/costs/reconciliation` | `costs.reconcile` | `admin.read` | 200 `Reconciliation`. An unreachable spent read is still 200, with `provider_spent` null | `not_found`, `provider_unavailable`, `provider_error`, `provider_rejected` |
+| `POST /v1/costs/sync` | `costs.sync_now` | `admin.costs` | 200 `SyncReport` | `provider_unavailable`, `provider_error`, `cursor_mismatch` |
+| `GET /v1/allowance` | `payments.allowance` | `costs.read` | 200 `Allowance` | `not_found`, `provider_unavailable`, `provider_rejected`, `provider_error` |
+| `GET /v1/events` | `events.after` | `events.read` | 200 `EventPage` (ISS-46) | `not_implemented` until ISS-46 |
+| `POST /v1/sessions` | `sessions.open` | `jobs.run` | 201 `Session` (ISS-27) | `not_implemented` until ISS-27 |
+| `GET /v1/keys` | `keys.list_keys` | `admin.read` | 200 `AccessKey[]` | |
+| `POST /v1/keys` | `keys.issue` | `admin.keys` | 201 `IssuedKey` | `operation_conflict`, `invalid_request` |
+| `GET /v1/keys/{key_id}` | `keys.get` | `admin.read` | 200 `AccessKey` | `not_found` |
+| `POST /v1/keys/{key_id}/revoke` | `keys.revoke` | `admin.keys` | 204 | `invalid_request` |
+| `POST /v1/keys/{key_id}/rotate` | `keys.rotate` | `admin.keys` | 201 `IssuedKey` | `invalid_request`, `operation_conflict` |
+
+## Clearinghouse routes
+
+Served by an engine in its `both` or `clearinghouse` role. A clearinghouse has a public and a private
+listener (D84 point 4); an engine in its `both` role serves every route on its one listener. The tenant's
+own routes are on the public listener, the clearinghouse admin's on the private one.
+
+| Operation | Facade | Permission | Listener | Success | Codes |
+| --- | --- | --- | --- | --- | --- |
+| `GET /v1/clearinghouse/discovery` | `runner_list.document` | `admin.read`: a clearinghouse admin, a tenant admin, or an auditor | both | 200, livepeer/node's discovery document | `runner_list_unread` |
+| `GET /v1/clearinghouse/grant` | `payments.tenants.grant` | `admin.read` | public | 200 `TenantGrant` | `provider_rejected`, `provider_unavailable` |
+| `GET /v1/clearinghouse/usage` | `payments.usage.page` | `admin.read` | public | 200 `UsagePage` | `cursor_mismatch`, `provider_error`, `provider_unavailable` |
+| `GET /v1/clearinghouse/actors` | `payments.list_actors` | `admin.read` | public | 200 `KnownActor[]` | |
+| `GET /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.get_allocation` | `admin.read` | public | 200 `AllocationRead` | `not_found` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.allot`, `payments.allot_for_delivery` | `admin.allocations` | public | 201 `ActorAllocation`; at a standalone clearinghouse `DeliveredAllocation`, with the key handed over once | `already_allotted`, `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `secret_reference_not_kept` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation/top-up` | `payments.top_up` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation/status` | `payments.set_status` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `invalid_request`, `provider_rejected` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation/rotate-payment-key` | `payments.rotate_payment_key`, `payments.rotate_for_delivery` | `admin.allocations` | public | 200 `ActorAllocation` or `DeliveredAllocation` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `provider_outcome_unknown`, `secret_reference_not_kept` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation/revoke` | `payments.revoke` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `provider_rejected` |
+| `GET /v1/clearinghouse/keys` | `keys.list_keys` | `admin.read` | public | 200 `AccessKey[]` | |
+| `POST /v1/clearinghouse/keys` | `keys.issue` | `admin.keys` | public | 201 `IssuedKey` | `operation_conflict`, `invalid_request` |
+| `GET /v1/clearinghouse/keys/{key_id}` | `keys.get` | `admin.read` | public | 200 `AccessKey` | `not_found` |
+| `POST /v1/clearinghouse/keys/{key_id}/revoke` | `keys.revoke` | `admin.keys` | public | 204 | `invalid_request` |
+| `POST /v1/clearinghouse/keys/{key_id}/rotate` | `keys.rotate` | `admin.keys` | public | 201 `IssuedKey` | `invalid_request`, `operation_conflict` |
+| `GET /v1/clearinghouse/tenants` | `payments.tenants.list_tenants` | `admin.tenants` | private | 200 `TenantGrant[]` | `provider_unavailable`, `provider_rejected`, `provider_error` |
+| `POST /v1/clearinghouse/tenants` | `payments.tenants.onboard` | `admin.tenants` | private | 201 `OnboardedTenant` | `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `provider_outcome_unknown` |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/status` | `payments.tenants.set_status` | `admin.tenants` | private | 200 `TenantState` | `invalid_request`, `operation_*`, `provider_rejected` |
+| `GET /v1/clearinghouse/tenants/{tenant_id}/grant` | `payments.tenants.grant` | `admin.read` | private | 200 `TenantGrant` | `provider_rejected`, `provider_unavailable` |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/grant/top-up` | `payments.top_up_grant` | `admin.tenants` | private | 204 | `invalid_request`, `operation_*`, `provider_rejected` |
+| `GET /v1/clearinghouse/tenants/{tenant_id}/usage` | `payments.usage.page` | `admin.read` | private | 200 `UsagePage` | `cursor_mismatch`, `provider_error`, `provider_unavailable` |
+| `GET /v1/clearinghouse/tenants/{tenant_id}/actors` | `payments.list_actors` | `admin.read` | private | 200 `KnownActor[]` | |
+| `GET /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation` | `payments.get_allocation` | `admin.read` | private | 200 `AllocationRead` | `not_found` |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation` | `payments.allot`, `payments.allot_for_delivery` | `admin.allocations` | private | as the tenant's own route | as the tenant's own route |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation/top-up` | `payments.top_up` | `admin.allocations` | private | 200 `ActorAllocation` | as the tenant's own route |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation/status` | `payments.set_status` | `admin.allocations` | private | 200 `ActorAllocation` | as the tenant's own route |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation/rotate-payment-key` | `payments.rotate_payment_key`, `payments.rotate_for_delivery` | `admin.allocations` | private | as the tenant's own route | as the tenant's own route |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation/revoke` | `payments.revoke` | `admin.allocations` | private | 200 `ActorAllocation` | `not_found`, `provider_rejected` |
+| `GET /v1/clearinghouse/tenants/{tenant_id}/keys` | `keys.list_keys` | `admin.read` | private | 200 `AccessKey[]` | |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/keys` | `keys.issue` | `admin.keys` | private | 201 `IssuedKey` | `operation_conflict`, `invalid_request` |
+| `GET /v1/clearinghouse/tenants/{tenant_id}/keys/{key_id}` | `keys.get` | `admin.read` | private | 200 `AccessKey` | `not_found` |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/keys/{key_id}/revoke` | `keys.revoke` | `admin.keys` | private | 204 | `invalid_request` |
+| `POST /v1/clearinghouse/tenants/{tenant_id}/keys/{key_id}/rotate` | `keys.rotate` | `admin.keys` | private | 201 `IssuedKey` | `invalid_request`, `operation_conflict` |
+| `GET /v1/clearinghouse/wallet` | `payments.wallet.report` | `admin.tenants` | private | 200 `WalletReport` | `provider_unavailable`, `provider_rejected`, `provider_error` |
+
+`operation_*` on a ledger command is `operation_in_progress` (while its record is `started`) and
+`operation_conflict` (a different body under the same reference); a finished same-body repeat is the
+recorded result with `Idempotent-Replayed` ([engine.md](engine.md#idempotency)). `operation_exists` is
+the immediate `POST /v1/jobs` case alone: a job that ran cannot be replayed, so it keeps its own row.
+Key issue and rotate write their record `done` in one transaction, so they answer `operation_conflict`
+only and spell it out rather than use this shorthand.
+
+## Facade members with no route
+
+| Facade member | Why |
+| --- | --- |
+| `start`, `stop` | The lifecycle of an embedded engine. `lpb serve` starts and stops the service's own |
+| `discovery.candidates` | Internal: the runners a job may be sent to, after the job service's own policy check |
+| `keys.bootstrap_admin` | The first admin key, issued by `lpb bootstrap-admin` on the host, never over the network |
+| `sessions.close` | ISS-27 adds its route with the session routes |
+| `payments.get_actor` | The engine's record of an actor's allocation, with no provider call: an embedded application's read. Over REST the allocation route answers the record with its amounts (`payments.get_allocation`) |
+
+## Breaking changes
+
+Each breaking change to `/v1`, with its decision. The consumers re-pin with the release that makes it.
+
+| Change | Decision | Where |
+| --- | --- | --- |
+| Error answers are RFC 9457 problems: `error` is `detail`, the content type is `application/problem+json`, a 422 lists its fields under `errors`, and a failed job's `Retry-After` follows its `recovery` | D72 point 2 (ISS-29) | [upgrade notes](index.md#upgrading-to-rfc-9457-problems-iss-29) |
+| A query name a route does not declare is a 422 on every route | #158, #205 | [upgrade notes](index.md#upgrading-to-query-names-that-are-refused-158) |
+| Tenants at the clearinghouse; a tenant's routes take the tenant from the credential | D83, D87 (ISS-31, #165, #185) | [upgrade notes](index.md#upgrading-to-a-tenants-routes-that-name-no-tenant) |
+| The work routes and the clearinghouse routes are separate sets; the admin routes move under `/v1/clearinghouse` and `/v1/keys` | D84 (ISS-31, #164) | [upgrade notes](index.md#upgrading-to-the-work-routes-and-the-clearinghouse-routes) |
+| Routes, classes and settings in the domain language | D83 (ISS-31, #163) | [upgrade notes](index.md#upgrading-to-the-domain-language-names) |

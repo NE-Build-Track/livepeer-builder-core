@@ -355,8 +355,9 @@ answered as a repeat of the first. Send a real reference, or leave the field out
 | no reference given | Runs it | yes |
 
 Every 409 for a job carries the job's id in `Livepeer-Job-Id`. Admin commands (allot, top up,
-grants, rotations, keys) use the same codes, with the command in the body instead of a job: see
-[payments.md](payments.md#repeat-safe-commands). `OperationInProgress` is an `OperationExists`, so
+grants, rotations) use the same codes, with the command in the body instead of a job: see
+[payments.md](payments.md#repeat-safe-commands). Key issue and rotate write their record `done` in
+one transaction, so a different body is `operation_conflict` only. `OperationInProgress` is an `OperationExists`, so
 a caller that catches `OperationExists` keeps working; branch on `code` to tell them apart.
 
 **Never reached a runner** is a closed list. The job failed before dispatch (`no_offering`,
@@ -1041,7 +1042,8 @@ whose cost grows while it is open (the same payment session, many signings), so 
 `corrected`. Limits: `max_duration_s`, `idle_timeout_s`, and concurrent sessions per actor.
 Funding lives in the engine process, so an engine restart lets the session lapse. Persistent
 sessions are distinct from continuous media streaming, which is stretch scope. Today
-`POST /v1/sessions` answers 501.
+`POST /v1/sessions` answers 501, after the caller's `jobs.run` permission is checked (ISS-29): a caller
+without it is refused 403.
 
 **A job never reaches a persistent runner** (ISS-27, defect P1). A persistent runner's `url` is its
 orchestrator's reserve route, so immediate, streamed and queued jobs leave every runner whose `mode` is

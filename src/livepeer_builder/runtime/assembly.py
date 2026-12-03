@@ -227,6 +227,14 @@ def _discovery_source(settings: EngineSettings, stack: contextlib.AsyncExitStack
     return http_source
 
 
+def _checked[T](part: T, policy: AccessPolicy) -> T:
+    """A reserved placeholder bound to the engine's final policy, which it checks before its 501 (ISS-29);
+    a supplied implementation as it is."""
+    if isinstance(part, ReservedEventFeed | ReservedSessions):
+        return part.checked_by(policy)  # type: ignore[return-value]
+    return part
+
+
 def _supplied[T](part: T | _Unset, default: Callable[[], T]) -> T:
     """The part the caller supplied, or its default, which is built only when none was supplied."""
     return default() if isinstance(part, _Unset) else part
@@ -392,8 +400,8 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         keys=keys,
         runner_list=runner_list,
         admission=admission,
-        events=parts.events,
-        sessions=parts.sessions,
+        events=_checked(parts.events, parts.policy),
+        sessions=_checked(parts.sessions, parts.policy),
         own_authenticators=len(parts.authenticators),
     )
 

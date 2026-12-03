@@ -8,8 +8,10 @@ name it; a stopped reservation forwards nothing, and a reply streaming when it s
 """
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 
+import aiohttp
 import pytest
 from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestServer
@@ -17,9 +19,11 @@ from aiohttp.test_utils import TestServer
 from livepeer_builder.adapters.reservation import SdkReservation
 from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.contracts import ProxiedRequest
-from livepeer_builder.errors import SessionAppUnavailable
+from livepeer_builder.contracts.sessions import from_app
+from livepeer_builder.errors import InvalidRequest, SessionAppUnavailable
 
 RELEASE = web.AppKey("release", asyncio.Event)
+CALLS = web.AppKey("calls", dict[str, int])
 
 
 async def echo(request: web.Request) -> web.Response:
@@ -60,6 +64,41 @@ async def socket(request: web.Request) -> web.WebSocketResponse:
             await answer.send_str(message.data)
         elif message.type == WSMsgType.BINARY:
             await answer.send_bytes(message.data)
+
+
+async def seen(request: web.Request) -> web.Response:
+    """What reached the app: the request target as sent, and the headers the proxy may have added."""
+    calls = request.app[CALLS]
+    calls[request.path] = calls.get(request.path, 0) + 1
+    said = {
+        "target": request.raw_path,
+        "content_type": request.headers.get("Content-Type"),
+        "cookie": request.headers.get("Cookie"),
+    }
+    return web.json_response(said, headers={"Set-Cookie": "runner=1; Path=/"})
+
+
+async def calls(request: web.Request) -> web.Response:
+    return web.json_response(request.app[CALLS])
+
+
+async def drops_first(request: web.Request) -> web.Response:
+    """Drops the connection before any answer the first time, as a runner restarting would."""
+    calls = request.app[CALLS]
+    calls[request.path] = calls.get(request.path, 0) + 1
+    if calls[request.path] == 1 and request.transport is not None:
+        request.transport.close()
+    return web.Response(text="done")
+
+
+async def breaks_off(request: web.Request) -> web.StreamResponse:
+    """Begins a chunked answer, then the connection drops: the body is not complete."""
+    answer = web.StreamResponse(headers={"Content-Type": "application/json"})
+    await answer.prepare(request)
+    await answer.write(b'{"half": ')
+    await asyncio.sleep(0.05)
+    if request.transport is not None:
+        request.transport.close()
     return answer
 
 
@@ -68,10 +107,16 @@ async def app_url() -> AsyncIterator[tuple[str, asyncio.Event]]:
     app = web.Application()
     release = asyncio.Event()
     app[RELEASE] = release
+    app[CALLS] = {}
     app.router.add_route("*", "/app/echo", echo)
     app.router.add_get("/app/events", events)
     app.router.add_get("/app/moved", moved)
     app.router.add_get("/app/socket", socket)
+
+    app.router.add_route("*", "/app/seen{tail:.*}", seen)
+    app.router.add_put("/app/drops", drops_first)
+    app.router.add_get("/calls", calls)
+    app.router.add_get("/app/breaks", breaks_off)
     server = TestServer(app, host="127.0.0.1")
     await server.start_server()
     try:
@@ -189,3 +234,83 @@ async def test_an_upgrade_the_app_refuses_or_cannot_answer_is_unavailable(
         await gone.connect(ProxiedRequest(method="GET", path="/socket"))
     assert "127.0.0.1" not in str(unavailable.value)
     await gone.stop()
+
+
+async def said(reply: object) -> dict[str, object]:
+    return json.loads(await body_of(reply))  # type: ignore[no-any-return]
+
+
+async def test_the_target_is_sent_as_the_caller_wrote_it(app_url: tuple[str, asyncio.Event]) -> None:
+    """Built as a runner call's address is (#113, C3): an escape is never decoded on the way, and a ``#``
+    in the query is part of the query, not the start of a fragment that would drop the rest."""
+    proxy = reservation(app_url[0])
+    reply = await proxy.forward(ProxiedRequest(method="GET", path="/seen/%2ehidden", query="a=1#rest"))
+    assert (await said(reply))["target"] == "/app/seen/%2ehidden?a=1%23rest"
+
+
+async def test_a_target_that_cannot_be_sent_is_refused_without_naming_the_app(
+    app_url: tuple[str, asyncio.Event],
+) -> None:
+    proxy = reservation(app_url[0])
+    unsendable = ProxiedRequest(method="GET", path="/seen").model_copy(update={"path": "/\ud800"})
+    with pytest.raises(InvalidRequest) as refused:
+        await proxy.forward(unsendable)
+    assert "127.0.0.1" not in str(refused.value) and "/app" not in str(refused.value)
+
+
+async def test_no_cookie_is_kept_between_requests(app_url: tuple[str, asyncio.Event]) -> None:
+    """The proxy passes no ``Set-Cookie`` back and no ``Cookie`` on, so it keeps none of its own either:
+    the next request carries only the headers its caller sent (a host name, which a jar would trust)."""
+    proxy = reservation(app_url[0].replace("127.0.0.1", "localhost"))
+    for _ in range(2):
+        answer = await said(await proxy.forward(ProxiedRequest(method="GET", path="/seen")))
+        assert answer["cookie"] is None
+
+
+async def test_a_request_goes_out_once_when_its_connection_drops(app_url: tuple[str, asyncio.Event]) -> None:
+    """aiohttp sends a GET, PUT or DELETE again when the connection drops before the answer. A proxied
+    request is the caller's one attempt: it is unavailable, and the app saw it once."""
+    proxy = reservation(app_url[0])
+    with pytest.raises(SessionAppUnavailable):
+        await proxy.forward(ProxiedRequest(method="PUT", path="/drops", body=b"x"))
+    calls: dict[str, int] = await calls_of(app_url[0])
+    assert calls.get("/app/drops") == 1
+
+
+async def test_a_body_without_a_type_gets_none_added(app_url: tuple[str, asyncio.Event]) -> None:
+    proxy = reservation(app_url[0])
+    answer = await said(await proxy.forward(ProxiedRequest(method="POST", path="/seen", body=b"raw")))
+    assert answer["content_type"] is None
+
+
+async def test_a_body_the_app_breaks_off_is_not_a_complete_one(app_url: tuple[str, asyncio.Event]) -> None:
+    """A dropped connection after the answer began is not the end of the body: it is unavailable, so the
+    caller's response is cut off and not closed as if the app had finished (as a job stream's is)."""
+    reply = await reservation(app_url[0]).forward(ProxiedRequest(method="GET", path="/breaks"))
+    chunks = reply.chunks()
+    assert await anext(chunks) == b'{"half": '
+    with pytest.raises(SessionAppUnavailable):
+        await anext(chunks)
+
+
+async def calls_of(app_url: str) -> dict[str, int]:
+    async with (
+        aiohttp.ClientSession() as client,
+        client.get(app_url.removesuffix("/app") + "/calls") as answer,
+    ):
+        return await answer.json()  # type: ignore[no-any-return]
+
+
+def test_no_header_back_names_where_the_app_runs() -> None:
+    """``Via``, ``Forwarded`` and ``Alt-Svc`` carry a host, and an authentication challenge a realm URL: an
+    honest proxy in front of the app, or its 401, would hand the caller the runner's address (P2, D9)."""
+    sent = [
+        ("Via", "1.1 runner.internal:8000"),
+        ("Forwarded", "for=10.0.0.5;host=runner.internal"),
+        ("Alt-Svc", 'h3="runner.internal:443"'),
+        ("WWW-Authenticate", 'Bearer realm="http://10.0.0.5/app"'),
+        ("Proxy-Authenticate", 'Basic realm="runner.internal"'),
+        ("Set-Cookie2", "a=1"),
+        ("X-App", "kept"),
+    ]
+    assert from_app(sent) == (("x-app", "kept"),)

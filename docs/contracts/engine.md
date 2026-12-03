@@ -1111,12 +1111,18 @@ refused at once. The app receives `{app_url}{path}`, with the path as the caller
 job's path must be, the query as written (it is the app's: the route reads no query name of its own and
 refuses none), the body (bounded by `LPB_HTTP_MAX_REQUEST_BYTES`, as every `/v1/` body), and the caller's
 headers less its credentials (`Authorization`, `Cookie`, API keys), the connection's framing,
-`Forwarded`, `X-Forwarded-*` and `Livepeer-*`. The caller receives the app's own status, its headers less
-framing, `Set-Cookie`, `Server` and any that may name an address (`Location`, `Content-Location`,
-`Link`, `Refresh`; P2), and its body as it arrives, an event stream included; nothing is decompressed and
-no redirect is followed. The engine answers for itself only before the app does: 404 for a session that is
-not the caller's or not open, 400 for a path that is not normal, 502 `session_app_unavailable` for an app
-it cannot connect to (the session stays open). Traffic restarts the idle timer, and no idle ending comes
+`Forwarded`, `X-Forwarded-*` and `Livepeer-*`. The target is sent as written, as a runner call's is
+(#113, C3): nothing in it is decoded or resolved on the way, and a `#` in the query is part of the query.
+The proxy keeps no cookie of its own, sends each request once (never again on a dropped connection), and
+adds no `Content-Type` to a body that had none. The caller receives the app's own status, its headers less
+framing, `Set-Cookie`, `Set-Cookie2`, `Server` and any that may name an address or realm (`Location`,
+`Content-Location`, `Link`, `Refresh`, `Via`, `Forwarded`, `Alt-Svc`, `WWW-Authenticate`,
+`Proxy-Authenticate`; P2), and its body as it arrives, an event stream included; nothing is decompressed
+and no redirect is followed. An answer the app breaks off ends without its closing chunk, so the caller
+sees a cut transfer and not a short complete body, as with a job stream. The engine answers for itself
+only before the app does: 404 for a session that is not the caller's or not open, 400 for a path that is
+not normal or a target that cannot be sent as written, 502 `session_app_unavailable` for an app it cannot
+connect to (the session stays open). Traffic restarts the idle timer, and no idle ending comes
 while an answer streams: the timer counts from the end of the last one. When the session ends, an answer
 still streaming ends there.
 

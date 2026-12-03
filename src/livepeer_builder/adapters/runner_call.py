@@ -204,23 +204,19 @@ class PaidRequest:
             raise
         return SdkRunnerStream(session, response, funding, self._events)
 
-    async def _note_connected(self, *_args: object, **_kwargs: object) -> None:
-        """The runner connection exists. The trace signal only accepts a coroutine.
-
-        This must not await. It runs inside aiohttp's ``TCPConnector.connect``, after the transport
-        exists and before that transport replaces the placeholder. An await there lets the first-byte
-        deadline cancel the task and drop the new connection unclosed.
-        """
+    def _note_connected(self, *_args: object, **_kwargs: object) -> asyncio.Future[None]:
+        """Already-done future: awaiting it inside TCPConnector.connect does not yield."""
         self.connected = True
+        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        done.set_result(None)
+        return done
 
     def _session(self, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:
         trace = aiohttp.TraceConfig()
         trace.on_connection_create_end.append(self._note_connected)
         trace.on_connection_reuseconn.append(self._note_connected)
         session = aiohttp.ClientSession(
-            timeout=timeout,
-            auto_decompress=not self._return_http_errors,
-            trace_configs=[trace],
+            timeout=timeout, auto_decompress=not self._return_http_errors, trace_configs=[trace]
         )
         # aiohttp sends an idempotent request again when a reused connection drops; a paid request
         # carries a payment, so it goes out once (tests/unit/test_native_runner_call.py).

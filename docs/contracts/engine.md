@@ -413,7 +413,7 @@ the last kind alone.
 
 | `Failure.kind` | `reason` | Payment possible? | REST status | What it means · what to do |
 | --- | --- | --- | --- | --- |
-| `no_offering` | | no | 404 | No runner serves the app, or only persistent runners do: a job is never sent to a persistent runner, whose address reserves a paid session, so use a [session](#persistent-sessions) for such an app (ISS-27). Check the name against `GET /v1/offerings`; nothing ran, so the same `operation_ref` runs again. A queued async job is not failed because no runner is listed when a worker reaches it: it waits ([running](#running)) |
+| `no_offering` | | no | 404 | No runner serves the app, or only persistent runners do: a job is never sent to a persistent runner, whose address reserves a paid session, so a job for such an app is not served yet: use a [session](#persistent-sessions) (ISS-27). Check the name against `GET /v1/offerings`; nothing ran, so the same `operation_ref` runs again. A queued async job is not failed because no runner that takes jobs is listed when a worker reaches it: it waits ([running](#running)) |
 | `no_capacity` | | no | 503 + `Retry-After` | Every runner for the app advertises zero capacity, and the job would pay each of them. Nothing was tried and nothing was signed: an attempt on a full priced runner can cost a ticket, because livepeer/node before v1.0.7 asks for payment before it checks capacity (#114, C17; [discovery.md](discovery.md#advertised-capacity)). Retry after the header, with the same `operation_ref`. An unpaid job tries such runners anyway, since advertised capacity can lag, and fails `refused` if they all refuse. The engine's own admission limits are not this kind: a full engine or app raises `NoCapacity`, 503 + `Retry-After`, before any job is written. A queued async job is not failed for this either: it waits, and `no_capacity` is how it ends when it was not dispatched within `LPB_ASYNC_QUEUE_TTL_S`, whatever it waited for ([running](#running)) |
 | `not_provisioned` | | no | 402 | The actor has no allocation. An operator allots one; retrying alone does not help. Then the same `operation_ref` runs again |
 | `unreachable` (no runner could be connected to) | `not_connected` | no | 503 + `Retry-After` | Every attempt failed to connect: a name that did not resolve, a refused connection, a failed TLS handshake or a stream's connect timeout (D71 Q2). Nothing was sent, so nothing ran, and the same `operation_ref` dispatches again. The attempts' outcome is `not_connected`. When any attempt may have sent its request (`unreachable`, `timeout`), the job has no reason and reads as the next row. Jobs from before ISS-28 read `unreachable` with no reason |
@@ -522,7 +522,8 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `no_capacity` | 503 + `Retry-After` | The engine's own admission limits are full |
 | `session_app_unavailable` | 502 | A session's app could not be reached through its proxy; the session stays open ([persistent sessions](#persistent-sessions)) |
 | `cursor_mismatch` | 400 | A usage cursor the provider refuses for this tenant |
-| `provider_unavailable` | 503 | The payment provider could not be reached, or its outcome is unknown |
+| `provider_unavailable` | 503 | The payment provider could not be reached. Nothing was sent |
+| `provider_outcome_unknown` | 503 | A command was sent and no answer says whether it was applied. Repeat the same `operation_ref` |
 | `provider_rejected` | the provider's 400, 404, 409 or 422 | The payment provider refused the request |
 | `provider_error` | 502 | Any other provider answer the engine cannot use |
 | `secret_reference_not_kept` | 500 | The secret store's reference cannot be stored; `detail` says what to do ([payments.md](payments.md#the-key-an-enterprises-engine-is-handed)) |
@@ -574,8 +575,10 @@ The admission slot is held until the stream ends.
 | `idle_timeout_s` | 60 s | The longest gap between chunks once data flows. `null` turns it off. |
 
 `first_byte_timeout_s` and `idle_timeout_s` measure the runner's silence, so they count only while
-the caller waits for data; a slow reader is not the runner's fault. A timeout never fails over to
-another runner, paid or not, exactly as for `run`. The Live Runner transport enforces the first-byte
+the caller waits for data; a slow reader is not the runner's fault. A timeout after a connection
+exists never fails over to another runner, paid or not, exactly as for `run`. A first-byte deadline
+that fires before any connection exists is `not_connected` and does fail over
+([failures](#failures), D71 Q2). The Live Runner transport enforces the first-byte
 limit itself and keeps the sessions signed so far: a timeout after the signer's payment was validated
 has `payment_sent=True` (job `uncertain`). A timeout or other non-refusal during signing leaves the
 stored manifest `unknown`, and the cost stays `pending` until usage matches it; the job is
@@ -592,7 +595,8 @@ cannot know.
 | The runner closes the stream normally | `succeeded` (a `ResultRef` for the bytes received) | `succeeded` |
 | The caller calls `complete()` (D38) | `succeeded` (a `ResultRef` for the bytes the caller read, not the engine's read-ahead) | `succeeded` |
 | The runner fails mid-stream (reset, 5xx trailer) | `http` or `unreachable`, `payment_sent` as known | `uncertain` when paid, else `failed` |
-| A deadline above runs out | `timeout`; `payment` / `signer_unavailable` when the first-byte deadline runs out during signer identity, before any runner is asked (nothing was signed, D58 (4)); `payment_unknown` when it runs out while signing | `uncertain` when paid or `payment_unknown`, else `failed` |
+| A deadline above runs out after a connection exists | `timeout`; `payment` / `signer_unavailable` when the first-byte deadline runs out during signer identity, before any runner is asked (nothing was signed, D58 (4)); `payment_unknown` when it runs out while signing | `uncertain` when paid or `payment_unknown`, else `failed`. No failover |
+| The first-byte deadline fires before a connection exists | `not_connected` | Unpaid: fail over. The job is `unreachable` / `not_connected` and `retry` when every attempt is that. Paid: `uncertain`, and it is not tried again (D71 Q2) |
 | The caller calls `aclose()`, leaves `async with` before the end, or stops iterating (`break`, `return`, an error in the loop) | `abandoned`, at once | `uncertain` when paid, else `failed` (D30, D40) |
 | The caller is cancelled, or calls `disconnected()` because its HTTP client went away | `succeeded` if the runner ends the stream within `LPB_STREAM_SETTLE_S` (the `ResultRef` then includes what it sent in that window); `http` or `unreachable` if the runner fails inside that window; else `abandoned` | `succeeded`; for a runner failure or `abandoned`, `uncertain` when paid, else `failed` (D38) |
 | `engine.stop()` while the stream is open | `abandoned` after `LPB_STREAM_DRAIN_TIMEOUT_S`; ends already being written finish first (D36) | `uncertain` when paid, else `failed` |
@@ -657,9 +661,10 @@ runner's body unbuffered, with `Livepeer-Job-Id` in the headers.
 **Transports:** streaming needs a `StreamingRunnerTransport` (`open` beside `call`). The SDK
 transport implements it. With a transport that has no `open`, `jobs.streaming` is `None` in-process and
 the REST streaming route answers 400 (D33).
-`open` must honour `request.first_byte_timeout_s` and raise `RunnerCallError("timeout")` with the
-payment evidence so far; a deadline during signer identity, before the runner is asked, is `payment` /
-`signer_unavailable` instead.
+`open` must honour `request.first_byte_timeout_s` and raise `RunnerCallError("timeout")` once a
+connection exists, or `RunnerCallError("not_connected")` when that deadline fires before any
+connection exists, with the payment evidence so far; a deadline during signer identity, before the
+runner is asked, is `payment` / `signer_unavailable` instead.
 
 ## Inputs and results in M3
 
@@ -927,18 +932,18 @@ owner is then answered:
 **A paid answer the engine could not store.** An answer larger than `LPB_ASYNC_RESULT_MAX_BYTES` is not
 stored: the job ends `failed`, `result_not_stored`, and its `ResultRef` keeps the answer's `size_bytes`
 and `sha256` with no `location`. The attempt keeps outcome `succeeded` and its payment, and its cost class
-is `failed_after_payment`, never billable: the cost follows the job (D69 (4)). The same holds when the
-transaction that ends the job fails: no bytes are stored, and the job ends as an immediate job that
-lost its end does, `runner_error` and `uncertain` when it was paid. It is never `succeeded` without its
-bytes. And the same holds when the engine stops between the runner's answer and that transaction: the
-next start ends the job `interrupted`.
+is `failed_after_payment`, never billable: the cost follows the job (D69 (4)). When the transaction
+that ends the job fails, no bytes are stored and the job is never `succeeded`. That lost end is the
+same one an immediate job records, and the same one the next start records when the engine stops
+between the runner's answer and that transaction: `interrupted` / `final_save_failed`, `uncertain`
+even when nothing was paid (G3, D71).
 
 **The cost rule.** An async job's owner reads the answer from where the engine stored it. So a
-`succeeded` attempt of an async job is `delivered` only when the job itself ended `succeeded`. On a
-job that ended any other way it is `failed_after_payment`, in each of the three cases above: the
-runner answered and was paid, so nothing about the charge is in doubt, and nobody can read the answer
-([payments.md](payments.md#cost-classification)). An immediate job's answer went to the caller that
-waited for it, and its cost is as before.
+`succeeded` attempt of an async job is `delivered` only when the job itself ended `succeeded`. When
+the answer was too large to store, the charge is `failed_after_payment`: the runner answered and was
+paid, so nothing about it is in doubt. When the job's end was lost (`final_save_failed`), the charge
+is `uncertain`, for an async job as well as an immediate one: the caller may never have had the answer
+(D71 (1), [payments.md](payments.md#cost-classification)).
 
 **A job's end that could not be written.** The end of a claimed job is the worker's to write. When the
 store refuses it (the database is away as the job finishes), the worker keeps the job, with its worker
@@ -946,7 +951,8 @@ and its slot, and writes the end again at its next steps, every `LPB_ASYNC_POLL_
 written (`jobs.async_end_failed` in the log each time it is not). No restart is needed, and the job
 is not left `running` once the store answers again. The worker keeps the job and its attempts for
 this, at most `LPB_ASYNC_WORKERS` of them, and never the runner's answer: an answer whose storing
-transaction failed is dropped, and the job ends `uncertain`, `runner_error`, as said above.
+transaction failed is dropped, and the job ends `uncertain`, `interrupted` / `final_save_failed`, as
+said above.
 
 **What the worker holds of an answer.** `LPB_ASYNC_RESULT_MAX_BYTES` also bounds the memory an async
 job's answer takes. The worker hands the limit to a transport that is a `BoundedRunnerTransport`
@@ -1120,10 +1126,14 @@ stored.
 
 **A job never reaches a persistent runner** (ISS-27, defect P1). A persistent runner's `url` is its
 orchestrator's reserve route, so immediate, streamed and queued jobs leave every runner whose `mode` is
-`persistent` out before their first attempt. An app that only persistent runners serve fails a job
-`no_offering`, unpaid and with nothing sent, and a queued job for it waits as one whose app no runner
-serves does ([running](#running)). A runner with no `mode`, or one the engine does not know, takes jobs
-as before. `GET /v1/offerings` and `GET /v1/runners` still list persistent runners.
+`persistent` out before their first attempt, and every runner at a URL that any record marks
+`persistent`, whatever the other records for that URL say. A `SelectionPolicy`'s answer is held to the same
+rule: a runner it returns that is persistent, or at such a URL, is never tried. An app that only
+persistent runners serve fails a job `no_offering`, unpaid and with nothing sent, and a queued job for it
+waits as one whose app no runner serves does ([running](#running)). This is for now: a job for a
+persistent app is to take the session path (D70 point 3), and is not served as a job until it does. A
+runner with no `mode`, or one the engine does not know, takes jobs as before. `GET /v1/offerings` and
+`GET /v1/runners` still list persistent runners.
 
 ## Deployment, performance and recovery assumptions
 

@@ -295,9 +295,9 @@ async def test_a_finish_that_fails_stores_no_bytes_and_the_paid_job_ends_uncerta
     admin: ActorContext,
 ) -> None:
     """The runner answered and was paid, and the write of the job's end failed. No bytes are stored
-    and the job is not ``succeeded``; it is ``uncertain``, as an immediate job that lost its end is.
-    Its owner cannot read the answer, so the payment is never billed as delivered: the cost follows
-    the job, as for an answer too large to store (D69 (4))."""
+    and the job is not ``succeeded``. It is the same lost end as an immediate job: ``interrupted`` /
+    ``final_save_failed``, ``uncertain`` even when nothing was paid (G3). The caller may never have
+    had the answer, so the cost is ``uncertain``, not ``delivered`` (D71 (1))."""
     engine = await make_engine(supply=EngineSupply(store=FailsOneFinish(store.engine)))
     await allot(engine, alice)
     transport.steps = [image(), image()]
@@ -305,13 +305,14 @@ async def test_a_finish_that_fails_stores_no_bytes_and_the_paid_job_ends_uncerta
 
     job = await engine.jobs.get(alice, job_id)
     assert job.failure is not None
-    assert (job.state, job.result, job.failure.kind, job.failure.payment_sent) == (
+    assert (job.state, job.result, job.failure.kind, job.failure.reason, job.failure.payment_sent) == (
         "uncertain",
         None,
-        "runner_error",
+        "interrupted",
+        "final_save_failed",
         True,
     )
-    assert job.failure.message == "engine error: OSError"
+    assert "recorded the job's end" in job.failure.message
     assert [a.outcome for a in job.attempts] == ["succeeded"]  # the runner did answer
     assert await engine.store.read_result(job_id, engine.clock.now()) is None
     with pytest.raises(JobFailed):
@@ -323,9 +324,7 @@ async def test_a_finish_that_fails_stores_no_bytes_and_the_paid_job_ends_uncerta
     usage.rows = [row("u1", "sess-1", "0.25", allocation=allocation, manifest="manifest-1")]
     await engine.costs.sync_now(admin)
     cost = await engine.costs.for_job(alice, job_id)
-    assert [(a.cost_class, a.fees.fee_eth) for a in cost.attempts] == [
-        ("failed_after_payment", Decimal("0.25"))
-    ]
+    assert [(a.cost_class, a.fees.fee_eth) for a in cost.attempts] == [("uncertain", Decimal("0.25"))]
     assert (cost.billable.fee_eth, cost.billable.row_count) == (Decimal(0), 0)  # nothing to bill
 
     usage.rows = []

@@ -94,6 +94,21 @@ async def test_a_job_no_runner_could_be_connected_to_is_retry_and_its_reference_
     assert len(transport.calls) == 3
 
 
+async def test_not_connected_after_an_attempt_that_may_have_sent_has_no_reason() -> None:
+    """The reason means every attempt failed to connect. An earlier ``unreachable`` may have sent its
+    request, so a later ``not_connected`` does not publish the reason or free the reference (D71 Q2)."""
+    transport = ScriptedTransport(steps=[lost(), not_connected()])
+    request = JobRequest(app=APP, max_attempts=2, operation_ref="order-3")
+    async with engine_offering(TWO_RUNNERS, transport) as engine:
+        with pytest.raises(JobFailed) as failed:
+            await engine.jobs.run(ALICE, request)
+        job = failed.value.job
+        assert job.failure is not None
+        assert (job.failure.kind, job.failure.reason, job.recovery) == ("unreachable", None, "check")
+        with pytest.raises(OperationExists):
+            await engine.jobs.run(ALICE, request)
+
+
 async def test_a_job_whose_request_may_have_gone_out_stays_check_and_its_reference_is_held() -> None:
     transport = ScriptedTransport(steps=[not_connected(), lost()])
     request = JobRequest(app=APP, max_attempts=2, operation_ref="order-2")

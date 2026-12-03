@@ -27,14 +27,15 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 REASONS_SINCE_0020 = frozenset({"released"})
-_PAGE = 500  # jobs read at a time while their failures are rewritten
+_PAGE = 500  # jobs read at a time on the way down
 
 
 def upgrade() -> None:
-    """Nothing to change: the reason is written from now on, and earlier jobs keep none."""
+    """Nothing to change: a stream the orchestrator releases is given the reason from now on."""
 
 
 def downgrade() -> None:
+    """``released`` back to no reason, which 0020 reads; the rest of each failure stays."""
     jobs = sa.table("lpb_jobs", sa.column("id", sa.String), sa.column("failure", sa.JSON))
     bind = op.get_bind()
     page = sa.select(jobs.c.id, jobs.c.failure).order_by(jobs.c.id).limit(_PAGE)
@@ -44,12 +45,12 @@ def downgrade() -> None:
         if not rows:
             return
         for job_id, failure in rows:
-            if _has_new_reason(failure):
+            if _released(failure):
                 bind.execute(
                     sa.update(jobs).where(jobs.c.id == job_id).values(failure=failure | {"reason": None})
                 )
         last = rows[-1][0]
 
 
-def _has_new_reason(failure: Any) -> bool:
+def _released(failure: Any) -> bool:
     return isinstance(failure, dict) and failure.get("reason") in REASONS_SINCE_0020

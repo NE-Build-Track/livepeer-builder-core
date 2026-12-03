@@ -355,8 +355,9 @@ answered as a repeat of the first. Send a real reference, or leave the field out
 | no reference given | Runs it | yes |
 
 Every 409 for a job carries the job's id in `Livepeer-Job-Id`. Admin commands (allot, top up,
-grants, rotations, keys) use the same codes, with the command in the body instead of a job: see
-[payments.md](payments.md#repeat-safe-commands). `OperationInProgress` is an `OperationExists`, so
+grants, rotations) use the same codes, with the command in the body instead of a job: see
+[payments.md](payments.md#repeat-safe-commands). Key issue and rotate write their record `done` in
+one transaction, so a different body is `operation_conflict` only. `OperationInProgress` is an `OperationExists`, so
 a caller that catches `OperationExists` keeps working; branch on `code` to tell them apart.
 
 **Never reached a runner** is a closed list. The job failed before dispatch (`no_offering`,
@@ -413,15 +414,17 @@ the last kind alone.
 
 | `Failure.kind` | `reason` | Payment possible? | REST status | What it means · what to do |
 | --- | --- | --- | --- | --- |
-| `no_offering` | | no | 404 | No runner serves the app, or only persistent runners do: a job is never sent to a persistent runner, whose address reserves a paid session, so a job for such an app is not served yet: use a [session](#persistent-sessions) (ISS-27). Check the name against `GET /v1/offerings`; nothing ran, so the same `operation_ref` runs again. A queued async job is not failed because no runner that takes jobs is listed when a worker reaches it: it waits ([running](#running)) |
+| `no_offering` | | no | 404 + `Retry-After` | No runner serves the app, or only persistent runners do: a job is never sent to a persistent runner, whose address reserves a paid session, so a job for such an app is not served yet: use a [session](#persistent-sessions) (ISS-27). Check the name against `GET /v1/offerings`; nothing ran, so retry after the header and the same `operation_ref` runs again. A queued async job is not failed because no runner that takes jobs is listed when a worker reaches it: it waits ([running](#running)) |
 | `no_capacity` | | no | 503 + `Retry-After` | Every runner for the app advertises zero capacity, and the job would pay each of them. Nothing was tried and nothing was signed: an attempt on a full priced runner can cost a ticket, because livepeer/node before v1.0.7 asks for payment before it checks capacity (#114, C17; [discovery.md](discovery.md#advertised-capacity)). Retry after the header, with the same `operation_ref`. An unpaid job tries such runners anyway, since advertised capacity can lag, and fails `refused` if they all refuse. The engine's own admission limits are not this kind: a full engine or app raises `NoCapacity`, 503 + `Retry-After`, before any job is written. A queued async job is not failed for this either: it waits, and `no_capacity` is how it ends when it was not dispatched within `LPB_ASYNC_QUEUE_TTL_S`, whatever it waited for ([running](#running)) |
 | `not_provisioned` | | no | 402 | The actor has no allocation. An operator allots one; retrying alone does not help. Then the same `operation_ref` runs again |
 | `unreachable` (no runner could be connected to) | `not_connected` | no | 503 + `Retry-After` | Every attempt failed to connect: a name that did not resolve, a refused connection, a failed TLS handshake or a stream's connect timeout (D71 Q2). Nothing was sent, so nothing ran, and the same `operation_ref` dispatches again. The attempts' outcome is `not_connected`. When any attempt may have sent its request (`unreachable`, `timeout`), the job has no reason and reads as the next row. Jobs from before ISS-28 read `unreachable` with no reason |
-| `refused`, `unreachable` (all runners) | | no | 503 + `Retry-After` | Every runner tried refused or could not be reached. Retry after the header. When every attempt was `refused`, nothing ran and the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first; after `unreachable` the request may have reached a free runner, so a repeat under the same reference is 409: read the job and send a new reference |
+| `refused` (nothing paid, every attempt refused before the app ran) | | no | 503 + `Retry-After` | Every runner tried refused before the app ran. Nothing ran. Retry after the header: the same `operation_ref` runs again, because the job never reached a runner ([the closed list](#idempotency)) |
+| `refused` (after a paid failover, or after an unpaid `unreachable` or `timeout`) | | maybe | 503, no `Retry-After` | A later refusal after a paid attempt is `final`; after an unpaid `unreachable` or `timeout` it is `check`. There is no header. A repeat under the same reference is 409: read the job's `attempts` and send a new reference |
+| `unreachable` (a request may have been sent) | | maybe | 503, no `Retry-After` | A disconnect after the request went out, or any attempt other than `not_connected`. The request may have reached a free runner, so recovery is `check`. Read the job and send a new reference |
 | `payment` | `not_authorized` | no | **403**, no `Retry-After` | The signer refused the payer: Batteries answered 401 (invalid or revoked key) or 403 (grant or allocation inactive, paused included, or a session binding mismatch). The manifest is `unpaid`. An operator checks the actor's allocation and key; retrying before that does not help. Once it is fixed, the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first |
 | `payment` | `allowance_exhausted` | no | **402**, no `Retry-After` | The signer refused because the allocation is spent (Batteries 402). The manifest is `unpaid`. An operator tops up the allocation; then the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first |
-| `payment` | `signer_unavailable` | no | 503 + `Retry-After: 10` | The signer could not be reached, or failed, before anything was signed: a refused connection or a DNS failure on any signer call (Q3), or a 5xx, a timeout or a dropped connection at `/sign-orchestrator-info`. A manifest already stored becomes `unpaid`. No other runner is tried, because they all share the signer. Retry after the header: the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first. An operator checks the signer if it lasts |
-| `payment` | none | no | 503 + `Retry-After: 10` | Any other payment failure: the manifest could not be stored before signing (nothing was signed), every runner was `payment_refused` (a signer 400 or 481, a refresh past its budget, or a challenge whose manifest id the engine cannot record), the signer refused with another status, or its identity reply was malformed. Retry after the header: the same `operation_ref` runs again only if the job never reached a runner ([the closed list](#idempotency)): after failover, an earlier `unreachable` or unpaid `timeout` attempt makes a repeat 409, so read the job's `attempts` first |
+| `payment` | `signer_unavailable` | no | 503 + `Retry-After: 10` only when `recovery` is `retry` | The signer could not be reached, or failed, before anything was signed: a refused connection or a DNS failure on any signer call (Q3), or a 5xx, a timeout or a dropped connection at `/sign-orchestrator-info`. A manifest already stored becomes `unpaid`. No other runner is tried, because they all share the signer. When `recovery` is `retry`, retry after the header and the same `operation_ref` runs again ([the closed list](#idempotency)). After an earlier `unreachable` or unpaid `timeout`, `recovery` is `check` (unpaid) or `final` (paid): no header, and a repeat is 409, so read the job's `attempts` first. An operator checks the signer if it lasts |
+| `payment` | none | no | 503 + `Retry-After: 10` only when `recovery` is `retry` | Any other payment failure: the manifest could not be stored before signing (nothing was signed), every runner was `payment_refused` (a signer 400 or 481, a refresh past its budget, or a challenge whose manifest id the engine cannot record), the signer refused with another status, or its identity reply was malformed. When `recovery` is `retry`, retry after the header and the same `operation_ref` runs again ([the closed list](#idempotency)). After an earlier `unreachable` or unpaid `timeout`, `recovery` is `check` (unpaid) or `final` (paid): no header, and a repeat is 409, so read the job's `attempts` first |
 | `payment_unknown` | `signer_unknown` | maybe | 503, no `Retry-After` | The signer was asked and gave no validated answer while signing (a 5xx, a timeout, a dropped or malformed reply): it may have charged. The job is `uncertain` and the cost `pending` until usage settles it. Do not retry blindly: a repeat under the same `operation_ref` is 409, and a new one could pay twice |
 | `timeout` | | maybe → `uncertain` when paid, else `failed` | 504 | The runner did not answer in time; it may still have run the work. Read the job: when `uncertain`, wait for its cost before running it again. A repeat under the same `operation_ref` is 409, so a new attempt needs a new reference. It is also the end, `failed`, of a job whose `timeout_s` was up before a further attempt after a failover: no runner was called then ([behavior](#behavior-the-contract-fixes), 6) |
 | `runner_rejected` (4xx) | | yes | the runner's own 4xx | The runner ran and refused the request; `failure.body` holds its words. Fix the request and send it with a new `operation_ref`. A paid attempt is `failed_after_payment`, never billable ([payments.md](payments.md#cost-classification)) |
@@ -450,7 +453,7 @@ and on `kind` and `reason` for the detail.
 | `retry` | Nothing reached a runner and nothing was paid. The same `operation_ref` dispatches again | The caller, after any `Retry-After` |
 | `resume` | The job is queued; the engine runs it by itself | Nobody |
 | `check` | It may have run or been paid. Read the job and its cost before sending anything again; a new `operation_ref` is new paid work | The caller, then an admin if the cost stays `uncertain` |
-| `fix_request` | The runner refused the request | The caller |
+| `fix_request` | The runner refused the request. A 401, 403 or 404 with no job uses the same value to mean change the credential or the request, not that a runner rejected it | The caller |
 | `admin` | An admin must act first: allot or top up an allocation, re-authorize. `reason` says which | The tenant admin, or the clearinghouse admin for a paused tenant or an empty grant |
 | `final` | It ran and failed, or it was given up. New work is the caller's choice | The caller |
 
@@ -470,7 +473,7 @@ A running or succeeded job has neither field (`null`), and a queued one has `rec
 | `interrupted` (`final_save_failed`) | `reporting` | `check` |
 | `result_not_stored` | `reporting` | `check` |
 | `not_provisioned`; `payment` (`not_authorized`, `allowance_exhausted`) | `payment` | `admin` |
-| `payment` (`signer_unavailable`, or none: the signer refused every orchestrator) | `payment` | `retry` |
+| `payment` (`signer_unavailable`, or none: the signer refused every orchestrator) | `payment` | `retry` when the job never reached a runner; otherwise `check` (unpaid) or `final` (paid) |
 | `payment_unknown` (`signer_unknown`) | `payment` | `check` |
 | Any job left `uncertain` | as its kind | `check` |
 
@@ -520,20 +523,25 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `not_provisioned` | 402 | The actor has no allocation |
 | `already_allotted` | 409 | An allotment for an actor that has an allocation |
 | `no_capacity` | 503 + `Retry-After` | The engine's own admission limits are full |
-| `session_app_unavailable` | 502 | A session's app could not be reached through its proxy; the session stays open ([persistent sessions](#persistent-sessions)) |
-| `cursor_mismatch` | 400 | A usage cursor the provider refuses for this tenant |
-| `provider_unavailable` | 503 | The payment provider could not be reached. Nothing was sent |
-| `provider_outcome_unknown` | 503 | A command was sent and no answer says whether it was applied. Repeat the same `operation_ref` |
+| `session_app_unavailable` | 502 | A session's app could not be reached through its proxy; the session stays open, so sending again may work. `category` `execution`, `recovery` `retry` ([persistent sessions](#persistent-sessions)) |
+| `cursor_mismatch` | 400 | A usage cursor the provider refuses for this tenant. `category` `validation`, `recovery` `fix_request`: read the feed again |
+| `identity_unavailable` | 503 + `Retry-After` | The identity provider's signing keys cannot be read. Nothing was sent. `category` `access`, `recovery` `retry`. Not a payment failure |
+| `provider_unavailable` | 503 + `Retry-After` | The payment provider could not be reached. Nothing was sent: `category` `payment`, `recovery` `retry` |
+| `provider_outcome_unknown` | 503, no `Retry-After` | A command was sent and no answer says whether it was applied. `category` `payment`, `recovery` `check`: repeat the same `operation_ref`; a new one can apply it twice |
 | `provider_rejected` | the provider's 400, 404, 409 or 422 | The payment provider refused the request |
 | `provider_error` | 502 | Any other provider answer the engine cannot use |
 | `secret_reference_not_kept` | 500 | The secret store's reference cannot be stored; `detail` says what to do ([payments.md](payments.md#the-key-an-enterprises-engine-is-handed)) |
-| `runner_list_unread` | 503 + `Retry-After` | A clearinghouse that has read no runner list yet |
+| `runner_list_unread` | 503 + `Retry-After` | A clearinghouse that has read no runner list yet. `category` `capacity`, `recovery` `retry` |
 | `not_implemented` | 501 | A reserved feature; `milestone` and `ticket` name when |
 | `internal` | 500 | An engine error that never leaves the services reached a route |
 
 A route FastAPI itself answers (a path no route has, a method a route does not take) keeps FastAPI's
 own body, `{"detail": "Not Found"}`. The published schema declares a `ProblemBody` for every
-operation's 4XX and 5XX answers ([openapi.json](../generated/openapi.json)).
+operation's 4XX and 5XX answers ([openapi.json](../generated/openapi.json)). Two answers are not
+that body. `GET /readyz` returns 503 as `EngineHealth`. A streamed `POST /v1/jobs` with
+`return_http_errors` returns the runner's status, headers and original bytes when the engine stops
+on a status of 300 or more, and the job is recorded failed beside it
+([streaming](#streaming)): that operation's 4XX and 5XX allow the runner's body as well as a problem.
 
 ## Streaming
 

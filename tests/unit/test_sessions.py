@@ -110,6 +110,48 @@ async def test_an_app_no_persistent_runner_serves_fails_before_payment(make_engi
     assert (listed.state, listed.ending) == ("failed", "open_failed")
 
 
+class Returns:
+    """A SelectionPolicy that returns the runners it holds, whatever it was given (the contract allows a
+    runner discovery did not list)."""
+
+    def __init__(self, *runners: Runner) -> None:
+        self.runners = runners
+
+    def order(self, candidates: Sequence[Runner], request: JobRequest) -> Sequence[Runner]:
+        del candidates, request
+        return self.runners
+
+
+async def policy_engine(
+    make_engine: EngineFactory, *returned: Runner
+) -> tuple[BuilderEngine, ScriptedReservations]:
+    transport = ScriptedReservations(reservations=[ScriptedReservation()])
+    supply = EngineSupply(transport=transport, secret_store=MemorySecretStore(), selection=Returns(*returned))
+    engine = await make_engine((persistent(),), supply=supply)
+    await allot(engine, ALICE)
+    return engine, transport
+
+
+async def test_a_policy_never_sends_a_session_s_reserve_to_a_runner_that_takes_jobs(
+    make_engine: EngineFactory,
+) -> None:
+    """#216's re-check, from the session's side: what a SelectionPolicy returns is held to the session's
+    rule, so a reserve goes only to a persistent runner."""
+    engine, transport = await policy_engine(make_engine, runner(app=APP), persistent("live-2"))
+    await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    assert [url for url, _ in transport.calls] == [persistent("live-2").url]
+
+
+async def test_a_policy_left_with_no_persistent_runner_fails_before_payment(
+    make_engine: EngineFactory,
+) -> None:
+    engine, transport = await policy_engine(make_engine, runner(app=APP))
+    with pytest.raises(JobFailed, match="selected") as failed:
+        await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    assert failed.value.job.failure is not None and failed.value.job.failure.kind == "no_offering"
+    assert transport.calls == []
+
+
 async def test_a_reserve_refused_after_signing_fails_over_to_another_orchestrator(
     make_engine: EngineFactory,
 ) -> None:

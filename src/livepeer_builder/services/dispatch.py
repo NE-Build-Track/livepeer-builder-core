@@ -12,7 +12,6 @@ Rules this module enforces (docs/contracts/engine.md#behavior-the-contract-fixes
 6. Opening a stream is bounded by ``first_byte_timeout_s`` and the job's ``timeout_s`` (D35). The
    transport enforces it and keeps the payment evidence; the engine's backstop catches a transport
    that does not, and treats the payment as unknown.
-
 7. A job that is not a stream has one deadline, its ``timeout_s`` counted from its start (an async
    job's from its claim): each attempt is given only the time left, measured once its row is written,
    and no runner is called after it.
@@ -241,7 +240,8 @@ class Dispatcher:
                 candidates.paid_failover(runner)
             return None
         state: JobState = "uncertain" if verdict == "uncertain" else "failed"
-        failure = failure_of(error, any(attempt.payment_sent for attempt in attempts))  # earlier ones too
+        paid = any(attempt.payment_sent for attempt in attempts)  # earlier ones too
+        failure = failure_of(error, paid, attempts=attempts)
         return JobFailed(await self.finish(job, state, failure, None, attempts, claim=claim))
 
     async def _exhausted(
@@ -249,7 +249,8 @@ class Dispatcher:
     ) -> JobFailed:
         """Every runner tried failed over, so none ran the work: the job is ``failed`` with the last
         runner's words. ``last`` is set: ``_candidates`` fails a job with no runner to try."""
-        failure = failure_of(last, any(attempt.payment_sent for attempt in attempts), tried=len(attempts))
+        paid = any(attempt.payment_sent for attempt in attempts)
+        failure = failure_of(last, paid, tried=len(attempts), attempts=attempts)
         return JobFailed(await self.finish(job, "failed", failure, None, attempts, claim=claim))
 
     async def dispatch(
@@ -394,8 +395,7 @@ class Dispatcher:
                     raise failed from error
                 last = error
                 continue
-            paid = with_evidence(attempts[-1], held.manifest_ids, held.payment_sent)
-            attempts[-1] = paid.model_copy(
+            attempts[-1] = with_evidence(attempts[-1], held.manifest_ids, held.payment_sent).model_copy(
                 update={"outcome": "succeeded", "status_code": 200, "ended_at": self._clock.now()}
             )
             try:

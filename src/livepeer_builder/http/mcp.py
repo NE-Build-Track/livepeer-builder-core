@@ -50,7 +50,7 @@ def mount_mcp(app: FastAPI, engine: WorkApi, settings: EngineSettings | None = N
     document = protected_resource(settings)
     if document is not None:  # RFC 9728, with JWT and LPB_MCP_RESOURCE: no credential, as a discovery page
 
-        async def metadata(_: Request) -> JSONResponse:
+        async def metadata(_: Request) -> JSONResponse:  # NOSONAR - async: on the loop, not a worker thread
             return JSONResponse(document)
 
         app.router.add_route(metadata_path(settings), metadata, methods=["GET"], include_in_schema=False)

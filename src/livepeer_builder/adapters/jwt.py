@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 import httpx
 import jwt
 
+from livepeer_builder.adapters import jwt_claims
 from livepeer_builder.adapters.auth import bearer_token
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import ActorContext, AuthProvenance, AuthRequest, Operation
@@ -68,7 +69,7 @@ class JwtSettings:
     def tenant(self, claims: dict[str, Any]) -> str:
         """The token's tenant: its claim's value, or the one tenant every token is in."""
         if self.tenant_claim is not None:
-            return _identity(claims, self.tenant_claim)
+            return jwt_claims.identity(claims, self.tenant_claim)
         assert self.tenant_id is not None  # __post_init__: exactly one is set
         return self.tenant_id
 
@@ -351,20 +352,7 @@ class JwtBearerAuthenticator:
         if algorithm not in settings.algorithms:
             raise NotAuthenticated(f"the token's algorithm {algorithm!r} is not allowed")
         self._check_type(header)
-        kid = header.get("kid")
-        signing = await self._keys.key(kid)
-        if signing is None:
-            if kid is None:
-                raise NotAuthenticated("the token has no kid and the identity provider has several keys")
-            raise NotAuthenticated(f"unknown signing key {kid!r}")
-        if signing.algorithm is not None and signing.algorithm != algorithm:  # RFC 8725 3.1
-            raise NotAuthenticated(
-                f"the token's algorithm {algorithm!r} is not the one its key was published for"
-            )
-        if KEY_TYPE_FOR_ALGORITHM.get(algorithm[:2]) != signing.key.key_type:
-            raise NotAuthenticated(
-                f"the token's algorithm {algorithm!r} cannot use its {signing.key.key_type} key"
-            )
+        signing = await self._signing_key(header.get("kid"), algorithm)
         try:
             claims = jwt.decode(
                 token,
@@ -401,11 +389,28 @@ class JwtBearerAuthenticator:
             )
         return claims
 
+    async def _signing_key(self, kid: str | None, algorithm: str) -> SigningKey:
+        """The published key the token's ``kid`` names, if ``algorithm`` may use it."""
+        signing = await self._keys.key(kid)
+        if signing is None:
+            if kid is None:
+                raise NotAuthenticated("the token has no kid and the identity provider has several keys")
+            raise NotAuthenticated(f"unknown signing key {kid!r}")
+        if signing.algorithm is not None and signing.algorithm != algorithm:  # RFC 8725 3.1
+            raise NotAuthenticated(
+                f"the token's algorithm {algorithm!r} is not the one its key was published for"
+            )
+        if KEY_TYPE_FOR_ALGORITHM.get(algorithm[:2]) != signing.key.key_type:
+            raise NotAuthenticated(
+                f"the token's algorithm {algorithm!r} cannot use its {signing.key.key_type} key"
+            )
+        return signing
+
     def _actor(self, claims: dict[str, Any]) -> ActorContext:
         settings = self._settings
-        actor_id = _identity(claims, settings.actor_claim)
+        actor_id = jwt_claims.identity(claims, settings.actor_claim)
         tenant_id = settings.tenant(claims)
-        scopes = _scopes(claims.get(settings.scope_claim))
+        scopes = jwt_claims.scopes(claims.get(settings.scope_claim))
         named = {
             scope.removeprefix(settings.scope_prefix)
             for scope in scopes
@@ -473,28 +478,3 @@ def _unverified_issuer(token: str) -> object:
     except (binascii.Error, ValueError, RecursionError):  # a nested payload is unreadable too (#113, C22)
         return None
     return claims.get("iss") if isinstance(claims, dict) else None
-
-
-def _text(claims: dict[str, Any], name: str) -> str:
-    value = claims.get(name)
-    if not isinstance(value, str) or not value:
-        raise NotAuthenticated(f"the token has no {name} claim")
-    return value
-
-
-def _identity(claims: dict[str, Any], name: str) -> str:
-    """An actor or tenant id, which every record stores in 200 characters (``store.schema.ID``).
-    A longer one is refused here, not cut: cutting could merge two people (John, #53 review)."""
-    value = _text(claims, name)
-    if len(value) > 200:
-        raise NotAuthenticated(f"the token's {name} claim is longer than 200 characters")
-    return value
-
-
-def _scopes(value: object) -> set[str]:
-    """RFC 9068's space-separated ``scope``, or a list such as Entra's ``scp``."""
-    if isinstance(value, str):
-        return set(value.split())
-    if isinstance(value, list):
-        return {item for item in value if isinstance(item, str)}
-    return set()

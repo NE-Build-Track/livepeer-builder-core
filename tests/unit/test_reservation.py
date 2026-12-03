@@ -85,6 +85,25 @@ async def test_another_4xx_renewal_stops_the_funding(net: Net, status: int) -> N
     assert await asyncio.wait_for(reservation.ended(), 2) == "funding_stopped"
 
 
+async def test_a_stop_keeps_the_control_url_s_query_and_drops_its_fragment(net: Net) -> None:
+    """``/stop`` ends the control URL's path, as the SDK's ``_join_endpoint`` builds it: a query stays a
+    query (an orchestrator's token or cache-buster), and a fragment is no part of a request."""
+    net.replies = [net.reserved("s-1", control_url=f"{net.url}/session/s-1/control?t=1#x")]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    await reservation.stop()
+    assert net.stops == ["/session/s-1/control/stop?t=1"]
+
+
+async def test_a_stop_is_sent_as_the_control_url_wrote_it(net: Net) -> None:
+    """The stop address is sent as built (#113, C3): an encoded dot segment in the control URL is not
+    decoded and resolved on the way, so it cannot turn into another route of the orchestrator."""
+    control = f"{net.url}/session/s-1/x/%2e%2e/control"
+    net.replies = [net.reserved("s-1", control_url=control)]
+    reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    await reservation.stop()
+    assert "stop s-1" not in net.log  # /session/s-1/control/stop would have taken it
+
+
 async def test_a_caller_cancelled_while_the_funding_is_stopped_stays_cancelled() -> None:
     """``ended()`` answers ``None`` when the engine's own stop cancelled the funding. A cancel of the
     caller that lands in the same turn is the caller's own: it is not swallowed into that ``None``."""

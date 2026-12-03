@@ -152,3 +152,18 @@ async def test_no_idle_ending_while_a_socket_is_open(
     await socket.close()  # the timer counts from here
     loop_time.advance(31)
     assert (await asyncio.wait_for(watcher, 2)).ending == "idle"
+
+
+async def test_a_socket_asks_only_jobs_run_as_the_proxy_does(served: Served) -> None:
+    """The socket is ``jobs.run`` for the session's own actor, as a request through the HTTP proxy is
+    (rest.md, engine.md): a key that may run jobs and not read them opens it, with its start frame."""
+    assert served.engine.keys is not None
+    runs = await served.engine.keys.issue(
+        OPERATOR, kind="actor", actor_id="alice", permissions=["jobs.run"], operation_ref="key-alice-runs"
+    )
+    session = await opened(served)
+    url = f"ws://{served.base}{session['proxy_path']}/stream"
+    headers = {"Authorization": f"Bearer {runs.token}"}
+    async with aiohttp.ClientSession() as client, client.ws_connect(url, headers=headers) as socket:
+        start = await socket.receive_json()
+    assert start == {"type": "start", "job_id": session["job_id"], "session_id": session["id"]}

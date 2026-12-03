@@ -229,7 +229,7 @@ async def test_an_empty_allocation_id_is_refused_not_read_as_the_current_allocat
             headers=headers,
         )
     assert empty.status_code == 422, empty.text
-    assert empty.json()["detail"][0]["loc"] == ["query", "allocation_id"]
+    assert empty.json()["errors"][0]["loc"] == ["query", "allocation_id"]
 
 
 async def test_without_an_actor_a_named_allocation_reconciles_over_the_tenant(

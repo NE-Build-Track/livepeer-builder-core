@@ -84,7 +84,7 @@ async def test_a_path_or_query_id_the_store_cannot_hold_is_422_before_any_query(
         url, params = template, REQUIRED.get(template, {}) | {query: bad}
     answer = await client.request(method, url, params=params, json=body, headers=admin)
     assert answer.status_code == 422, answer.text
-    (error,) = answer.json()["detail"]
+    (error,) = answer.json()["errors"]
     assert error["loc"][0] == ("query" if query else "path")
 
 
@@ -108,7 +108,7 @@ async def test_a_query_time_that_utc_cannot_hold_is_422_before_any_query(
     client, admin = api
     answer = await client.get(path, params={query: bad}, headers=admin)
     assert answer.status_code == 422, answer.text
-    (error,) = answer.json()["detail"]
+    (error,) = answer.json()["errors"]
     assert error["loc"] == ["query", query]
 
 
@@ -156,7 +156,7 @@ async def test_a_summary_whose_default_start_utc_cannot_hold_is_400_naming_end(
     client, admin = api
     answer = await client.get("/v1/costs/summary", params={"end": end}, headers=admin)
     assert answer.status_code == 400, answer.text
-    assert answer.json() == {"error": "end: must be 0001-01-31T00:00:00Z or later when no start is given"}
+    assert answer.json()["detail"] == "end: must be 0001-01-31T00:00:00Z or later when no start is given"
 
 
 async def test_the_first_end_with_a_default_start_and_an_earlier_end_with_its_own_start_still_answer(

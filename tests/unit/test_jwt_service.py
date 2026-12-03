@@ -264,7 +264,7 @@ async def test_the_rest_service_accepts_the_providers_tokens(idp: IdentityProvid
             expired = await client.get(
                 runners, params=params, headers=bearer(idp.token(exp=int(time.time()) - 3600))
             )
-            assert expired.status_code == 401 and "expired" in expired.json()["error"]
+            assert expired.status_code == 401 and "expired" in expired.json()["detail"]
             assert (
                 await client.get("/v1/jobs", headers=bearer(idp.token(scope="discover")))
             ).status_code == 403

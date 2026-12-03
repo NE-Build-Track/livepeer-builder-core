@@ -107,7 +107,7 @@ the policy), matching `JobService.result`.
 `code` to every problem. Codes per error type: `not_authenticated`, `access_denied`, `not_found`,
 `invalid_request`, `validation_failed` (the 422, which also gets `{"error", "code", "detail"}`),
 `not_provisioned`, `operation_exists`, `operation_in_progress`, `operation_conflict` (idempotency guide),
-`no_capacity`, `provider_unavailable`, `provider_rejected` (a passed-through Batteries 4xx gains a code
+`no_capacity`, `identity_unavailable` (the identity provider's keys cannot be read; not a payment failure), `provider_unavailable`, `provider_outcome_unknown` (a command was sent and no answer says whether it was applied), `provider_rejected` (a passed-through Batteries 4xx gains a code
 that says so), `job_failed` (with `kind` = `Failure.kind` and `reason` from the ISS-12 guide),
 `cursor_expired`, `not_implemented`, `internal` (a new catch-all `EngineError` handler, generic message).
 An `ErrorBody` model is declared app-wide through FastAPI's `responses=`, so the spec and the console's
@@ -179,12 +179,12 @@ there is no `code`).
 
 ```text
 Error model
-[ ] every EngineError type maps to exactly one code (table test over EngineError subclasses)
+[x] every EngineError type maps to exactly one code (table test over EngineError subclasses)
 [ ] a 422 body is {"error", "code": "validation_failed", "detail"}
-[ ] an unmapped EngineError is 500 code=internal with a generic message, no exception text
+[x] an unmapped EngineError is 500 code=internal with a generic message, no exception text
 [ ] JobFailed carries code=job_failed and kind; not_provisioned stays 402
-[ ] a passed-through Batteries 409 says code=provider_rejected
-[ ] the OpenAPI spec declares ErrorBody on every operation
+[x] a passed-through Batteries 409 says code=provider_rejected
+[x] the OpenAPI spec declares ErrorBody on every operation
 Coverage and shared behavior
 [ ] every OpenAPI operation has a rest.md row and every facade member a row or a reason
 [ ] the facade contract cases pass on the REST side (journey, failures, streams, repeats)

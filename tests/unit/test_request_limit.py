@@ -46,7 +46,7 @@ def refused(response: httpx.Response) -> None:
     assert response.status_code == 413, response.text
     body = response.json()
     assert (body["code"], body["limit_bytes"]) == ("request_too_large", LIMIT)
-    assert str(LIMIT) in body["error"]
+    assert str(LIMIT) in body["detail"]
 
 
 async def test_a_declared_length_over_the_limit_is_413_before_anything_else(

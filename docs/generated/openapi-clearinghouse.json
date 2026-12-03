@@ -599,19 +599,6 @@
         "title": "EscrowAccount",
         "type": "object"
       },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "title": "Detail",
-            "type": "array"
-          }
-        },
-        "title": "HTTPValidationError",
-        "type": "object"
-      },
       "IssuedKey": {
         "additionalProperties": false,
         "properties": {
@@ -840,6 +827,94 @@
           "admin_key"
         ],
         "title": "OnboardedTenant",
+        "type": "object"
+      },
+      "ProblemBody": {
+        "additionalProperties": true,
+        "description": "An error answer, sent as ``application/problem+json``. ``code`` is what a client branches on: a\nstable, open set. A problem has more members by code (``job``, ``kind``, ``reason``, ``operation``,\n``actor``, ``milestone``, ``ticket``, ``limit_bytes``), so a client tolerates a member it does not\nknow. ``errors`` lists the fields a 422 refused, as FastAPI reports them.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "validation",
+                  "access",
+                  "capacity",
+                  "execution",
+                  "payment",
+                  "reporting"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
+          },
+          "recovery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "retry",
+                  "resume",
+                  "check",
+                  "fix_request",
+                  "admin",
+                  "final"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code"
+        ],
+        "title": "ProblemBody",
         "type": "object"
       },
       "RotateBody": {
@@ -1357,46 +1432,6 @@
         "title": "UsageRow",
         "type": "object"
       },
-      "ValidationError": {
-        "properties": {
-          "ctx": {
-            "title": "Context",
-            "type": "object"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "title": "Location",
-            "type": "array"
-          },
-          "msg": {
-            "title": "Message",
-            "type": "string"
-          },
-          "type": {
-            "title": "Error Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError",
-        "type": "object"
-      },
       "WalletReport": {
         "additionalProperties": false,
         "description": "What a clearinghouse admin watches the wallet by (D82, #167): the deposit and reserve, the total\nof unspent grants, and the signer's readiness. Each amount is in its own currency. Nothing is\nconverted between ETH and a grant's currency, and no margin is computed: the report states, and a\nperson judges.",
@@ -1456,6 +1491,36 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineHealth"
+                }
+              }
+            },
+            "description": "The engine is not ready."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "summary": "Readyz"
@@ -1532,15 +1597,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -1582,15 +1657,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -1639,15 +1724,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -1688,15 +1783,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -1747,15 +1852,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -1806,15 +1921,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -1865,15 +1990,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -1901,8 +2036,35 @@
             },
             "description": "The livepeer/node `/discovery` document the clearinghouse last read."
           },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
             "description": "The clearinghouse has read no runner list yet."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -1930,6 +2092,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -1961,6 +2143,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -1998,15 +2200,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2047,15 +2259,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2089,15 +2311,25 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2148,15 +2380,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2188,6 +2430,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2225,15 +2487,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2329,15 +2601,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2389,15 +2671,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2456,15 +2748,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2515,15 +2817,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2584,15 +2896,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2653,15 +2975,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2722,15 +3054,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2772,15 +3114,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2824,15 +3176,25 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2877,15 +3239,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2935,15 +3307,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -2994,15 +3376,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -3046,15 +3438,25 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -3115,15 +3517,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -3175,15 +3587,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -3254,15 +3676,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -3323,15 +3755,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [
@@ -3360,6 +3802,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
           }
         },
         "security": [

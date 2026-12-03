@@ -91,7 +91,7 @@ async def test_the_rest_service_answers_an_undecodable_management_answer_with_50
     async with rest(engine, key.token) as http:
         listed = await http.get("/v1/clearinghouse/tenants")
     assert listed.status_code == 502
-    assert "did not decode" in listed.json()["error"]
+    assert "did not decode" in listed.json()["detail"]
 
 
 DEEP = "[" * 100_000 + "]" * 100_000
@@ -256,4 +256,4 @@ async def test_the_rest_service_s_502_for_a_provider_error_is_bounded(make_engin
     async with rest(engine, key.token) as http:
         listed = await http.get("/v1/clearinghouse/tenants")
     assert listed.status_code == 502
-    assert len(listed.json()["error"]) < BODY_LIMIT + 100  # the status prefix and the text
+    assert len(listed.json()["detail"]) < BODY_LIMIT + 100  # the status prefix and the text

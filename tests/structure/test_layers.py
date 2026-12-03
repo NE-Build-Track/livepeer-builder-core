@@ -15,6 +15,8 @@ ALLOWED: dict[str, set[str]] = {
     "utils": set(),
     "contracts": set(),
     "errors": {"contracts"},
+    # how an error answers a caller: the RFC 9457 problem every adapter sends (ISS-29, ISS-30)
+    "problems": {"contracts", "errors"},
     "protocols": {"contracts", "errors"},
     "api": {"contracts", "errors", "protocols"},
     "config": {"contracts", "errors"},
@@ -45,7 +47,7 @@ ALLOWED: dict[str, set[str]] = {
         "store",
         "adapters",
     },
-    "http": {"contracts", "errors", "api", "runtime", "config"},
+    "http": {"contracts", "errors", "problems", "api", "runtime", "config"},
     "entry": {"*"},
 }
 

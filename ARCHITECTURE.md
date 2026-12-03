@@ -48,6 +48,7 @@ edge and prints how to fix a violation.
 | Utils | `utils.py` | nothing internal |
 | Types | `contracts/` | nothing internal |
 | Errors | `errors.py` | contracts |
+| Problems | `problems.py`: how an error answers a caller, an RFC 9457 problem, the same on every adapter (ISS-29, ISS-30) | contracts, errors |
 | Providers | `protocols/` | contracts, errors |
 | Facade | `api.py` (`ActorApi`, `WorkApi`, `ClearinghouseApi`, `EngineApi`) | contracts, errors, protocols |
 | Config | `config.py` | contracts, errors |
@@ -56,7 +57,7 @@ edge and prints how to fix a violation.
 | Adapters | `adapters/` | contracts, errors, protocols, config, utils |
 | App wiring | `runtime/` (`assembly.py` builds the parts, `engine.py` runs them) | everything above |
 | Test doubles | `testing/` (`make_engine` builds a real engine) | everything `runtime/` may, plus runtime |
-| UI | `http/` (`server.py` is the stock server's composition root and the only module that imports uvicorn; the routes are [two sets](#the-two-halves)) | runtime, api, contracts, errors, config |
+| UI | `http/` (`server.py` is the stock server's composition root and the only module that imports uvicorn; the routes are [two sets](#the-two-halves)) | runtime, api, contracts, errors, problems, config |
 | Entry points | `cli.py`, `docs_gen.py`, `docs_diagrams.py`, `__init__.py` | anything |
 
 Services never touch a database, SDK or HTTP client directly: they receive protocol implementations

@@ -50,8 +50,8 @@ async def test_a_422_repeats_a_number_json_cannot_write_as_a_string_of_its_token
     client, headers, engine = api
     answer = await client.post("/v1/jobs", content=body, headers=headers)
     assert answer.status_code == 422, answer.text
-    assert answer.headers["content-type"] == "application/json"
-    detail = json.loads(answer.content, parse_constant=strict)["detail"]  # JSON a strict reader takes
+    assert answer.headers["content-type"] == "application/problem+json"
+    detail = json.loads(answer.content, parse_constant=strict)["errors"]  # JSON a strict reader takes
     assert (detail[0]["loc"], detail[0]["input"]) == (["body", field], repeated)
     assert await engine.jobs.list_jobs(admin) == []
 

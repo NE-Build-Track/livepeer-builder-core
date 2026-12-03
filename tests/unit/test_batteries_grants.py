@@ -294,7 +294,7 @@ async def test_the_rest_service_answers_a_tenant_list_with_such_a_grant_with_502
     async with httpx.AsyncClient(transport=transport, base_url="http://engine", headers=headers) as client:
         listed = await client.get("/v1/clearinghouse/tenants")
     assert listed.status_code == 502
-    assert "a name that is not text" in listed.json()["error"]
+    assert "a name that is not text" in listed.json()["detail"]
 
 
 async def test_an_allocation_whose_currency_is_no_text_fails_the_list_and_is_not_quoted() -> None:
@@ -320,4 +320,4 @@ async def test_the_rest_service_answers_a_tenant_list_with_a_currency_that_is_no
     async with httpx.AsyncClient(transport=transport, base_url="http://engine", headers=headers) as client:
         listed = await client.get("/v1/clearinghouse/tenants")
     assert listed.status_code == 502
-    assert "a currency that is not text" in listed.json()["error"]
+    assert "a currency that is not text" in listed.json()["detail"]

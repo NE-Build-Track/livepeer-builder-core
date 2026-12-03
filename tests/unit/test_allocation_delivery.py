@@ -976,7 +976,7 @@ async def test_the_other_kind_of_route_cannot_resume_a_delivery_and_answers_409(
             "operation_ref": "first",
             "state": "started",
         }
-        assert "begun by allot_for_delivery" in refused.json()["error"]
+        assert "begun by allot_for_delivery" in refused.json()["detail"]
         assert manager.calls == ["create_key_for_grant"]  # the refused route sent nothing
         resumed = await first.post(ALLOCATION, json=body, headers=headers)
     assert resumed.status_code == 201, resumed.text

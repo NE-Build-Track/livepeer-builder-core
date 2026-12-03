@@ -136,7 +136,11 @@ async def test_only_the_owner_is_served_a_results_bytes_and_a_reader_of_the_reco
     record = await service.client.get(f"/v1/jobs/{job_id}", headers=reader)
     assert (record.status_code, record.json()["state"]) == (200, "succeeded")
     refused = await service.client.get(f"/v1/jobs/{job_id}/result", headers=reader)
-    assert (refused.status_code, refused.json()) == (404, {"error": f"job {job_id} not found"})
+    assert (refused.status_code, refused.json()["detail"], refused.json()["code"]) == (
+        404,
+        f"job {job_id} not found",
+        "not_found",
+    )
     assert b'"n"' not in refused.content
     assert (await service.result(job_id)).content == b'{"n": 1}'  # the owner's, as before
 
@@ -192,7 +196,7 @@ async def test_an_async_job_cannot_be_streamed_or_return_http_errors(service: Se
     streamed = await service.client.post(
         "/v1/jobs", params={"stream": "true"}, json=SUBMIT, headers=service.alice
     )
-    assert streamed.status_code == 400 and "stream" in streamed.json()["error"]
+    assert streamed.status_code == 400 and "stream" in streamed.json()["detail"]
     by_accept = await service.client.post(
         "/v1/jobs", json=SUBMIT, headers=service.alice | {"Accept": "text/event-stream"}
     )

@@ -18,6 +18,35 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to RFC 9457 problems (ISS-29)
+
+**A breaking change for every REST client** (D72 point 2). Every error answer is an RFC 9457 problem,
+sent as `application/problem+json`, with a stable `code` on every one
+([engine.md](engine.md#problems)). An embedded application is not affected: it catches the same
+exceptions as before.
+
+| What | Before | Now |
+| --- | --- | --- |
+| An error's words | `error` | `detail` |
+| Content type | `application/json` | `application/problem+json` |
+| Members every error answer has | `error`; `code` on a few | `type`, `title`, `status`, `detail`, `code` |
+| A failed job | `error` and `job`; branch on `job.failure.kind` | `code` `job_failed`, with `kind`, `reason`, `category`, `recovery` and `job` |
+| `Retry-After` on a failed job | By kind: `no_capacity`, `refused`, `unreachable` (5 s) and `payment` (10 s), except a signer refusal | Exactly when `recovery` is `retry`: also `no_offering` (5 s); no longer a job that may have run (`unreachable` with the request sent) or a `refused` job that paid or may have run |
+| A 422 | FastAPI's `{"detail": [...]}` | `code` `validation_failed`, the list under `errors`, `detail` a sentence |
+| A 413 | `error`, `code`, `limit_bytes` | The same members in a problem: `detail`, `code`, `limit_bytes` |
+| A passed-through payment provider 400, 404, 409 or 422 | The status, `error` | The status, `code` `provider_rejected`; any other provider error is 502 `provider_error` |
+| An engine error no handler answered | The bare text `Internal Server Error` | 500, `code` `internal`, no words of the error's own |
+| The published schema | No error responses | `ProblemBody` on every operation's 4XX and 5XX, except `GET /readyz` 503 (`EngineHealth`) and a streamed `POST /v1/jobs` that returns the runner's own body |
+
+**A payment clearinghouse and the enterprises' engines that use it:** an engine in its `work` role
+reads its clearinghouse's error answers, and two of their codes decide what it does (`cursor_mismatch`
+and `operation_in_progress`). This release reads `detail` or `error`, so **upgrade the enterprises'
+engines before their clearinghouse**: an engine of an earlier release reads no code from a
+clearinghouse of this one.
+
+A route FastAPI answers itself (an unknown path, a method a route does not take) keeps its own body,
+and so does an application's own route mounted beside the engine's.
+
 ## Upgrading to failure categories and recovery (ISS-28)
 
 Every job now says what its failure is about (`category`) and what is safe next (`recovery`), read from

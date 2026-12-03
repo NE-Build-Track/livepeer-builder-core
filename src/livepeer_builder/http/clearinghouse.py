@@ -83,6 +83,7 @@ from livepeer_builder.http.delivered import DeliveredAllocationBody, delivered_b
 from livepeer_builder.http.params import GrantTenantId, PathId, QueryId
 from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import replay, replayed
+from livepeer_builder.problems import PROBLEM_CONTENT_TYPE, problem
 
 CLEARINGHOUSE = "/v1/clearinghouse"
 TENANTS = CLEARINGHOUSE + "/tenants"
@@ -203,8 +204,10 @@ def mount_runner_list_routes(app: FastAPI, engine: ClearinghouseApi) -> None:
         Any credential of a tenant may read it."""
         document = runner_list.document(actor)
         if document is None:  # never an empty list for an unknown one: a reader would empty its catalog
-            unread = {"error": "the clearinghouse has read no runner list yet"}
-            return JSONResponse(unread, status_code=503, headers={"Retry-After": "5"})
+            unread = problem(503, "runner_list_unread", "the clearinghouse has read no runner list yet")
+            return JSONResponse(
+                unread.body, status_code=503, headers={"Retry-After": "5"}, media_type=PROBLEM_CONTENT_TYPE
+            )
         return Response(content=document, media_type="application/json")
 
 

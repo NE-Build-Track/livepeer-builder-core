@@ -118,7 +118,7 @@ async def test_rest_refuses_such_a_path_with_422_before_anything_is_written(
     body = {"app": APP, "path": path, "operation_ref": "order-1"}
     answer = await client.post("/v1/jobs", json=body, headers={"Authorization": f"Bearer {token}"})
     assert answer.status_code == 422, answer.text
-    assert answer.json()["detail"][0]["loc"] == ["body", "path"]
+    assert answer.json()["errors"][0]["loc"] == ["body", "path"]
     alice = ActorContext(actor_id="alice", permissions=frozenset({"jobs.read"}))
     assert await engine.jobs.list_jobs(alice) == []  # no job, so the reference is still free
     assert transport.calls == []
@@ -182,7 +182,7 @@ async def test_rest_refuses_a_lone_surrogate_with_422_before_anything_is_written
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     answer = await client.post("/v1/jobs", content=body, headers=headers)
     assert answer.status_code == 422, answer.text
-    refusal = answer.json()["detail"][0]
+    refusal = answer.json()["errors"][0]
     assert (refusal["loc"], refusal["input"]) == (["body", "path"], path)
     assert answer.content.isascii()  # the 422 repeats the surrogate as the escape it came in as
     alice = ActorContext(actor_id="alice", permissions=frozenset({"jobs.read"}))
@@ -197,7 +197,7 @@ async def test_a_422_still_repeats_any_other_input_as_utf_8(
     body = {"app": APP, "path": "/é#", "operation_ref": "order-1"}
     answer = await client.post("/v1/jobs", json=body, headers={"Authorization": f"Bearer {token}"})
     assert answer.status_code == 422, answer.text
-    assert answer.headers["content-type"] == "application/json"
+    assert answer.headers["content-type"] == "application/problem+json"
     assert '"input":"/é#"'.encode() in answer.content  # as FastAPI writes it: not escaped
 
 

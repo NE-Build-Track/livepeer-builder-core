@@ -1,10 +1,6 @@
-"""Engine errors. Each maps to one HTTP status in livepeer_builder.http (see docs/contracts/engine.md).
-
-``describe`` is that mapping as data, shared by every adapter (REST and MCP), so they cannot drift (ISS-30).
+"""Engine errors. ``livepeer_builder.problems`` says how each answers a caller: an RFC 9457 problem with
+one HTTP status and a stable code, on every adapter (docs/contracts/engine.md#problems).
 """
-
-from dataclasses import dataclass, field
-from typing import Any
 
 from livepeer_builder.contracts import (
     ActorAllocation,
@@ -148,7 +144,13 @@ class AlreadyAllotted(EngineError):
 
 
 class ProviderUnavailable(EngineError):
-    """The payment provider or its usage feed cannot be reached or is not configured (503)."""
+    """The payment provider or its usage feed cannot be reached or is not configured (503). Nothing
+    was sent."""
+
+
+class IdentityUnavailable(ProviderUnavailable):
+    """The identity provider's signing keys cannot be read (503). A retry, and not a payment: nothing
+    was sent. A ``ProviderUnavailable``, so callers that catch that keep working."""
 
 
 class ProviderOutcomeUnknown(ProviderUnavailable):
@@ -239,166 +241,3 @@ class RunnerCallError(EngineError):
         self.payment_unknown = payment_unknown
         self.timings = timings
         self.reason = reason
-
-
-# -- how an error answers a caller, on every adapter (ISS-30) ---------------------------------------
-
-JOB_ID_HEADER = "Livepeer-Job-Id"
-FAILURE_STATUS = {
-    "no_offering": 404,
-    "no_capacity": 503,
-    "not_provisioned": 402,
-    "refused": 503,
-    "unreachable": 503,
-    "payment": 503,
-    "payment_unknown": 503,
-    "timeout": 504,
-    "runner_rejected": 422,
-    "runner_error": 502,
-    "interrupted": 502,
-    "result_not_stored": 502,  # the runner answered, and its reply was more than the engine stores
-}
-RETRY_AFTER = {"no_capacity": "5", "refused": "5", "unreachable": "5", "payment": "10"}
-# A signer refusal is the payer's to fix, not a reason to retry (D58): no Retry-After. A job its caller
-# cancelled while it was queued never ran and never will (D69): its result is gone for good.
-REFUSAL_STATUS = {"not_authorized": 403, "allowance_exhausted": 402, "cancelled": 410}
-_HELD = {"command", "operation_ref", "state"}  # what a 409 shows of an admin command holding the reference
-# The errors answered with their message alone. REST's body carries no code for them yet (ISS-29 adds
-# one to every problem), so ``Problem.code`` is the only place it is named until then.
-_SIMPLE: tuple[tuple[type[EngineError], int, str], ...] = (
-    (NotAuthenticated, 401, "not_authenticated"),
-    (AccessDenied, 403, "access_denied"),
-    (NotFound, 404, "not_found"),
-    (InvalidRequest, 400, "invalid_request"),
-    (NotProvisioned, 402, "not_provisioned"),
-    (ProviderUnavailable, 503, "provider_unavailable"),
-)
-# The errors about one job, answered with the job and a code of their own (ISS-26).
-_ABOUT_A_JOB: tuple[tuple[type[JobNotFinished | JobNotQueued | ResultExpired], int, str], ...] = (
-    (JobNotFinished, 409, "job_not_finished"),
-    (JobNotQueued, 409, "job_not_queued"),
-    (ResultExpired, 410, "result_expired"),
-)
-
-
-@dataclass(frozen=True, slots=True)
-class Problem:
-    """An engine error as a caller sees it: ``status``, ``body`` and ``headers`` are REST's answer, and
-    ``code`` is stable.
-
-    REST sends ``body`` with ``status`` and ``headers``; ``code`` is in ``body`` only where REST's answer
-    names one. MCP sends ``body`` plus ``status`` and ``code`` as a tool error. The challenge on a 401 is
-    the authenticator's, so each adapter adds it.
-    """
-
-    status: int
-    code: str
-    body: dict[str, Any]
-    headers: dict[str, str] = field(default_factory=dict)
-
-
-def describe(exc: EngineError) -> Problem | None:
-    """The status, code, body and headers for an engine error; ``None`` for one no adapter answers
-    (an internal error such as ``RunnerCallError``, which never leaves the services)."""
-    message = str(exc)
-    if isinstance(exc, JobFailed):
-        return _job_failed(exc)
-    if isinstance(exc, OperationExists):
-        return _operation_exists(exc, message)
-    if isinstance(exc, OperationConflict):
-        return _operation_conflict(exc, message)
-    about_a_job = _about_a_job(exc, message)
-    if about_a_job is not None:
-        return about_a_job
-    if isinstance(exc, AlreadyAllotted):
-        body = {"error": message, "code": "already_allotted", "actor": exc.actor.model_dump(mode="json")}
-        return Problem(409, "already_allotted", body)
-    if isinstance(exc, CursorMismatch):
-        # A usage cursor the provider refuses for this tenant: the caller's to fix, by reading again.
-        return Problem(400, "cursor_mismatch", {"error": message, "code": "cursor_mismatch"})
-    if isinstance(exc, SecretReferenceNotKept):
-        # A 500 that is the engine's own answer: the error's text is what the caller has to do next.
-        code = "secret_reference_not_kept"
-        return Problem(500, code, {"error": message, "code": code})
-    if isinstance(exc, NoCapacity):
-        return Problem(503, "no_capacity", {"error": message}, {"Retry-After": str(exc.retry_after_s)})
-    if isinstance(exc, NotImplementedInMilestone):
-        body = {"error": message, "milestone": exc.milestone, "ticket": exc.ticket}
-        return Problem(501, "not_implemented", body)
-    if isinstance(exc, ProviderError):
-        return _provider_error(exc, message)
-    if isinstance(exc, ProviderOutcomeUnknown):
-        # A ProviderUnavailable for in-process callers, and a different code: the command may have been
-        # applied, so a repeat uses the same operation_ref. provider_unavailable means nothing was.
-        return Problem(503, "provider_outcome_unknown", {"error": message})
-    return _simple(exc, message)
-
-
-def _operation_exists(exc: OperationExists, message: str) -> Problem:
-    """A repeat of a reference. One still running asks the caller to come back (D57)."""
-    headers, held = _holder(exc)
-    code = "operation_exists"
-    if isinstance(exc, OperationInProgress):
-        headers["Retry-After"] = str(exc.retry_after_s)
-        code = "operation_in_progress"
-    return Problem(409, code, {"error": message, "code": code, **held}, headers)
-
-
-def _operation_conflict(exc: OperationConflict, message: str) -> Problem:
-    headers, held = _holder(exc)
-    held.pop("job", None)
-    body = {"error": message, "code": "operation_conflict", **held}
-    return Problem(409, "operation_conflict", body, headers)
-
-
-def _about_a_job(exc: EngineError, message: str) -> Problem | None:
-    for job_error, status, code in _ABOUT_A_JOB:
-        if isinstance(exc, job_error):
-            headers = {JOB_ID_HEADER: str(exc.job.id)}
-            if isinstance(exc, JobNotFinished):
-                headers["Retry-After"] = str(exc.retry_after_s)
-            body = {"error": message, "code": code, "job": exc.job.model_dump(mode="json")}
-            return Problem(status, code, body, headers)
-    return None
-
-
-def _provider_error(exc: ProviderError, message: str) -> Problem:
-    """A status Batteries already sends passes through as ``provider_rejected`` (the ISS-29 table). Any
-    other status is the engine's own 502, ``provider_error``: one code cannot cover both."""
-    passed_through = exc.status_code in (400, 404, 409, 422)
-    status = exc.status_code if passed_through else 502
-    code = "provider_rejected" if passed_through else "provider_error"
-    return Problem(status, code, {"error": message})
-
-
-def _simple(exc: EngineError, message: str) -> Problem | None:
-    for error_type, status, code in _SIMPLE:
-        if isinstance(exc, error_type):
-            return Problem(status, code, {"error": message})
-    return None
-
-
-def _job_failed(exc: JobFailed) -> Problem:
-    failure = exc.job.failure
-    kind = failure.kind if failure else "runner_error"
-    refusal = REFUSAL_STATUS.get(failure.reason or "") if failure else None
-    if refusal is not None:
-        status = refusal
-    elif failure and kind == "runner_rejected" and failure.status_code:
-        status = failure.status_code
-    else:
-        status = FAILURE_STATUS.get(kind, 502)
-    headers = {JOB_ID_HEADER: str(exc.job.id)}
-    if kind in RETRY_AFTER and refusal is None:
-        headers["Retry-After"] = RETRY_AFTER[kind]
-    # job_failed, never the kind or the reason: those stay on the job, and a kind such as no_capacity
-    # is already another error's code (the ISS-29 table). REST still omits code from this body (ISS-29).
-    return Problem(status, "job_failed", {"error": str(exc), "job": exc.job.model_dump(mode="json")}, headers)
-
-
-def _holder(exc: OperationExists | OperationConflict) -> tuple[dict[str, str], dict[str, Any]]:
-    """The job holding a reference (its id as a header), or the admin command (D57, ISS-11)."""
-    if exc.job is not None:
-        return {JOB_ID_HEADER: str(exc.job.id)}, {"job": exc.job.model_dump(mode="json")}
-    operation = exc.operation
-    return {}, {} if operation is None else {"operation": operation.model_dump(include=_HELD)}

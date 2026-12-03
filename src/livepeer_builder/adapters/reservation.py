@@ -143,6 +143,8 @@ class _Unusable(Exception):
 
 def _reserved(body: ReplyBody, runner: Runner) -> tuple[str, str, str]:
     """The three addresses, read as ``reserve_session`` reads them, each on an origin the engine calls."""
+    if body.size_bytes is not None and body.size_bytes > RESERVE_LIMIT:  # read_reply kept none of it
+        raise _Unusable(f"runner session response is larger than {RESERVE_LIMIT} bytes", "")
     try:
         data = json.loads(body.content) if body.content else None
     except (ValueError, RecursionError):

@@ -139,6 +139,20 @@ async def test_a_free_runner_is_reserved_unpaid_and_has_no_funding_to_end(net: N
     assert net.log.count("stop s-free") == 1
 
 
+async def test_an_answer_over_the_reserve_limit_is_refused_for_its_size(net: Net) -> None:
+    """A reserve answer is three addresses. One past 64 KiB is refused as too large, not read as one
+    with no session_id, and its funding is stopped: its stop address went with the body."""
+    body = json.loads(net.reserved("s-1").body) | {"padding": "x" * (64 * 1024)}
+    net.replies = [Reply(body=json.dumps(body).encode())]
+    with pytest.raises(RunnerCallError) as failed:
+        await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
+    assert (failed.value.kind, failed.value.payment_sent) == ("http", True)
+    assert "larger than" in str(failed.value) and "missing" not in str(failed.value)
+    counted = net.log.count("renewal m-1")
+    await asyncio.sleep(0.08)
+    assert net.log.count("renewal m-1") == counted  # nothing is funded
+
+
 @pytest.mark.parametrize("missing", ["session_id", "app_url", "control_url"])
 async def test_an_answer_without_its_three_addresses_is_a_paid_failure(net: Net, missing: str) -> None:
     body = json.loads(net.reserved("s-1").body) | {missing: "  "}

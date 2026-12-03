@@ -415,9 +415,9 @@ class EngineSettings(Contract):
             raise ValueError(f"LPB_{missing.upper()} is required when LPB_AUTH includes jwt")
         if self.mcp_resource is not None and urlsplit(self.mcp_resource).path != self.mcp_path:
             raise ValueError("LPB_MCP_RESOURCE must be the MCP endpoint's URL: its path is LPB_MCP_PATH")
-        plain = [
-            n for n in ("jwt_issuer", "jwt_jwks_url") if (url := getattr(self, n)) and url[:8] != "https://"
-        ]
+        if self.mcp_resource is not None and self.mcp_resource in self.jwt_audience:  # D73 point 2, one each
+            raise ValueError("LPB_MCP_RESOURCE is in LPB_JWT_AUDIENCE: REST would take a token meant for MCP")
+        plain = [n for n in ("jwt_issuer", "jwt_jwks_url") if (u := getattr(self, n)) and u[:8] != "https://"]
         if plain and not self.jwt_allow_http:
             raise ValueError(
                 f"LPB_{plain[0].upper()} must be https (LPB_JWT_ALLOW_HTTP=true for local development)"

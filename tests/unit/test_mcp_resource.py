@@ -66,6 +66,18 @@ async def test_the_mcp_endpoint_takes_only_its_own_audience_and_rest_the_others(
             await engine.authenticate(request(token, path))
 
 
+async def test_the_resource_is_no_rest_audience_too(idp: Provider) -> None:
+    """Listed in ``LPB_JWT_AUDIENCE`` as well, the resource would let REST take a token issued for the MCP
+    endpoint alone: refused at start. A token whose ``aud`` names both is the issuer's grant of both, and is
+    taken on both."""
+    with pytest.raises(ValueError, match="LPB_MCP_RESOURCE is in LPB_JWT_AUDIENCE"):
+        settings(mcp=True, mcp_resource=MCP, jwt_audience=(AUDIENCE, MCP))
+    engine = authenticator(idp, audience=(AUDIENCE,), mcp=("/mcp", MCP))
+    both = idp.token(aud=[AUDIENCE, MCP])
+    for path in ("/mcp", "/v1/jobs"):
+        assert await engine.authenticate(request(both, path)) is not None
+
+
 def test_the_metadata_document_is_served_with_jwt_and_the_resource_alone() -> None:
     served = settings(mcp=True, mcp_resource=MCP, jwt_scope_prefix="lpb:")
     assert protected_resource(served) == {

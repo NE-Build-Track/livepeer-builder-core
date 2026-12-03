@@ -25,7 +25,7 @@ from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.adapters.batteries import BatteriesClient
 from livepeer_builder.config import generate_secret_key
 from livepeer_builder.contracts import ActorContext, Money
-from livepeer_builder.errors import ProviderError, ProviderUnavailable
+from livepeer_builder.errors import ProviderError, ProviderOutcomeUnknown, ProviderUnavailable
 from livepeer_builder.services.ledger import definite_refusal
 from livepeer_builder.store import schema as t
 from livepeer_builder.testing import FixedClock, make_engine
@@ -99,7 +99,7 @@ async def test_a_resumed_onboarding_finds_its_grant_on_a_page_that_holds_a_grant
     async with engine_over(provider, database_url, clock) as engine:
         desk = engine.payments.tenants
         assert desk is not None
-        with pytest.raises(ProviderUnavailable):  # created, and not read back: unknown, and held
+        with pytest.raises(ProviderOutcomeUnknown):  # created, and not read back: unknown, and held
             await desk.onboard(ADMIN, "ops", USD, operation_ref="o-1")
         assert [grant["id"] for grant in provider.pages[0]] == [NO_TEXT, "grant_1"]  # on one page
         clock.advance(STALE_S)

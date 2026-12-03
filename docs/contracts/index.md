@@ -58,7 +58,7 @@ exceptions as before.
 | A 413 | `error`, `code`, `limit_bytes` | The same members in a problem: `detail`, `code`, `limit_bytes` |
 | A passed-through payment provider 400, 404, 409 or 422 | The status, `error` | The status, `code` `provider_rejected`; any other provider error is 502 `provider_error` |
 | An engine error no handler answered | The bare text `Internal Server Error` | 500, `code` `internal`, no words of the error's own |
-| The published schema | No error responses | `ProblemBody` on every operation's 4XX and 5XX |
+| The published schema | No error responses | `ProblemBody` on every operation's 4XX and 5XX, except `GET /readyz` 503 (`EngineHealth`) and a streamed `POST /v1/jobs` that returns the runner's own body |
 
 **A payment clearinghouse and the enterprises' engines that use it:** an engine in its `work` role
 reads its clearinghouse's error answers, and two of their codes decide what it does (`cursor_mismatch`

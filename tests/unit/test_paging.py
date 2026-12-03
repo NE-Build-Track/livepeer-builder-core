@@ -14,9 +14,13 @@ from typing import Any
 
 import httpx
 import pytest
+from starlette.requests import Request
+from starlette.responses import Response
 
 from livepeer_builder.contracts import ActorContext, JobRequest
+from livepeer_builder.contracts.paging import actor_cursor
 from livepeer_builder.http import create_app
+from livepeer_builder.http.paging import link_next
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.testing import ScriptedStreamTransport, ScriptedTransport
 from tests.conftest import EngineFactory, allot
@@ -166,6 +170,13 @@ async def test_an_admins_actors_list_pages_by_actor(
         "/v1/clearinghouse/tenants/default/actors", params={"cursor": "e30"}, headers=admin
     )
     assert (refused.status_code, refused.json()["code"]) == (400, "invalid_cursor")
+    # A well-formed actors cursor that names an actor this list does not hold, or one in another tenant,
+    # is 400 invalid_cursor, not a silently wrong page (as the jobs list refuses one its scope lacks).
+    for missing in (actor_cursor("default", "mike"), actor_cursor("other", "alice")):
+        answer = await client.get(
+            "/v1/clearinghouse/tenants/default/actors", params={"cursor": missing}, headers=admin
+        )
+        assert (answer.status_code, answer.json()["code"]) == (400, "invalid_cursor")
 
 
 async def test_the_fake_engine_pages_and_says_who_is_asking_as_the_engine_does() -> None:
@@ -183,3 +194,105 @@ async def test_the_fake_engine_pages_and_says_who_is_asking_as_the_engine_does()
     with pytest.raises(InvalidCursor):
         await engine.jobs.list_jobs(ALICE, cursor=job_cursor(uuid4()))
     assert (await engine.whoami(ALICE)).actor_id == "alice"
+
+
+def _link_request(
+    raw_path: bytes,
+    query: bytes,
+    root_path: str = "",
+    *,
+    path: str | None = None,
+    app_root_path: str | None = None,
+) -> Request:
+    scope: dict[str, Any] = {
+        "type": "http",
+        "method": "GET",
+        "http_version": "1.1",
+        "scheme": "http",
+        "server": ("test", 80),
+        "headers": [(b"host", b"test")],
+        "path": raw_path.decode("ascii") if path is None else path,
+        "raw_path": raw_path,
+        "query_string": query,
+        "root_path": root_path,
+    }
+    if app_root_path is not None:  # a mount sets this; an unmounted --root-path does not
+        scope["app_root_path"] = app_root_path
+    return Request(scope)
+
+
+def test_a_mounted_app_does_not_repeat_its_prefix() -> None:
+    """A Starlette mount leaves the prefix on ``raw_path`` and sets ``root_path`` to the same prefix."""
+    response = Response()
+    link_next(
+        _link_request(b"/engine/v1/clearinghouse/tenants/a%3Fb/actors", b"limit=1", root_path="/engine"),
+        response,
+        count=1,
+        limit=1,
+        cursor="CUR",
+    )
+    assert response.headers["Link"] == (
+        '</engine/v1/clearinghouse/tenants/a%3Fb/actors?limit=1&cursor=CUR>; rel="next"'
+    )
+
+
+def test_a_mount_behind_a_stripped_proxy_prepends_the_proxy_prefix_once() -> None:
+    """uvicorn ``--root-path /api`` forwarding into ``mount("/engine", app)``: ``root_path`` is
+    ``/api/engine`` and ``app_root_path`` is ``/api``. Prepending ``root_path`` would repeat ``/engine``."""
+    response = Response()
+    link_next(
+        _link_request(
+            b"/engine/v1/clearinghouse/tenants/a%3Fb/actors",
+            b"limit=1",
+            root_path="/api/engine",
+            path="/engine/v1/clearinghouse/tenants/a?b/actors",
+            app_root_path="/api",
+        ),
+        response,
+        count=1,
+        limit=1,
+        cursor="CUR",
+    )
+    assert response.headers["Link"] == (
+        '</api/engine/v1/clearinghouse/tenants/a%3Fb/actors?limit=1&cursor=CUR>; rel="next"'
+    )
+
+
+def test_the_next_link_keeps_the_path_as_sent_and_adds_root_path() -> None:
+    """The Link target is built from the still-encoded ``raw_path`` (with ``root_path`` in front), so a
+    path parameter with ``?``, ``>`` or a non-latin-1 code point does not break the RFC 8288 URI or raise
+    while the header is set (ISS-29)."""
+    response = Response()
+    link_next(
+        _link_request(b"/v1/clearinghouse/tenants/a%3Fb/actors", b"limit=1", root_path="/api"),
+        response,
+        count=1,
+        limit=1,
+        cursor="CUR",
+    )
+    assert response.headers["Link"] == (
+        '</api/v1/clearinghouse/tenants/a%3Fb/actors?limit=1&cursor=CUR>; rel="next"'
+    )
+
+
+def test_an_actors_cursor_of_two_longest_ids_is_one_the_next_request_accepts() -> None:
+    from pydantic import TypeAdapter, ValidationError
+
+    from livepeer_builder.contracts.common import CursorText
+    from livepeer_builder.contracts.paging import ACTORS, decode
+
+    # A C0 control is escaped as \u00XX (six bytes). A non-BMP character is four UTF-8 bytes, shorter.
+    control = "\u0001" * 200
+    token = actor_cursor(control, control)
+    assert len(token) == 3235
+    assert len(actor_cursor("\U0001f600" * 200, "\U0001f600" * 200)) < len(token)
+    assert TypeAdapter(CursorText).validate_python(token) == token
+    assert decode(ACTORS, token, 2) == (control, control)
+    with pytest.raises(ValidationError):
+        TypeAdapter(CursorText).validate_python("x" * 3236)
+
+
+def test_a_short_page_has_no_next_link() -> None:
+    response = Response()
+    link_next(_link_request(b"/v1/jobs", b"limit=5"), response, count=3, limit=5, cursor="CUR")
+    assert "Link" not in response.headers

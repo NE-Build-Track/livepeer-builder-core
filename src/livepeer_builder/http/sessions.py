@@ -66,7 +66,7 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
         status = 200 if replay else 201
         return JSONResponse(session.model_dump(mode="json"), status_code=status, headers=headers)
 
-    @app.get("/v1/sessions", response_model=list[Session])
+    @app.get("/v1/sessions")
     async def list_sessions(
         actor: Actor,
         request: Request,
@@ -81,11 +81,11 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
         link_next(request, response, count=len(sessions), limit=limit, cursor=following)
         return sessions
 
-    @app.get("/v1/sessions/{session_id}", response_model=Session)
+    @app.get("/v1/sessions/{session_id}")
     async def get_session(actor: Actor, session_id: UUID) -> Session:
         return await engine.sessions.get(actor, session_id)
 
-    @app.post("/v1/sessions/{session_id}/close", response_model=Session)
+    @app.post("/v1/sessions/{session_id}/close")
     async def close_session(actor: Actor, session_id: UUID) -> Session:
         return await engine.sessions.close(actor, session_id)
 

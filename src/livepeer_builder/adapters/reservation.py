@@ -158,7 +158,7 @@ class SdkProxiedReply:
         finally:
             self._response.release()
 
-    async def aclose(self) -> None:
+    async def aclose(self) -> None:  # NOSONAR - async by protocol (ProxiedReply)
         self._response.close()
 
 

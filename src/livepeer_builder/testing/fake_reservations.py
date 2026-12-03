@@ -49,7 +49,7 @@ class ScriptedProxiedReply:
                 for waiting in ends:
                     waiting.cancel()
 
-    async def aclose(self) -> None:
+    async def aclose(self) -> None:  # NOSONAR - async by protocol (ProxiedReply)
         self.closed = True
 
 
@@ -96,7 +96,9 @@ class ScriptedReservation:
         if not self._funded().done():
             self._funded().set_result(None)  # the engine's own stop: no funding end to report
 
-    async def forward(self, request: ProxiedRequest) -> ScriptedProxiedReply:
+    async def forward(  # NOSONAR - async by protocol (Reservation)
+        self, request: ProxiedRequest
+    ) -> ScriptedProxiedReply:
         if self._stopped.is_set():
             raise SessionAppUnavailable("the session has ended")
         self.forwarded.append(request)

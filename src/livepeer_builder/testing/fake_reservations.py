@@ -49,7 +49,7 @@ class ScriptedProxiedReply:
                 for waiting in ends:
                     waiting.cancel()
 
-    async def aclose(self) -> None:
+    async def aclose(self) -> None:  # NOSONAR - async by protocol (ProxiedReply)
         self.closed = True
 
 
@@ -97,12 +97,12 @@ class ScriptedSocket:
             return None
         return frame
 
-    async def send(self, frame: str | bytes) -> None:
+    async def send(self, frame: str | bytes) -> None:  # NOSONAR - async by protocol (AppSocket)
         self.received.append(frame)
         if self.echo and self.close_code is None:
             self._frames.put_nowait(frame)
 
-    async def close(self) -> None:
+    async def close(self) -> None:  # NOSONAR - async by protocol (AppSocket)
         if self.close_code is None:
             self.close_code = 1000
 
@@ -146,13 +146,15 @@ class ScriptedReservation:
     async def ended(self) -> FundingEnd | None:
         return await asyncio.shield(self._funded())
 
-    async def stop(self) -> None:
+    async def stop(self) -> None:  # NOSONAR - async by protocol (Reservation)
         self.stops += 1
         self._stopped.set()
         if not self._funded().done():
             self._funded().set_result(None)  # the engine's own stop: no funding end to report
 
-    async def forward(self, request: ProxiedRequest) -> ScriptedProxiedReply:
+    async def forward(  # NOSONAR - async by protocol (Reservation)
+        self, request: ProxiedRequest
+    ) -> ScriptedProxiedReply:
         if self._stopped.is_set():
             raise SessionAppUnavailable("the session has ended")
         self.forwarded.append(request)
@@ -161,7 +163,9 @@ class ScriptedReservation:
             raise step
         return ScriptedProxiedReply(step, self._stopped)
 
-    async def connect(self, request: ProxiedRequest) -> ScriptedSocket:
+    async def connect(  # NOSONAR - async by protocol (Reservation)
+        self, request: ProxiedRequest
+    ) -> ScriptedSocket:
         if self._stopped.is_set():
             raise SessionAppUnavailable("the session has ended")
         step = self.sockets.pop(0) if self.sockets else ScriptedSocket()
@@ -196,5 +200,7 @@ class ScriptedReservations(ScriptedStreamTransport):
         self.reserved.append(step)
         return step
 
-    async def stop_reserved(self, control_url: str) -> None:
+    async def stop_reserved(  # NOSONAR - async by protocol (ReservationTransport)
+        self, control_url: str
+    ) -> None:
         self.stopped_addresses.append(control_url)

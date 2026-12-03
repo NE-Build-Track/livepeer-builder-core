@@ -19,9 +19,11 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
-from starlette.routing import Route
+from starlette.applications import Starlette
+from starlette.routing import Mount, Route
 
 from livepeer_builder import BuilderEngine, EngineSettings, EngineSupply
+from livepeer_builder.contracts import ActorContext, AuthRequest
 from livepeer_builder.http import create_app
 from livepeer_builder.http.listeners import ROUTE_GROUPS, ListenerName, serves_the_work_half
 from livepeer_builder.http.query_names import EngineRoute
@@ -163,3 +165,32 @@ async def test_the_mcp_endpoint_is_no_apiroute_and_no_route_of_the_rest_contract
             queried = await client.get("/mcp", params={"no_such_name": "1"}, headers=headers)
             assert (plain.status_code, queried.status_code) == (status, status)
             assert queried.json() == plain.json()  # never the 422 of a route of the engine
+
+
+class SeesThePath(KindFromHeader):
+    """``KindFromHeader``, keeping the path each request was authenticated for."""
+
+    def __init__(self) -> None:
+        self.paths: list[str] = []
+
+    async def authenticate(self, request: AuthRequest) -> ActorContext | None:
+        self.paths.append(request.path)
+        return await super().authenticate(request)
+
+
+async def test_an_app_mounted_under_a_prefix_authenticates_mcp_by_the_path_rest_uses(
+    make_engine: EngineFactory,
+) -> None:
+    """An authenticator may decide by path. Mounted under a prefix, it sees the same kind of path for the
+    MCP endpoint as for a REST route: the whole path, prefix included (Cursor, #236)."""
+    seen = SeesThePath()
+    engine = await in_role(make_engine, "work", supply=EngineSupply(api_keys=None, authenticators=(seen,)))
+    outer = Starlette(
+        routes=[Mount("/prefix", app=_app(engine, MCP_ON, None, "only", manage_lifecycle=False))]
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=outer), base_url="http://engine"
+    ) as client:
+        await client.get("/prefix/v1/jobs", headers={"x-kind": "actor"})
+        await client.get("/prefix/mcp", headers={"x-kind": "actor"})
+    assert seen.paths == ["/prefix/v1/jobs", "/prefix/mcp"]

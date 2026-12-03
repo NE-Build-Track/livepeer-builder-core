@@ -121,7 +121,7 @@ adapters cannot drift: the codes are REST's ([rest.md](rest.md), [engine.md](eng
 | `mode: "async"`, and any request `jobs.run` refuses | 400 | `invalid_request` |
 | Result of a job that has not ended | 409 | `job_not_finished` (with the job) |
 | Result the engine does not hold: expired, or an immediate job's | 410 | `result_expired` (with the job) |
-| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed` |
+| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. `app` and `job_id` are plain text in the tools' schema and checked by the tool, so the SDK never refuses one first in words that would quote it |
 
 ## Not yet
 

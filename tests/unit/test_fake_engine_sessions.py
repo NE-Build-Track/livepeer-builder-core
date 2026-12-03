@@ -40,7 +40,7 @@ async def walk(engine: object) -> list[object]:
     )
     second = await sessions.open(ALICE, SessionRequest(app=APP, keepalive_path="/ping"))
     seen.append(
-        (first.keepalive_path, second.keepalive_path, second.idle_timeout_s)
+        (first.keepalive_path, second.keepalive_path, second.idle_timeout_s, second.relay)
     )  # none, the caller's, 30 s
     seen.append(type(await caught(sessions.open(ALICE, SessionRequest(app=APP)))).__name__)  # two per actor
     seen.append(type(await caught(sessions.get(BOB, first.id))).__name__)

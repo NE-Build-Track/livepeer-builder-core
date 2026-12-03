@@ -12,7 +12,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
-from livepeer_builder.contracts import Attempt, Job, SecretRef, Session, SessionEnding
+from livepeer_builder.contracts import Attempt, Job, SecretRef, Session, SessionEnding, SessionRelay
 from livepeer_builder.protocols import AppSocket, ProxiedReply, Reservation
 
 _LOG = logging.getLogger(__name__)
@@ -129,9 +129,11 @@ class RelayedSocket:
         done: Callable[[], None],
         traffic: Callable[[], None],
         ending: Callable[[], SessionEnding | None],
+        relay: SessionRelay = "verbatim",
     ) -> None:
         self._socket = socket
         self.protocol = socket.protocol
+        self.relay: SessionRelay = relay
         self._traffic, self._ending = traffic, ending
         self._done: Callable[[], None] | None = done
 

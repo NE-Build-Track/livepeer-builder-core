@@ -7,7 +7,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
-from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner, SecretRef, SessionEnding
+from livepeer_builder.contracts import (
+    CallTimings,
+    ProxiedRequest,
+    Runner,
+    SecretRef,
+    SessionEnding,
+    SessionRelay,
+)
 
 OnSigned = Callable[[str], Awaitable[None]]  # as livepeer_builder.protocols names it
 
@@ -85,6 +92,11 @@ class SessionSocket(AppSocket, Protocol):
 
     @property
     def ending(self) -> SessionEnding | None: ...
+
+    @property
+    def relay(self) -> SessionRelay:
+        """How its session's relayed socket carries its start and end."""
+        ...
 
 
 class ProxiedReply(Protocol):

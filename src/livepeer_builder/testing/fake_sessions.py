@@ -172,6 +172,7 @@ class FakeSessions:
             raise NotFound(f"session {session_id} is not open")
         waiting = self.sockets.get(session.app) or []
         socket = (waiting.pop(0) if waiting else ScriptedSocket()).opened(request, self._ended(session.id))
+        socket.relay = session.relay
         self.connected.append((session.id, socket))
         return socket
 

@@ -1155,14 +1155,24 @@ The app is asked at `ws(s)://` for its `app_url` plus the path and query, sent a
 request's target is, with the headers the proxy passes and the subprotocols the caller offered; the
 caller's socket takes the one the app chose. The handshake follows no redirect: a 3xx to it is 502
 `session_app_unavailable`, and the engine connects nowhere else. The upgrade asks `jobs.run` alone, as the
-HTTP proxy does. The first frame the caller receives is the engine's `{"type": "start", "job_id",
-"session_id"}` (one value: a session's id is its job's); every frame
-after it is the app's, and every frame the caller sends reaches the app, text as text and binary as
-binary, unchanged. Neither side's frames queue in the engine: each is sent before the next is read. When
-the app's side closes, the caller receives the engine's `{"type": "end", "job_id", "reason"}`, with the
-session's ending as the reason when the session ended (`closed`, `idle`, `released`, ...) and
-`app_closed` when the app closed the socket itself, then the close: the app's own code, or 1000 when the
-session ended. A caller that leaves closes the app's socket. Each frame restarts the idle timer, and no
+HTTP proxy does. How the socket carries its start and end is the session's `relay`, the caller's wire
+protocol (D70 point 2 as amended):
+
+- `verbatim`, the default, adds no frame, so a runner's protocol reaches its caller unchanged (an OpenAI
+  Realtime client expects `session.created` first). The start is in the upgrade's answer, as
+  `Livepeer-Job-Id` and `Livepeer-Session-Id` (one value: a session's id is its job's); a browser, which
+  cannot read them, has both from `POST /v1/sessions`'s answer.
+- `frames` sends the engine's first frame, `{"type": "start", "job_id", "session_id"}`, before any of the
+  app's, and its last, `{"type": "end", "job_id", "reason"}`, before the close.
+
+Every other frame is the app's, and every frame the caller sends reaches the app, text as text and binary
+as binary, unchanged: the relay adds, drops, merges and reorders nothing. Neither side's frames queue in
+the engine: each is sent before the next is read. When the app's side closes, the caller's socket closes
+with the code for how the session ended and its name as the reason: `closed` 1000, `engine_stopped`
+1001, `interrupted` 1012, `idle` 4001, `max_duration` 4002, `released` 4003, `funding_stopped` 4004; or,
+when the app closed the socket itself, with the app's own code (1011 for one a close frame cannot carry)
+and `app_closed`. The ending is also on the session's record, which answers after an abnormal close too.
+A caller that leaves closes the app's socket. Each frame restarts the idle timer, and no
 idle ending comes while a socket is open. Serving it needs a WebSocket library in the server, which the
 `[server]` extra installs (`websockets`).
 

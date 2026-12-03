@@ -202,7 +202,8 @@ class SessionService:
             self._quiet(live)
             raise
         on_frame = functools.partial(self.touch, session.id)
-        return RelayedSocket(socket, functools.partial(self._quiet, live), on_frame, lambda: live.ended_as)
+        done = functools.partial(self._quiet, live)
+        return RelayedSocket(socket, done, on_frame, lambda: live.ended_as, live.session.relay)
 
     def touch(self, session_id: UUID) -> None:
         """The caller's traffic through the proxy: the idle timer starts again. The engine's keepalive
@@ -430,4 +431,5 @@ def opening_session(job: Job, request: SessionRequest) -> Session:
         id=job.id, job_id=job.id, tenant_id=job.tenant_id, actor_id=job.actor_id, app=request.app,
         state="opening", proxy_path=proxy_path(job.id), created_at=job.created_at, opened_at=None,
         closed_at=None, max_duration_s=request.max_duration_s, idle_timeout_s=request.idle_timeout_s,
+        relay=request.relay,
     )  # fmt: skip

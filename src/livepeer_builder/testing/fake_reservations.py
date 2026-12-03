@@ -17,7 +17,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
-from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner, SessionEnding
+from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner, SessionEnding, SessionRelay
 from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd, OnSigned
@@ -65,6 +65,7 @@ class ScriptedSocket:
     protocol: str | None = None
     close_code: int | None = None
     ending: SessionEnding | None = None  # set by the FakeEngine as the session ends
+    relay: SessionRelay = "verbatim"  # its session's, set by the FakeEngine as it connects
     received: list[str | bytes] = field(default_factory=list)
     request: ProxiedRequest | None = None  # what the engine asked for
     _frames: "asyncio.Queue[str | bytes | None]" = field(default_factory=asyncio.Queue)

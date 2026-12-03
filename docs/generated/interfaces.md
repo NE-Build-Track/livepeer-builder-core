@@ -192,6 +192,7 @@ classDiagram
         +close_code int?
         +ending enum?
         +protocol str?
+        +relay enum
         +async close() None
         +async receive() str or bytes?
         +async send(frame) None

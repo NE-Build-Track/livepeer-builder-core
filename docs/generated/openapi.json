@@ -2521,6 +2521,15 @@
             "title": "Proxy Path",
             "type": "string"
           },
+          "relay": {
+            "default": "verbatim",
+            "enum": [
+              "verbatim",
+              "frames"
+            ],
+            "title": "Relay",
+            "type": "string"
+          },
           "state": {
             "enum": [
               "opening",
@@ -2595,6 +2604,15 @@
               }
             ],
             "title": "Operation Ref"
+          },
+          "relay": {
+            "default": "verbatim",
+            "enum": [
+              "verbatim",
+              "frames"
+            ],
+            "title": "Relay",
+            "type": "string"
           }
         },
         "required": [

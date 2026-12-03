@@ -145,6 +145,7 @@ erDiagram
         integer max_duration_s
         integer idle_timeout_s
         text keepalive_path
+        string relay
         text control_secret_ref
         datetime created_at
         datetime opened_at
@@ -379,6 +380,7 @@ Indexes:
 | `max_duration_s` | INTEGER | no |  |
 | `idle_timeout_s` | INTEGER | no |  |
 | `keepalive_path` | TEXT | yes |  |
+| `relay` | VARCHAR(16) | no |  |
 | `control_secret_ref` | TEXT | yes |  |
 | `created_at` | DATETIME | no |  |
 | `opened_at` | DATETIME | yes |  |

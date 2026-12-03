@@ -42,6 +42,7 @@ did not hear stop lapses when its credit runs out.
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -50,6 +51,7 @@ import aiohttp
 from livepeer_builder.adapters.reply_body import ReplyBody, read_reply
 from livepeer_builder.adapters.runner_address import as_built, origin, runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, stop_funding, translated
+from livepeer_builder.adapters.session_keepalive import KEEPALIVE_INTERVAL_S, keep_alive, keepalive_path
 from livepeer_builder.contracts import CallTimings, Runner
 from livepeer_builder.errors import RunnerCallError
 from livepeer_builder.protocols import FundingEnd
@@ -70,8 +72,11 @@ class SdkReservation:
         control_url: str,
         events: PaymentEvents,
         funding: "asyncio.Task[Any] | None",
+        keepalive: str | None = None,
     ) -> None:
         self.session_id = session_id
+        self.keepalive = keepalive  # the keepalive path the runner declares, or None
+        self.keepalive_interval_s = KEEPALIVE_INTERVAL_S
         self.app_url = app_url  # never on a record or in a log (P2)
         self.control_url = control_url  # to the SecretStore only, for a stop after a restart
         self.manifest_ids = events.ids
@@ -79,6 +84,7 @@ class SdkReservation:
         self.timings: CallTimings = events.timer.timings
         self._funding = funding
         self._stopped = False
+        self._stopping: asyncio.Future[None] | None = None
 
     async def ended(self) -> FundingEnd | None:
         """How the funding ended, once it has: ``released`` or ``funding_stopped``. ``None`` for a free
@@ -91,11 +97,24 @@ class SdkReservation:
             return None  # the engine's own stop
         return "released" if funding.result() else "funding_stopped"
 
+    async def kept_alive(self, path: str, in_flight: Callable[[], bool]) -> None:
+        """Keep the session alive through its proxy with ``GET {app_url}{path}`` while ``in_flight()`` is
+        false, and return once livepeer/node answers that it is gone (``adapters/session_keepalive.py``)."""
+        await keep_alive(self.app_url, path, in_flight=in_flight, interval_s=self.keepalive_interval_s)
+
     async def stop(self) -> None:
-        """End the funding, then tell the orchestrator, once. Best effort: errors are logged."""
-        if self._stopped:
-            return
+        """End the funding, then tell the orchestrator, once. Best effort: errors are logged.
+
+        Every caller awaits the one stop, whichever ending asked first, and a caller cancelled while it
+        waits does not cancel it: while the session's credit covers the next interval the signer answers
+        482 and the SDK's loop skips the cycle without asking the orchestrator, so it never stops by
+        itself, and a stop cut short would leave it paying (ported from John's 893b235c)."""
         self._stopped = True
+        if self._stopping is None:
+            self._stopping = asyncio.ensure_future(self._stop())
+        await asyncio.shield(self._stopping)
+
+    async def _stop(self) -> None:
         await stop_funding(self._funding)
         await post_stop(self.control_url)
 
@@ -123,7 +142,8 @@ async def reserve(
         if unusable.control_url:
             await post_stop(unusable.control_url)
         raise events.error("http", str(unusable), status_code=response.status) from None
-    return SdkReservation(session_id, app_url, control_url, events, funding)
+    keepalive = keepalive_path(runner.metadata)
+    return SdkReservation(session_id, app_url, control_url, events, funding, keepalive)
 
 
 class _Unusable(Exception):
@@ -134,6 +154,8 @@ class _Unusable(Exception):
 
 def _reserved(body: ReplyBody, runner: Runner) -> tuple[str, str, str]:
     """The three addresses, read as ``reserve_session`` reads them, each on an origin the engine calls."""
+    if body.size_bytes is not None and body.size_bytes > RESERVE_LIMIT:  # read_reply kept none of it
+        raise _Unusable(f"runner session response is larger than {RESERVE_LIMIT} bytes", "")
     try:
         data = json.loads(body.content) if body.content else None
     except (ValueError, RecursionError):
@@ -174,7 +196,9 @@ async def post_stop(control_url: str) -> None:
             aiohttp.ClientSession(timeout=timeout) as session,
             session.post(url, allow_redirects=False) as answer,
         ):
-            if answer.status >= 300:
+            if answer.status == 404:  # the orchestrator released it already: stopped all the same
+                _LOG.info("a session was already released", extra={"event": "sessions.stop_released"})
+            elif answer.status >= 300:
                 _LOG.warning(
                     "a session stop was refused",
                     extra={"event": "sessions.stop_refused", "status": answer.status},

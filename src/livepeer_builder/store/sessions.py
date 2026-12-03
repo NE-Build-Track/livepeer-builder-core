@@ -58,6 +58,7 @@ def _values(session: Session) -> dict[str, Any]:
         "ending": session.ending,
         "max_duration_s": session.max_duration_s,
         "idle_timeout_s": session.idle_timeout_s,
+        "keepalive_path": session.keepalive_path,
         "opened_at": session.opened_at,
         "closed_at": session.closed_at,
     }
@@ -77,6 +78,7 @@ def _session(row: Any) -> Session:
         closed_at=row["closed_at"],
         max_duration_s=row["max_duration_s"],
         idle_timeout_s=row["idle_timeout_s"],
+        keepalive_path=row["keepalive_path"],
         ending=row["ending"],
     )
 

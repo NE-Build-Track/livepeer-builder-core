@@ -60,6 +60,10 @@ _LOG = logging.getLogger(__name__)
 RESERVE_TIMEOUT_S = 30.0  # the reserve: a 402, a signature and the paid answer
 
 
+SETUP_DEADLINE_S = 10.0  # a session its caller has not used within this of the open ends idle (ISS-27)
+HELD_WARNING_S = 900.0  # a session only the keepalive holds, with no caller activity this long, is logged
+
+
 @dataclass(frozen=True)
 class SessionLimits:
     max_sessions: int = 16  # LPB_MAX_SESSIONS
@@ -78,10 +82,14 @@ class _Live:
     reservation: Reservation
     secret: SecretRef  # where its stop address is kept
     attempts: list[Attempt]
-    last_activity: float  # on the event loop's clock: when it opened, then its latest traffic
+    last_activity: float  # on the event loop's clock: when it opened, then its caller's latest traffic
     opened: float = 0.0  # when it opened, on the event loop's clock: max_duration_s counts from here
     closing: asyncio.Event = field(default_factory=asyncio.Event)
     ending: SessionEnding = "closed"  # what a close means: the owner's, or the engine's stop
+    used: bool = False  # its caller has sent traffic: until then the setup deadline counts, not idle
+    in_flight: int = 0  # requests and sockets open through the proxy, which hold it at the node
+    nudged: asyncio.Event = field(default_factory=asyncio.Event)  # the caller's traffic: look again
+    warned: bool = False  # logged as held by the keepalive alone since its caller's last traffic
     watcher: "asyncio.Task[Session] | None" = None
 
 
@@ -142,7 +150,8 @@ class SessionService:
                 await run_shielded(self._dispatcher.close_after_error(job, attempts, exc))
                 await run_shielded(self._never_opened(session))
                 raise
-            live = await self._opened(session, job, held, attempts)
+            keepalive = request.keepalive_path or held.keepalive  # the caller's, then the runner's, then none
+            live = await self._opened(session, job, held, attempts, keepalive)
             live.watcher = asyncio.create_task(self._watch(live, slot.pop_all()))
         return live.session
 
@@ -152,6 +161,8 @@ class SessionService:
         live = self._live.get(session.id)
         if live is None or live.watcher is None:
             return session
+        if live.watcher.done() and live.watcher.exception() is not None:  # its end failed to be written
+            return await run_shielded(self._end(live, live.ending))
         live.closing.set()
         return await asyncio.shield(live.watcher)
 
@@ -166,10 +177,13 @@ class SessionService:
         return await self._sessions.list_sessions(actor.tenant_id, target, limit)
 
     def touch(self, session_id: UUID) -> None:
-        """Traffic through the proxy: the idle timer starts again."""
+        """The caller's traffic through the proxy: the idle timer starts again. The engine's keepalive
+        is not traffic here."""
         live = self._live.get(session_id)
         if live is not None:
             live.last_activity = asyncio.get_running_loop().time()
+            live.used, live.warned = True, False
+            live.nudged.set()
 
     # -- the engine's lifecycle ------------------------------------------------------------------------
 
@@ -250,12 +264,18 @@ class SessionService:
         )  # fmt: skip
 
     async def _opened(
-        self, session: Session, job: Job, reservation: Reservation, attempts: list[Attempt]
+        self,
+        session: Session,
+        job: Job,
+        reservation: Reservation,
+        attempts: list[Attempt],
+        keepalive: str | None,
     ) -> _Live:
         """Keep the stop address, then record the session open. Either write failing stops what it holds."""
         try:
             secret = await self._addresses.keep(session.id, reservation.control_url)
-            opened = session.model_copy(update={"state": "open", "opened_at": self._clock.now()})
+            update = {"state": "open", "opened_at": self._clock.now(), "keepalive_path": keepalive}
+            opened = session.model_copy(update=update)
             await self._sessions.save_session(opened, secret)
         except BaseException as exc:
             await run_shielded(reservation.stop())
@@ -274,50 +294,77 @@ class SessionService:
         return session.model_copy(update={"state": state, "ending": ending, "closed_at": self._clock.now()})
 
     async def _watch(self, live: _Live, slot: contextlib.AsyncExitStack) -> Session:
-        """End the session at its first ending, then give its slot back, whatever happens."""
+        """End the session at its first ending, then give its slot back, whatever happens. A wait that
+        fails ends it ``interrupted``; an end whose writes fail leaves it live, for a later close."""
         async with slot:
             try:
-                ending = await self._first_ending(live)
+                live.ending = await self._first_ending(live)
             except asyncio.CancelledError:
-                await run_shielded(self._end(live, "engine_stopped"))
+                live.ending = "engine_stopped"
+                await run_shielded(self._end(live, live.ending))
                 raise
-            return await run_shielded(self._end(live, ending))
+            except Exception as exc:
+                _LOG.warning(
+                    "a session's watch failed",
+                    extra={"event": "sessions.watch_failed", "error_type": type(exc).__name__},
+                )
+                live.ending = "interrupted"
+            return await run_shielded(self._end(live, live.ending))
 
     async def _first_ending(self, live: _Live) -> SessionEnding:
         loop = asyncio.get_running_loop()
         ends_at = live.opened + live.session.max_duration_s
         funding: asyncio.Future[Any] = asyncio.ensure_future(live.reservation.ended())
         closing: asyncio.Future[Any] = asyncio.ensure_future(live.closing.wait())
+        kept: asyncio.Future[Any] = asyncio.ensure_future(self._kept_alive(live))
+        nudged: asyncio.Future[Any] = asyncio.ensure_future(live.nudged.wait())
         try:
             while True:
-                idle_at = live.last_activity + live.session.idle_timeout_s
-                wait = max(0.0, min(ends_at, idle_at) - loop.time())
-                await asyncio.wait({funding, closing}, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
+                wait = max(0.0, _next_look(live, ends_at) - loop.time())
+                waits = {funding, closing, kept, nudged}
+                await asyncio.wait(waits, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
                 if closing.done():
                     return live.ending
+                if kept.done():
+                    kept.result()
+                    return "interrupted"  # the node's "session not found", which nobody asked for
                 if funding.done() and (ended := funding.result()) is not None:
-                    return ended  # type: ignore[no-any-return]
+                    return "interrupted" if ended == "released" else ended
                 now = loop.time()
                 if now >= ends_at:
                     return "max_duration"
-                if now >= live.last_activity + live.session.idle_timeout_s:
+                if _idle(live, now):
                     return "idle"
+                _warn_if_held(live, now)
                 if funding.done():  # an unfunded runner's: nothing more to wait for there
                     funding = asyncio.ensure_future(asyncio.Event().wait())
+                if nudged.done():
+                    live.nudged.clear()
+                    nudged = asyncio.ensure_future(live.nudged.wait())
         finally:
-            funding.cancel()
-            closing.cancel()
+            for waiting in (funding, closing, kept, nudged):
+                waiting.cancel()
+
+    async def _kept_alive(self, live: _Live) -> None:
+        """The keepalive, until the node says the session is gone; for none, a wait that never ends."""
+        path = live.session.keepalive_path
+        if path is None:
+            await asyncio.Event().wait()
+            return
+        await live.reservation.kept_alive(path, lambda: live.in_flight > 0)
 
     async def _end(self, live: _Live, ending: SessionEnding) -> Session:
-        """Stop the reservation, record the ending, drop the stop address and end the job."""
-        self._live.pop(live.session.id, None)
-        if ending != "released":  # one the orchestrator released has no funding left and nothing to stop
-            await live.reservation.stop()
+        """Stop the reservation, record the ending, drop the stop address and end the job. Every ending
+        stops: the SDK's payment loop never stops by itself while the signer skips cycles (ported from
+        John's 893b235c), and a stop the orchestrator answers 404 is one it had released. The session
+        stays live until its row and its job are written, so a close can try again after a failed write."""
+        await live.reservation.stop()
         ended = self._ended(live.session, "closed", ending)
         await self._sessions.save_session(ended, None)
         with contextlib.suppress(Exception):
             await self._addresses.forget(live.secret)
         await self._dispatcher.finish(live.job, "succeeded", None, None, live.attempts)
+        self._live.pop(live.session.id, None)
         _LOG.info("session ended", extra={"event": "sessions.ended", "session_id": str(live.session.id)})
         return ended
 
@@ -331,6 +378,48 @@ class SessionService:
         resource = ResourceRef(kind="job", tenant_id=session.tenant_id, owner_actor_id=session.actor_id)
         check_owner(self._policy, actor, operation, resource, missing)
         return session
+
+
+def _next_look(live: _Live, ends_at: float) -> float:
+    """When the watcher looks again, on the event loop's clock, unless the caller's traffic wakes it."""
+    times = [ends_at]
+    if not live.used:
+        times.append(live.opened + min(SETUP_DEADLINE_S, live.session.idle_timeout_s))
+    elif live.in_flight:
+        pass  # an open request or socket holds it; its end is traffic, which wakes the watcher
+    elif live.session.keepalive_path is None:
+        times.append(live.last_activity + live.session.idle_timeout_s)
+    elif not live.warned:
+        times.append(live.last_activity + HELD_WARNING_S)
+    return min(times)
+
+
+def _idle(live: _Live, now: float) -> bool:
+    """Idle counts the caller's traffic only. Before its first, the setup deadline; after it, the idle
+    limit, which does not run while a request or socket is open or while the keepalive holds the session:
+    max_duration_s is then the backstop, so a peer-to-peer call is not ended mid-call (ISS-27)."""
+    if not live.used:
+        return now >= live.opened + min(SETUP_DEADLINE_S, live.session.idle_timeout_s)
+    if live.in_flight or live.session.keepalive_path is not None:
+        return False
+    return now >= live.last_activity + live.session.idle_timeout_s
+
+
+def _warn_if_held(live: _Live, now: float) -> None:
+    """A session only the keepalive holds, with no caller traffic for HELD_WARNING_S, is logged once: a
+    runner that never stops a session its caller left keeps it paid for until max_duration_s."""
+    if live.warned or live.in_flight or live.session.keepalive_path is None:
+        return
+    if live.used and now >= live.last_activity + HELD_WARNING_S:
+        live.warned = True
+        _LOG.warning(
+            "a session is held by its keepalive alone",
+            extra={
+                "event": "sessions.held_by_keepalive",
+                "session_id": str(live.session.id),
+                "quiet_s": round(now - live.last_activity),
+            },
+        )
 
 
 def _as_job(request: SessionRequest) -> JobRequest:

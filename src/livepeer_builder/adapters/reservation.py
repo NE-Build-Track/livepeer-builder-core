@@ -188,7 +188,9 @@ class _Redirected(Exception):
     """A redirect the session proxy does not follow: it follows none, a socket's handshake included."""
 
 
-async def _refuse_redirect(_: object, __: object, hop: aiohttp.TraceRequestRedirectParams) -> None:
+async def _refuse_redirect(  # NOSONAR - async: aiohttp awaits each trace callback
+    _: object, __: object, hop: aiohttp.TraceRequestRedirectParams
+) -> None:
     hop.response.close()  # nothing more is read from it, and nothing is sent where it points
     raise _Redirected
 

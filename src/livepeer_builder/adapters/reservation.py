@@ -51,9 +51,10 @@ from typing import Any
 
 import aiohttp
 
+from livepeer_builder.adapters.payment_events import PaymentEvents, translated
 from livepeer_builder.adapters.reply_body import ReplyBody, read_reply
 from livepeer_builder.adapters.runner_address import origin
-from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, stop_funding, translated
+from livepeer_builder.adapters.runner_call import PaidRequest, stop_funding
 from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner
 from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import SessionAppUnavailable

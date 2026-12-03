@@ -23,9 +23,9 @@ services:
       retries: 12
 
   signer:
-    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/node:eee09c4
+    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/node:889d0fa
     build:
-      context: https://github.com/livepeer/node.git#eee09c41f46d64a34bfd9ed3c9cb649536490f13
+      context: https://github.com/livepeer/node.git#889d0fa4a5c35808032e42d0983f5d6f03ced7ff
       dockerfile: docker/Dockerfile
     user: "0:0"  # dev only: lets the container read bind-mounted secrets regardless of host uid
     network_mode: service:clearinghouse  # Kafka and the webhook listen on this namespace's loopback
@@ -40,9 +40,9 @@ services:
         condition: service_healthy
 
   discovery:  # livepeer/node's stock discovery, static mode. Same image as the signer.
-    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/node:eee09c4
+    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/node:889d0fa
     build:
-      context: https://github.com/livepeer/node.git#eee09c41f46d64a34bfd9ed3c9cb649536490f13
+      context: https://github.com/livepeer/node.git#889d0fa4a5c35808032e42d0983f5d6f03ced7ff
       dockerfile: docker/Dockerfile
     entrypoint: ["/usr/local/bin/livepeer-discovery"]
     command: [--config, /etc/livepeer/discovery.toml]

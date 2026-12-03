@@ -180,6 +180,7 @@ class PaidRequest:
         self._payment_type = ""  # set by the first 402: a unit matters only when payment is asked for
         self._max_price = max_price(rate) if signer_url is not None else None
         self.identifying = False  # waiting on /sign-orchestrator-info: nothing signed, no runner asked
+        self.connected = False  # a runner connection exists; a later deadline may follow a send
 
     async def respond(self, timeout_s: float, max_bytes: int | None = None) -> tuple[int, ReplyBody, str]:
         async with self.client_session(aiohttp.ClientTimeout(total=timeout_s)) as session:
@@ -203,8 +204,20 @@ class PaidRequest:
             raise
         return SdkRunnerStream(session, response, funding, self._events)
 
+    def _note_connected(self, *_args: object, **_kwargs: object) -> asyncio.Future[None]:
+        """Already-done future: awaiting it inside TCPConnector.connect does not yield."""
+        self.connected = True
+        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        done.set_result(None)
+        return done
+
     def client_session(self, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:
-        session = aiohttp.ClientSession(timeout=timeout, auto_decompress=not self._return_http_errors)
+        trace = aiohttp.TraceConfig()
+        trace.on_connection_create_end.append(self._note_connected)
+        trace.on_connection_reuseconn.append(self._note_connected)
+        session = aiohttp.ClientSession(
+            timeout=timeout, auto_decompress=not self._return_http_errors, trace_configs=[trace]
+        )
         # aiohttp sends an idempotent request again when a reused connection drops; a paid request
         # carries a payment, so it goes out once (tests/unit/test_native_runner_call.py).
         session._retry_connection = False

@@ -11,7 +11,7 @@ pays signs at its signer itself, so every role probes:
 
 - **the signer**, at the root of ``LPB_SIGNER_URL`` as the SDK reads it (scheme, host and port). The
   signer's identity call is not a GET, so it cannot be made here. ``GET /sign-orchestrator-info`` is
-  asked: livepeer/node (``eee09c4``, ``signer/service.go``) registers that path for one other method
+  asked: livepeer/node (``889d0fa``, ``signer/service.go``) registers that path for one other method
   only, so a signer answers 405 and names the method it takes in ``Allow``. That says an HTTP server
   is at the address and has the signer's identity route. It does not say the signer signs, that its
   wallet is funded, or that it is ready: only a payment, or the signer's own ``/readyz`` on its metrics

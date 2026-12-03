@@ -92,3 +92,30 @@ async def test_a_session_that_fails_after_payment_raises_its_job_redacted(make_e
         await engine.session_service.open(ALICE, SessionRequest(app=APP))
     assert RAW not in failed.value.job.model_dump_json()
     assert manifests(failed.value.job.attempts)[0].startswith(HASHED)
+
+
+def chain(error: BaseException) -> list[BaseException]:
+    """``error`` and every error behind it, as a caller who catches it can walk them."""
+    found: list[BaseException] = []
+    while error is not None and error not in found:
+        found.append(error)
+        error = error.__cause__ or error.__context__  # type: ignore[assignment]
+    return found
+
+
+async def test_the_error_behind_a_failed_session_names_its_manifest_hashed(
+    make_engine: EngineFactory,
+) -> None:
+    """The ``JobFailed`` an actor catches keeps the ``RunnerCallError`` behind it, whose ``manifest_ids`` name
+    the session the orchestrator may still hold after payment: hashed there too, as on the job (P2)."""
+    # a paid refusal that fails over to no other runner: the JobFailed is raised from it
+    refused = RunnerCallError("http", "HTTP 400", payment_sent=True, manifest_ids=(RAW,), status_code=400)
+    engine, _ = await session_engine(make_engine, [refused])
+    assert engine.session_service is not None
+    with pytest.raises(JobFailed) as failed:
+        await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    behind = chain(failed.value)
+    assert any(isinstance(error, RunnerCallError) for error in behind)
+    named = [name for error in behind for name in getattr(error, "manifest_ids", ())]
+    assert named and all(name.startswith(HASHED) for name in named)
+    assert RAW not in " ".join(str(error) for error in behind)

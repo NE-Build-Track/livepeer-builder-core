@@ -397,6 +397,39 @@ async def test_a_stream_cut_mid_way_is_a_runner_error_that_keeps_the_payment(net
     assert (cut.value.payment_sent, cut.value.manifest_ids) == (True, ("m-1",))
 
 
+async def test_a_stream_whose_connect_never_finishes_is_not_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first-byte deadline cancels a connect that is still hanging, as a plain ``TimeoutError``.
+    No connection exists, so the attempt is ``not_connected``: nothing was sent (D71 Q2). A connect
+    that finished and then sent no headers stays ``timeout``."""
+    transport = SdkRunnerTransport(None)
+    target = Runner(
+        url="http://192.0.2.1:9", app=APP, mode="single-shot", orchestrator_url="http://192.0.2.1:9",
+        capacity=1, capacity_available=1,
+    )  # fmt: skip
+
+    async def hangs(self: PaidRequest, connect_timeout_s: float) -> object:
+        await asyncio.sleep(5)
+        raise AssertionError(connect_timeout_s)
+
+    monkeypatch.setattr(PaidRequest, "open", hangs)
+    with pytest.raises(RunnerCallError) as hanging:
+        await transport.open(target, JobRequest(app=APP, first_byte_timeout_s=0.1), None)
+    assert hanging.value.kind == "not_connected"
+    assert "0.1s" in str(hanging.value)
+
+    async def hangs_once_connected(self: PaidRequest, connect_timeout_s: float) -> object:
+        self.connected = True
+        await asyncio.sleep(5)
+        raise AssertionError(connect_timeout_s)
+
+    monkeypatch.setattr(PaidRequest, "open", hangs_once_connected)
+    with pytest.raises(RunnerCallError) as answered:
+        await transport.open(target, JobRequest(app=APP, first_byte_timeout_s=0.1), None)
+    assert answered.value.kind == "timeout"
+
+
 async def test_opening_is_bounded_by_first_byte_timeout_whether_or_not_it_paid(net: Net) -> None:
     net.replies = [Reply(hang_s=5)]  # the runner took the payment and never sent its headers
     transport = SdkRunnerTransport(net.url)

@@ -188,7 +188,13 @@ def stream_timings(stream: object) -> CallTimings | None:
     return timings if isinstance(timings, CallTimings) else None
 
 
-def failure_of(error: RunnerCallError, paid: bool, tried: int = 1) -> Failure:
+def failure_of(
+    error: RunnerCallError,
+    paid: bool,
+    tried: int = 1,
+    *,
+    attempts: Sequence[Attempt] | None = None,
+) -> Failure:
     """A 404 or 409 is reported as ``refused``. ``status_code`` keeps the orchestrator's status.
 
     ``payment_unknown`` means the signer was asked and may have charged. It is not a retryable refusal,
@@ -203,8 +209,11 @@ def failure_of(error: RunnerCallError, paid: bool, tried: int = 1) -> Failure:
     else:
         kind = failure_kind(error.kind, error.status_code)
     reason: FailureReason | None = "signer_unknown" if error.payment_unknown else error.reason
-    if reason is None and error.kind == "not_connected" and kind == "unreachable":
-        reason = "not_connected"  # no runner could be connected to (D71 Q2)
+    # The reason means every attempt failed to connect. One that may have sent its request leaves no
+    # reason, so the reference stays held (D71 Q2).
+    every_connect = attempts is None or all(item.outcome == "not_connected" for item in attempts)
+    if reason is None and error.kind == "not_connected" and kind == "unreachable" and every_connect:
+        reason = "not_connected"
     if reason is not None and not reason_fits(kind, reason):
         reason = None  # a transport's reason that does not fit what the engine made of its error
     return Failure(

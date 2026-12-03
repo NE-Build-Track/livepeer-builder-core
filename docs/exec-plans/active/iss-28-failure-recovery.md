@@ -106,3 +106,7 @@ From ISS-28, as amended on 13 November 2026.
   up takes the same end as a restart that finds a `succeeded` attempt: `error_end` returns
   `interrupted_end`. An async `final_save_failed` is `uncertain`, and `result_not_stored` stays
   `failed_after_payment`. Source: review of this pull request, against D71 (1) and G3.
+- **2 December 2026, a stream connect the first-byte deadline cuts off.** That deadline starts before
+  `sock_connect`, so a handshake that never finishes is a plain `TimeoutError`. It is `not_connected`
+  when no connection exists, and `timeout` once one does. `not_connected` is the job's reason only
+  when every attempt is that outcome. Source: review of this pull request, against D71 Q2.

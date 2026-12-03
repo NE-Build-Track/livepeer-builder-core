@@ -50,7 +50,7 @@ Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITE
 | `GET /v1/jobs/{job_id}/cost` | `costs.for_job` | `costs.read` | 200 `JobCost` | `not_found` |
 | `GET /v1/costs/summary` | `costs.summary` | `costs.read` | 200 `CostSummary` | `invalid_request` |
 | `GET /v1/costs/projections` | `costs.recent` | `costs.read` | 200 `JobCost[]` | |
-| `GET /v1/costs/reconciliation` | `costs.reconcile` | `admin.read` | 200 `Reconciliation`. An unreachable spent read is still 200, with `provider_spent` null | `provider_unavailable`, `provider_error`, `provider_rejected` |
+| `GET /v1/costs/reconciliation` | `costs.reconcile` | `admin.read` | 200 `Reconciliation`. An unreachable spent read is still 200, with `provider_spent` null | `not_found`, `provider_unavailable`, `provider_error`, `provider_rejected` |
 | `POST /v1/costs/sync` | `costs.sync_now` | `admin.costs` | 200 `SyncReport` | `provider_unavailable`, `provider_error`, `cursor_mismatch` |
 | `GET /v1/allowance` | `payments.allowance` | `costs.read` | 200 `Allowance` | `not_found`, `provider_unavailable`, `provider_rejected`, `provider_error` |
 | `GET /v1/events` | `events.after` | `events.read` | 200 `EventPage` (ISS-46) | `not_implemented` until ISS-46 |

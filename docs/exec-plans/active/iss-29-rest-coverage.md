@@ -101,3 +101,4 @@ From ISS-29.
   `provider_rejected`, and an unreachable spent read stays 200 with `provider_spent` null. Allocation
   status and revoke name `provider_rejected`. Allot and rotation name `provider_error` for an id the
   records cannot keep. Listing tenants and the wallet name `provider_rejected` and `provider_error`.
+  Reconciliation also names `not_found`: no allocation pays for the actor, or the named one never did.

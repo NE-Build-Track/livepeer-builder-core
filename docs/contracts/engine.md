@@ -1088,13 +1088,34 @@ and the cap on paid failover (D55) are a job's. An app no persistent runner serv
 the open there would come after its payment). A job with mode `session` sent to
 `jobs.run` is refused: a session is opened with `sessions.open`.
 
-**Ending.** A session ends at the first of: its owner's `sessions.close`; `idle_timeout_s` with no
-traffic through its proxy; `max_duration_s` after it opened; the orchestrator's release (a renewal
-answered 404: `released`); a renewal refused for good (any other 4xx but 408 and 429:
-`funding_stopped`, D70 point 8); and the engine's stop (`engine_stopped`, after at most
-`LPB_SESSION_DRAIN_TIMEOUT_S`). The engine stops funding it and tells the orchestrator to stop it (not
-after a release), records `state` `closed` with its `ending` and `closed_at`, forgets its stop address and
-ends its job `succeeded`: the session was open and paid for. One that never opened is `failed` /
+**Keepalive.** livepeer/node releases a session 30 s after the last request through its session proxy
+ends; an open WebSocket or SSE request holds it, and WebRTC media, Trickle traffic and payments do not.
+While nothing is open through the proxy, the engine sends `GET {app_url}{path}` every 10 s, under the
+session's app and with no redirect followed. The path is the open request's `keepalive_path` (a normal
+absolute path, no query), else the one the runner declares in its registration metadata (live-runner-
+standard), else there is none: never a guess. The session returns it as `keepalive_path`; `null` means only
+an open request or socket holds the session at the node, so a caller whose traffic bypasses the proxy
+should hold one. The runner's answer and any failure to send are ignored until the next interval; only the
+node's own `404 {"error":"session not found"}` ends the session. A keepalive is the engine's traffic, not
+the caller's: it never resets the idle limit.
+
+**Ending.** A session ends at the first of: its owner's `sessions.close`; its caller's idle limit; the
+setup deadline; `max_duration_s` after it opened; a renewal or keepalive 404 the engine did not ask for
+(`interrupted`: the 404 carries no reason, and an orchestrator that restarted answers it too); a renewal
+refused for good (any other 4xx but 408 and 429: `funding_stopped`, D70 point 8); and the engine's stop
+(`engine_stopped`, after at most `LPB_SESSION_DRAIN_TIMEOUT_S`). The idle limit, `idle_timeout_s`
+(default 30 s, livepeer/node's own; at most `LPB_SESSION_MAX_IDLE_S`), counts the caller's traffic through
+the proxy only. It does not run while a request or socket is open through the proxy, nor while the
+keepalive holds the session: a peer-to-peer call sends the engine nothing, so `max_duration_s` is then
+what ends a session its caller left, and is the cost ceiling to set for it. A session its caller has not
+used within 10 s of the open ends `idle` (the setup deadline), keepalive or not. One held by its keepalive
+alone, with no caller traffic for 15 minutes, is logged once (`sessions.held_by_keepalive`): a runner that
+does not stop a session nobody uses keeps it paid for. Every ending stops funding and tells the
+orchestrator to stop the session: the SDK's payment loop does not stop by itself while the signer skips
+cycles, and a stop answered 404 is one the orchestrator had already released. The engine then records
+`state` `closed` with its `ending` and `closed_at`, forgets its stop address and ends its job `succeeded`:
+the session was open and paid for. A session whose end could not be written stays live, and a later
+`sessions.close` writes it. One that never opened is `failed` /
 `open_failed`, and its job says why. Funding lives in the engine process: a restart ends every session
 it finds open `interrupted`, after a best-effort stop from its kept address, and resolves its job as
 any job left running (`uncertain` when anything may have paid). `get` and `list_sessions` read them back
@@ -1135,14 +1156,24 @@ The app is asked at `ws(s)://` for its `app_url` plus the path and query, sent a
 request's target is, with the headers the proxy passes and the subprotocols the caller offered; the
 caller's socket takes the one the app chose. The handshake follows no redirect: a 3xx to it is 502
 `session_app_unavailable`, and the engine connects nowhere else. The upgrade asks `jobs.run` alone, as the
-HTTP proxy does. The first frame the caller receives is the engine's `{"type": "start", "job_id",
-"session_id"}` (one value: a session's id is its job's); every frame
-after it is the app's, and every frame the caller sends reaches the app, text as text and binary as
-binary, unchanged. Neither side's frames queue in the engine: each is sent before the next is read. When
-the app's side closes, the caller receives the engine's `{"type": "end", "job_id", "reason"}`, with the
-session's ending as the reason when the session ended (`closed`, `idle`, `released`, ...) and
-`app_closed` when the app closed the socket itself, then the close: the app's own code, or 1000 when the
-session ended. A caller that leaves closes the app's socket. Each frame restarts the idle timer, and no
+HTTP proxy does. How the socket carries its start and end is the session's `relay`, the caller's wire
+protocol (D70 point 2 as amended):
+
+- `verbatim`, the default, adds no frame, so a runner's protocol reaches its caller unchanged (an OpenAI
+  Realtime client expects `session.created` first). The start is in the upgrade's answer, as
+  `Livepeer-Job-Id` and `Livepeer-Session-Id` (one value: a session's id is its job's); a browser, which
+  cannot read them, has both from `POST /v1/sessions`'s answer.
+- `frames` sends the engine's first frame, `{"type": "start", "job_id", "session_id"}`, before any of the
+  app's, and its last, `{"type": "end", "job_id", "reason"}`, before the close.
+
+Every other frame is the app's, and every frame the caller sends reaches the app, text as text and binary
+as binary, unchanged: the relay adds, drops, merges and reorders nothing. Neither side's frames queue in
+the engine: each is sent before the next is read. When the app's side closes, the caller's socket closes
+with the code for how the session ended and its name as the reason: `closed` 1000, `engine_stopped`
+1001, `interrupted` 1012, `idle` 4001, `max_duration` 4002, `released` 4003, `funding_stopped` 4004; or,
+when the app closed the socket itself, with the app's own code (1011 for one a close frame cannot carry)
+and `app_closed`. The ending is also on the session's record, which answers after an abnormal close too.
+A caller that leaves closes the app's socket. Each frame restarts the idle timer, and no
 idle ending comes while a socket is open. Serving it needs a WebSocket library in the server, which the
 `[server]` extra installs (`websockets`).
 

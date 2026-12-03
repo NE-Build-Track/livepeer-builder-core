@@ -62,6 +62,7 @@ class Net:
     on_challenge: Callable[[], Awaitable[None]] | None = None  # runs before each 402 challenge is sent
     stop_status: int = 200  # what a session's stop route answers (ISS-27)
     stops: list[str] = field(default_factory=list)  # each stop's request target, as sent (raw_path)
+    gone: set[str] = field(default_factory=set)  # sessions the node answers "session not found" for
     _challenges: int = 0
 
     async def hang(self, seconds: float) -> None:
@@ -143,6 +144,14 @@ class Net:
             update={"url": f"{self.url}/app/session", "mode": "persistent"}
         )
 
+    async def _session_app(self, request: web.Request) -> web.Response:
+        """A session's app through the node's proxy: the node's own 404 once the session is gone."""
+        session = request.match_info["session"]
+        self.log.append(f"app {session} {request.method} {request.match_info['path']}")
+        if session in self.gone:
+            return web.json_response({"error": "session not found"}, status=404)
+        return web.json_response({"ok": True})
+
     async def _stop(self, request: web.Request) -> web.Response:
         self.log.append(f"stop {request.match_info['session']}")
         self.stops.append(request.raw_path)
@@ -218,6 +227,7 @@ async def start() -> AsyncIterator[Net]:
     app.router.add_post("/pay/{manifest}", route("_renewal"))
     app.router.add_route("*", "/app{path:.*}", route("_app"))
     app.router.add_post("/session/{session}/control/stop", route("_stop"))
+    app.router.add_route("*", "/session/{session}/app{path:.*}", route("_session_app"))
     async with TestServer(app) as server:
         holder.append(Net(server))
         try:

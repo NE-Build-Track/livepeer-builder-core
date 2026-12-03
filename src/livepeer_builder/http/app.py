@@ -18,14 +18,15 @@ docs/generated/openapi-clearinghouse.json, and both are checked for drift in CI.
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from livepeer_builder.api import ClearinghouseApi, EngineApi, WorkApi
-from livepeer_builder.contracts import EngineHealth, ProblemBody
+from livepeer_builder.contracts import ActorContext, EngineHealth, Me, ProblemBody
 from livepeer_builder.errors import EngineError, NotAuthenticated, SecretReferenceNotKept
+from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.limits import DEFAULT_MAX_REQUEST_BYTES, install_request_limit
 from livepeer_builder.http.listeners import ListenerName, delivers_allocation_keys, mount_listener_routes
 from livepeer_builder.http.query_names import engine_routes
@@ -114,6 +115,14 @@ def _health_routes(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:
         health = engine.health()
         response.status_code = 200 if health.ready else 503
         return health
+
+    Caller = Annotated[ActorContext, Depends(actor_dependency(engine))]
+
+    @app.get("/v1/me")
+    async def me(caller: Caller) -> Me:
+        """Who is asking: the actor the credential stands for, its tenant, the kind of credential and what
+        it may do (ISS-29). Any authenticated caller, of either half; never the credential itself."""
+        return await engine.whoami(caller)
 
 
 def _install_error_handlers(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:

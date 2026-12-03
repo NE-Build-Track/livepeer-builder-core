@@ -191,10 +191,10 @@ Coverage and shared behavior
 [x] access sweep: 401, 403, 404, auditor-write 403 for every operation
 [x] the seven M3 journey calls answer as pinned
 Paging
-[ ] GET /v1/jobs?before= returns the next page, newest first, own jobs only
-[ ] two jobs with the same created_at are neither skipped nor repeated across pages
-[ ] Link rel=next is present until the last page
-[ ] projections and actors page the same way
+[x] GET /v1/jobs?before= returns the next page, newest first, own jobs only
+[x] two jobs with the same created_at are neither skipped nor repeated across pages
+[x] Link rel=next is present until the last page
+[x] projections and actors page the same way
 Modes (land with ISS-26, ISS-27)
 [ ] async submit is 202 with Location and a queued Job
 [ ] result while running is 409 job_not_finished; after success the stored bytes
@@ -203,7 +203,7 @@ Modes (land with ISS-26, ISS-27)
 Compatibility
 [ ] check_api_compat fails on a removed operation and on a new required field
 [ ] check_api_compat passes on an added optional field
-[ ] GET /v1/me returns the caller's actor, tenant, kind and permissions
+[x] GET /v1/me returns the caller's actor, tenant, kind and permissions
 ```
 
 **Gears.** Obvious Implementation for the codes and handlers; Triangulate the keyset paging across ties.

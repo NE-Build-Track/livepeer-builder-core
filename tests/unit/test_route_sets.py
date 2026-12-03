@@ -46,7 +46,8 @@ from tests.conftest import EngineFactory, allot
 from tests.unit.role_engines import in_role
 from tests.unit.test_assembly import HeaderAuthenticator
 
-HEALTH = {("GET", "/livez"), ("GET", "/readyz")}
+# What both halves serve: health, and who is asking (ISS-29)
+HEALTH = {("GET", "/livez"), ("GET", "/readyz"), ("GET", "/v1/me")}
 WORK = {
     ("GET", "/v1/offerings"),
     ("GET", "/v1/runners"),

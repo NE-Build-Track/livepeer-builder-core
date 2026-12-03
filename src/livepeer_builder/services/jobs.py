@@ -65,6 +65,7 @@ from livepeer_builder.services.ownership import (
     job_resource,
     sees_every_actor,
 )
+from livepeer_builder.services.paging import after_job
 from livepeer_builder.services.request_identity import request_fingerprint
 from livepeer_builder.services.streams import JobStream, Streaming, StreamLimits
 from livepeer_builder.services.usage_reports import report_once
@@ -293,16 +294,24 @@ class JobService:
         return await self._owned(actor, Operation.JOBS_READ, job_id)
 
     async def list_jobs(
-        self, actor: ActorContext, *, limit: int = 50, before: datetime | None = None
+        self,
+        actor: ActorContext,
+        *,
+        limit: int = 50,
+        before: datetime | None = None,
+        cursor: str | None = None,
     ) -> Sequence[Job]:
-        """The caller's own jobs; an admin's are every actor's in its tenant, as the cost reads (D44)."""
+        """The caller's own jobs; an admin's are every actor's in its tenant, as the cost reads (D44).
+        Newest first; ``cursor`` continues after a page's last job (ISS-29, ``services/paging.py``)."""
         target = None if sees_every_actor(actor) else actor.actor_id
         self._policy.check(
             actor,
             Operation.JOBS_READ,
             ResourceRef(kind="job", tenant_id=actor.tenant_id, owner_actor_id=target),
         )
-        return await self._store.list_jobs(actor.tenant_id, target, limit=limit, before=before)
+        after = after_job(cursor)
+        found = {} if after is None else {"after": after}  # a supplied store without paging lists as before
+        return await self._store.list_jobs(actor.tenant_id, target, limit=limit, before=before, **found)
 
     async def report_usage(self, actor: ActorContext, job_id: UUID, quantities: Mapping[str, int]) -> Job:
         """The application measured the work and reports it once (service-mode default): it is stored once,

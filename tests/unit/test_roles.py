@@ -53,6 +53,11 @@ JOBS = {
 SIGNER_PATHS = ("/sign-orchestrator-info", "/generate-live-payment")
 
 
+def shared(path: str) -> bool:
+    """What both halves serve: health (/livez, /readyz), and who is asking (/v1/me, ISS-29)."""
+    return path.endswith("z") or path == "/v1/me"
+
+
 def client_of(app: FastAPI) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine")
 
@@ -122,7 +127,7 @@ async def test_a_clearinghouse_answers_404_on_every_job_route_and_every_other_wo
     whole = await in_role(make_engine, "both")
     work = shared_app(whole, manage_lifecycle=False)
     mount_work_routes(work, whole)
-    work_routes = {key: route for key, route in served(work).items() if not key[1].endswith("z")}
+    work_routes = {key: route for key, route in served(work).items() if not shared(key[1])}
     assert work_routes.keys() >= JOBS | {("GET", "/v1/offerings"), ("GET", "/v1/keys")}
     assert len(work_routes) >= 20, f"the sweep found too few work routes to be meaningful: {len(work_routes)}"
 
@@ -153,7 +158,7 @@ async def test_a_work_engine_answers_404_on_every_clearinghouse_route(
     whole = await in_role(make_engine, "both")
     clearinghouse = shared_app(whole, manage_lifecycle=False)
     mount_clearinghouse_routes(clearinghouse, whole, deliver_allocation_keys=False)
-    routes = {key: route for key, route in served(clearinghouse).items() if not key[1].endswith("z")}
+    routes = {key: route for key, route in served(clearinghouse).items() if not shared(key[1])}
     assert routes.keys() >= {
         ("POST", "/v1/clearinghouse/tenants"),
         ("GET", "/v1/clearinghouse/wallet"),

@@ -431,8 +431,8 @@ async def test_the_published_schema_says_which_half_and_so_which_role_serves_a_r
     for path, methods in only.openapi()["paths"].items():
         for method, operation in methods.items():
             tags = set(operation.get("tags", []))
-            if path == "/readyz":
-                assert not tags  # health is what the halves share
+            if path in ("/readyz", "/v1/me"):
+                assert not tags  # health, and who is asking (ISS-29), are what the halves share
                 continue
             expected = clearinghouse_tag if path.startswith("/v1/clearinghouse/") else work_tag
             if tags & {work_tag, clearinghouse_tag} != {expected}:

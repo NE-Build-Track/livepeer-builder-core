@@ -26,11 +26,13 @@ from livepeer_builder.contracts import (
     KnownActor,
     SeenActor,
 )
-from livepeer_builder.errors import ProviderError, ProviderUnavailable
+from livepeer_builder.errors import InvalidCursor, ProviderError, ProviderUnavailable
+from livepeer_builder.services.paging import after_actor
 from livepeer_builder.utils import BODY_LIMIT
 
 _LOG = logging.getLogger(__name__)
 _UNREADABLE = "the allowance could not be read"  # what a builder reads when the provider fails (D58)
+_NOT_IN_THE_LIST = "the cursor names no actor of this list; list again from the first page"
 
 
 async def with_allowance(
@@ -77,15 +79,23 @@ def known_actors(
     *,
     status: AllocationStatus | None = None,
     allotted: bool | None = None,
+    cursor: str | None = None,
 ) -> list[KnownActor]:
     """The actor list: one row for each actor that is allotted, was signed in, or both, in the order of
     tenant and actor. ``allotted`` keeps the actors that are, or that are not. ``status`` keeps the
-    actors whose allocation has it, so it leaves out the unallotted."""
+    actors whose allocation has it, so it leaves out the unallotted.     ``cursor`` keeps the actors after
+    the one it names: the next page (ISS-29). A cursor that names an actor this list does not hold is
+    ``InvalidCursor``, as the jobs list refuses one its scope does not hold (``store/paging.py``)."""
+    after = after_actor(cursor)
     allocations = {(a.tenant_id, a.actor_id): a for a in rows}
     sightings = {(s.tenant_id, s.actor_id): s for s in seen}
+    keys = allocations.keys() | sightings.keys()
+    if after is not None and after not in keys:
+        raise InvalidCursor(_NOT_IN_THE_LIST)
     listed = [
         known(key, allocations.get(key), sightings.get(key))
-        for key in sorted(allocations.keys() | sightings.keys())
+        for key in sorted(keys)
+        if after is None or key > after
     ]
     return [
         actor

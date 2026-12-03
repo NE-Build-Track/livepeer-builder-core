@@ -1049,10 +1049,11 @@ async def test_the_clearinghouse_roles_spec_is_published_too() -> None:
     assert spec["paths"]["/v1/clearinghouse/discovery"]["get"]["tags"] == ["clearinghouse half"]
     body = spec["components"]["schemas"]["DeliveredAllocationBody"]["properties"]
     assert {"allocation_api_key", "replayed", "resumed", "credential_custody"} <= body.keys()
-    # the role's routes and no other: every path is health or a clearinghouse route, the private group
-    # is there and tagged, and no work route or signer path is promised
-    assert set(spec["paths"]) - {"/readyz"} and all(
-        path == "/readyz" or path.startswith("/v1/clearinghouse/") for path in spec["paths"]
+    # the role's routes and no other: every path is shared (health, and who is asking: ISS-29) or a
+    # clearinghouse route, the private group is there and tagged, and no work route or signer path is promised
+    shared = {"/readyz", "/v1/me"}
+    assert set(spec["paths"]) - shared and all(
+        path in shared or path.startswith("/v1/clearinghouse/") for path in spec["paths"]
     )
     onboard = spec["paths"]["/v1/clearinghouse/tenants"]["post"]
     assert {"clearinghouse half", "private listener"} <= set(onboard["tags"])

@@ -26,6 +26,7 @@ from livepeer_builder.store import job_queue as queue
 from livepeer_builder.store import operation_refs as refs
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.matching import bump_evidence
+from livepeer_builder.store.paging import after_job, newest_first
 from livepeer_builder.store.rows import load_jobs
 
 
@@ -122,15 +123,23 @@ class SqlJobs:
             return (await load_jobs(conn, [row]))[0] if row else None
 
     async def list_jobs(
-        self, tenant_id: str, actor_id: str | None, limit: int = 50, before: datetime | None = None
+        self,
+        tenant_id: str,
+        actor_id: str | None,
+        limit: int = 50,
+        before: datetime | None = None,
+        after: UUID | None = None,
     ) -> list[Job]:
+        """Newest first by ``(created_at, id)``; after the job ``after`` names, for the next page (ISS-29)."""
         query = select(t.jobs).where(t.jobs.c.tenant_id == tenant_id)
         if actor_id is not None:
             query = query.where(t.jobs.c.actor_id == actor_id)
         if before is not None:
             query = query.where(t.jobs.c.created_at < before)
-        query = query.order_by(t.jobs.c.created_at.desc()).limit(limit)
         async with self.engine.connect() as conn:
+            if after is not None:
+                query = await after_job(conn, query, tenant_id, actor_id, after)
+            query = newest_first(query).limit(limit)
             return await load_jobs(conn, list((await conn.execute(query)).mappings()))
 
     async def jobs_in_state(self, state: JobState) -> list[Job]:

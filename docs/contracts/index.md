@@ -19,6 +19,27 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to cursor paging and `GET /v1/me` (ISS-29)
+
+Additive for a REST client and for an embedded application ([engine.md](engine.md#job-history)).
+
+| What | Before | Now |
+| --- | --- | --- |
+| `GET /v1/jobs`, `GET /v1/costs/projections`, an admin's actors lists | Page with `before` (jobs only); jobs created in the same instant could be skipped | A full page has a `Link: rel="next"` header with an opaque `cursor`; nothing is skipped or repeated. `before` stays a date filter |
+| Order | Newest first by `created_at` | Newest first by `created_at`, then by id (actors by tenant and actor, as before) |
+| A bad cursor | | 400 `invalid_cursor` |
+| `GET /v1/me`, `whoami` | | The caller's actor, tenant, kind of credential and permissions, on either half |
+| `jobs.list_jobs`, `costs.recent`, `payments.list_actors` | | Take `cursor=` |
+
+**A supplied store** (`JobRepo`, `CostSnapshot`): the engine passes `after` to `list_jobs` and
+`recent_with_projections` only when a caller sends a cursor. A first page never sends one, so a store
+whose methods do not take `after` still serves first pages. But a full page advertises `Link: rel="next"`
+whatever the store is, and following that link sends `cursor=`, so the engine then calls the method with
+`after`: a store that does not accept it raises `TypeError` and the client gets a 500, not a second page.
+A store that serves these lists must therefore accept `after: UUID | None`, return the items after that
+one in `(created_at, id)` order, newest first, and raise `InvalidCursor` when the list's scope holds no
+such item.
+
 ## Upgrading to RFC 9457 problems (ISS-29)
 
 **A breaking change for every REST client** (D72 point 2). Every error answer is an RFC 9457 problem,

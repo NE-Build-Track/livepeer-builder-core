@@ -8,6 +8,7 @@ from livepeer_builder.contracts.access import (
     AuthRequest,
     CredentialKind,
     IssuedKey,
+    Me,
     Operation,
     ResourceRef,
 )
@@ -155,6 +156,7 @@ __all__ = [
     "JobResult",
     "JobState",
     "KnownActor",
+    "Me",
     "MeasuredUsage",
     "Money",
     "NetworkRate",

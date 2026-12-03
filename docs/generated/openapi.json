@@ -1587,6 +1587,46 @@
         "title": "KnownActor",
         "type": "object"
       },
+      "Me": {
+        "additionalProperties": false,
+        "description": "Who is asking (ISS-29, D72 point 4; ``GET /v1/me``): the actor a credential stands for, its tenant,\nthe kind of credential and what it may do. Never the credential itself.",
+        "properties": {
+          "actor_id": {
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "actor",
+              "clearinghouse_admin",
+              "tenant_admin",
+              "auditor",
+              "service"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "actor_id",
+          "tenant_id",
+          "kind",
+          "permissions"
+        ],
+        "title": "Me",
+        "type": "object"
+      },
       "MeasuredUsage": {
         "additionalProperties": false,
         "description": "Work done, in units the capability defines. Retains its source and is never equated with cost.",
@@ -2977,7 +3017,7 @@
     },
     "/v1/clearinghouse/actors": {
       "get": {
-        "description": "The tenant's allotted actors and the people an identity provider signed in (D46, D48).",
+        "description": "The tenant's allotted actors and the people an identity provider signed in (D46, D48), by\nactor. A full page has a `Link: rel=\"next\"` header whose `cursor` continues after it (ISS-29).",
         "operationId": "list_actors_v1_clearinghouse_actors_get",
         "parameters": [
           {
@@ -3028,6 +3068,25 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "The `cursor` of the page before's `Link: rel=\"next\"` header; opaque.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3235,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `cursor` of the page before's `Link: rel=\"next\"` header; opaque.",
+              "title": "Cursor"
             }
           }
         ],
@@ -3971,7 +4030,7 @@
     },
     "/v1/clearinghouse/tenants/{tenant_id}/actors": {
       "get": {
-        "description": "The tenant's allotted actors and the people an identity provider signed in (D46, D48).",
+        "description": "The tenant's allotted actors and the people an identity provider signed in (D46, D48), by\nactor. A full page has a `Link: rel=\"next\"` header whose `cursor` continues after it (ISS-29).",
         "operationId": "list_actors_v1_clearinghouse_tenants__tenant_id__actors_get",
         "parameters": [
           {
@@ -4032,6 +4091,25 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "The `cursor` of the page before's `Link: rel=\"next\"` header; opaque.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3235,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `cursor` of the page before's `Link: rel=\"next\"` header; opaque.",
+              "title": "Cursor"
             }
           }
         ],
@@ -5119,6 +5197,7 @@
     },
     "/v1/costs/projections": {
       "get": {
+        "description": "The newest jobs' costs first; a full page has a `Link: rel=\"next\"` header (ISS-29).",
         "operationId": "cost_projections_v1_costs_projections_get",
         "parameters": [
           {
@@ -5131,6 +5210,25 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "The `cursor` of the page before's `Link: rel=\"next\"` header; opaque.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3235,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `cursor` of the page before's `Link: rel=\"next\"` header; opaque.",
+              "title": "Cursor"
             }
           }
         ],
@@ -5491,7 +5589,7 @@
     },
     "/v1/jobs": {
       "get": {
-        "description": "Newest first; ``before`` (an ISO-8601 time with its offset) is the last page's oldest\n``created_at``, for the next page (D59).",
+        "description": "Newest first. A full page has a `Link: rel=\"next\"` header whose `cursor` continues after its\nlast job (ISS-29). `before` (an ISO-8601 time with its offset) lists only jobs created before it.",
         "operationId": "list_jobs_v1_jobs_get",
         "parameters": [
           {
@@ -5521,6 +5619,25 @@
                 }
               ],
               "title": "Before"
+            }
+          },
+          {
+            "description": "The `cursor` of the page before's `Link: rel=\"next\"` header; opaque.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3235,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `cursor` of the page before's `Link: rel=\"next\"` header; opaque.",
+              "title": "Cursor"
             }
           }
         ],
@@ -6257,6 +6374,50 @@
         "tags": [
           "work half"
         ]
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "description": "Who is asking: the actor the credential stands for, its tenant, the kind of credential and what\nit may do (ISS-29). Any authenticated caller, of either half; never the credential itself.",
+        "operationId": "me_v1_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Me"
       }
     },
     "/v1/offerings": {

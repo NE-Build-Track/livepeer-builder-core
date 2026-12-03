@@ -151,7 +151,7 @@ classDiagram
         <<interface>>
         +async job_with_projection(job_id) tuple~Job JobCost?~?
         +async projections_and_unprojected(tenant_id, actor_id, start, end) tuple~tuple~str JobCost~[] Job[]~
-        +async recent_with_projections(tenant_id, actor_id, limit) tuple~Job JobCost?~[]
+        +async recent_with_projections(tenant_id, actor_id, limit, after) tuple~Job JobCost?~[]
         +async unattributed_usage(allocation_id) UsageRow[]
         +async usage_for_payment_sessions(payment_session_ids) UsageRow[]
     }
@@ -160,7 +160,7 @@ classDiagram
         +async attempt_allocations(tenant_id, actor_id) map
         +async job_with_projection(job_id) tuple~Job JobCost?~?
         +async projections_and_unprojected(tenant_id, actor_id, start, end) tuple~tuple~str JobCost~[] Job[]~
-        +async recent_with_projections(tenant_id, actor_id, limit) tuple~Job JobCost?~[]
+        +async recent_with_projections(tenant_id, actor_id, limit, after) tuple~Job JobCost?~[]
         +async unattributed_usage(allocation_id) UsageRow[]
         +async usage_for_payment_sessions(payment_session_ids) UsageRow[]
     }

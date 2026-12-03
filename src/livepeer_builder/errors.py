@@ -32,6 +32,11 @@ class InvalidRequest(EngineError):
     """The request is malformed or names an unsupported option (400)."""
 
 
+class InvalidCursor(InvalidRequest):
+    """A paging cursor the engine did not write, written for another list, or naming an item that is not
+    in the caller's list (400, ``invalid_cursor``; ISS-29). List again from the first page."""
+
+
 class OperationExists(EngineError):
     """This (tenant, actor, operation_ref) already dispatched a job with the same request (409).
 

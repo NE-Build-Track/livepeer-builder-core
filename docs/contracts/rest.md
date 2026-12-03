@@ -22,6 +22,11 @@ reached is `provider_unavailable`.
 (no tenant in its path) takes the tenant from the credential and refuses a clearinghouse admin; a route
 that names a tenant is the clearinghouse admin's and refuses a tenant credential (D87 point 3).
 
+**Paging.** A list answers an array. A page that holds `limit` items has a `Link: <...>; rel="next"`
+header whose opaque `cursor` continues after its last item; a page with fewer is the last
+([engine.md](engine.md#job-history)). The rows below marked *paged* do this; a bad cursor is
+`invalid_cursor`.
+
 **Versioning.** Every route is under `/v1`. Within `/v1` a change is additive: a new route, a new
 optional member or field, a new code or enum value, all of which a client tolerates. Until the M5 release
 (ISS-38) a breaking change needs a decision record and a re-pin of the consumers, and is listed under
@@ -32,6 +37,7 @@ optional member or field, a new code or enum value, all of which a client tolera
 | Operation | Facade | Permission | Served by | Success | Codes |
 | --- | --- | --- | --- | --- | --- |
 | `GET /readyz` | `health` | none | every role and listener | 200; 503 while not ready, with the same body | |
+| `GET /v1/me` | `whoami` | any authenticated caller | every role and listener | 200 `Me` | |
 
 ## Work routes
 
@@ -42,14 +48,14 @@ Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITE
 | `GET /v1/offerings` | `discovery.offerings` | none: the public catalog (D51) | 200 `Offering[]` | |
 | `GET /v1/runners` | `discovery.runners` | `discover` | 200 `Runner[]` | |
 | `POST /v1/jobs` | `jobs.run`; `jobs.streaming.stream` with `?stream=true` or `Accept: text/event-stream`; `jobs.submit` with `mode="async"` | `jobs.run` | the runner's own status and body; a stream as it arrives; 202 `Job` for an async job, 200 with `Idempotent-Replayed` for a repeat | `job_failed`, `operation_exists`, `operation_in_progress`, `operation_conflict`, `no_capacity`, `invalid_request` |
-| `GET /v1/jobs` | `jobs.list_jobs` | `jobs.read` | 200 `Job[]`, newest first | |
+| `GET /v1/jobs` | `jobs.list_jobs` | `jobs.read` | 200 `Job[]`, newest first; *paged* | `invalid_cursor` |
 | `GET /v1/jobs/{job_id}` | `jobs.get` | `jobs.read` | 200 `Job` | `not_found` |
 | `POST /v1/jobs/{job_id}/cancel` | `jobs.cancel` | `jobs.run` | 200 `Job` | `not_found`, `job_not_queued` |
 | `GET /v1/jobs/{job_id}/result` | `jobs.result` | `jobs.read`, the job's own actor only | 200, the stored bytes and content type | `not_found`, `job_not_finished`, `job_failed`, `result_expired` |
 | `POST /v1/jobs/{job_id}/usage` | `jobs.report_usage` | `jobs.run` | 200 `Job` | `not_found`, `invalid_request` |
 | `GET /v1/jobs/{job_id}/cost` | `costs.for_job` | `costs.read` | 200 `JobCost` | `not_found` |
 | `GET /v1/costs/summary` | `costs.summary` | `costs.read` | 200 `CostSummary` | `invalid_request` |
-| `GET /v1/costs/projections` | `costs.recent` | `costs.read` | 200 `JobCost[]` | |
+| `GET /v1/costs/projections` | `costs.recent` | `costs.read` | 200 `JobCost[]`, newest first; *paged* | `invalid_cursor` |
 | `GET /v1/costs/reconciliation` | `costs.reconcile` | `admin.read` | 200 `Reconciliation`. An unreachable spent read is still 200, with `provider_spent` null | `not_found`, `provider_unavailable`, `provider_error`, `provider_rejected` |
 | `POST /v1/costs/sync` | `costs.sync_now` | `admin.costs` | 200 `SyncReport` | `provider_unavailable`, `provider_error`, `cursor_mismatch` |
 | `GET /v1/allowance` | `payments.allowance` | `costs.read` | 200 `Allowance` | `not_found`, `provider_unavailable`, `provider_rejected`, `provider_error` |
@@ -72,7 +78,7 @@ own routes are on the public listener, the clearinghouse admin's on the private 
 | `GET /v1/clearinghouse/discovery` | `runner_list.document` | `admin.read`: a clearinghouse admin, a tenant admin, or an auditor | both | 200, livepeer/node's discovery document | `runner_list_unread` |
 | `GET /v1/clearinghouse/grant` | `payments.tenants.grant` | `admin.read` | public | 200 `TenantGrant` | `provider_rejected`, `provider_unavailable` |
 | `GET /v1/clearinghouse/usage` | `payments.usage.page` | `admin.read` | public | 200 `UsagePage` | `cursor_mismatch`, `provider_error`, `provider_unavailable` |
-| `GET /v1/clearinghouse/actors` | `payments.list_actors` | `admin.read` | public | 200 `KnownActor[]` | |
+| `GET /v1/clearinghouse/actors` | `payments.list_actors` | `admin.read` | public | 200 `KnownActor[]`; *paged* | `invalid_cursor` |
 | `GET /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.get_allocation` | `admin.read` | public | 200 `AllocationRead` | `not_found` |
 | `POST /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.allot`, `payments.allot_for_delivery` | `admin.allocations` | public | 201 `ActorAllocation`; at a standalone clearinghouse `DeliveredAllocation`, with the key handed over once | `already_allotted`, `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `secret_reference_not_kept` |
 | `POST /v1/clearinghouse/actors/{actor_id}/allocation/top-up` | `payments.top_up` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected` |
@@ -90,7 +96,7 @@ own routes are on the public listener, the clearinghouse admin's on the private 
 | `GET /v1/clearinghouse/tenants/{tenant_id}/grant` | `payments.tenants.grant` | `admin.read` | private | 200 `TenantGrant` | `provider_rejected`, `provider_unavailable` |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/grant/top-up` | `payments.top_up_grant` | `admin.tenants` | private | 204 | `invalid_request`, `operation_*`, `provider_rejected` |
 | `GET /v1/clearinghouse/tenants/{tenant_id}/usage` | `payments.usage.page` | `admin.read` | private | 200 `UsagePage` | `cursor_mismatch`, `provider_error`, `provider_unavailable` |
-| `GET /v1/clearinghouse/tenants/{tenant_id}/actors` | `payments.list_actors` | `admin.read` | private | 200 `KnownActor[]` | |
+| `GET /v1/clearinghouse/tenants/{tenant_id}/actors` | `payments.list_actors` | `admin.read` | private | 200 `KnownActor[]`; *paged* | `invalid_cursor` |
 | `GET /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation` | `payments.get_allocation` | `admin.read` | private | 200 `AllocationRead` | `not_found` |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation` | `payments.allot`, `payments.allot_for_delivery` | `admin.allocations` | private | as the tenant's own route | as the tenant's own route |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation/top-up` | `payments.top_up` | `admin.allocations` | private | 200 `ActorAllocation` | as the tenant's own route |

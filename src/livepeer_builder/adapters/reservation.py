@@ -47,15 +47,16 @@ import json
 import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 
 from livepeer_builder.adapters.reply_body import ReplyBody, read_reply
-from livepeer_builder.adapters.runner_address import origin
+from livepeer_builder.adapters.runner_address import as_built, origin, runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, stop_funding, translated
 from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner
 from livepeer_builder.contracts.sessions import from_app
-from livepeer_builder.errors import SessionAppUnavailable
+from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd
 
 _LOG = logging.getLogger(__name__)
@@ -217,11 +218,20 @@ def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def stop_address(control_url: str) -> str:
+    """``{control_url}/stop`` as the SDK's ``_join_endpoint`` builds it: ``/stop`` ends the path, a query
+    stays and a fragment goes. Built by ``runner_address`` (#113, C3), so it is sent as written, never
+    decoded or resolved, and stays under the control URL's path; a ``RunnerCallError`` when it cannot."""
+    parts = urlsplit(control_url)
+    query = f"?{parts.query}" if parts.query else ""
+    return runner_address(urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")), "/stop" + query)
+
+
 async def post_stop(control_url: str) -> None:
     """``POST {control_url}/stop``, as ``stop_runner_session`` sends it: no body, no credential (the node
     checks none), no redirect followed. Logged, never raised."""
-    url = control_url.rstrip("/") + "/stop"
     try:
+        url = as_built(stop_address(control_url))
         timeout = aiohttp.ClientTimeout(total=STOP_TIMEOUT_S)
         async with (
             aiohttp.ClientSession(timeout=timeout) as session,
@@ -232,7 +242,7 @@ async def post_stop(control_url: str) -> None:
                     "a session stop was refused",
                     extra={"event": "sessions.stop_refused", "status": answer.status},
                 )
-    except (aiohttp.ClientError, OSError) as error:  # TimeoutError is an OSError
+    except (aiohttp.ClientError, OSError, RunnerCallError) as error:  # TimeoutError is an OSError
         _LOG.warning(
             "a session stop could not be sent",
             extra={"event": "sessions.stop_failed", "error_type": type(error).__name__},

@@ -81,7 +81,7 @@ change that moves a ticket.
 
 | Need | Where |
 | --- | --- |
-| Lint, types, docs, generated-docs drift, tests | `.github/workflows/ci.yml` job `checks` |
+| Lint, types, docs, generated-docs drift, tests | `.github/workflows/ci.yml` jobs `checks` and `sonarqube` |
 | PostgreSQL store suite | job `postgres` |
 | Versioned dev build and clean-install smoke | job `build-install` (artifact `livepeer-builder-dist`) |
 | Branch-coverage gates (total, per layer, changed lines) | job `checks`; `scripts/check_coverage.py`; [QUALITY_SCORE.md#test-coverage](../QUALITY_SCORE.md#test-coverage) |

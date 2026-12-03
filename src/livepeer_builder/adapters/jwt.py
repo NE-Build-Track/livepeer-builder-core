@@ -6,7 +6,7 @@ The engine is a resource server. It verifies a token's signature against the iss
 
 The chain rule (docs/design-docs/extending-the-engine.md): a credential that is not a JWT, or a JWT from
 another issuer, is not ours (``None``); a token from our issuer that fails a check is ``NotAuthenticated``.
-When the provider's keys cannot be read, nobody can be authenticated by token: ``ProviderUnavailable``.
+When the provider's keys cannot be read, nobody can be authenticated by token: ``IdentityUnavailable``.
 
 Only RFC 9068 access tokens are accepted by default (``typ: at+jwt``, with ``client_id``, ``jti`` and
 ``iat``), so an ID token or a logout token with the right audience is not an API credential. A token may live
@@ -30,7 +30,7 @@ from livepeer_builder.adapters import jwt_claims
 from livepeer_builder.adapters.auth import bearer_token
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import ActorContext, AuthProvenance, AuthRequest, Operation
-from livepeer_builder.errors import NotAuthenticated, ProviderUnavailable
+from livepeer_builder.errors import IdentityUnavailable, NotAuthenticated
 
 _LOG = logging.getLogger(__name__)
 
@@ -179,7 +179,7 @@ class JwksCache:
         """The fetch in flight, or a new one. Concurrent callers share one request, and only that fetch
         publishes, so an older response can never replace a newer key set (#50 review)."""
         if self._fetching is None and self._paused():
-            raise ProviderUnavailable(UNAVAILABLE)  # a fetch just failed: leave the provider alone a moment
+            raise IdentityUnavailable(UNAVAILABLE)  # a fetch just failed: leave the provider alone a moment
         await asyncio.shield(self._start())  # a caller that goes away does not cancel the shared fetch
 
     async def _settled(self) -> None:
@@ -233,7 +233,7 @@ class JwksCache:
                     "error": unreadable.error,
                 },
             )
-            raise ProviderUnavailable(UNAVAILABLE) from None
+            raise IdentityUnavailable(UNAVAILABLE) from None
         if self._configured_url is None:
             self._discovered_url = url
         self._keys, self._fetched_at, self._failed_at = keys, started, None

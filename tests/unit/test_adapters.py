@@ -522,3 +522,53 @@ async def test_a_timed_out_write_may_already_have_left() -> None:
     )
     with pytest.raises(ProviderOutcomeUnknown, match=r"0\.05 s"):
         await client.create_grant("ops", Money(amount=Decimal("1"), currency="USD"))
+
+
+def _created_then(read: httpx.Response | Exception) -> httpx.MockTransport:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(201, json={"id": "grant_9"})
+        if isinstance(read, Exception):
+            raise read
+        return read
+
+    return httpx.MockTransport(handle)
+
+
+async def test_a_timed_out_read_back_of_a_created_grant_is_an_unknown_outcome() -> None:
+    async def slow(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            await asyncio.sleep(1)
+        return httpx.Response(201, json={"id": "grant_9"})
+
+    client = BatteriesClient(
+        "https://batteries.test", "t", client=mock_client(httpx.MockTransport(slow)), timeout_s=0.05
+    )
+    with pytest.raises(ProviderOutcomeUnknown, match="grant_9"):
+        await client.create_grant("ops", Money(amount=Decimal("1"), currency="USD"))
+
+
+async def test_a_lost_read_back_of_a_created_grant_is_an_unknown_outcome() -> None:
+    for failure in (httpx.ConnectError("refused"), httpx.ReadError("reset")):
+        client = BatteriesClient("https://batteries.test", "t", client=mock_client(_created_then(failure)))
+        with pytest.raises(ProviderOutcomeUnknown, match="grant_9"):
+            await client.create_grant("ops", Money(amount=Decimal("1"), currency="USD"))
+
+
+async def test_a_dropped_write_may_already_have_left() -> None:
+    def dropped(_: httpx.Request) -> httpx.Response:
+        raise httpx.ReadError("reset")
+
+    client = BatteriesClient("https://batteries.test", "t", client=mock_client(httpx.MockTransport(dropped)))
+    with pytest.raises(ProviderOutcomeUnknown, match="unreachable"):
+        await client.create_grant("ops", Money(amount=Decimal("1"), currency="USD"))
+
+
+async def test_a_write_that_never_connected_sent_nothing() -> None:
+    def refused(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    client = BatteriesClient("https://batteries.test", "t", client=mock_client(httpx.MockTransport(refused)))
+    with pytest.raises(ProviderUnavailable, match="unreachable") as unread:
+        await client.create_grant("ops", Money(amount=Decimal("1"), currency="USD"))
+    assert not isinstance(unread.value, ProviderOutcomeUnknown)

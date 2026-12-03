@@ -58,6 +58,8 @@ from livepeer_builder.errors import (
 from livepeer_builder.utils import BODY_LIMIT, CursorTrail
 
 TOKEN_HEADER = "Livepeer-Clearinghouse-Token"  # noqa: S105 - a header name
+# A connection that was never made. Anything else on a write may be a request that already left.
+_NOTHING_SENT = (httpx.ConnectError, httpx.PoolTimeout, httpx.UnsupportedProtocol)
 _GRANTS = "/v1/grants"
 _GRANT_ID_NOT_KEPT = (  # the words of ``services.grants.stored_id``, for such a grant of any provider's
     "the payment provider answered with a grant id the engine cannot store: more than 200 "
@@ -171,7 +173,8 @@ class BatteriesClient:
         # Batteries answers the create with the id only; the record is the grant as it stored it.
         try:
             return grant_from_item(await self._request("GET", f"/v1/grants/{segment(grant_id)}"))
-        except ProviderError as exc:
+        except (ProviderError, ProviderUnavailable) as exc:
+            # The grant exists. A lost read is not "nothing was sent": a new reference would create another.
             raise ProviderOutcomeUnknown(f"grant {grant_id} created but not read back: {exc}") from exc
 
     async def read_grant(self, grant_id: str) -> TenantGrant:
@@ -268,7 +271,10 @@ class BatteriesClient:
             outcome = ProviderOutcomeUnknown if lost else ProviderUnavailable
             raise outcome(f"Batteries call timed out after {self._timeout_s:g} s") from exc
         except httpx.TransportError as exc:
-            raise ProviderUnavailable(f"Batteries unreachable: {exc}") from exc
+            # Connect and pool failures never left. A dropped write (read, write, protocol) may have.
+            sent = method not in ("GET", "HEAD") and not isinstance(exc, _NOTHING_SENT)
+            outcome = ProviderOutcomeUnknown if sent else ProviderUnavailable
+            raise outcome(f"Batteries unreachable: {exc}") from exc
         if response.status_code >= 400:
             raise ProviderError(response.status_code, error_message(response))
         return response

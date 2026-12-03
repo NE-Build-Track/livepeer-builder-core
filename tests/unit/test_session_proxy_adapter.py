@@ -14,8 +14,8 @@ import pytest
 from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestServer
 
+from livepeer_builder.adapters.payment_events import PaymentEvents
 from livepeer_builder.adapters.reservation import SdkReservation
-from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.contracts import ProxiedRequest
 from livepeer_builder.errors import SessionAppUnavailable
 

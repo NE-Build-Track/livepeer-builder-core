@@ -355,8 +355,9 @@ answered as a repeat of the first. Send a real reference, or leave the field out
 | no reference given | Runs it | yes |
 
 Every 409 for a job carries the job's id in `Livepeer-Job-Id`. Admin commands (allot, top up,
-grants, rotations, keys) use the same codes, with the command in the body instead of a job: see
-[payments.md](payments.md#repeat-safe-commands). `OperationInProgress` is an `OperationExists`, so
+grants, rotations) use the same codes, with the command in the body instead of a job: see
+[payments.md](payments.md#repeat-safe-commands). Key issue and rotate write their record `done` in
+one transaction, so a different body is `operation_conflict` only. `OperationInProgress` is an `OperationExists`, so
 a caller that catches `OperationExists` keeps working; branch on `code` to tell them apart.
 
 **Never reached a runner** is a closed list. The job failed before dispatch (`no_offering`,

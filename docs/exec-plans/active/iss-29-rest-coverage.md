@@ -92,3 +92,8 @@ From ISS-29.
   4xx or 5xx with no body as a problem, keeps `GET /readyz` 503 as `EngineHealth`, and lets a streamed
   `POST /v1/jobs` return the runner's body beside the problem. The failure table's `Retry-After` follows
   `recovery`.
+- **3 December 2026, the review of slice 2.** `not_found` in the errors introduction is an engine-owned
+  id. Onboard names `invalid_request` and `provider_error`. Payment-key rotation names `invalid_request`
+  and `provider_rejected`. Discovery's permission is a clearinghouse admin, a tenant admin, or an
+  auditor. Key issue and rotate are `operation_conflict` only in `engine.md`. A write that may already
+  have left is `provider_outcome_unknown` on those rows.

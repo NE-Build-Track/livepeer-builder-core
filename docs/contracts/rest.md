@@ -10,8 +10,13 @@ engine serves in each role and to every facade member: a route or a facade membe
 **Errors.** Every error answer is an RFC 9457 problem with a stable `code`
 ([engine.md](engine.md#problems)). Each row names the codes particular to its operation. Any operation
 may also answer `not_authenticated` (401), `access_denied` (403), `validation_failed` (422),
-`request_too_large` (413, a body over the limit) and `internal` (500); an operation that takes an id
-answers `not_found` (404) for an id that is not there or not the caller's (D44).
+`request_too_large` (413, a body over the limit) and `internal` (500). An operation that takes an id
+of an engine-owned record answers `not_found` (404) when that id is not there or not the caller's
+(D44): a job, an access key read, an actor's allocation. A missing key on revoke or rotate, and a
+grant the provider does not hold, are not that code; those rows name their own. A JWT check whose
+signing keys cannot be read is `identity_unavailable`. A payment write that may already have left,
+or a command past the ledger's budget, is `provider_outcome_unknown`; a provider that was never
+reached is `provider_unavailable`.
 
 **Permissions** are the access policy's operations ([access.md](access.md)). A route of a tenant's own
 (no tenant in its path) takes the tenant from the credential and refuses a clearinghouse admin; a route
@@ -64,7 +69,7 @@ own routes are on the public listener, the clearinghouse admin's on the private 
 
 | Operation | Facade | Permission | Listener | Success | Codes |
 | --- | --- | --- | --- | --- | --- |
-| `GET /v1/clearinghouse/discovery` | `runner_list.document` | `admin.read`: any credential of a tenant | both | 200, livepeer/node's discovery document | `runner_list_unread` |
+| `GET /v1/clearinghouse/discovery` | `runner_list.document` | `admin.read`: a clearinghouse admin, a tenant admin, or an auditor | both | 200, livepeer/node's discovery document | `runner_list_unread` |
 | `GET /v1/clearinghouse/grant` | `payments.tenants.grant` | `admin.read` | public | 200 `TenantGrant` | `provider_rejected`, `provider_unavailable` |
 | `GET /v1/clearinghouse/usage` | `payments.usage.page` | `admin.read` | public | 200 `UsagePage` | `cursor_mismatch`, `provider_error`, `provider_unavailable` |
 | `GET /v1/clearinghouse/actors` | `payments.list_actors` | `admin.read` | public | 200 `KnownActor[]` | |
@@ -72,7 +77,7 @@ own routes are on the public listener, the clearinghouse admin's on the private 
 | `POST /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.allot`, `payments.allot_for_delivery` | `admin.allocations` | public | 201 `ActorAllocation`; at a standalone clearinghouse `DeliveredAllocation`, with the key handed over once | `already_allotted`, `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `secret_reference_not_kept` |
 | `POST /v1/clearinghouse/actors/{actor_id}/allocation/top-up` | `payments.top_up` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected` |
 | `POST /v1/clearinghouse/actors/{actor_id}/allocation/status` | `payments.set_status` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `invalid_request` |
-| `POST /v1/clearinghouse/actors/{actor_id}/allocation/rotate-payment-key` | `payments.rotate_payment_key`, `payments.rotate_for_delivery` | `admin.allocations` | public | 200 `ActorAllocation` or `DeliveredAllocation` | `not_found`, `operation_*`, `secret_reference_not_kept` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation/rotate-payment-key` | `payments.rotate_payment_key`, `payments.rotate_for_delivery` | `admin.allocations` | public | 200 `ActorAllocation` or `DeliveredAllocation` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_outcome_unknown`, `secret_reference_not_kept` |
 | `POST /v1/clearinghouse/actors/{actor_id}/allocation/revoke` | `payments.revoke` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found` |
 | `GET /v1/clearinghouse/keys` | `keys.list_keys` | `admin.read` | public | 200 `AccessKey[]` | |
 | `POST /v1/clearinghouse/keys` | `keys.issue` | `admin.keys` | public | 201 `IssuedKey` | `operation_conflict`, `invalid_request` |
@@ -80,7 +85,7 @@ own routes are on the public listener, the clearinghouse admin's on the private 
 | `POST /v1/clearinghouse/keys/{key_id}/revoke` | `keys.revoke` | `admin.keys` | public | 204 | `invalid_request` |
 | `POST /v1/clearinghouse/keys/{key_id}/rotate` | `keys.rotate` | `admin.keys` | public | 201 `IssuedKey` | `invalid_request`, `operation_conflict` |
 | `GET /v1/clearinghouse/tenants` | `payments.tenants.list_tenants` | `admin.tenants` | private | 200 `TenantGrant[]` | `provider_unavailable` |
-| `POST /v1/clearinghouse/tenants` | `payments.tenants.onboard` | `admin.tenants` | private | 201 `OnboardedTenant` | `operation_*`, `provider_rejected` |
+| `POST /v1/clearinghouse/tenants` | `payments.tenants.onboard` | `admin.tenants` | private | 201 `OnboardedTenant` | `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `provider_outcome_unknown` |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/status` | `payments.tenants.set_status` | `admin.tenants` | private | 200 `TenantState` | `invalid_request`, `operation_*`, `provider_rejected` |
 | `GET /v1/clearinghouse/tenants/{tenant_id}/grant` | `payments.tenants.grant` | `admin.read` | private | 200 `TenantGrant` | `provider_rejected`, `provider_unavailable` |
 | `POST /v1/clearinghouse/tenants/{tenant_id}/grant/top-up` | `payments.top_up_grant` | `admin.tenants` | private | 204 | `invalid_request`, `operation_*`, `provider_rejected` |

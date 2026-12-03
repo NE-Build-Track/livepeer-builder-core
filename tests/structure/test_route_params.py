@@ -39,6 +39,33 @@ def is_text(annotation: Any) -> bool:
     return holds(annotation, (str,))
 
 
+def max_lengths(item: Any) -> Iterator[int]:
+    """Every ``max_length`` a type, ``FieldInfo`` or constraint ``item`` declares, however it is nested:
+    a bare ``max_length`` (a ``MaxLen`` constraint), a ``FieldInfo``'s own ``metadata``, and the members
+    of an ``Annotated`` or a ``Union``/``Optional``."""
+    bound = getattr(item, "max_length", None)
+    if isinstance(bound, int):
+        yield bound
+    for inner in getattr(item, "metadata", ()):  # a FieldInfo carries its constraints here
+        yield from max_lengths(inner)
+    origin = typing.get_origin(item)
+    if origin is typing.Annotated:
+        args = typing.get_args(item)
+        yield from max_lengths(args[0])
+        for meta in args[1:]:
+            yield from max_lengths(meta)
+    elif origin in (typing.Union, types.UnionType):
+        for arg in typing.get_args(item):
+            yield from max_lengths(arg)
+
+
+def field_max_length(field: Any) -> int | None:
+    """The smallest ``max_length`` a text parameter declares (``StoredText`` is 200, ``CursorText``
+    1024), so each parameter is checked at its own bound rather than by its name."""
+    found = list(max_lengths(field.field_info)) + list(max_lengths(field.field_info.annotation))
+    return min(found) if found else None
+
+
 def is_time(annotation: Any) -> bool:
     """``datetime``, or one of pydantic's own datetime types, which are classes of their own."""
     return holds(annotation, (datetime, AwareDatetime, NaiveDatetime, PastDatetime, FutureDatetime))
@@ -56,8 +83,10 @@ async def test_no_route_declares_a_plain_string_path_or_query_parameter(make_eng
             if not is_text(field.field_info.annotation):
                 continue
             checked += 1
-            # A paging cursor (ISS-29) names up to two ids and is never stored: its bound is CursorText's.
-            longest = 1024 if field.alias == "cursor" else 200
+            # Each text parameter is checked at its own declared bound, not by its name: both the paging
+            # cursor (ISS-29, CursorText, 1024, so a two-id token fits) and the payment-provider usage
+            # cursor (QueryId, StoredText, 200) are aliased ``cursor`` but must each 422 one over their cap.
+            longest = field_max_length(field) or 200
             for bad in ("x" * (longest + 1), "a\x00b", "a\ud800b"):
                 _, errors = field.validate(bad, {}, loc=(kind, field.alias))
                 if not errors:

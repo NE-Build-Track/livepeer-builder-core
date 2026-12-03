@@ -20,5 +20,11 @@ QueryCursor = Annotated[
 def link_next(request: Request, response: Response, *, count: int, limit: int, cursor: str | None) -> None:
     if cursor is None or count < limit:
         return
-    url = request.url.include_query_params(cursor=cursor)
-    response.headers["Link"] = f'<{url.path}?{url.query}>; rel="next"'
+    # The target keeps the path exactly as the client sent it: ``raw_path`` is still percent-encoded, so a
+    # path parameter with ``?``, ``>`` or a code point above U+00FF does not break the RFC 8288 URI or
+    # raise while the latin-1 header is set (``request.url.path`` is decoded and would do both). ``root_path``
+    # goes in front when the app is mounted under a prefix.
+    raw_path = request.scope["raw_path"].decode("ascii")
+    root_path = request.scope.get("root_path", "")
+    query = request.url.include_query_params(cursor=cursor).query
+    response.headers["Link"] = f'<{root_path}{raw_path}?{query}>; rel="next"'

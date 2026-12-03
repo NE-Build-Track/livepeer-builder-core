@@ -107,6 +107,10 @@ BOUNDARY: dict[str, tuple[FailureCategory, Recovery]] = {
     "validation_failed": ("validation", "fix_request"),
     "not_provisioned": ("payment", "admin"),
     "no_capacity": ("capacity", "retry"),
+    "cursor_mismatch": ("validation", "fix_request"),
+    "provider_unavailable": ("payment", "retry"),
+    "provider_outcome_unknown": ("payment", "check"),
+    "runner_list_unread": ("capacity", "retry"),
 }
 # The errors about one job, answered with the job and a code of their own (ISS-26).
 _ABOUT_A_JOB: tuple[tuple[type[JobNotFinished | JobNotQueued | ResultExpired], int, str], ...] = (
@@ -161,10 +165,28 @@ def describe(exc: EngineError) -> Problem:
     ``UnsupportedForBackend``) is a 500 with code ``internal`` and no words of its own: its text may
     name an address, and the engine logs it."""
     message = str(exc)
+    for reader in (_of_a_job, _of_a_reference, _of_a_record, _of_a_provider, _simple):
+        found = reader(exc, message)
+        if found is not None:
+            return found
+    return problem(500, "internal", INTERNAL_DETAIL)
+
+
+def _of_a_job(exc: EngineError, message: str) -> Problem | None:
     if isinstance(exc, JobFailed):
         return _job_failed(exc)
+    for job_error, status, code in _ABOUT_A_JOB:
+        if isinstance(exc, job_error):
+            headers = {JOB_ID_HEADER: str(exc.job.id)}
+            if isinstance(exc, JobNotFinished):
+                headers["Retry-After"] = str(exc.retry_after_s)
+            return problem(status, code, message, headers, job=exc.job.model_dump(mode="json"))
+    return None
+
+
+def _of_a_reference(exc: EngineError, message: str) -> Problem | None:
+    """A repeated reference. One still running asks the caller to come back (D57)."""
     if isinstance(exc, OperationExists):
-        # Both carry what holds the reference; one still running asks the caller to come back (D57).
         headers, held = _holder(exc)
         code = "operation_exists"
         if isinstance(exc, OperationInProgress):
@@ -175,12 +197,10 @@ def describe(exc: EngineError) -> Problem:
         headers, held = _holder(exc)
         held.pop("job", None)
         return problem(409, "operation_conflict", message, headers, **held)
-    for job_error, status, code in _ABOUT_A_JOB:
-        if isinstance(exc, job_error):
-            headers = {JOB_ID_HEADER: str(exc.job.id)}
-            if isinstance(exc, JobNotFinished):
-                headers["Retry-After"] = str(exc.retry_after_s)
-            return problem(status, code, message, headers, job=exc.job.model_dump(mode="json"))
+    return None
+
+
+def _of_a_record(exc: EngineError, message: str) -> Problem | None:
     if isinstance(exc, AlreadyAllotted):
         return problem(409, "already_allotted", message, actor=exc.actor.model_dump(mode="json"))
     if isinstance(exc, CursorMismatch):
@@ -193,6 +213,10 @@ def describe(exc: EngineError) -> Problem:
         return problem(503, "no_capacity", message, {"Retry-After": str(exc.retry_after_s)})
     if isinstance(exc, NotImplementedInMilestone):
         return problem(501, "not_implemented", message, milestone=exc.milestone, ticket=exc.ticket)
+    return None
+
+
+def _of_a_provider(exc: EngineError, message: str) -> Problem | None:
     if isinstance(exc, ProviderError):
         # The provider's own 400, 404, 409 or 422 passes through with a code that says whose it is.
         if exc.status_code in (400, 404, 409, 422):
@@ -202,10 +226,16 @@ def describe(exc: EngineError) -> Problem:
         # The command may have been applied, so a repeat uses the same operation_ref (D87).
         # provider_unavailable means nothing was sent.
         return problem(503, "provider_outcome_unknown", message)
+    return None
+
+
+def _simple(exc: EngineError, message: str) -> Problem | None:
     for error_type, status, code in _SIMPLE:
         if isinstance(exc, error_type):
-            return problem(status, code, message)
-    return problem(500, "internal", INTERNAL_DETAIL)
+            # Nothing was sent, so the same reference is safe after the header.
+            headers = {"Retry-After": "5"} if code == "provider_unavailable" else None
+            return problem(status, code, message, headers)
+    return None
 
 
 def _job_failed(exc: JobFailed) -> Problem:

@@ -105,7 +105,11 @@ def _health_routes(app: FastAPI, engine: WorkApi | ClearinghouseApi) -> None:
     async def livez() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/readyz", response_model=EngineHealth)
+    @app.get(
+        "/readyz",
+        response_model=EngineHealth,
+        responses={503: {"model": EngineHealth, "description": "The engine is not ready."}},
+    )
     async def readyz(response: Response) -> EngineHealth:
         health = engine.health()
         response.status_code = 200 if health.ready else 503
@@ -154,10 +158,24 @@ def _problems_in_the_schema(app: FastAPI) -> None:
         schema = generate()
         for path in schema.get("paths", {}).values():
             for operation in path.values():
-                for status, answer in operation.get("responses", {}).items():
-                    if status in ("4XX", "5XX"):
-                        answer["content"] = dict(as_problem)
+                _declare_problems(operation, as_problem)
         app.openapi_schema = schema
         return schema
 
     app.openapi = openapi  # type: ignore[method-assign]
+
+
+def _declare_problems(operation: dict[str, Any], as_problem: dict[str, Any]) -> None:
+    """A specific status that already names a body wins. ``/readyz`` answers 503 with ``EngineHealth``;
+    a 4xx or 5xx with no body is the problem the handler sends."""
+    for status, answer in operation.get("responses", {}).items():
+        if not _error_status(status):
+            continue
+        if status not in ("4XX", "5XX") and answer.get("content"):
+            continue
+        answer["content"] = dict(as_problem)
+
+
+def _error_status(status: str) -> bool:
+    """A wildcard error range, or one HTTP error status."""
+    return status in ("4XX", "5XX") or (len(status) == 3 and status.isdigit() and status[0] in "45")

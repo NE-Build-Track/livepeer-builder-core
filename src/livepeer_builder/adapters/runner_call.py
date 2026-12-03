@@ -354,6 +354,7 @@ class SdkRunnerStream:
         self._response = response
         self._funding = funding
         self._events = events
+        self._released = False
 
     @property
     def status_code(self) -> int:
@@ -382,11 +383,9 @@ class SdkRunnerStream:
 
     @property
     def released(self) -> bool:
-        """The payment loop ended on its own with ``True``: a renewal answered 404 (T17)."""
-        funding = self._funding
-        if funding is None or not funding.done() or funding.cancelled() or funding.exception() is not None:
-            return False
-        return funding.result() is True
+        """The payment loop ended on its own with ``True``: a renewal answered 404 (T17). It is kept after
+        ``aclose``: a 404 that lands while the engine stops the loop is still the release."""
+        return self._released or _returned_true(self._funding)
 
     def __aiter__(self) -> AsyncIterator[bytes]:
         return self._iterate()
@@ -400,9 +399,16 @@ class SdkRunnerStream:
         try:
             await stop_funding(self._funding)
         finally:
+            self._released = self.released  # a cancel of a loop that had returned keeps its result
             self._funding = None
             self._response.close()
             await self._session.close()
+
+
+def _returned_true(task: asyncio.Task[Any] | None) -> bool:
+    if task is None or not task.done() or task.cancelled() or task.exception() is not None:
+        return False
+    return task.result() is True
 
 
 def start_funding(payment: LivePaymentSession | None) -> asyncio.Task[Any] | None:

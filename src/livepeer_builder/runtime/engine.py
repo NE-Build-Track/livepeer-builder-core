@@ -167,7 +167,7 @@ class BuilderEngine:
     async def __aexit__(self, *_: object) -> None:
         await self.stop()
 
-    async def whoami(self, actor: ActorContext) -> Me:
+    async def whoami(self, actor: ActorContext) -> Me:  # NOSONAR - async by protocol (ActorApi)
         """Who is asking (ISS-29, ``GET /v1/me``): any authenticated caller, of either half."""
         return Me.of(actor)
 

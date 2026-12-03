@@ -3,8 +3,7 @@
 from fastapi import Response
 
 from livepeer_builder.contracts import OPERATION_REPLAYED
-
-JOB_ID_HEADER = "Livepeer-Job-Id"
+from livepeer_builder.errors import JOB_ID_HEADER as JOB_ID_HEADER  # one name, for every adapter (ISS-30)
 
 
 def replay[T](response: Response, answer: T) -> T:

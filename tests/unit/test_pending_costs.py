@@ -7,8 +7,13 @@ cost sync; reconciliation lists them, ``reporting`` / ``admin``. Neither changes
 cost class. Usage that arrives and matches takes a job off the list.
 """
 
+import logging
+
+import pytest
+
 from livepeer_builder import EngineSupply
 from livepeer_builder.contracts import ActorContext, JobRequest
+from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import FixedClock, ScriptedStreamTransport
 from tests.conftest import EngineFactory, allot
 from tests.unit.test_usage_set_aside import batteries, item
@@ -58,3 +63,33 @@ async def test_usage_that_arrives_takes_a_job_off_the_count(
     await engine.costs.sync_once()
     assert engine.health().costs_pending_too_long == 0
     assert (await engine.costs.for_job(ALICE, done.id)).status == "observed"
+
+
+async def test_a_count_the_sync_could_not_take_is_unknown_and_logged(
+    make_engine: EngineFactory,
+    transport: ScriptedStreamTransport,
+    clock: FixedClock,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Usage intake and matching have committed when the count is read, so the sync stands if the count
+    fails. Health then says the count is unknown, never an earlier count beside a fresh cost_sync_at (a
+    stuck 0 reads as nothing overdue, the condition it exists to show), and the failure is logged."""
+    engine = await make_engine(supply=EngineSupply(usage_source=batteries([])), cost_pending_alert_s=60)
+    await allot(engine, ALICE)
+    transport.steps = [transport.ok(manifest_ids=("m-late",))]
+    await engine.jobs.run(ALICE, JobRequest(app="example/echo"))
+    clock.advance(61)
+    await engine.costs.sync_once()
+    assert engine.health().costs_pending_too_long == 1
+
+    async def fails(*args: object, **kwargs: object) -> None:
+        raise TimeoutError("the scan took too long")
+
+    monkeypatch.setattr(store, "pending_costs_ended_before", fails)
+    with caplog.at_level(logging.WARNING, logger="livepeer_builder"):
+        await engine.costs.sync_once()  # the sync itself succeeds
+    health = engine.health()
+    assert (health.costs_pending_too_long, health.oldest_pending_cost_s) == (None, None)
+    assert [r for r in caplog.records if getattr(r, "event", "") == "costs.pending_count_failed"]

@@ -43,12 +43,25 @@ From ISS-30, as amended on 13 and 18 November 2026.
   never leaves the services. REST's handlers answer from it, with no change in what a caller sees.
   Shown by `tests/unit/test_error_description.py`: every answer is pinned as `releases/m4` gave it,
   checked over REST and against `describe`, and every engine error type is answered or named internal.
-- [ ] Slice 2: `mcp_server/` with `lpk_` keys, the tool table, the `[mcp]` extra and mounting; structure
-  tests.
+- [x] **2 December 2026, slice 2: the MCP server.** `mcp_server/` (the gate, the tool table, the results)
+  and `http/mcp.py` come from the spike, onto this stack: errors take REST's problem and code from
+  `problems.describe`, so a failed job is `job_failed` over MCP as over REST; a tool answer that holds a
+  job has a schema with its `category` and `recovery`. `lpb serve` mounts it with `LPB_MCP=true` on each
+  listener that serves the work routes, never on an engine in its `clearinghouse` role. The `[mcp]`
+  extra pins `mcp==2.3.0` and `mcp-types==2.3.0` (the dev group too); the layer rules, the confined
+  imports and the import weight name them. Shown by `tests/unit/test_mcp.py`, `test_mcp_mounting.py` and
+  `test_mcp_serving.py`.
 - [ ] Slice 3: the JWT audience list, RFC 9728 metadata, `resource_metadata` on a 401; the documents;
   the interoperability evidence.
 
 ## Decision log
+
+- **2 December 2026, slice 2.** The spike's error codes of its own (`not_provisioned`, `cancelled`) give
+  way to REST's code table (D72, ISS-29): such a job is `job_failed`, with its `kind` and `reason`. A tool
+  answer's job is a `JobOutput`, whose schema is pydantic's serialization one: the SDK checks a tool's
+  structured content against a schema read in validation mode, which leaves out computed fields.
+  `invalid_arguments` stays MCP's own code for arguments the job contract refuses, as REST's is
+  `validation_failed`. Source: this pull request, for Mike's review.
 
 - **13 November 2026, D73.** Q1 to Q7: the guide's tools plus `whoami` and `cancel_job`, a compact and
   filterable `list_offerings`; `LPB_JWT_AUDIENCE` becomes a list; a result over the cap carries no bytes

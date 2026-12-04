@@ -63,10 +63,9 @@ def _runner_list_by_default(values: dict[str, Any]) -> dict[str, Any]:
 
 
 class EngineSettings(Contract):
-    # A refused value is never echoed: several settings are secrets, or may carry one (signer_url). This
-    # hides it from str(error); _a_refusal_holds_no_value, below every rule, from every other form. That
-    # keeps each rule's words, so no rule's words quote a value given: they name the setting and say what
-    # it needs (tests/unit/test_settings_refusals.py tries every refusal with a value of its own).
+    # A refused value is never echoed (settings may be or carry secrets): this hides it from str(error), and
+    # _a_refusal_holds_no_value, below every rule, from every other form; each rule's words name the setting
+    # and what it needs (tests/unit/test_settings_refusals.py tries every refusal with a value of its own).
     model_config = ConfigDict(hide_input_in_errors=True)  # merged with Contract's frozen, extra="forbid"
 
     engine_id: str = Field(default="livepeer-builder", min_length=1)  # namespaces provider idempotency keys
@@ -85,8 +84,7 @@ class EngineSettings(Contract):
 
     # network
     signer_url: str | None = None
-    # GET this URL for livepeer/node's /discovery contract (D63); there is no built-in list. start() checks
-    # it, so a command that builds an engine and never starts it needs none (#154, require_discovery_url).
+    # livepeer/node's /discovery contract (D63), no built-in list; start() requires it, nothing else (#154)
     discovery_url: str | None = None
     discovery_interval_s: float = Field(default=15.0, gt=0)
     # How old an orchestrator-stamped rate may be before its offering is stale (D62 (3); D63: catalog policy)
@@ -129,10 +127,9 @@ class EngineSettings(Contract):
     secret_key: SecretStr | None = None  # Fernet key for the encrypted-database SecretStore
     cost_sync_interval_s: float = Field(default=30.0, gt=0)
     cost_pending_alert_s: float = Field(default=3600.0, gt=0)  # how long an ended job's cost may stay pending
-    # An engine that uses a payment clearinghouse (D84, #168): its address, the tenant admin key and the
-    # tenant's id, which is its grant's id (D83). Set together or not at all, and never with a Batteries
-    # setting: allotment, the allowance and usage then reach the clearinghouse. Signing does not: the
-    # engine signs at signer_url, the clearinghouse's published signer, with each actor's own key.
+    # An engine that uses a payment clearinghouse (D84, #168): its address, tenant admin key and tenant id
+    # (its grant's, D83). All or none, never with a Batteries setting: allotment, allowance and usage go
+    # there. Signing does not: signer_url, the clearinghouse's signer, with each actor's own key.
     clearinghouse_url: str | None = None
     clearinghouse_token: SecretStr | None = None  # the tenant admin key; sent as a bearer, never logged
     clearinghouse_tenant_id: GrantId | None = None
@@ -168,15 +165,18 @@ class EngineSettings(Contract):
     log_json: bool = True
     http_host: str = "127.0.0.1"
     http_port: int = Field(default=8080, ge=1, le=65535)
-    # The private listener (D84, #167). Unset: one listener, which serves every route. Set: http_host and
-    # http_port are the public listener, without the routes only a clearinghouse admin calls, and this
-    # one serves a clearinghouse admin only, without a tenant's own routes. Loopback unless set otherwise.
+    # The private listener (D84, #167). Unset: one listener serves every route. Set: http_host/http_port are
+    # the public one, without the clearinghouse admin's routes, which this one serves alone (on loopback).
     http_private_host: str = "127.0.0.1"
     http_private_port: int | None = Field(default=None, ge=1, le=65535)
     # A /v1/ body over this is refused with 413 before it is read (D59); fits an 8 MiB raw_body as base64
     http_max_request_bytes: int = Field(default=16 * 1024 * 1024, ge=1024)
+    mcp: bool = False  # MCP beside the work routes (ISS-30, docs/contracts/mcp.md; the [mcp] extra)
+    mcp_path: str = Field(default="/mcp", pattern=r"^/[A-Za-z0-9/_-]*[A-Za-z0-9_-]$")
+    mcp_allowed_origins: tuple[str, ...] = ()  # a request with another Origin is 403 (DNS rebinding)
+    mcp_max_result_bytes: int = Field(default=1024 * 1024, ge=0)  # larger results: ResultRef and a note
 
-    @field_validator("auth", "jwt_algorithms", "jwt_token_types", mode="before")
+    @field_validator("auth", "jwt_algorithms", "jwt_token_types", "mcp_allowed_origins", mode="before")
     @classmethod
     def _comma_separated(cls, value: Any) -> Any:
         return (

@@ -134,6 +134,16 @@ def delivers_allocation_keys(role: Role) -> bool:
     return WORK_HALF not in ROLE_HALVES[role]
 
 
+def serves_the_work_half(role: Role, name: ListenerName) -> bool:
+    """Whether the app of the listener ``name``, on an engine in ``role``, serves a group of the work
+    half. The MCP endpoint is mounted where it does and nowhere else (ISS-30; D73 as amended on 18
+    November 2026): it is the work half's journey over another transport, so it is served where the job
+    routes are, to the credentials that listener takes, and an engine in its ``clearinghouse`` role
+    serves none."""
+    served = WORK_HALF in ROLE_HALVES[role]
+    return served and any(group.half == WORK_HALF and group.served_by(name) for group in ROUTE_GROUPS)
+
+
 PRIVATE_TAG = "private listener"
 """The OpenAPI tag on every route of ``PRIVATE_ONLY``, so a published schema says where it is served."""
 PUBLIC_TAG = "public listener"

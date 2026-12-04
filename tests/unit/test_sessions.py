@@ -36,6 +36,7 @@ from livepeer_builder.errors import (
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.runtime.session_parts import StoredSessionAddresses
 from livepeer_builder.services.sessions import SessionService
+from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import (
     MemorySecretStore,
     ScriptedReservation,
@@ -398,6 +399,38 @@ async def test_an_open_that_fails_after_its_reserve_returned_is_uncertain_only_w
         await engine.session_service.open(ALICE, SessionRequest(app=APP))
     (job,) = await engine.jobs.list_jobs(ALICE)
     assert (job.state, job.failure and job.failure.kind) == (state, "runner_error")
+
+
+@pytest.mark.parametrize("paid", [False, True])
+async def test_a_session_whose_job_end_was_lost_is_a_lost_final_save(
+    make_engine: EngineFactory, store: SqlStore, monkeypatch: pytest.MonkeyPatch, paid: bool
+) -> None:
+    """The session ended and its attempt was written succeeded, then the job's end was not: a restart
+    finds the lost final save of any job (G3, D71), ``uncertain`` even when nothing was paid, since the
+    caller of close may never have seen the end. Only a reserve still in flight is an open session
+    (Cursor, #225)."""
+    reserved = ScriptedReservation(manifest_ids=("manifest-1",) if paid else (), payment_sent=paid)
+    secrets = MemorySecretStore()
+    engine, _ = await session_engine(make_engine, [reserved], secrets=secrets)
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+
+    async def lost(*args: object, **kwargs: object) -> None:
+        raise OSError("the store went away")
+
+    monkeypatch.setattr(store, "finish_job", lost)
+    with pytest.raises(OSError, match="went away"):
+        await engine.session_service.close(ALICE, session.id)
+    monkeypatch.undo()
+    later, _ = await session_engine(make_engine, [], secrets=secrets)
+    await later.jobs.recover_interrupted()
+    job = await later.jobs.get(ALICE, session.job_id)
+    assert [a.outcome for a in job.attempts] == ["succeeded"]
+    failure = job.failure and (job.failure.kind, job.failure.reason)
+    assert (job.state, failure, job.category) == (
+        "uncertain",
+        ("interrupted", "final_save_failed"),
+        "reporting",
+    )
 
 
 async def test_another_actors_session_is_not_found_and_an_admin_lists_every_actors(

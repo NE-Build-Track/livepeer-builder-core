@@ -5,18 +5,24 @@ clients must tolerate. This compares the generated spec (``docs/generated/openap
 the newest ``v*`` tag and reports each break:
 
 - an operation the release served and this one does not;
-- a field of a success answer the release sent and this one does not;
-- a request field or a parameter that this one requires and the release did not.
+- a field of a success answer the release sent and this one does not, at any depth (``events.tenant_id``
+  inside a page; an array is looked through), and every field of a success status this one no longer
+  answers;
+- a request field or a parameter that this one requires and the release did not, at any depth a client
+  must send (a required field of a required object).
 
+The newest release is by PEP 440, as hatch versions the package: ``v0.3.0rc1`` < ``v0.3.0`` < ``v0.4.0``.
 A break passes only when ``docs/contracts/rest.md`` lists it, word for word as reported, under
-"Upgrading: the breaks the compatibility check allows", beside the decision that made it. With no
-release tag there is nothing to compare.
+"Upgrading: the breaks the compatibility check allows since <that tag>", beside the decision that made
+it: a list written for an older release exempts nothing once a newer one is out. With no release tag
+there is nothing to compare.
 
     uv run python scripts/check_api_compat.py [--since TAG]
 """
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -26,8 +32,10 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = "docs/generated/openapi.json"
 REST = ROOT / "docs" / "contracts" / "rest.md"
-ALLOWED_HEADING = "### Upgrading: the breaks the compatibility check allows"
+ALLOWED_HEADING = "### Upgrading: the breaks the compatibility check allows since"
 METHODS = ("get", "put", "post", "delete", "patch", "head", "options")
+RELEASE = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-?(a|b|rc)(\d+))?")  # the PEP 440 versions the tags use
+STAGES = {"a": 0, "b": 1, "rc": 2, None: 3}  # a final release after its pre-releases
 
 
 def git(*args: str) -> str:
@@ -36,9 +44,23 @@ def git(*args: str) -> str:
     return run.stdout
 
 
-def newest_release() -> str | None:
-    tags = git("tag", "--list", "v*", "--sort=-v:refname").split()
-    return tags[0] if tags else None
+def release_order(tag: str) -> tuple[int, ...] | None:
+    """A ``v*`` tag's place by PEP 440, or ``None`` for a tag that is no release version. Git's own
+    ``v:refname`` order puts ``v0.3.0rc1`` after ``v0.3.0``: it knows only a hyphenated pre-release."""
+    found = RELEASE.fullmatch(tag)
+    if found is None:
+        return None
+    major, minor, patch, stage, number = found.groups()
+    return int(major), int(minor), int(patch), STAGES[stage], int(number or 0)
+
+
+def newest_release(tags: list[str] | None = None) -> str | None:
+    ordered = [
+        tag
+        for tag in (tags if tags is not None else git("tag", "--list", "v*").split())
+        if release_order(tag)
+    ]
+    return max(ordered, key=lambda tag: release_order(tag) or ()) if ordered else None
 
 
 def released_spec(tag: str) -> dict[str, Any]:
@@ -75,12 +97,35 @@ def resolved(spec: dict[str, Any], schema: dict[str, Any] | None) -> dict[str, A
     return schema or {}
 
 
+def walk(
+    spec: dict[str, Any],
+    schema: dict[str, Any] | None,
+    *,
+    needed_only: bool,
+    prefix: str = "",
+    depth: int = 0,
+) -> set[str]:
+    """Every field of ``schema`` at any depth, by its dotted path (an array is looked through). With
+    ``needed_only``, only those a client must send: a required field whose parents are all required."""
+    found: set[str] = set()
+    shape = resolved(spec, schema)
+    needs = set(shape.get("required", ()))
+    for name, field in shape.get("properties", {}).items():
+        if needed_only and name not in needs:
+            continue
+        path = f"{prefix}{name}"
+        found.add(path)
+        if depth < 8:  # a schema that holds itself is walked a few levels down, not forever
+            found |= walk(spec, field, needed_only=needed_only, prefix=f"{path}.", depth=depth + 1)
+    return found
+
+
 def fields(spec: dict[str, Any], schema: dict[str, Any] | None) -> set[str]:
-    return set(resolved(spec, schema).get("properties", {}))
+    return walk(spec, schema, needed_only=False)
 
 
 def required(spec: dict[str, Any], schema: dict[str, Any] | None) -> set[str]:
-    return set(resolved(spec, schema).get("required", ()))
+    return walk(spec, schema, needed_only=True)
 
 
 def answers(operation: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any] | None]]:
@@ -114,9 +159,11 @@ def breaks(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
         was, now = before[name], after[name]
         now_answers = dict(answers(now))
         for status, schema in answers(was):
-            if status in now_answers:
-                gone = fields(old, schema) - fields(new, now_answers[status])
-                found += [f"removed response field {field} from {name} {status}" for field in sorted(gone)]
+            if status not in now_answers:
+                found.append(f"removed success answer {status} from {name}")
+            kept = fields(new, now_answers[status]) if status in now_answers else set()
+            gone = fields(old, schema) - kept
+            found += [f"removed response field {field} from {name} {status}" for field in sorted(gone)]
         added = required(new, body(now)) - required(old, body(was))
         found += [f"new required request field {field} in {name}" for field in sorted(added)]
         newly = needed_parameters(now) - needed_parameters(was)
@@ -124,11 +171,13 @@ def breaks(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     return found
 
 
-def allowed(rest: str) -> set[str]:
-    """The breaks ``rest.md`` lists under its heading, one per bullet, in backticks."""
-    if ALLOWED_HEADING not in rest:
+def allowed(rest: str, tag: str) -> set[str]:
+    """The breaks ``rest.md`` lists under its heading for ``tag``, one per bullet, in backticks. A list
+    under another release's heading exempts nothing (Cursor, #232)."""
+    heading = f"{ALLOWED_HEADING} {tag}\n"
+    if heading not in rest:
         return set()
-    section = rest.split(ALLOWED_HEADING, 1)[1].split("\n#", 1)[0]
+    section = rest.split(heading, 1)[1].split("\n#", 1)[0]
     return {
         line.split("`")[1] for line in section.splitlines() if line.startswith("- `") and line.count("`") >= 2
     }
@@ -144,12 +193,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     current = json.loads((ROOT / SPEC).read_text())
     found = breaks(released_spec(tag), current)
-    accepted = allowed(REST.read_text())
+    accepted = allowed(REST.read_text(), tag)
     unlisted = [each for each in found if each not in accepted]
     for each in found:
         sys.stdout.write(f"{'allowed' if each in accepted else 'BREAK'}: {each}\n")
     if unlisted:
-        heading = ALLOWED_HEADING.removeprefix("### ")
+        heading = f"{ALLOWED_HEADING.removeprefix('### ')} {tag}"
         sys.stdout.write(
             f"api compat: {len(unlisted)} breaking change(s) since {tag} not listed in "
             f'docs/contracts/rest.md under "{heading}"\n'

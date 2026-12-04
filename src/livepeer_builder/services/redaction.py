@@ -11,7 +11,9 @@ The key is derived from ``LPB_SECRET_KEY`` when the engine has one, so a hash st
 restarts. Without one it is random per process, and a hash changes when the engine restarts.
 
 ``shown_to_reader`` applies it to a service method's answer, and to the job any error leaving the method
-carries (``JobFailed``, ``OperationConflict``, ...), which the REST problem body shows whole.
+carries. The problem bodies that show that job whole are ``job_failed``, ``operation_exists``,
+``operation_in_progress``, ``job_not_finished``, ``job_not_queued`` and ``result_expired``;
+``operation_conflict`` drops it (``problems.py``), though its exception keeps it, redacted too.
 """
 
 import contextlib

@@ -106,9 +106,9 @@ def interrupted_end(attempts: Sequence[Attempt], *, session: bool = False) -> tu
 
     The reason says which (ISS-28, D71): ``final_save_failed`` when the last attempt had succeeded, so the
     runner answered and the engine lost the job's end (G3), and ``restart`` otherwise. A failed final save
-    is never ``succeeded``: the caller may never have had the answer. A ``session`` job's succeeded attempt
-    is its reservation, not an answer: the session was open when the engine stopped, so it is ``restart``,
-    ``uncertain`` when it was paid (ISS-27, ISS-28)."""
+    is never ``succeeded``: the caller may never have had the answer. A ``session`` job's attempt is its
+    reservation, not an answer: the session was open when the engine stopped, so it is ``restart``, and
+    ``uncertain`` only when the reserve paid (ISS-27, ISS-28; ``_unresolved``)."""
     last = max(attempts, key=lambda attempt: attempt.number, default=None)
     answered = not session and last is not None and last.outcome == "succeeded"
     failure = Failure(
@@ -121,8 +121,20 @@ def interrupted_end(attempts: Sequence[Attempt], *, session: bool = False) -> tu
         payment_sent=any(attempt.payment_sent for attempt in attempts),
         reason="final_save_failed" if answered else "restart",
     )
-    state: JobState = "uncertain" if answered or payment_unresolved(attempts) else "failed"
+    state: JobState = "uncertain" if answered or _unresolved(attempts, session) else "failed"
     return state, failure
+
+
+def _unresolved(attempts: Sequence[Attempt], session: bool) -> bool:
+    """Whether a payment may be unresolved. A ``session`` job's reserve that returned (its status recorded;
+    ``in_flight`` until the session ends) is not a call under way: what it paid is known (#225)."""
+    last = max(attempts, key=lambda attempt: attempt.number, default=None)
+    returned = (
+        last is not None and last.status_code is not None and last.outcome in ("in_flight", "succeeded")
+    )
+    if session and last is not None and returned:
+        return last.payment_sent or any(signed.payment_state != "unpaid" for signed in last.sessions)
+    return payment_unresolved(attempts)
 
 
 def error_end(attempts: Sequence[Attempt], cause: str, *, session: bool = False) -> tuple[JobState, Failure]:
@@ -143,7 +155,7 @@ def error_end(attempts: Sequence[Attempt], cause: str, *, session: bool = False)
         message=f"engine error: {cause}",
         payment_sent=any(attempt.payment_sent for attempt in attempts),
     )
-    return ("uncertain" if payment_unresolved(attempts) else "failed"), failure
+    return ("uncertain" if _unresolved(attempts, session) else "failed"), failure
 
 
 def failure_kind(outcome: AttemptOutcome, status_code: int | None) -> FailureKind:

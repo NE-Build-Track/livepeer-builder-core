@@ -71,9 +71,11 @@ class _Ending:
     status_code: int | None = None
     body: str | None = None
     settle: bool = False  # wait settle_s for the runner to end the stream before deciding
+    said_done: bool = False  # the caller's complete(): its word, never read as a release's end (D38)
 
 
 _SUCCEEDED = _Ending("succeeded")
+_COMPLETED = _Ending("succeeded", said_done=True)
 _STOPPED = "the caller stopped reading the stream"
 _DISCONNECTED = "the client disconnected"
 _RELEASED = "the orchestrator released the session that paid for the stream while it ran"
@@ -189,7 +191,7 @@ class JobStream:
         when the stream's own format says it is done (for example ``data: [DONE]``) and you stop
         reading before the runner closes the connection. Does nothing once the stream has ended.
         """
-        await run_shielded(self._wait(self._begin(_SUCCEEDED)))
+        await run_shielded(self._wait(self._begin(_COMPLETED)))
 
     async def aclose(self) -> None:
         """Stop now: close the runner stream (spending stops) and record the attempt ``abandoned``."""
@@ -388,9 +390,8 @@ class JobStream:
         # read once the runner stream is closed: a renewal 404 that lands as the runner ends the body is
         # kept, so a stream whose paying session the orchestrator released, however cleanly the runner
         # ended it, may not have run to its end (T17)
-        released = ending.outcome == "succeeded" and self._stream.released
+        released = ending.outcome == "succeeded" and not ending.said_done and self._stream.released
         if released:
-            self._released = True
             ending = _Ending("abandoned", _RELEASED)
         await self._store_attempt(ending.outcome, ending.status_code)
         if ending.outcome == "succeeded":
@@ -405,6 +406,7 @@ class JobStream:
         else:
             state, failure = self._failed(ending, released)
             self._job = await self._finish(self._job, state, failure, None, self._attempts)
+            self._released = released  # told once written: a lost write ends as any lost end (D34)
         _LOG.info(
             "stream ended",
             extra={

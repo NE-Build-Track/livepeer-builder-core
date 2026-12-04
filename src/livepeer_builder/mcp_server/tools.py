@@ -14,7 +14,6 @@ That is not inference streaming: no runner bytes ever ride a progress notice.
 import asyncio
 import base64
 from collections.abc import Awaitable, Callable
-from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -34,8 +33,9 @@ from livepeer_builder.contracts import (
     Offering,
     Runner,
 )
-from livepeer_builder.contracts.common import StoredText
+from livepeer_builder.contracts.common import CursorText, StoredText
 from livepeer_builder.contracts.jobs import ExecutionMode, HttpMethod
+from livepeer_builder.contracts.paging import job_cursor
 from livepeer_builder.errors import EngineError, InvalidRequest
 from livepeer_builder.mcp_server.auth import actor_of
 from livepeer_builder.mcp_server.results import (
@@ -91,7 +91,7 @@ class Runners(BaseModel):
 
 class Jobs(BaseModel):
     jobs: list[JobOutput]
-    next_before: datetime | None = None  # pass as ``before`` for the next page; None on the last one
+    next_cursor: str | None = None  # pass as ``cursor`` for the next page; None on the last one
 
 
 # Plain text in the tools' schema, so the SDK refuses none of them first: its refusal quotes the value back
@@ -116,6 +116,7 @@ class _Arguments(BaseModel):
     search: StoredText | None = None
     mode: StoredText | None = None
     job_id: Annotated[UUID, BeforeValidator(_job_id)] | None = None
+    cursor: CursorText | None = None
 
 
 def _app(value: str) -> str | CallToolResult:
@@ -130,6 +131,15 @@ def _app(value: str) -> str | CallToolResult:
 def _job(value: str) -> UUID | CallToolResult:
     try:
         checked = _Arguments(job_id=value).job_id
+    except ValidationError as exc:
+        return invalid_arguments(exc)
+    assert checked is not None
+    return checked
+
+
+def _cursor(value: str) -> str | CallToolResult:
+    try:
+        checked = _Arguments(cursor=value).cursor
     except ValidationError as exc:
         return invalid_arguments(exc)
     assert checked is not None
@@ -272,14 +282,20 @@ def register_tools(
     async def list_jobs(
         ctx: Ctx,
         limit: Annotated[int, Field(ge=1, le=500)] = 20,
-        before: Annotated[AwareDatetime | None, Field(description="next_before from the last page")] = None,
+        cursor: Annotated[str | None, Field(description="next_cursor from the page before; opaque")] = None,
+        before: Annotated[AwareDatetime | None, Field(description="Only jobs created before this")] = None,
     ) -> Annotated[CallToolResult, Jobs]:
-        """Your jobs, newest first."""
+        """Your jobs, newest first. A full page has a next_cursor: pass it as cursor for the next page. It
+        continues after the page's last job, as REST's Link does: jobs created in one instant are all listed
+        (Cursor, #236)."""
+        after = None if cursor is None else _cursor(cursor)
+        if isinstance(after, CallToolResult):
+            return after
 
         async def page(actor: ActorContext) -> CallToolResult:
-            jobs = list(await engine.jobs.list_jobs(actor, limit=limit, before=before))
-            following = jobs[-1].created_at if len(jobs) == limit else None
-            return answer(Jobs(jobs=[JobOutput.of(job) for job in jobs], next_before=following))
+            jobs = list(await engine.jobs.list_jobs(actor, limit=limit, before=before, cursor=after))
+            following = job_cursor(jobs[-1].id) if len(jobs) == limit else None
+            return answer(Jobs(jobs=[JobOutput.of(job) for job in jobs], next_cursor=following))
 
         return await _call(ctx, page)
 

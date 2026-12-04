@@ -313,3 +313,27 @@ async def test_a_store_that_cannot_say_which_allocation_paid_reconciles_as_befor
     assert await engine.costs.reconcile(admin, "default", "alice", second) == report
     with pytest.raises(NotFound, match="never paid"):
         await engine.costs.reconcile(admin, "default", "alice", first)
+
+
+async def test_the_overdue_costs_listed_are_the_reconciled_allocations_own(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedTransport,
+    clock: FixedClock,
+) -> None:  # fmt: skip
+    """Q4's list follows the reconciled allocation, as the classes do: the waiting payment sessions of the
+    attempts it paid, read in the same snapshot. It followed the actor, so a revoked allocation's overdue
+    jobs showed on the new one's answer (Cursor, #231)."""
+    engine = await make_engine(default_currency="ETH", cost_pending_alert_s=60)
+    first = (await engine.payments.allot(admin, allot("allot-1"))).allocation_id
+    transport.steps = [ScriptedTransport.ok(manifest_ids=("m-1",))]
+    one = (await engine.jobs.run(alice, JobRequest(app=APP))).job
+    await engine.payments.revoke(admin, "default", "alice")
+    second = (await engine.payments.allot(admin, allot("allot-2"))).allocation_id
+    transport.steps = [ScriptedTransport.ok(manifest_ids=("m-2",))]
+    two = (await engine.jobs.run(alice, JobRequest(app=APP))).job
+    clock.advance(61)
+    await engine.costs.sync_once()  # no usage arrives: both costs stay pending, and overdue
+    current = await engine.costs.reconcile(admin, "default", "alice")
+    earlier = await engine.costs.reconcile(admin, "default", "alice", first)
+    assert (current.allocation_id, earlier.allocation_id) == (second, first)
+    assert ([p.job_id for p in current.pending_too_long], current.pending_too_long_count) == ([two.id], 1)
+    assert ([p.job_id for p in earlier.pending_too_long], earlier.pending_too_long_count) == ([one.id], 1)

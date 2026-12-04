@@ -168,7 +168,8 @@ Health is reported by `GET /readyz` (and `engine.health()`): the engine's role (
 freshness and errors, the last cost sync, its error and the count of usage rows it has set aside
 (`cost_sync_set_aside`), the ended jobs whose cost has stayed `pending` longer than
 `LPB_COST_PENDING_ALERT_S` and how long ago the oldest ended (`costs_pending_too_long`,
-`oldest_pending_cost_s`, as of the last cost sync; ISS-28, D71 Q4), running jobs, the async jobs waiting (`queued_jobs`) and how long the oldest
+`oldest_pending_cost_s`, as of the last cost sync, `null` when that sync could not count them and logged
+`costs.pending_count_failed`; ISS-28, D71 Q4), running jobs, the async jobs waiting (`queued_jobs`) and how long the oldest
 has waited in seconds (`oldest_queued_s`, `null` when none waits; ISS-26), and the version. Alert on
 `oldest_queued_s`, not on the depth of the queue: a deep queue that drains is healthy, and one old
 job means nothing is being claimed. Both numbers are the worker's last count, read without a database

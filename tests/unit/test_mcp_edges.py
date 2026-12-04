@@ -87,6 +87,7 @@ async def test_an_app_or_a_job_id_the_contract_refuses_is_named_never_echoed(sta
         ("get_job", {"job_id": "secret-e"}, "job_id"),
         ("get_job_result", {"job_id": "secret-f\u0000"}, "job_id"),
         ("get_job_cost", {"job_id": "12345678-secret-g"}, "job_id"),
+        ("list_jobs", {"cursor": "secret-h\u0000"}, "cursor"),
     ]
     for tool, arguments, field in cases:
         refused = await _call(stack, token, tool, arguments)
@@ -103,7 +104,12 @@ async def test_the_read_tools_answer_as_rest(stack: Stack, transport: ScriptedTr
         assert not (await _call(stack, token, "run_job", {"app": "example/echo"})).is_error
     headers = {"Authorization": f"Bearer {token}"}
     first = await _call(stack, token, "list_jobs", {"limit": 1})
-    assert first.structured_content is not None and first.structured_content["next_before"] is not None
+    assert first.structured_content is not None and first.structured_content["next_cursor"] is not None
+    following = {"limit": 1, "cursor": first.structured_content["next_cursor"]}
+    second = await _call(stack, token, "list_jobs", following)
+    assert second.structured_content is not None
+    paged = [job["id"] for page in (first, second) for job in page.structured_content["jobs"]]
+    assert len(set(paged)) == 2  # both, though the clock gave them one created_at (Cursor, #236)
     summary = await _call(stack, token, "get_cost_summary", {})
     assert summary.structured_content is not None
     assert (

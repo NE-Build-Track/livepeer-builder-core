@@ -394,6 +394,21 @@ class CostSnapshot(Protocol):
 
 
 @runtime_checkable
+class PendingCostSnapshot(CostSnapshot, Protocol):
+    """A cost snapshot that also reads the overdue pending costs one allocation paid for (ISS-28, D71 Q4),
+    so a reconciliation lists them from the same snapshot as its classes. Optional, as the others."""
+
+    async def pending_costs_for(
+        self,
+        allocation_id: str,
+        ended_before: datetime,
+        tenant_id: str,
+        actor_id: str | None,
+        limit: int = 100,
+    ) -> tuple[int, list[tuple[UUID, datetime]]]: ...
+
+
+@runtime_checkable
 class AllocationCostSnapshot(CostSnapshot, Protocol):
     """Optional for a cost snapshot: which allocation paid each attempt (#115, C9). The packaged SQL store
     has it. Without it reconciliation counts every attempt of the actor against the current allocation,

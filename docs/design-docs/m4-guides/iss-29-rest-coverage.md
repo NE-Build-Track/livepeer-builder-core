@@ -187,7 +187,7 @@ Error model
 [x] the OpenAPI spec declares ErrorBody on every operation
 Coverage and shared behavior
 [x] every OpenAPI operation has a rest.md row and every facade member a row or a reason
-[x] the facade contract cases pass on the REST side (journey, failures, streams, repeats)
+[x] the facade contract cases pass on the REST side (journey, failures, streams read to their end, repeats)
 [x] access sweep: 401, 403, 404, auditor-write 403 for every operation
 [x] the seven M3 journey calls answer as pinned
 Paging

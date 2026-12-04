@@ -32,7 +32,7 @@ optional member or field, a new code or enum value, all of which a client tolera
 (ISS-38) a breaking change needs a decision record and a re-pin of the consumers, and is listed under
 [breaking changes](#breaking-changes); after it, a changed resource gets a `/v2` path. CI checks it:
 `scripts/check_api_compat.py` fails on a break since the newest release that is not
-[allowed](#upgrading-the-breaks-the-compatibility-check-allows).
+[allowed](#upgrading-the-breaks-the-compatibility-check-allows-since-v030rc1).
 
 ## Health
 
@@ -150,12 +150,15 @@ Each breaking change to `/v1`, with its decision. The consumers re-pin with the 
 | The work routes and the clearinghouse routes are separate sets; the admin routes move under `/v1/clearinghouse` and `/v1/keys` | D84 (ISS-31, #164) | [upgrade notes](index.md#upgrading-to-the-work-routes-and-the-clearinghouse-routes) |
 | Routes, classes and settings in the domain language | D83 (ISS-31, #163) | [upgrade notes](index.md#upgrading-to-the-domain-language-names) |
 
-### Upgrading: the breaks the compatibility check allows
+### Upgrading: the breaks the compatibility check allows since v0.3.0rc1
 
-`scripts/check_api_compat.py` compares the generated spec with the one at the newest `v*` release tag, in
-CI, and fails on a removed operation, a removed field of a success answer, or a new required request field
-or parameter (D72 point 5). A break passes only when it is listed here, word for word as the script
-reports it, with the decision that made it. These came with M4, after `v0.3.0rc1`:
+`scripts/check_api_compat.py` compares the generated spec with the one at the newest `v*` release tag
+(by PEP 440, as the package is versioned: `v0.3.0rc1` comes before `v0.3.0`), in CI, and fails on a
+removed operation, a removed success answer, a removed field of a success answer at any depth
+(`events.application_id` is a field of each event in the page), or a new required request field or
+parameter (D72 point 5). A break passes only when it is listed under the heading that names that tag,
+word for word as the script reports it, with the decision that made it: once a newer release is tagged,
+this list exempts nothing. These came with M4, after `v0.3.0rc1`:
 
 - `removed response field allocation_mode from GET /readyz 200`: D82 (#162): one allocation mode, per actor
 - `removed operation GET /v1/admin/actors`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`
@@ -164,6 +167,7 @@ reports it, with the decision that made it. These came with M4, after `v0.3.0rc1
 - `removed operation GET /v1/admin/keys`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
 - `removed operation GET /v1/admin/keys/{key_id}`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
 - `removed operation GET /v1/admin/reconciliation`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
+- `removed response field events.application_id from GET /v1/events 200`: D83 (#163): `application_id` is `tenant_id`
 - `removed response field application_id from GET /v1/jobs 200`: D83 (#163): `application_id` is `tenant_id`
 - `removed response field application_id from GET /v1/jobs/{job_id} 200`: D83 (#163): `application_id` is `tenant_id`
 - `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation`: D83 (#163): `application_id` is `tenant_id`

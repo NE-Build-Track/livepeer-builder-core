@@ -80,7 +80,11 @@ URL, whose path is `LPB_MCP_PATH`), the engine serves RFC 9728 metadata, with no
 `resource_metadata="…"` to the chain's `Bearer` challenge, so a client that only speaks OAuth finds the
 issuer and asks it for a token for the resource (RFC 8707). The endpoint then takes only a JWT whose `aud`
 holds `LPB_MCP_RESOURCE`, and REST only one whose `aud` holds one of `LPB_JWT_AUDIENCE`: a token issued
-for one is refused at the other. The engine refuses to start with `LPB_MCP_RESOURCE` in `LPB_JWT_AUDIENCE`,
+for one is refused at the other. `LPB_MCP_RESOURCE` is published in the document and in every 401, so the
+engine refuses to start unless it is the endpoint's own absolute URL: https (http only with
+`LPB_JWT_ALLOW_HTTP`), a host, the path `LPB_MCP_PATH`, no user or password, no query or fragment (RFC
+8707), and nothing a header cannot carry (plain ASCII; no quote, backslash, space or control
+character). It also refuses to start with `LPB_MCP_RESOURCE` in `LPB_JWT_AUDIENCE`,
 which would let REST take a token issued for the endpoint alone; a token whose `aud` names both is taken
 on both, as its issuer granted. Other credentials (`lpk_` keys, an enterprise's own) are unchanged.
 
@@ -95,7 +99,7 @@ on both, as its issuer granted. Other credentials (`lpk_` keys, an enterprise's 
 | `get_rates(app)` | `discovery.runners` | `{runners: [Runner]}`, as `GET /v1/runners` |
 | `run_job(app, path, method, payload, raw_body_base64, content_type, operation_ref, mode, timeout_s, max_attempts)` | `jobs.run` | `{job, status_code, content_type, size_bytes, data, note}` plus the result as content. An immediate job only: `mode: "async"` is 400 |
 | `get_job(job_id)` | `jobs.get` | `Job` |
-| `list_jobs(limit, before)` | `jobs.list_jobs` | `{jobs: [Job], next_before}` |
+| `list_jobs(limit, cursor, before)` | `jobs.list_jobs` | `{jobs: [Job], next_cursor}`: `next_cursor` continues after the page's last job, as REST's `Link` |
 | `get_job_result(job_id)` | `jobs.result` | as `run_job`: the stored result of an async job that succeeded, for the actor that ran it. 409 while it has not ended, 410 once it is gone and for an immediate job |
 | `get_job_cost(job_id)` | `costs.for_job` | `JobCost` |
 | `get_cost_summary(start?, end?)` | `costs.summary` (the engine's clock fills an open window: the last 30 days) | `CostSummary` |

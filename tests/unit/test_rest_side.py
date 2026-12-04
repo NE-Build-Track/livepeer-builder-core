@@ -6,14 +6,18 @@ named here with why an actor's facade call never meets it. It is invertible: the
 described with that code again, so a REST answer and a facade error say the same thing.
 """
 
+import re
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from livepeer_builder.contracts import Failure, Job
 from livepeer_builder.problems import _TITLES, describe
-from tests.unit.rest_client import PROBLEM_ERRORS
+from tests.unit.rest_client import PROBLEM_ERRORS, RETRY_AFTER_S
+
+SOURCE = Path(__file__).resolve().parents[2] / "src" / "livepeer_builder"
 
 # The codes no call of the actor facade (``ActorApi``) is answered with, and why.
 NOT_ON_THE_ACTOR_FACADE = {
@@ -25,7 +29,20 @@ NOT_ON_THE_ACTOR_FACADE = {
     "secret_reference_not_kept": "a payment key handed over to an engine, at allotment",
     "not_implemented": "the events feed, held (D60); sessions are served by an engine that runs jobs",
     "internal": "a defect, never a contract: the REST side fails the case on it",
+    "request_too_large": "the HTTP layer's limit on a request's size, before any facade call: no facade error",
+    "runner_list_unread": "the clearinghouse's runner list, read by an enterprise's engine",
 }
+
+
+def answered_codes() -> set[str]:
+    """Every code REST answers with: those ``describe`` names, and each a handler writes itself
+    (``problem(413, "request_too_large", ...)``), so a code no table lists still counts (Cursor, #235)."""
+    written = {
+        found
+        for module in SOURCE.rglob("*.py")
+        for found in re.findall(r'problem\(\s*\d{3},\s*"([a-z_]+)"', module.read_text())
+    }
+    return set(_TITLES) | written
 
 
 def body(code: str) -> dict[str, object]:
@@ -48,7 +65,8 @@ def body(code: str) -> dict[str, object]:
 
 
 def test_every_code_is_mapped_or_named_as_off_the_actor_facade() -> None:
-    codes = set(_TITLES)
+    codes = answered_codes()
+    assert {"request_too_large", "runner_list_unread"} <= codes  # written by handlers, in no table
     assert set(PROBLEM_ERRORS) <= codes, "the REST side maps a code REST never answers with"
     assert set(PROBLEM_ERRORS).isdisjoint(NOT_ON_THE_ACTOR_FACADE)
     assert codes - set(PROBLEM_ERRORS) == set(NOT_ON_THE_ACTOR_FACADE)
@@ -62,3 +80,21 @@ REST_ONLY = {"validation_failed": "invalid_request"}
 @pytest.mark.parametrize("code", sorted(PROBLEM_ERRORS))
 def test_each_mapped_error_is_described_with_its_code_again(code: str) -> None:
     assert describe(PROBLEM_ERRORS[code](body(code))).code == REST_ONLY.get(code, code)
+
+
+@pytest.mark.parametrize("code", sorted(set(PROBLEM_ERRORS) - set(REST_ONLY)))
+def test_a_mapped_error_says_again_what_rest_said(code: str) -> None:
+    """The problem REST answered, mapped back and described again, has the same detail and Retry-After:
+    result_expired's detail is not wrapped twice, and a wait that is not the default comes back (Cursor,
+    #235)."""
+    first = describe(PROBLEM_ERRORS[code]({**body(code), RETRY_AFTER_S: "7"}))
+    if code in ("job_not_finished", "operation_in_progress", "no_capacity"):
+        assert first.headers["Retry-After"] == "7"
+    answered = {**first.body, "job": first.body.get("job", body(code)["job"])}  # a conflict: by header
+    if "Retry-After" in first.headers:
+        answered[RETRY_AFTER_S] = first.headers["Retry-After"]
+    again = describe(PROBLEM_ERRORS[code](answered))
+    assert (again.detail, again.headers.get("Retry-After")) == (
+        first.detail,
+        first.headers.get("Retry-After"),
+    )

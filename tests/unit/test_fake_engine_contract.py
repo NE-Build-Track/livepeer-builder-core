@@ -221,7 +221,9 @@ async def test_a_missing_permission_is_access_denied_before_any_lookup(side: Sid
 
 async def test_cost_reads_and_discovery_need_their_permission_too(side: Side) -> None:
     """Summary, allowance and runners answer AccessDenied without the permission, on both sides, before
-    anything is looked up (#48 review). Offerings are public (#5): no actor to check."""
+    anything is looked up (#48 review). Offerings are public (#5): no actor to check. ``runners`` is
+    synchronous, so the REST side asks the engine in process: the access sweep covers GET /v1/runners
+    (``tests/unit/test_http_routes.py``)."""
     no_costs = ALICE.model_copy(update={"permissions": ALICE.permissions - {"costs.read"}})
     no_discover = ALICE.model_copy(update={"permissions": ALICE.permissions - {"discover"}})
     async with side() as engine:
@@ -789,8 +791,10 @@ async def test_a_paid_job_costs_pending_until_its_usage_arrives(side: Side) -> N
     assert [attempt.cost_class for attempt in cost.attempts] == ["pending"]
 
 
-async def test_a_running_stream_costs_pending(side: Side) -> None:
-    async with side(chunks=(b"a", b"bc")) as engine:
+async def test_a_running_stream_costs_pending(facade_side: Side) -> None:
+    """The facade's alone: httpx's ASGI transport has read the stream to its end before REST's answer
+    starts, so over REST the job has ended, and a paid job with no usage costs pending too (Cursor, #235)."""
+    async with facade_side(chunks=(b"a", b"bc")) as engine:
         streaming = engine.jobs.streaming
         assert streaming is not None
         stream = await streaming.stream(ALICE, JobRequest(app=APP))

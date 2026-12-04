@@ -365,6 +365,21 @@ async def test_a_restart_stops_what_it_finds_open_from_the_stored_address(make_e
     assert (failure, job.category, job.recovery) == ("restart", "execution", "check")  # Cursor, #225
 
 
+async def test_a_restart_ends_a_free_open_session_failed_and_final(make_engine: EngineFactory) -> None:
+    """A free reserve has returned and signed nothing, so its payment is known: a restart ends the open
+    session's job failed / restart / final, not uncertain as a call still under way would be (Cursor,
+    #225). A paid one is uncertain (test_a_restart_stops_what_it_finds_open_from_the_stored_address)."""
+    free, secrets = ScriptedReservation(manifest_ids=(), payment_sent=False), MemorySecretStore()
+    engine, _ = await session_engine(make_engine, [free], secrets=secrets)
+    session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
+    later, _ = await session_engine(make_engine, [], secrets=secrets)
+    await later.jobs.recover_interrupted()
+    job = await later.jobs.get(ALICE, session.job_id)
+    failure = job.failure and (job.failure.kind, job.failure.reason)
+    assert (job.state, failure, job.recovery) == ("failed", ("interrupted", "restart"), "final")
+    assert (await later.costs.for_job(ALICE, job.id)).attempts == ()  # it signed nothing: no charge
+
+
 async def test_another_actors_session_is_not_found_and_an_admin_lists_every_actors(
     make_engine: EngineFactory,
 ) -> None:

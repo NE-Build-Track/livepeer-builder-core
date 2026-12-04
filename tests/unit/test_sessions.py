@@ -377,6 +377,25 @@ async def test_a_restart_ends_a_free_open_session_failed_and_final(make_engine: 
     assert (await later.costs.for_job(ALICE, job.id)).attempts == ()  # it signed nothing: no charge
 
 
+@pytest.mark.parametrize(("paid", "state"), [(False, "failed"), (True, "uncertain")])
+async def test_an_open_that_fails_after_its_reserve_returned_is_uncertain_only_when_it_paid(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch, paid: bool, state: str
+) -> None:
+    """The reserve returned, then the engine could not write the open session: what the reserve paid is
+    known, so a free one's job is failed, not uncertain as a call still under way would be (Cursor, #225)."""
+    reserved = ScriptedReservation(manifest_ids=("manifest-1",) if paid else (), payment_sent=paid)
+    engine, _ = await session_engine(make_engine, [reserved])
+
+    async def fails(*args: object) -> None:
+        raise OSError("the store went away")
+
+    monkeypatch.setattr(engine.sessions._sessions, "save_session", fails)
+    with pytest.raises(OSError, match="went away"):
+        await engine.sessions.open(ALICE, SessionRequest(app=APP))
+    (job,) = await engine.jobs.list_jobs(ALICE)
+    assert (job.state, job.failure and job.failure.kind) == (state, "runner_error")
+
+
 async def test_another_actors_session_is_not_found_and_an_admin_lists_every_actors(
     make_engine: EngineFactory,
 ) -> None:

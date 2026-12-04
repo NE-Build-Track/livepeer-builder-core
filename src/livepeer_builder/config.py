@@ -17,7 +17,7 @@ from pydantic import (
 )
 
 from livepeer_builder.contracts import Contract, Currency, Role
-from livepeer_builder.contracts.access import reserved_scope
+from livepeer_builder.contracts.access import reserved_scope, resource_refusal
 from livepeer_builder.contracts.common import GrantId, without_input
 
 ENV_PREFIX = "LPB_"
@@ -413,8 +413,9 @@ class EngineSettings(Contract):
         missing = next((name for name in ("jwt_issuer", "jwt_audience") if not getattr(self, name)), None)
         if "jwt" in self.auth and missing:
             raise ValueError(f"LPB_{missing.upper()} is required when LPB_AUTH includes jwt")
-        if self.mcp_resource is not None and urlsplit(self.mcp_resource).path != self.mcp_path:
-            raise ValueError("LPB_MCP_RESOURCE must be the MCP endpoint's URL: its path is LPB_MCP_PATH")
+        why = self.mcp_resource and resource_refusal(self.mcp_resource, self.mcp_path, self.jwt_allow_http)
+        if why:  # the resource is published in RFC 9728's document and in every 401 (Cursor, #237)
+            raise ValueError(why)
         if self.mcp_resource is not None and self.mcp_resource in self.jwt_audience:  # D73 point 2, one each
             raise ValueError("LPB_MCP_RESOURCE is in LPB_JWT_AUDIENCE: REST would take a token meant for MCP")
         plain = [n for n in ("jwt_issuer", "jwt_jwks_url") if (u := getattr(self, n)) and u[:8] != "https://"]

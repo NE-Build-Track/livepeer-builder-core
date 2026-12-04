@@ -80,7 +80,11 @@ URL, whose path is `LPB_MCP_PATH`), the engine serves RFC 9728 metadata, with no
 `resource_metadata="…"` to the chain's `Bearer` challenge, so a client that only speaks OAuth finds the
 issuer and asks it for a token for the resource (RFC 8707). The endpoint then takes only a JWT whose `aud`
 holds `LPB_MCP_RESOURCE`, and REST only one whose `aud` holds one of `LPB_JWT_AUDIENCE`: a token issued
-for one is refused at the other. The engine refuses to start with `LPB_MCP_RESOURCE` in `LPB_JWT_AUDIENCE`,
+for one is refused at the other. `LPB_MCP_RESOURCE` is published in the document and in every 401, so the
+engine refuses to start unless it is the endpoint's own absolute URL: https (http only with
+`LPB_JWT_ALLOW_HTTP`), a host, the path `LPB_MCP_PATH`, no user or password, no query or fragment (RFC
+8707), and nothing a header cannot carry (plain ASCII; no quote, backslash, space or control
+character). It also refuses to start with `LPB_MCP_RESOURCE` in `LPB_JWT_AUDIENCE`,
 which would let REST take a token issued for the endpoint alone; a token whose `aud` names both is taken
 on both, as its issuer granted. Other credentials (`lpk_` keys, an enterprise's own) are unchanged.
 

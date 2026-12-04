@@ -98,6 +98,41 @@ def test_the_resource_must_be_the_endpoints_own_address() -> None:
         settings(mcp=True, mcp_resource="https://engine.example.com/elsewhere")
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/mcp",  # no scheme or host: the metadata URL would be ":///.well-known/..."
+        "https:///mcp",  # an empty host
+        "http://engine.example.com/mcp",  # cleartext, while the issuer must be https
+        "https://user:secret@engine.example.com/mcp",  # a credential in the public document and the 401
+        "https://engine.example.com@evil.com/mcp",  # userinfo: the host is evil.com
+        "https://engine.example.com\\@evil.com/mcp",
+        "https://engine.example.com/mcp?x=1",  # an RFC 8707 client sends no query
+        "https://engine.example.com/mcp#frag",
+        'https://evil".example/mcp',  # ends the quoted resource_metadata parameter
+        "https://exāmple.com/mcp",  # a 401 header is Latin-1: the challenge was never sent
+        "https://engine.example.com:99999/mcp",
+    ],
+)
+def test_a_resource_that_cannot_be_published_as_the_endpoints_is_refused_at_start(value: str) -> None:
+    """The resource is published in the RFC 9728 document and copied into every 401's challenge, so only
+    an absolute https URL of the endpoint, with no credential, query, fragment or character a header cannot
+    carry, is one (Cursor, #237). The refusal names no value."""
+    with pytest.raises(ValueError, match="LPB_MCP_RESOURCE") as refused:
+        settings(mcp=True, mcp_resource=value)
+    assert (
+        value not in str(refused.value)
+        and "evil" not in str(refused.value)
+        and "secret" not in str(refused.value)
+    )
+
+
+def test_a_cleartext_resource_is_for_local_development_only() -> None:
+    local = settings(mcp=True, mcp_resource="http://127.0.0.1:8080/mcp", jwt_allow_http=True,
+                     jwt_issuer="http://127.0.0.1:9000")  # fmt: skip
+    assert local.mcp_resource == "http://127.0.0.1:8080/mcp"
+
+
 async def test_the_engine_serves_the_document_and_a_401_from_the_endpoint_names_it(
     make_engine: EngineFactory,
 ) -> None:

@@ -101,8 +101,8 @@ class FakeSessions:
         attempt = Attempt(
             job_id=job.id, number=1, runner_url=runner.url, orchestrator_url=runner.orchestrator_url,
             allocation_id=None, sessions=(SignedSession(manifest_id="manifest-1"),), payment_sent=True,
-            outcome="succeeded", status_code=200, started_at=now, ended_at=now,
-        )  # fmt: skip
+            outcome="in_flight", status_code=200, started_at=now, ended_at=None,
+        )  # fmt: skip  # in flight while the session is open, as the engine's (Cursor, #225)
         self._jobs.keep(job.model_copy(update={"attempts": (attempt,)}))
         update = {
             "state": "open",
@@ -155,13 +155,20 @@ class FakeSessions:
         return ScriptedProxiedReply(waiting.pop(0) if waiting else echo(request), self._never)
 
     def end(self, session_id: UUID, ending: SessionEnding) -> Session:
-        """End an open session as the engine would: the session closed with ``ending``, its job succeeded."""
+        """End an open session as the engine would: the session closed with ``ending``, its reserving attempt
+        and its job succeeded."""
         now = datetime.now(UTC)
         update = {"state": "closed", "ending": ending, "closed_at": now}
         ended = self._sessions[session_id].model_copy(update=update)
         self._sessions[session_id] = ended
         job = self._jobs.held(session_id)
-        self._jobs.keep(job.model_copy(update={"state": "succeeded", "completed_at": now}))
+        attempts = tuple(
+            a.model_copy(update={"outcome": "succeeded", "ended_at": now}) if a.outcome == "in_flight" else a
+            for a in job.attempts
+        )
+        self._jobs.keep(
+            job.model_copy(update={"state": "succeeded", "completed_at": now, "attempts": attempts})
+        )
         return ended
 
     def _open_of(self, actor: ActorContext) -> list[int]:

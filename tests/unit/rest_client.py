@@ -11,7 +11,6 @@ Members with no route (``discovery.candidates``, the lifecycle) and the synchron
 ``discovery.runners``) are the facade's alone, and a case that needs them stays on the two facade sides.
 """
 
-import json
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -55,6 +54,7 @@ from livepeer_builder.errors import (
     SessionAppUnavailable,
 )
 from livepeer_builder.http import create_app
+from livepeer_builder.utils import json_body
 
 ACTOR_HEADER = "x-test-actor"
 JOB_ID = "livepeer-job-id"
@@ -80,6 +80,23 @@ def _job(body: dict[str, Any]) -> Job:
     return Job.model_validate(body["job"])
 
 
+def _gone(body: dict[str, Any]) -> ResultExpired:
+    """``result_expired``: its ``detail`` is the whole sentence, so the facade's ``why`` is what follows the
+    prefix ``ResultExpired`` puts before it (not the sentence again; Cursor, #235)."""
+    job = _job(body)
+    prefix = f"the result of job {job.id} is gone: "
+    detail = str(body["detail"])
+    return ResultExpired(job, detail.removeprefix(prefix))
+
+
+def _wait(body: dict[str, Any], default: int) -> int:
+    """The ``Retry-After`` REST answered beside the problem (``RETRY_AFTER_S``, set by ``raise_problem``)."""
+    return int(body.get(RETRY_AFTER_S) or default)
+
+
+RETRY_AFTER_S = "retry_after_s"  # the Retry-After header, carried to the mapping with the body
+
+
 # Each problem code REST answers with, and the error the facade raises for it.
 PROBLEM_ERRORS: dict[str, Callable[[dict[str, Any]], EngineError]] = {
     "not_authenticated": lambda body: NotAuthenticated(body["detail"]),
@@ -92,12 +109,12 @@ PROBLEM_ERRORS: dict[str, Callable[[dict[str, Any]], EngineError]] = {
     "invalid_cursor": lambda body: InvalidCursor(body["detail"]),
     "job_failed": lambda body: JobFailed(_job(body)),
     "operation_exists": lambda body: OperationExists(_job(body)),
-    "operation_in_progress": lambda body: OperationInProgress(_job(body)),
+    "operation_in_progress": lambda body: OperationInProgress(_job(body), _wait(body, 1)),
     "operation_conflict": lambda body: OperationConflict(_job(body), body["detail"]),
-    "job_not_finished": lambda body: JobNotFinished(_job(body)),
+    "job_not_finished": lambda body: JobNotFinished(_job(body), _wait(body, 1)),
     "job_not_queued": lambda body: JobNotQueued(_job(body)),
-    "result_expired": lambda body: ResultExpired(_job(body), body["detail"]),
-    "no_capacity": lambda body: NoCapacity(body["detail"]),
+    "result_expired": _gone,
+    "no_capacity": lambda body: NoCapacity(body["detail"], _wait(body, 5)),
     "not_provisioned": lambda body: NotProvisioned(body["detail"]),
     # answered at authentication, before any facade call, as not_authenticated is
     "identity_unavailable": lambda body: IdentityUnavailable(body["detail"]),
@@ -115,7 +132,7 @@ class RestJobs:
         answer = await self._rest.send(actor, "POST", "/v1/jobs", json=request.model_dump(mode="json"))
         job = await self.get(actor, UUID(answer.headers[JOB_ID]))
         content_type = answer.headers.get("content-type", OCTET_STREAM)
-        data = answer.json() if "json" in content_type and answer.content else None
+        data = json_body(answer.content, content_type)  # as the facade works it out (Cursor, #235)
         return JobResult(
             job=job,
             status_code=answer.status_code,
@@ -150,7 +167,7 @@ class RestJobs:
     async def result(self, actor: ActorContext, job_id: UUID) -> JobResult:
         answer = await self._rest.send(actor, "GET", f"/v1/jobs/{job_id}/result")
         content_type = answer.headers.get("content-type", OCTET_STREAM)
-        data = json.loads(answer.content) if "json" in content_type and answer.content else None
+        data = json_body(answer.content, content_type)
         job = await self.get(actor, job_id)
         return JobResult(
             job=job, status_code=200, content=answer.content, content_type=content_type, data=data
@@ -321,6 +338,8 @@ class RestEngine:
         ):
             return
         body = answer.json()
+        if "Retry-After" in answer.headers:
+            body[RETRY_AFTER_S] = answer.headers["Retry-After"]
         if "job" not in body and JOB_ID in answer.headers:  # a conflict names its job by id alone
             held = await self._client.get(f"/v1/jobs/{answer.headers[JOB_ID]}", headers=as_actor(actor))
             body["job"] = held.json()

@@ -65,7 +65,8 @@ From ISS-29.
   usage reports passes on all three sides. The cases REST has no form of stay on the two facade sides
   (`facade_side`): the synchronous members and the lifecycle, and a stream's chunk boundaries and in-process
   controls (`complete`, the settle window), which httpx's ASGI transport cannot show and no TCP stream
-  promises. `tests/unit/test_rest_side.py` pins the code table: every code is mapped or named as off the
+  promises, and a stream still running: that transport reads the body to its end before the answer starts
+  (Cursor, #235). `tests/unit/test_rest_side.py` pins the code table: every code is mapped or named as off the
   actor facade, and each mapped error is described with its code again (REST's own 422 apart).
 - [x] **2 December 2026, slice 5: `check_api_compat.py` in CI.** The script compares the generated spec
   with the one at the newest `v*` tag (`git show`) and fails on a removed operation, a removed field of a

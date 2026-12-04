@@ -11,9 +11,15 @@ The path is the open request's ``keepalive_path`` when the caller gives one, els
 declaration, else there is no keepalive (``services/sessions.py`` chooses); never a guess. A runner
 declares it as ``endpoints.{name}.keepalive`` in a runner contract envelope (live-runner-standard,
 optional), or as a top-level ``keepalive`` in other registration metadata, as the voice runner advertises
-(``"keepalive":"/healthz"``). The runner's answer does not matter, nor does a failure to send: only
-livepeer/node's own ``404 {"error":"session not found"}`` does. The session is gone, ``keep_alive``
-returns, and the session service ends it as a renewal's 404 is ended, which stops the reservation.
+(``"keepalive":"/healthz"``). The runner's answer does not end the session, nor does a failure to send:
+only livepeer/node's own 404 does, ``{"error":"session not found"}`` on the session's route or
+``{"error":"proxy not found"}`` on a generated proxy (``/run/{id}``, ``/proxy/{id}``). The session is gone,
+``keep_alive`` returns, and the session service ends it as a renewal's 404 is ended, which stops the
+reservation.
+
+The node moves its idle deadline only for a probe it forwarded. A probe that failed to send, or that a 5xx
+answered (the node's own, perhaps), is tried again after ``RETRY_S``, not a whole interval: two misses that
+each take the whole request timeout still leave a third probe inside the 30 s.
 
 A keepalive is the engine's, not the caller's: it never counts toward the session's idle limit. No log
 line names the session's address.
@@ -34,9 +40,12 @@ from livepeer_builder.errors import RunnerCallError
 
 _LOG = logging.getLogger(__name__)
 
-KEEPALIVE_INTERVAL_S: Final = 10.0  # livepeer/node's SessionIdleTimeout is 30 s: two beats may be lost
+KEEPALIVE_INTERVAL_S: Final = 10.0  # livepeer/node's SessionIdleTimeout is 30 s
 REQUEST_TIMEOUT_S: Final = 5.0
-_GONE: Final = {"error": "session not found"}  # livepeer/node orchestrator/http.go, errSessionNotFound
+RETRY_S: Final = 2.0  # after a miss: 10 + 2 * (5 + 2) = 24, so two misses leave a third inside the 30 s
+# livepeer/node orchestrator/http.go: the session's route (errSessionNotFound), and a released session's
+# generated proxy (proxyGenerated)
+_GONE: Final = ({"error": "session not found"}, {"error": "proxy not found"})
 _GONE_LIMIT: Final = 256  # the most of a 404 read to tell the node's answer from the runner's
 
 
@@ -80,21 +89,27 @@ async def keep_alive(
     *,
     in_flight: Callable[[], bool],
     interval_s: float = KEEPALIVE_INTERVAL_S,
+    retry_s: float = RETRY_S,
 ) -> None:
     """Keep a session alive until livepeer/node says it is gone, then return.
 
     Every ``interval_s`` it sends ``GET {app_url}{path}``, unless ``in_flight()`` says a request or socket
-    is open through the proxy now, which holds the session by itself. Any other answer, and any failure
-    to send, is ignored until the next interval. Cancel the task to stop it."""
+    is open through the proxy now, which holds the session by itself. A probe that failed to send or that a
+    5xx answered is tried again after ``retry_s``; any other answer waits the interval. Cancel the task to
+    stop it."""
     address = _address(app_url, path)
     timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_S)
+    wait = interval_s
     async with aiohttp.ClientSession(timeout=timeout) as http:
         while True:
-            await asyncio.sleep(interval_s)
+            await asyncio.sleep(wait)
             if in_flight():
+                wait = interval_s
                 continue
-            if await _gone(http, address):
+            answered = await _probe(http, address)
+            if answered is None:
                 return
+            wait = interval_s if answered else min(retry_s, interval_s)
 
 
 def _address(app_url: str, path: str) -> str:
@@ -108,11 +123,13 @@ def _address(app_url: str, path: str) -> str:
         raise ValueError(f"the keepalive path {path!r} leaves the session") from None
 
 
-async def _gone(http: aiohttp.ClientSession, address: str) -> bool:
+async def _probe(http: aiohttp.ClientSession, address: str) -> bool | None:
+    """One probe: ``None`` when the node says the session is gone, ``True`` when it was answered below 500
+    (forwarded to the runner), ``False`` when it may not have been (a failure to send, or a 5xx)."""
     try:
         async with http.get(as_built(address), allow_redirects=False) as answer:
             if answer.status != 404 or (answer.content_length or 0) > _GONE_LIMIT:
-                return False
+                return answer.status < 500
             head = await answer.content.read(_GONE_LIMIT + 1)
     except (aiohttp.ClientError, OSError) as error:
         _LOG.info(
@@ -121,5 +138,6 @@ async def _gone(http: aiohttp.ClientSession, address: str) -> bool:
         )
         return False
     with contextlib.suppress(ValueError):
-        return bool(json.loads(head) == _GONE)
-    return False
+        if json.loads(head) in _GONE:
+            return None
+    return True  # the runner's own 404

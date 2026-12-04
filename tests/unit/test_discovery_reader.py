@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from livepeer_builder.adapters.discovery_inventory import UnreadableInventory, read_inventory
-from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents
+from livepeer_builder.adapters.payment_events import PaymentEvents
+from livepeer_builder.adapters.runner_call import PaidRequest
 from livepeer_builder.contracts import Runner
 from livepeer_builder.errors import RunnerCallError
 

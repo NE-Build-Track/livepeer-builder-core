@@ -17,8 +17,8 @@ from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestServer
 
 from livepeer_builder.adapters import reservation as reservation_module
+from livepeer_builder.adapters.payment_events import PaymentEvents
 from livepeer_builder.adapters.reservation import SdkReservation
-from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.contracts import ProxiedRequest
 from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import InvalidRequest, SessionAppUnavailable

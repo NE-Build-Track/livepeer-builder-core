@@ -224,6 +224,9 @@ like a source checkout. Version table: `lpb_alembic_version`.
   `control_secret_ref` names where it is kept, and is cleared when the session ends. The upgrade changes
   no row. A downgrade drops the table and writes each session job's mode as `immediate`, which the release
   at 0019 reads; one still `running` is resolved `uncertain`, `interrupted`, with a payment assumed.
+- **0021, a metered stream the orchestrator released (ISS-28, T17):** no table and no column. The failure
+  reason `released` is written from now on, on a streamed job that ended `uncertain` / `abandoned` after a
+  release. The upgrade changes no row; a downgrade to 0020 sets that reason to `null`.
 
 ## Retention
 

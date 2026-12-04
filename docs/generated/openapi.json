@@ -910,7 +910,8 @@
                   "restart",
                   "final_save_failed",
                   "queue_expired",
-                  "not_connected"
+                  "not_connected",
+                  "released"
                 ],
                 "type": "string"
               },

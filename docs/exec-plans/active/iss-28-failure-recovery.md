@@ -59,10 +59,24 @@ From ISS-28, as amended on 13 November 2026.
   `tests/store/test_not_connected_migration.py`.
 - [ ] Later in the stack: health's count of costs left `pending` past a threshold, and their listing
   in reconciliation (Q4). Health already counts the usage rows cost sync set aside (#114).
-- [ ] After ISS-27's sessions: T17 from the SDK loop's result, the stream rows after a release, and the
-  session rows; then the consumers.
+- [x] **2 December 2026, slice 3c: T17 and the session rows.** `RunnerStream.released` reads the SDK
+  payment loop's result (a renewal 404), and a stream that ends after a release ends `uncertain`,
+  `abandoned` with the new reason `released`, `execution` / `check`, however cleanly the runner ended it
+  (`services/streams.py`). Migration 0021 changes no row; its downgrade clears the reason. A session
+  that was open ends its job `succeeded` (its `ending` says why); one that never opened is classified as
+  its failure says; a session a restart found ends `interrupted` / `restart`, `check`, never `resume`
+  (`interrupted_end` no longer reads a session's reservation as a lost answer). T17 is closed. Shown by
+  `tests/unit/test_released_streams.py` (the loopback signer's renewal 404),
+  `tests/store/test_released_migration.py` and `tests/unit/test_session_recovery.py`.
+- [ ] The consumers (ChatLPT and inference-gateway) switch to `recovery`.
 
 ## Decision log
+
+- **2 December 2026, slice 3c.** A session released by its orchestrator ends its job `succeeded`, not
+  `failed` / `final` when no traffic flowed as #73's table proposed: the session was open and paid for,
+  its `ending` (`released`) says what happened, and nothing is left to recover (the decision of ISS-27's
+  slice 3). A stream's release is different: the answer the caller holds may be cut short, so it is
+  `uncertain`. Source: this pull request, for Mike's review.
 
 - **13 November 2026, D71.** Q1: the cost class follows the job. Q2: a connect-phase failure with
   nothing paid is `retry`, on a closed list. Q3: a runner's own 4xx is `validation` / `fix_request`,

@@ -59,6 +59,7 @@ from livepeer_builder.protocols import (
     CostSnapshot,
     JobRepo,
     PendingCostReads,
+    PendingCostSnapshot,
     UsageSource,
 )
 from livepeer_builder.services.cost_classes import ENDED as _ENDED
@@ -335,11 +336,15 @@ class CostService:
             raise ProviderUnavailable("no payment provider is configured")
         current = await current_allocation(self._allowances, tenant_id, actor_id)
         totals: dict[CostClass, list[Fees]] = {cls: [] for cls in COST_CLASSES}
+        cutoff = self._clock.now() - self._threshold
+        count, overdue = 0, list[tuple[UUID, datetime]]()
         async with self._store.cost_snapshot() as reads:
             paid = await PaidAttempts.read(reads, tenant_id, actor_id)
             allocation_id = paid.reconciled(current, allocation_id)
             costs = await _rollup(reads, tenant_id, actor_id, _EPOCH, _FAR_FUTURE)
             unattributed = fees_of(await reads.unattributed_usage(allocation_id))
+            if isinstance(reads, PendingCostSnapshot):  # Q4: the allocation's own, beside its classes
+                count, overdue = await reads.pending_costs_for(allocation_id, cutoff, tenant_id, actor_id)
         for _, cost in costs:
             for attempt in paid.by(allocation_id, cost):
                 totals[attempt.cost_class].append(attempt.fees)
@@ -349,10 +354,6 @@ class CostService:
             spent = (await self._allowances.read_allowance(allocation_id)).spent
         except ProviderUnavailable:
             spent = None
-        count, overdue = 0, list[tuple[UUID, datetime]]()
-        if isinstance(self._store, PendingCostReads):  # Q4: reported beside the classes, which they are in
-            cutoff = self._clock.now() - self._threshold
-            count, overdue = await self._store.pending_costs_ended_before(cutoff, tenant_id, actor_id)
         return Reconciliation(
             tenant_id=tenant_id,
             actor_id=actor_id,

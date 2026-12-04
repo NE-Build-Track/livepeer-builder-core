@@ -7,8 +7,10 @@ evidence as any job does, and ends ``succeeded`` once the session it held ends.
 """
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Sequence
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -458,6 +460,64 @@ async def test_the_attempt_is_written_succeeded_before_the_session_row_says_clos
     job = await later.jobs.get(ALICE, session.job_id)
     assert [a.outcome for a in job.attempts] == ["succeeded"]
     assert (job.state, job.failure and job.failure.reason) == ("uncertain", "final_save_failed")
+
+
+async def test_a_close_while_the_session_is_still_opening_ends_what_it_opens(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repeat hands a caller the ``opening`` row's id while the reserve is under way. Its close waits for
+    the open to settle and then ends what it opened: it never answers ``opening`` while the opener goes on
+    to keep, and pay for, the reservation (Cursor, #225)."""
+    held = ScriptedReservation()
+    engine, transport = await session_engine(make_engine, [held])
+    reserve, asked, go = transport.reserve, asyncio.Event(), asyncio.Event()
+
+    async def slow(*args: Any, **kwargs: Any) -> ScriptedReservation:
+        asked.set()
+        await go.wait()
+        return await reserve(*args, **kwargs)
+
+    monkeypatch.setattr(transport, "reserve", slow)
+    opening = asyncio.ensure_future(engine.session_service.open(ALICE, SessionRequest(app=APP)))
+    await asyncio.wait_for(asked.wait(), 5)
+    (row,) = await engine.session_service.list_sessions(ALICE)
+    assert row.state == "opening"
+    closing = asyncio.ensure_future(engine.session_service.close(ALICE, row.id))
+    await settled()
+    assert not closing.done()  # it waits for the open
+    go.set()
+    await opening
+    closed = await asyncio.wait_for(closing, 5)
+    assert (closed.state, closed.ending, held.stops) == ("closed", "closed", 1)
+
+
+async def test_a_restart_stops_a_session_that_never_reached_open_and_ends_it_open_failed(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stop address's reference is written onto the ``opening`` row before the row says ``open``. A
+    restart between the two stops the paid reservation from it, and ends a session that never opened as an
+    open that failed: ``failed`` / ``open_failed``, not ``closed`` (Cursor, #225)."""
+    held, secrets = ScriptedReservation(), MemorySecretStore()
+    engine, _ = await session_engine(make_engine, [held], secrets=secrets)
+    save, reached, never = engine.session_service._sessions.save_session, asyncio.Event(), asyncio.Event()
+
+    async def stops_at_open(session: Session, secret: Any) -> None:
+        if session.state == "open":
+            reached.set()
+            await never.wait()  # the process stops here: the open row is never written
+        await save(session, secret)
+
+    monkeypatch.setattr(engine.session_service._sessions, "save_session", stops_at_open)
+    opening = asyncio.ensure_future(engine.session_service.open(ALICE, SessionRequest(app=APP)))
+    await asyncio.wait_for(reached.wait(), 5)
+    later, again = await session_engine(make_engine, [], secrets=secrets)
+    assert await later.session_service.recover() == 1
+    assert again.stopped_addresses == [held.control_url]  # its reference was on the opening row
+    (row,) = await later.session_service.list_sessions(ALICE)
+    assert (row.state, row.ending) == ("failed", "open_failed")
+    opening.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await opening
 
 
 async def test_another_actors_session_is_not_found_and_an_admin_lists_every_actors(

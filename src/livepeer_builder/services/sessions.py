@@ -61,6 +61,7 @@ from livepeer_builder.services.evidence import with_evidence
 from livepeer_builder.services.operations import CLAIMS, never_reached_a_runner
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
 from livepeer_builder.services.request_identity import request_fingerprint
+from livepeer_builder.services.session_opening import Openings, record_open, recover_found
 from livepeer_builder.utils import run_shielded
 
 _LOG = logging.getLogger(__name__)
@@ -124,6 +125,7 @@ class SessionService:
         limits = self.limits
         self._admission = AdmissionLimiter(limits.max_sessions, limits.max_per_actor, noun="session")
         self._live: dict[UUID, _Live] = {}
+        self._openings = Openings()  # the sessions this process is still opening (#225)
 
     # -- the facade (SessionManager) -------------------------------------------------------------------
 
@@ -151,6 +153,7 @@ class SessionService:
             except BaseException as exc:  # the job holds its reference running: end it as a failed reserve
                 await run_shielded(self._dispatcher.close_after_error(job, attempts, exc))
                 raise
+            self._openings.start(session.id)  # done when the watcher starts, or in _never_opened
             try:
                 held = await self._dispatcher.reserve(job, actor, job_request, attempts, self._transport)
             except JobFailed:
@@ -163,11 +166,14 @@ class SessionService:
             keepalive = request.keepalive_path or held.keepalive  # the caller's, then the runner's, then none
             live = await self._opened(session, job, held, attempts, keepalive)
             live.watcher = asyncio.create_task(self._watch(live, slot.pop_all()))
+            self._openings.done(session.id)
         return live.session
 
     async def close(self, actor: ActorContext, session_id: UUID) -> Session:
         """End a session its caller may run: the session as it ended, or as it is when it already had."""
         session = await self._owned(actor, Operation.JOBS_RUN, session_id)
+        if await self._openings.settled(session.id):  # still opening here: close what it opens (#225)
+            session = await self._owned(actor, Operation.JOBS_RUN, session_id)
         live = self._live.get(session.id)
         if live is None or live.watcher is None:
             return session
@@ -198,21 +204,9 @@ class SessionService:
     # -- the engine's lifecycle ------------------------------------------------------------------------
 
     async def recover(self) -> int:
-        """End what a restart found open: stop each from its stored address, then record ``interrupted``.
-        Its job is the job service's to resolve, as any job left running is."""
-        found = await self._sessions.live_sessions()
-        for session, secret in found:
-            if secret is not None:
-                with contextlib.suppress(Exception):  # a stop address lost: the session lapses on its own
-                    await self._transport.stop_reserved(await self._addresses.read(secret))
-                with contextlib.suppress(Exception):
-                    await self._addresses.forget(secret)
-            await self._sessions.save_session(self._ended(session, "closed", "interrupted"), None)
-        if found:
-            _LOG.warning(
-                "recovered interrupted sessions", extra={"event": "sessions.recovered", "count": len(found)}
-            )
-        return len(found)
+        """End what a restart found live (``session_opening.recover_found``): stopped from its stored
+        address, ``interrupted`` once open and ``open_failed`` before."""
+        return await recover_found(self._sessions, self._addresses, self._transport, self._ended)
 
     async def drain(self) -> None:
         """The engine stops: close every open session, waiting at most the drain timeout; what is left
@@ -307,12 +301,11 @@ class SessionService:
         attempts: list[Attempt],
         keepalive: str | None,
     ) -> _Live:
-        """Keep the stop address, then record the session open. Either write failing stops what it holds."""
+        """Keep the stop address, then record the session open (``record_open``). A write failing stops
+        what it holds."""
         try:
-            secret = await self._addresses.keep(session.id, reservation.control_url)
             update = {"state": "open", "opened_at": self._clock.now(), "keepalive_path": keepalive}
-            opened = session.model_copy(update=update)
-            await self._sessions.save_session(opened, secret)
+            opened, secret = await record_open(self._sessions, self._addresses, session, reservation, update)
         except BaseException as exc:
             await run_shielded(reservation.stop())
             await run_shielded(self._dispatcher.close_after_error(job, attempts, exc))
@@ -324,7 +317,10 @@ class SessionService:
         return live
 
     async def _never_opened(self, session: Session) -> None:
-        await self._sessions.save_session(self._ended(session, "failed", "open_failed"), None)
+        try:
+            await self._sessions.save_session(self._ended(session, "failed", "open_failed"), None)
+        finally:
+            self._openings.done(session.id)
 
     def _ended(self, session: Session, state: str, ending: SessionEnding) -> Session:
         return session.model_copy(update={"state": state, "ending": ending, "closed_at": self._clock.now()})

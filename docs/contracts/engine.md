@@ -1112,8 +1112,11 @@ cycles, and a stop answered 404 is one the orchestrator had already released. Th
 `state` `closed` with its `ending` and `closed_at`, forgets its stop address and ends its job `succeeded`:
 the session was open and paid for. A session whose end could not be written stays live, and a later
 `sessions.close` writes it. One that never opened is `failed` /
-`open_failed`, and its job says why. Funding lives in the engine process: a restart ends every session
-it finds open `interrupted`, after a best-effort stop from its kept address, and resolves its job as
+`open_failed`, and its job says why. A close of a session this engine is still opening waits for the
+open to settle, then ends what it opened. The stop address's reference is on the `opening` row before
+the row says `open`. Funding lives in the engine process: a restart stops every session it finds live from
+its kept address (best effort) and ends it `interrupted`, or `failed` / `open_failed` if it never reached
+`open`, and resolves its job as
 any job left running (`uncertain` when anything may have paid). `get` and `list_sessions` read them back
 (another actor's is `not_found`; an admin of the engine lists every actor's). Its cost is the job's.
 

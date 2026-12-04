@@ -337,7 +337,8 @@ class CostService:
         current = await current_allocation(self._allowances, tenant_id, actor_id)
         totals: dict[CostClass, list[Fees]] = {cls: [] for cls in COST_CLASSES}
         cutoff = self._clock.now() - self._threshold
-        count, overdue = 0, list[tuple[UUID, datetime]]()
+        count: int | None = None  # unknown unless the snapshot reads it (Cursor, #231)
+        overdue: list[tuple[UUID, datetime]] | None = None
         async with self._store.cost_snapshot() as reads:
             paid = await PaidAttempts.read(reads, tenant_id, actor_id)
             allocation_id = paid.reconciled(current, allocation_id)
@@ -363,7 +364,9 @@ class CostService:
             by_class=by_class,
             unattributed=unattributed,
             balanced=_balanced(spent, [*by_class.values(), unattributed]),
-            pending_too_long=tuple(PendingTooLong(job_id=job_id, ended_at=at) for job_id, at in overdue),
+            pending_too_long=None
+            if overdue is None
+            else tuple(PendingTooLong(job_id=j, ended_at=at) for j, at in overdue),
             pending_too_long_count=count,
         )
 

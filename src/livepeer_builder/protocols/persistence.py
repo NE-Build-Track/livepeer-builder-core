@@ -310,8 +310,9 @@ class SessionRepo(Protocol):
 
 @runtime_checkable
 class PendingCostReads(Protocol):
-    """Optional for a store: the ended jobs whose cost is still ``pending`` (ISS-28, D71 Q4). The packaged
-    SQL store has it; with a supplied store without it, health and reconciliation report none."""
+    """Optional for a store: the ended jobs whose cost is still ``pending`` (ISS-28, D71 Q4), for health's
+    count. The packaged SQL store has it; with a supplied store without it, ``/readyz`` publishes the count
+    as ``null``. Reconciliation does not read it: its list is ``PendingCostSnapshot.pending_costs_for``."""
 
     async def pending_costs_ended_before(
         self,
@@ -396,7 +397,8 @@ class CostSnapshot(Protocol):
 @runtime_checkable
 class PendingCostSnapshot(CostSnapshot, Protocol):
     """A cost snapshot that also reads the overdue pending costs one allocation paid for (ISS-28, D71 Q4),
-    so a reconciliation lists them from the same snapshot as its classes. Optional, as the others."""
+    so a reconciliation lists them from the same snapshot as its classes. Optional, as the others: without
+    it, the reconciliation's ``pending_too_long`` and ``pending_too_long_count`` are ``null``."""
 
     async def pending_costs_for(
         self,

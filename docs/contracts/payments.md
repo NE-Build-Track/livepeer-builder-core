@@ -1459,7 +1459,8 @@ is normal for a while; past `LPB_COST_PENDING_ALERT_S` (an hour by default) it i
 Q4): health counts such jobs and the oldest's age (`costs_pending_too_long`, `oldest_pending_cost_s`, as
 of the last cost sync), and reconciliation lists the reconciled allocation's, the oldest first and at
 most 100 (`pending_too_long`, each `reporting` / `admin`, and `pending_too_long_count`): the jobs whose waiting
-payment session is on an attempt that allocation paid, read in the same snapshot as its classes. Neither changes the job
+payment session is on an attempt that allocation paid, read in the same snapshot as its classes (both
+`null` when a supplied store's snapshot cannot read them). Neither changes the job
 or its cost class: the usage may still come, and an operator looks at the usage feed when it does not.
 
 Only cost sync stores projections (`lpb_cost_projections`), and only for jobs that have ended: a

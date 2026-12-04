@@ -58,7 +58,7 @@ def keepalive_path(metadata: str | None, endpoint: str | None = None) -> str | N
     normal request path (``/healthz``) is not a declaration."""
     try:
         data: Any = json.loads(metadata) if metadata else None
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):  # not JSON, or nested past what the decoder reads
         return None
     if not isinstance(data, dict):
         return None

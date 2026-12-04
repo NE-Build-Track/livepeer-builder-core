@@ -58,14 +58,25 @@ From ISS-29.
   repeated, and `before` stays a date filter. A cursor the engine did not write, wrote for another list,
   or that names an item not in the caller's list is 400 `invalid_cursor`. `GET /v1/me` answers the
   caller's `Me` on either half, and `whoami` is on both facades. Shown by `tests/unit/test_paging.py`.
-- [ ] Slice 4: the REST side of the facade contract.
+- [x] **2 December 2026, slice 4: the REST side of the facade contract.** The facade contract
+  (`tests/unit/test_fake_engine_contract.py`) has a third side: the real engine over REST
+  (`tests/unit/rest_client.py`), as the case's actor (a test authenticator), with each problem mapped back
+  to the error the facade raises. Every case of the journey, the failures, the repeats, the costs and the
+  usage reports passes on all three sides. The cases REST has no form of stay on the two facade sides
+  (`facade_side`): the synchronous members and the lifecycle, and a stream's chunk boundaries and in-process
+  controls (`complete`, the settle window), which httpx's ASGI transport cannot show and no TCP stream
+  promises, and a stream still running: that transport reads the body to its end before the answer starts
+  (Cursor, #235). `tests/unit/test_rest_side.py` pins the code table: every code is mapped or named as off the
+  actor facade, and each mapped error is described with its code again (REST's own 422 apart).
 - [x] **2 December 2026, slice 5: `check_api_compat.py` in CI.** The script compares the generated spec
   with the one at the newest `v*` tag (`git show`) and fails on a removed operation, a removed field of a
   success answer, or a new required request field or parameter, unless `rest.md` lists the break word for
   word under "Upgrading: the breaks the compatibility check allows" with its decision. The 22 breaks since `v0.3.0rc1`
   (D82, D83 and D84's renames, all already on `releases/m4`) are listed. CI runs it after `gen-docs
   --check`. Shown by `tests/unit/test_api_compat.py` (small fixture specs, and the repository's own).
-- [ ] Slice 6: the mode routes, with ISS-27's sessions.
+- [x] **2 December 2026, slice 6: the mode routes.** Async jobs (ISS-26: `test_async_http.py`) and
+  sessions (ISS-27: `test_session_routes.py`, `test_session_socket.py`) are served and pinned; the
+  events feed stays held for ISS-46 (D60).
 
 ## Decision log
 

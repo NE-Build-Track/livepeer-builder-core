@@ -187,7 +187,7 @@ Error model
 [x] the OpenAPI spec declares ErrorBody on every operation
 Coverage and shared behavior
 [x] every OpenAPI operation has a rest.md row and every facade member a row or a reason
-[ ] the facade contract cases pass on the REST side (journey, failures, streams, repeats)
+[x] the facade contract cases pass on the REST side (journey, failures, streams read to their end, repeats)
 [x] access sweep: 401, 403, 404, auditor-write 403 for every operation
 [x] the seven M3 journey calls answer as pinned
 Paging
@@ -196,9 +196,9 @@ Paging
 [x] Link rel=next is present until the last page
 [x] projections and actors page the same way
 Modes (land with ISS-26, ISS-27)
-[ ] async submit is 202 with Location and a queued Job
-[ ] result while running is 409 job_not_finished; after success the stored bytes
-[ ] session open, read, list, close round trip; another actor's session is 404
+[x] async submit is 202 with Location and a queued Job
+[x] result while running is 409 job_not_finished; after success the stored bytes
+[x] session open, read, list, close round trip; another actor's session is 404
 [ ] events: EventPage and 410 cursor_expired                  (lands with ISS-46)
 Compatibility
 [x] check_api_compat fails on a removed operation and on a new required field

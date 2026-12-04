@@ -106,11 +106,12 @@ def interrupted_end(attempts: Sequence[Attempt], *, session: bool = False) -> tu
 
     The reason says which (ISS-28, D71): ``final_save_failed`` when the last attempt had succeeded, so the
     runner answered and the engine lost the job's end (G3), and ``restart`` otherwise. A failed final save
-    is never ``succeeded``: the caller may never have had the answer. A ``session`` job's attempt is its
-    reservation, not an answer: the session was open when the engine stopped, so it is ``restart``, and
-    ``uncertain`` only when the reserve paid (ISS-27, ISS-28; ``_unresolved``)."""
+    is never ``succeeded``: the caller may never have had the answer. A ``session`` job's attempt is in
+    flight while the session is open, and succeeded once it ended: a session found open is ``restart``,
+    ``uncertain`` only when its reserve paid (``_unresolved``), and one whose job end was lost after its
+    attempt succeeded is that lost final save (ISS-27, ISS-28, #225)."""
     last = max(attempts, key=lambda attempt: attempt.number, default=None)
-    answered = not session and last is not None and last.outcome == "succeeded"
+    answered = last is not None and last.outcome == "succeeded"
     failure = Failure(
         kind="interrupted",
         message=(
@@ -126,12 +127,10 @@ def interrupted_end(attempts: Sequence[Attempt], *, session: bool = False) -> tu
 
 
 def _unresolved(attempts: Sequence[Attempt], session: bool) -> bool:
-    """Whether a payment may be unresolved. A ``session`` job's reserve that returned (its status recorded;
-    ``in_flight`` until the session ends) is not a call under way: what it paid is known (#225)."""
+    """Whether a payment may be unresolved. A ``session`` job's reserve that returned (``in_flight`` with
+    its status, until the session ends) is not a call under way: what it paid is known (#225)."""
     last = max(attempts, key=lambda attempt: attempt.number, default=None)
-    returned = (
-        last is not None and last.status_code is not None and last.outcome in ("in_flight", "succeeded")
-    )
+    returned = last is not None and last.status_code is not None and last.outcome == "in_flight"
     if session and last is not None and returned:
         return last.payment_sent or any(signed.payment_state != "unpaid" for signed in last.sessions)
     return payment_unresolved(attempts)
@@ -144,11 +143,11 @@ def error_end(attempts: Sequence[Attempt], cause: str, *, session: bool = False)
     end failing while the process is still up (G3). That is the same end as a restart that finds the
     attempt already ``succeeded``: ``interrupted`` / ``final_save_failed``, ``uncertain`` even when
     nothing was paid, because the caller may never have had the answer (D71). Any other error of the
-    engine's own stays ``runner_error``, ``uncertain`` only when a payment may be unresolved. So does
-    one after a ``session`` job's succeeded attempt: that is its reservation, not an answer (ISS-27).
+    engine's own stays ``runner_error``, ``uncertain`` only when a payment may be unresolved: for a
+    ``session`` job, one after its reserve returned is unresolved only when the reserve paid (ISS-27).
     """
     last = max(attempts, key=lambda attempt: attempt.number, default=None)
-    if not session and last is not None and last.outcome == "succeeded":
+    if last is not None and last.outcome == "succeeded":
         return interrupted_end(attempts)
     failure = Failure(
         kind="runner_error",

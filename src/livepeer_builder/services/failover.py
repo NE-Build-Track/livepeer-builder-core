@@ -88,7 +88,7 @@ async def recover_interrupted(store: JobRepo, clock: Clock) -> int:
         if unstarted and await store.requeue_unstarted(job.id, MAX_CLAIMS):
             requeued += 1
             continue
-        state, failure = interrupted_end(job.attempts)
+        state, failure = interrupted_end(job.attempts, open_session=job.mode == "session")
         await store.finish_job(job.id, state, failure, None, clock.now())
         recovered += 1
     if recovered or requeued:
@@ -99,16 +99,20 @@ async def recover_interrupted(store: JobRepo, clock: Clock) -> int:
     return recovered
 
 
-def interrupted_end(attempts: Sequence[Attempt]) -> tuple[JobState, Failure]:
+def interrupted_end(attempts: Sequence[Attempt], *, open_session: bool = False) -> tuple[JobState, Failure]:
     """How a job ends that the engine stopped running and will not run again: ``uncertain`` if it may
     hold a payment for work with an unknown outcome. A restart ends a ``running`` job so, and the async
     worker ends so a job it stopped before its first attempt that cannot go back to the queue.
 
     The reason says which (ISS-28, D71): ``final_save_failed`` when the last attempt had succeeded, so the
     runner answered and the engine lost the job's end (G3), and ``restart`` otherwise. A failed final save
-    is never ``succeeded``: the caller may never have had the answer."""
+    is never ``succeeded``: the caller may never have had the answer.
+
+    An ``open_session``'s reserve that returned (``in_flight`` with its status, until the session ends) is
+    not a call under way: what it paid is known, so the job is ``uncertain`` only when it paid (#225)."""
     last = max(attempts, key=lambda attempt: attempt.number, default=None)
     answered = last is not None and last.outcome == "succeeded"
+    held = open_session and last is not None and last.outcome == "in_flight" and last.status_code is not None
     failure = Failure(
         kind="interrupted",
         message=(
@@ -119,8 +123,14 @@ def interrupted_end(attempts: Sequence[Attempt]) -> tuple[JobState, Failure]:
         payment_sent=any(attempt.payment_sent for attempt in attempts),
         reason="final_save_failed" if answered else "restart",
     )
-    state: JobState = "uncertain" if answered or payment_unresolved(attempts) else "failed"
+    unresolved = _paid(last) if held and last is not None else payment_unresolved(attempts)
+    state: JobState = "uncertain" if answered or unresolved else "failed"
     return state, failure
+
+
+def _paid(attempt: Attempt) -> bool:
+    """A returned call that sent a payment, or stored a manifest the signer did not refuse (D54)."""
+    return attempt.payment_sent or any(session.payment_state != "unpaid" for session in attempt.sessions)
 
 
 def error_end(attempts: Sequence[Attempt], cause: str) -> tuple[JobState, Failure]:

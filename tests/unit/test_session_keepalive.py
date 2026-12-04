@@ -16,7 +16,13 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from livepeer_builder.adapters.session_keepalive import KEEPALIVE_INTERVAL_S, keep_alive, keepalive_path
+from livepeer_builder.adapters.session_keepalive import (
+    KEEPALIVE_INTERVAL_S,
+    REQUEST_TIMEOUT_S,
+    RETRY_S,
+    keep_alive,
+    keepalive_path,
+)
 
 INTERVAL_S = 0.02
 VOICE_RUNNER = json.dumps({"protocol": "openai-realtime-webrtc", "keepalive": "/healthz"})
@@ -62,6 +68,10 @@ class Proxy:
     released: bool = False
     runner_status: int = 200
     seen: list[str] = field(default_factory=list)
+    gone: str = "session not found"  # what the node answers once it released the session
+    failing: int = 0  # the next probes the node answers 502 itself, without forwarding them
+    at: list[float] = field(default_factory=list)  # when each probe arrived, on the loop's clock
+    fourth: asyncio.Event = field(default_factory=asyncio.Event)  # set once four probes arrived
 
     @property
     def app_url(self) -> str:
@@ -75,8 +85,14 @@ async def proxy() -> AsyncIterator[Proxy]:
     async def app(request: web.Request) -> web.Response:
         held = holder[0]
         held.seen.append(f"{request.method} {request.match_info['path']}")
+        held.at.append(asyncio.get_running_loop().time())
+        if len(held.at) >= 4:
+            held.fourth.set()
         if held.released:
-            return web.json_response({"error": "session not found"}, status=404)
+            return web.json_response({"error": held.gone}, status=404)
+        if held.failing:
+            held.failing -= 1
+            return web.Response(status=502)
         return web.json_response({"error": "no such route"} if held.runner_status == 404 else {"ok": True},
                                  status=held.runner_status)  # fmt: skip
 
@@ -141,3 +157,38 @@ async def test_a_path_that_leaves_the_session_is_refused_before_anything_is_sent
         await keep_alive(proxy.app_url, "/../../other/app", in_flight=lambda: False, interval_s=INTERVAL_S)
     assert "session_1" not in str(refused.value)
     assert proxy.seen == []
+
+
+async def test_a_released_sessions_generated_proxy_is_gone_too(proxy: Proxy) -> None:
+    """A session reserved with a generated proxy (``/run/{id}``, ``/proxy/{id}``) answers
+    ``404 {"error":"proxy not found"}`` once the node released it (orchestrator/http.go): gone as well, or
+    the keepalive would probe a released session for ever (Cursor, #224)."""
+    proxy.gone = "proxy not found"
+    task = asyncio.ensure_future(
+        keep_alive(proxy.app_url, "/healthz", in_flight=lambda: False, interval_s=INTERVAL_S)
+    )
+    await asyncio.sleep(INTERVAL_S * 3)
+    proxy.released = True
+    await asyncio.wait_for(task, 1)
+
+
+async def test_a_probe_the_node_did_not_forward_is_tried_again_soon(proxy: Proxy) -> None:
+    """The node moves its 30 s idle deadline only for a probe it forwarded. After a miss the next probe
+    comes after ``retry_s``, not a whole interval, so two missed probes, each taking the whole request
+    timeout, still leave a third that starts inside the deadline (Cursor, #224)."""
+    proxy.failing = 2
+    task = asyncio.ensure_future(
+        keep_alive(proxy.app_url, "/healthz", in_flight=lambda: False, interval_s=0.5, retry_s=0.02)
+    )
+    await asyncio.wait_for(proxy.fourth.wait(), 5)
+    task.cancel()
+    gaps = [later - earlier for earlier, later in zip(proxy.at, proxy.at[1:], strict=False)]
+    assert gaps[0] < 0.25 and gaps[1] < 0.25  # each miss is tried again at once
+    assert gaps[2] >= 0.45  # a forwarded probe waits the interval
+
+
+def test_two_missed_probes_still_leave_one_inside_the_nodes_idle_timeout() -> None:
+    """From the end of the last forwarded probe: one interval, then two misses that each take the whole
+    request timeout and a retry gap. The third starts before livepeer/node's 30 s deadline."""
+    third = KEEPALIVE_INTERVAL_S + 2 * (REQUEST_TIMEOUT_S + RETRY_S)
+    assert third < 30

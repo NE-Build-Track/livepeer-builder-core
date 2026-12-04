@@ -37,9 +37,9 @@ Additive ([payments.md](payments.md#job-cost-status)).
 | What | Before | Now |
 | --- | --- | --- |
 | `EngineHealth` (`/readyz`) | | `costs_pending_too_long` and `oldest_pending_cost_s`: ended jobs whose cost stayed `pending` past `LPB_COST_PENDING_ALERT_S`, as of the last cost sync; `null` before it, with a store that cannot count them, or when the last sync could not (`costs.pending_count_failed` is logged) |
-| `Reconciliation` | | `pending_too_long` (`PendingTooLong`: `job_id`, `ended_at`, `reporting` / `admin`; the oldest 100) and `pending_too_long_count`: the reconciled allocation's, from its snapshot |
+| `Reconciliation` | | `pending_too_long` (`PendingTooLong`: `job_id`, `ended_at`, `reporting` / `admin`; the oldest 100) and `pending_too_long_count`: the reconciled allocation's, from its snapshot; both `null` when the store's snapshot cannot read them |
 | Settings | | `LPB_COST_PENDING_ALERT_S` (3600) |
-| A supplied store | | Optional `PendingCostReads.pending_costs_ended_before` for health (`null` without it) and `PendingCostSnapshot.pending_costs_for` on its cost snapshot for reconciliation (without it the list is empty and the count 0, which says nothing about what is overdue) |
+| A supplied store | | Optional `PendingCostReads.pending_costs_ended_before` for health (`null` without it) and `PendingCostSnapshot.pending_costs_for` on its cost snapshot for reconciliation (without it both are `null`: unknown, not none overdue) |
 
 ## Upgrading to released streams (ISS-28, T17)
 
@@ -47,7 +47,7 @@ Additive ([payments.md](payments.md#job-cost-status)).
 | --- | --- | --- |
 | A metered stream whose paying session the orchestrator released while it ran (a renewal 404) | `succeeded` when the runner then ended the stream cleanly | `uncertain`, `abandoned` / `released`, `execution` / `check` ([engine.md](engine.md#failures)) |
 | `FailureReason` | | Also `released`. A `match` on the reason needs a case for it, or a default |
-| `RunnerStream` (a supplied transport) | | Also `released`: `True` once the stream's payment loop ended on a release. A stream with no renewals answers `False` |
+| `RunnerStream` (a supplied transport) | | Also `released`: `True` once the stream's payment loop ended on a release, and still `True` after `aclose`: the engine reads it after closing the stream. A stream with no renewals answers `False` |
 | A session job a restart found open | `interrupted` / `final_save_failed`, `reporting` / `check` | `interrupted` / `restart`, `execution` / `check`: its succeeded attempt is the reservation, not a lost answer |
 | Schema | Revision 0020 | 0021: no table and no column. A downgrade to 0020 sets the reason `released` to `null` ([persistence.md](persistence.md#migrations)) |
 

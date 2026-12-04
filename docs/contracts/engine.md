@@ -1084,7 +1084,8 @@ app's persistent runners through its own paid call (`adapters/reservation.py`): 
 payment evidence stored before signing (D54), the refusals that fail over to another orchestrator (D52)
 and the cap on paid failover (D55) are a job's. The attempt that reserved stays `in_flight` while the
 session is open and ends `succeeded` with it, so a restart finds an open session in progress
-(`interrupted` / `restart`, `uncertain` once it paid), not a lost final save. An app no persistent runner
+(`interrupted` / `restart`, `uncertain` once it paid), not a lost final save. A session that ended and
+whose job end was then lost is that lost final save (`final_save_failed`, `uncertain`), as for any job. An app no persistent runner
 serves fails `no_offering`. The session is `open` once its stop address is kept apart from every record
 (`SessionAddresses`: the SecretStore, under the session's name). The built-in store keeps nothing without
 `LPB_SECRET_KEY`: the address is then held in memory, and only the stop after a restart is lost (refusing

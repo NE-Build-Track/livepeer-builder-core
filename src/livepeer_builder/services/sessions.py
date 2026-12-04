@@ -128,7 +128,7 @@ class SessionService:
         limits = self.limits
         self._admission = AdmissionLimiter(limits.max_sessions, limits.max_per_actor, noun="session")
         self._live: dict[UUID, _Live] = {}
-        self._openings = Openings()  # the sessions this process is still opening (#225)
+        self._openings = Openings(sessions, dispatcher, self._ended)  # those this process is opening (#225)
 
     # -- the facade (SessionManager) -------------------------------------------------------------------
 
@@ -152,20 +152,19 @@ class SessionService:
                 return raced
             session = _opening(job, request)
             attempts: list[Attempt] = []
+            self._openings.start(session.id)  # before the row is readable; done at the watcher, or unopened
             try:
                 await self._sessions.create_session(session)
             except BaseException as exc:  # the job holds its reference running: end it as a failed reserve
-                await run_shielded(self._dispatcher.close_after_error(job, attempts, exc))
+                await run_shielded(self._openings.unopened(session, job, attempts, exc, row=False))
                 raise
-            self._openings.start(session.id)  # done when the watcher starts, or in _never_opened
             try:
                 held = await self._dispatcher.reserve(job, actor, job_request, attempts, self._transport)
             except JobFailed:
-                await run_shielded(self._never_opened(session))
+                await run_shielded(self._openings.unopened(session, job, attempts))
                 raise
             except BaseException as exc:
-                await run_shielded(self._dispatcher.close_after_error(job, attempts, exc))
-                await run_shielded(self._never_opened(session))
+                await run_shielded(self._openings.unopened(session, job, attempts, exc))
                 raise
             keepalive = request.keepalive_path or held.keepalive  # the caller's, then the runner's, then none
             live = await self._opened(session, job, held, attempts, keepalive)
@@ -311,20 +310,12 @@ class SessionService:
             update = {"state": "open", "opened_at": self._clock.now(), "keepalive_path": keepalive}
             opened, secret = await record_open(self._sessions, self._addresses, session, reservation, update)
         except BaseException as exc:
-            await run_shielded(reservation.stop())
-            await run_shielded(self._dispatcher.close_after_error(job, attempts, exc))
-            await run_shielded(self._never_opened(session))
+            await run_shielded(self._openings.unopened(session, job, attempts, exc, reservation))
             raise
         now = asyncio.get_running_loop().time()
         live = _Live(opened, job, reservation, secret, attempts, last_activity=now, opened=now)
         self._live[session.id] = live
         return live
-
-    async def _never_opened(self, session: Session) -> None:
-        try:
-            await self._sessions.save_session(self._ended(session, "failed", "open_failed"), None)
-        finally:
-            self._openings.done(session.id)
 
     def _ended(self, session: Session, state: str, ending: SessionEnding) -> Session:
         return session.model_copy(update={"state": state, "ending": ending, "closed_at": self._clock.now()})

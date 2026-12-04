@@ -1099,8 +1099,11 @@ session's app and with no redirect followed. The path is the open request's `kee
 absolute path, no query), else the one the runner declares in its registration metadata (live-runner-
 standard), else there is none: never a guess. The session returns it as `keepalive_path`; `null` means only
 an open request or socket holds the session at the node, so a caller whose traffic bypasses the proxy
-should hold one. The runner's answer and any failure to send are ignored until the next interval; only the
-node's own `404 {"error":"session not found"}` ends the session. A keepalive is the engine's traffic, not
+should hold one. The node moves its deadline only for a probe it forwarded, so a probe that failed to send or
+that a 5xx answered is tried again after 2 s: two misses that each take the 5 s request timeout still leave
+a third inside the 30 s. Any other answer waits the interval. Only the node's own 404 ends the session:
+`{"error":"session not found"}`, or `{"error":"proxy not found"}` for a released generated proxy
+(`/run/{id}`, `/proxy/{id}`). A keepalive is the engine's traffic, not
 the caller's: it never resets the idle limit.
 
 **Ending.** A session ends at the first of: its owner's `sessions.close`; its caller's idle limit; the
@@ -1120,8 +1123,11 @@ cycles, and a stop answered 404 is one the orchestrator had already released. Th
 `state` `closed` with its `ending` and `closed_at`, forgets its stop address and ends its job `succeeded`:
 the session was open and paid for. A session whose end could not be written stays live, and a later
 `sessions.close` writes it. One that never opened is `failed` /
-`open_failed`, and its job says why. Funding lives in the engine process: a restart ends every session
-it finds open `interrupted`, after a best-effort stop from its kept address, and resolves its job as
+`open_failed`, and its job says why. A close of a session this engine is still opening waits for the
+open to settle, then ends what it opened. The stop address's reference is on the `opening` row before
+the row says `open`. Funding lives in the engine process: a restart stops every session it finds live from
+its kept address (best effort) and ends it `interrupted`, or `failed` / `open_failed` if it never reached
+`open`, and resolves its job as
 any job left running (`uncertain` when anything may have paid). `get` and `list_sessions` read them back
 (another actor's is `not_found`; an admin of the engine lists every actor's; the list pages as the jobs
 list does). Its cost is the job's.

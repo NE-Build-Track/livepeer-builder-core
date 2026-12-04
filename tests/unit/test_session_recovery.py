@@ -77,9 +77,9 @@ class LosesStopAddresses(MemorySecretStore):
 
 
 async def test_an_engine_error_after_the_reserve_is_no_lost_answer(make_engine: EngineFactory) -> None:
-    """#218's G3 end (``final_save_failed``) is for a runner's answer the engine lost. A session's succeeded
-    attempt is its reservation, not an answer: an engine error after it is ``runner_error``, ``uncertain``
-    since the reservation was paid, and what it held is stopped."""
+    """#218's G3 end (``final_save_failed``) is for a runner's answer the engine lost. A session's reserve
+    that returned is in flight while the session opens, not an answer: an engine error after it is
+    ``runner_error``, ``uncertain`` since the reservation was paid, and what it held is stopped."""
     held = ScriptedReservation()
     engine, _ = await session_engine(make_engine, [held], secrets=LosesStopAddresses())
     with pytest.raises(OSError, match="secret store is down"):

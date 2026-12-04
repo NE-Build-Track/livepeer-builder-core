@@ -428,7 +428,7 @@ class Dispatcher:
     async def close_after_error(self, job: Job, attempts: list[Attempt], exc: BaseException) -> None:
         """End a job the engine, not a runner, stopped: ``uncertain`` if it may have paid. A write that
         fails is logged, not raised: what stopped the job is what its caller is told."""
-        state, failure = error_end(attempts, type(exc).__name__)
+        state, failure = error_end(attempts, type(exc).__name__, session=job.mode == "session")
         try:
             await self.close(job, attempts, state, failure)
         except Exception:

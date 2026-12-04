@@ -30,7 +30,9 @@ class AdmissionLimiter:
         *,
         runs_jobs: bool = True,
         async_workers: int = 4,
+        noun: str = "job",
     ) -> None:
+        self._noun = noun  # what it counts, for its refusals: a session limiter counts sessions (ISS-27)
         self._max_concurrent = max_concurrent
         self._max_per_app = max_per_app
         self._runs_jobs = runs_jobs
@@ -53,9 +55,10 @@ class AdmissionLimiter:
     def refusal(self, app: str) -> str | None:
         """Why a job of ``app`` gets no slot now; ``None`` when it would get one."""
         if self._max_concurrent is not None and self._running >= self._max_concurrent:
-            return "engine is at its concurrent job limit"
+            return f"engine is at its concurrent {self._noun} limit"
         if self._max_per_app is not None and self._per_app.get(app, 0) >= self._max_per_app:
-            return f"app {app!r} is at its concurrent job limit"
+            owner = "app" if self._noun == "job" else "actor"
+            return f"{owner} {app!r} is at its concurrent {self._noun} limit"
         return None
 
     def take(self, app: str) -> None:

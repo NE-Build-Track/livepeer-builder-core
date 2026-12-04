@@ -35,6 +35,9 @@ release ([what changes](contracts/index.md#upgrading-to-the-domain-language-name
 | `LPB_RATE_MAX_AGE_S` | `600` | An orchestrator-stamped rate older than this makes its offering `stale` ([engine.md](contracts/engine.md#rates-iss-10)). Catalog policy (D62 (3)). The default is two of livepeer/node `livepeer-discovery`'s default 5-minute refreshes |
 | `LPB_STREAM_FINALIZE_TIMEOUT_S` | `10` | The most a stream's closing writes may take; the slot is released regardless (D34) |
 | `LPB_STREAM_DRAIN_TIMEOUT_S` | `30` | On stop, how long open streams may finish before they are abandoned (D36) |
+| `LPB_MAX_SESSIONS`, `LPB_MAX_SESSIONS_PER_ACTOR` | `16`, `2` | Persistent sessions open at once, in all and per actor (ISS-27): a session past either is `NoCapacity` (503), before payment |
+| `LPB_SESSION_MAX_DURATION_S`, `LPB_SESSION_MAX_IDLE_S` | `86400`, `3600` | The most a session may ask for as `max_duration_s` and `idle_timeout_s`; more is 400 |
+| `LPB_SESSION_DRAIN_TIMEOUT_S` | `10` | On stop, how long open sessions may take to close (`engine_stopped`); the next start ends any left `interrupted` |
 | `LPB_STREAM_SETTLE_S` | `1` | After a disconnect or cancel, how long the runner may take to end the stream and count as succeeded; `0` turns it off (D38) |
 | `LPB_STREAM_OPEN_GRACE_S` | `5` | How far past its first-byte deadline a transport's open may run before the engine stops it |
 | `LPB_RETENTION_JOBS_DAYS`, `LPB_RETENTION_USAGE_DAYS` | unset | See [contracts/persistence.md](contracts/persistence.md#retention) |

@@ -26,7 +26,9 @@ from livepeer_builder.contracts import (
     OperationRecord,
     PurgeReport,
     ResultRef,
+    SecretRef,
     SeenActor,
+    Session,
     SetAsideUsage,
     SyncCheckpoint,
     UsageRow,
@@ -276,6 +278,31 @@ class OperationRepo(Protocol):
     async def get_operation(
         self, tenant_id: str, actor_id: str, operation_ref: str
     ) -> OperationRecord | None: ...
+
+
+@runtime_checkable
+class SessionRepo(Protocol):
+    """Optional for a store: persistent sessions (ISS-27). The packaged SQL store has it; with a supplied
+    store without it, the engine opens no session. A session's stop address is kept in the SecretStore,
+    and the record names it (``control_secret_ref``), never the address itself (P2)."""
+
+    async def create_session(self, session: Session) -> None: ...
+
+    async def get_session(self, session_id: UUID) -> Session | None: ...
+
+    async def list_sessions(self, tenant_id: str, actor_id: str | None, limit: int = 50) -> list[Session]:
+        """Newest first: a tenant's, or one actor's."""
+        ...
+
+    async def save_session(self, session: Session, control_secret_ref: SecretRef | None) -> None:
+        """Write the session's state, ending and times, and the reference its stop address is kept under
+        (``None`` once it ended)."""
+        ...
+
+    async def live_sessions(self) -> list[tuple[Session, SecretRef | None]]:
+        """Every session still ``opening`` or ``open``, with its stop address's reference: what a restart
+        found and has to end."""
+        ...
 
 
 @runtime_checkable

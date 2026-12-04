@@ -70,9 +70,8 @@ class EngineSettings(Contract):
     model_config = ConfigDict(hide_input_in_errors=True)  # merged with Contract's frozen, extra="forbid"
 
     engine_id: str = Field(default="livepeer-builder", min_length=1)  # namespaces provider idempotency keys
-    # Which half of the engine this deployment runs (D84, #169): "both" for self-hosted payments, "work"
-    # for an enterprise that uses a payment clearinghouse, "clearinghouse" for one, which never runs jobs.
-    # It chooses the routes, the payment adapters and what starts; the settings below must agree with it.
+    # Which half this deployment runs (D84, #169): "both" (self-hosted payments), "work" (an enterprise that
+    # uses a clearinghouse) or "clearinghouse" (never runs jobs); the settings below must agree with it.
     role: Role = "both"
 
     # persistence
@@ -86,9 +85,8 @@ class EngineSettings(Contract):
 
     # network
     signer_url: str | None = None
-    # GET this URL for the livepeer/node /discovery contract (D63). The engine does not start without it,
-    # and it does not fall back to a built-in list. Settings without it are read: start() checks it, so a
-    # command that builds an engine and never starts it needs none (#154, require_discovery_url).
+    # GET this URL for livepeer/node's /discovery contract (D63); there is no built-in list. start() checks
+    # it, so a command that builds an engine and never starts it needs none (#154, require_discovery_url).
     discovery_url: str | None = None
     discovery_interval_s: float = Field(default=15.0, gt=0)
     # How old an orchestrator-stamped rate may be before its offering is stale (D62 (3)). D63: the reader
@@ -99,6 +97,12 @@ class EngineSettings(Contract):
     # admission (checked before any payment)
     max_concurrent_jobs: int | None = Field(default=64, ge=1)
     max_concurrent_jobs_per_app: int | None = Field(default=None, ge=1)
+    # sessions (ISS-27, D70): limits checked before any payment, a request's ceilings, the stop's drain
+    max_sessions: int = Field(default=16, ge=1)
+    max_sessions_per_actor: int = Field(default=2, ge=1)
+    session_max_duration_s: int = Field(default=86_400, ge=1)
+    session_max_idle_s: int = Field(default=3600, ge=1)
+    session_drain_timeout_s: float = Field(default=10.0, ge=0)
 
     # async jobs (D69, ISS-26; docs/contracts/engine.md#async-jobs)
     async_workers: int = Field(default=4, ge=1)  # queued jobs dispatched at once, inside the limits above

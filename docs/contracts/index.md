@@ -5,7 +5,7 @@ the contract is fixed but the implementation is scheduled later; calling it answ
 
 | Contract | Ticket | Status |
 | --- | --- | --- |
-| [engine.md](engine.md): discovery, jobs, attempts, results, usage, failures, idempotency | ISS-02, ISS-26 | Immediate, streamed and async jobs implemented (streaming is optional: `jobs.streaming`); persistent defined (M4) |
+| [engine.md](engine.md): discovery, jobs, attempts, results, usage, failures, idempotency | ISS-02, ISS-26, ISS-27 | Immediate, streamed and async jobs implemented (streaming is optional: `jobs.streaming`); persistent sessions built, not yet served (M4) |
 | [rest.md](rest.md): every REST operation, its facade call, permission and answers; versioning | ISS-29 | Implemented; kept equal to the served routes by a structure test |
 | [access.md](access.md): actor context, authenticators, policy, credentials | ISS-03 | API key, JWT bearer (D45) and policy implemented; trusted backend defined (M4) |
 | [payments.md](payments.md): allocations, allotment, units, cost classification | ISS-04 | Implemented for self-hosted payments; the payment clearinghouse (D82) is M4 work (ISS-31) |
@@ -18,6 +18,20 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 `clearinghouse` role, whose allotment and rotation answer the allocation with its key, are generated
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
+
+## Upgrading to persistent sessions, held by the engine (ISS-27)
+
+The engine now keeps sessions and their store, and ends what a restart left open, but does not open one
+yet: `sessions.open` and `POST /v1/sessions` answer 501 until the session routes land
+([engine.md](engine.md#persistent-sessions)).
+
+| What | Before | Now |
+| --- | --- | --- |
+| `ExecutionMode` (`Job.mode`) | `immediate`, `async` | Also `session`, a job that holds a session. A `match` on the mode needs a case for it, or a default. A job request with it is refused (400) |
+| `Session` | | Also `created_at`, `max_duration_s`, `idle_timeout_s` and `ending` (`SessionEnding`); `SessionRequest.app` is stored text, as a job's. Both move to `contracts/sessions.py`, and stay importable from `contracts.reserved` |
+| Settings | | `LPB_MAX_SESSIONS`, `LPB_MAX_SESSIONS_PER_ACTOR`, `LPB_SESSION_MAX_DURATION_S`, `LPB_SESSION_MAX_IDLE_S`, `LPB_SESSION_DRAIN_TIMEOUT_S` ([RELIABILITY.md](../RELIABILITY.md)) |
+| A supplied store or transport | | The engine builds its sessions only with a store that is a `SessionRepo` and a transport that is a `ReservationTransport`; otherwise sessions stay reserved |
+| Schema | Revision 0019 | 0020: the table `lpb_sessions`; no row changes. A downgrade writes each session job's mode as `immediate` and resolves a running one `uncertain` ([persistence.md](persistence.md#migrations)) |
 
 ## Upgrading to cursor paging and `GET /v1/me` (ISS-29)
 

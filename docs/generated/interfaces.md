@@ -147,9 +147,24 @@ classDiagram
         +async count_set_aside_usage() int
         +async set_aside_usage(rows) SetAsideUsage[]
     }
+    class SessionRepo {
+        <<interface>>
+        +async create_session(session) None
+        +async get_session(session_id) Session?
+        +async list_sessions(tenant_id, actor_id, limit) Session[]
+        +async live_sessions() tuple~Session SecretRef?~[]
+        +async save_session(session, control_secret_ref) None
+    }
+    class SessionAddresses {
+        <<interface>>
+        +async forget(ref) None
+        +async keep(session_id, address) SecretRef
+        +async read(ref) str
+    }
     class ReservationTransport {
         <<interface>>
         +async reserve(runner, credential, on_signed, timeout_s) Reservation
+        +async stop_reserved(control_url) None
     }
     class Reservation {
         <<interface>>
@@ -209,6 +224,7 @@ classDiagram
     class SqlCostSnapshot
     class SqlMaintenance
     class SqlStore
+    class StoredSessionAddresses
     class SystemClock
     Authenticator <|.. ApiKeyAuthenticator
     Authenticator <|.. AuthenticatorChain
@@ -242,6 +258,8 @@ classDiagram
     ActorCommandRepo <|.. SqlStore
     UsageOnceRepo <|.. SqlStore
     UsageSetAsideRepo <|.. SqlStore
+    SessionRepo <|.. SqlStore
+    SessionAddresses <|.. StoredSessionAddresses
     ReservationTransport <|.. SdkRunnerTransport
     Reservation <|.. SdkReservation
     CostSnapshot <|.. SqlCostSnapshot
@@ -287,6 +305,8 @@ classDiagram
 | `ActorCommandRepo` | `SqlStore` | `livepeer_builder.store.sql` |
 | `UsageOnceRepo` | `SqlStore` | `livepeer_builder.store.sql` |
 | `UsageSetAsideRepo` | `SqlStore` | `livepeer_builder.store.sql` |
+| `SessionRepo` | `SqlStore` | `livepeer_builder.store.sql` |
+| `SessionAddresses` | `StoredSessionAddresses` | `livepeer_builder.runtime.session_parts` |
 | `ReservationTransport` | `SdkRunnerTransport` | `livepeer_builder.adapters.sdk` |
 | `Reservation` | `SdkReservation` | `livepeer_builder.adapters.reservation` |
 | `CostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |

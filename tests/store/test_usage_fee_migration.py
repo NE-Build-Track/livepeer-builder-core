@@ -198,7 +198,7 @@ async def test_each_such_row_is_set_aside_once_and_an_ordinary_row_and_its_proje
     with caplog.at_level(logging.WARNING):
         await upgrade(database)
 
-    assert await current_revision(database) == head_revision() == "0019"
+    assert await current_revision(database) == head_revision() == "0020"
     assert await table(database, t.usage_rows) == [row for row in before if row[0] in ("u3", "u7")]
     assert await set_aside(database) == REFUSED  # one record each, the replayed one included
     kept_record = await table(database, t.usage_set_aside, t.usage_set_aside.c.id, t.usage_set_aside.c.set_aside_at)  # fmt: skip
@@ -482,7 +482,7 @@ def test_lpb_migrate_prints_the_content_of_each_row_it_removes(tmp_path: Path) -
     done = subprocess.run(  # noqa: S603 - this interpreter, a module of this repository
         command, env=os.environ | {"LPB_DATABASE_URL": url}, capture_output=True, text=True, check=True
     )
-    assert json.loads(done.stdout) == {"revision": "0019"}
+    assert json.loads(done.stdout) == {"revision": "0020"}
     printed = [line.split(": ", 2)[2] for line in done.stderr.splitlines() if "set aside and deleted" in line]
     assert [json.loads(content)["id"] for content in printed] == ["u1", "u2"]
     assert json.loads(printed[0]) | {"synced_at": None} == {

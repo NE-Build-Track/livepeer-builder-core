@@ -62,6 +62,8 @@ GUIDE = "docs/design-docs/m4-guides/iss-31-payment-configurations.md"
 # Network capabilities, runner choice, the runner call, streaming, job records and the cost of each job.
 WORK = {
     "services/admission.py",
+    "services/sessions.py",  # persistent sessions: a job that holds a reservation (ISS-27)
+    "services/session_opening.py",  # how a session comes up, and what a restart does with one (ISS-27)
     "services/async_held.py",  # a job the worker holds, and the end the worker owes it (ISS-26)
     "services/async_jobs.py",  # the worker that runs queued jobs (ISS-26)
     "services/job_runners.py",  # who could run a job, and with which credential
@@ -170,6 +172,8 @@ BEHIND_THE_PORTS = {
     "EngineStore",
 }
 NOT_PAYMENTS = {
+    "SessionRepo",  # sessions and the reference to their stop address (ISS-27); no key, no allocation
+    "SessionAddresses",  # a session's stop address, kept apart from payment keys (ISS-27, D84)
     "Clock",
     "Authenticator",
     "AccessPolicy",

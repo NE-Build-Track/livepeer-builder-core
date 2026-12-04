@@ -341,6 +341,8 @@ class JobService:
         self._policy.check(actor, Operation.JOBS_RUN)
         if request.mode == "async":
             raise InvalidRequest('mode="async" is queued with jobs.submit; jobs.run and a stream wait')
+        if request.mode == "session":
+            raise InvalidRequest("a session is opened with sessions.open (POST /v1/sessions), not as a job")
         if request.path and not request.path.startswith("/"):
             raise InvalidRequest("path must start with '/'")
         fingerprint = request_fingerprint(request)

@@ -12,7 +12,6 @@ Rules this module enforces (docs/contracts/engine.md#behavior-the-contract-fixes
 6. Opening a stream is bounded by ``first_byte_timeout_s`` and the job's ``timeout_s`` (D35). The
    transport enforces it and keeps the payment evidence; the engine's backstop catches a transport
    that does not, and treats the payment as unknown.
-
 7. A job that is not a stream has one deadline, its ``timeout_s`` counted from its start (an async
    job's from its claim): each attempt is given only the time left, measured once its row is written,
    and no runner is called after it.
@@ -53,6 +52,8 @@ from livepeer_builder.protocols import (
     Clock,
     CredentialResolver,
     JobRepo,
+    Reservation,
+    ReservationTransport,
     RunnerStream,
     RunnerTransport,
     SelectionPolicy,
@@ -125,11 +126,13 @@ class Dispatcher:
         request: JobRequest,
         attempts: list[Attempt],
         claim: int | None = None,
+        persistent: bool = False,
     ) -> tuple[Candidates, PaymentKey]:
         """Who could run this, and with which credential. Fails the job (before payment) when nobody
         can. An async job (``claim``) is not failed for what may pass: that is ``NotNow``."""
         try:
-            return await self._runners.choose(job.id, actor, request, queued=claim is not None)
+            queued = claim is not None
+            return await self._runners.choose(job.id, actor, request, queued=queued, persistent=persistent)
         except Nobody as nobody:
             failed = await self.fail(job, attempts, nobody.kind, str(nobody), claim=claim)
             raise failed from nobody
@@ -237,9 +240,8 @@ class Dispatcher:
                 candidates.paid_failover(runner)
             return None
         state: JobState = "uncertain" if verdict == "uncertain" else "failed"
-        failure = failure_of(
-            error, any(attempt.payment_sent for attempt in attempts), attempts=attempts
-        )  # earlier ones too
+        paid = any(attempt.payment_sent for attempt in attempts)  # earlier ones too
+        failure = failure_of(error, paid, attempts=attempts)
         return JobFailed(await self.finish(job, state, failure, None, attempts, claim=claim))
 
     async def _exhausted(
@@ -247,12 +249,8 @@ class Dispatcher:
     ) -> JobFailed:
         """Every runner tried failed over, so none ran the work: the job is ``failed`` with the last
         runner's words. ``last`` is set: ``_candidates`` fails a job with no runner to try."""
-        failure = failure_of(
-            last,
-            any(attempt.payment_sent for attempt in attempts),
-            tried=len(attempts),
-            attempts=attempts,
-        )
+        paid = any(attempt.payment_sent for attempt in attempts)
+        failure = failure_of(last, paid, tried=len(attempts), attempts=attempts)
         return JobFailed(await self.finish(job, "failed", failure, None, attempts, claim=claim))
 
     async def dispatch(
@@ -375,6 +373,39 @@ class Dispatcher:
             return opened, request.first_byte_timeout_s - (loop.time() - started)
         raise await self._exhausted(job, attempts, cast(RunnerCallError, last))
 
+    async def reserve(
+        self,
+        job: Job,
+        actor: ActorContext,
+        request: JobRequest,
+        attempts: list[Attempt],
+        via: ReservationTransport,
+    ) -> Reservation:
+        """A session's reservation (ISS-27): ``open``, for a persistent runner, with the same failover."""
+        candidates, credential = await self._candidates(job, actor, request, attempts, persistent=True)
+        last: RunnerCallError | None = None
+        for number, runner in enumerate(candidates, start=1):
+            await self._start_attempt(job, number, runner, credential, attempts)
+            recorder = SignedSessionRecorder(self._store, attempts)
+            try:
+                held = await via.reserve(runner, credential.token, recorder, timeout_s=request.timeout_s)
+            except RunnerCallError as error:
+                failed = await self._attempt_failed(job, attempts, error, runner, candidates)
+                if failed is not None:
+                    raise failed from error
+                last = error
+                continue
+            attempts[-1] = with_evidence(attempts[-1], held.manifest_ids, held.payment_sent).model_copy(
+                update={"status_code": 200}  # in flight until SessionService._end: a restart finds it open
+            )
+            try:
+                await self._store.finish_attempt(attempts[-1])
+            except BaseException:
+                await run_shielded(held.stop())
+                raise
+            return held
+        raise await self._exhausted(job, attempts, cast(RunnerCallError, last))
+
     async def _discard_opened(self, opened: RunnerStream, attempt: Attempt) -> None:
         """Recording an opened stream failed: close it, and keep its manifests if the store allows."""
         with contextlib.suppress(Exception):
@@ -397,7 +428,7 @@ class Dispatcher:
     async def close_after_error(self, job: Job, attempts: list[Attempt], exc: BaseException) -> None:
         """End a job the engine, not a runner, stopped: ``uncertain`` if it may have paid. A write that
         fails is logged, not raised: what stopped the job is what its caller is told."""
-        state, failure = error_end(attempts, type(exc).__name__)
+        state, failure = error_end(attempts, type(exc).__name__, session=job.mode == "session")
         try:
             await self.close(job, attempts, state, failure)
         except Exception:

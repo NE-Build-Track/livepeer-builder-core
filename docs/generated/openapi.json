@@ -1145,7 +1145,8 @@
           "mode": {
             "enum": [
               "immediate",
-              "async"
+              "async",
+              "session"
             ],
             "title": "Mode",
             "type": "string"
@@ -1427,7 +1428,8 @@
             "default": "immediate",
             "enum": [
               "immediate",
-              "async"
+              "async",
+              "session"
             ],
             "title": "Mode",
             "type": "string"
@@ -2446,15 +2448,62 @@
             ],
             "title": "Closed At"
           },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "ending": {
+            "anyOf": [
+              {
+                "enum": [
+                  "closed",
+                  "idle",
+                  "max_duration",
+                  "released",
+                  "funding_stopped",
+                  "engine_stopped",
+                  "interrupted",
+                  "open_failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ending"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
+          "idle_timeout_s": {
+            "default": 30,
+            "title": "Idle Timeout S",
+            "type": "integer"
+          },
           "job_id": {
             "format": "uuid",
             "title": "Job Id",
             "type": "string"
+          },
+          "keepalive_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keepalive Path"
+          },
+          "max_duration_s": {
+            "default": 3600,
+            "title": "Max Duration S",
+            "type": "integer"
           },
           "opened_at": {
             "anyOf": [
@@ -2495,6 +2544,7 @@
           "app",
           "state",
           "proxy_path",
+          "created_at",
           "opened_at",
           "closed_at"
         ],
@@ -2505,14 +2555,27 @@
         "additionalProperties": false,
         "properties": {
           "app": {
+            "maxLength": 200,
+            "minLength": 1,
             "title": "App",
             "type": "string"
           },
           "idle_timeout_s": {
-            "default": 300,
+            "default": 30,
             "exclusiveMinimum": 0.0,
             "title": "Idle Timeout S",
             "type": "integer"
+          },
+          "keepalive_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keepalive Path"
           },
           "max_duration_s": {
             "default": 3600,

@@ -53,6 +53,9 @@ class BuilderEngine:
         self.admission = services.admission
         self.events = services.events
         self.sessions = services.sessions
+        # The engine's persistent sessions (ISS-27), when it runs them: until their routes and proxy land,
+        # ``sessions`` stays reserved and this is reached from the engine alone (start, stop, tests)
+        self.session_service = services.session_service
         self._own_authenticators = services.own_authenticators  # the deployment's, tried before API keys
         self._resources = resources or contextlib.AsyncExitStack()
         self._stopped = False
@@ -105,6 +108,8 @@ class BuilderEngine:
             await self._require_current_schema()
             if runs_jobs:
                 await self.jobs.recover_interrupted()
+                if self.session_service is not None:  # what a restart left open (ISS-27)
+                    await self.session_service.recover()
                 # what the async worker finds waiting (ISS-26): counted here, before any loop runs, so
                 # the worker's loop reads the queue only while a job waits
                 await self.jobs.worker.count_queue()
@@ -143,6 +148,8 @@ class BuilderEngine:
         # and paid while the streams below are given their time (ISS-26). Running ones carry on.
         self.jobs.worker.close()
         await self.jobs.close_streams()  # before the store closes: open streams drain, then end abandoned
+        if self.session_service is not None:  # open sessions end engine_stopped (ISS-27)
+            await self.session_service.drain()
         self._stop.set()
         await self.jobs.worker.drain()  # running async jobs end or are cancelled, and every end is written
         for task in self._tasks:

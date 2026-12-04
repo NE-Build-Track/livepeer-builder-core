@@ -6,8 +6,8 @@ the newest ``v*`` tag and reports each break:
 
 - an operation the release served and this one does not;
 - a field of a success answer the release sent and this one does not, at any depth (``events.tenant_id``
-  inside a page; an array is looked through), and every field of a success status this one no longer
-  answers;
+  inside a page; an array and a map's values are looked through, and a map's named keys are fields), and
+  every field of a success status this one no longer answers;
 - a request field or a parameter that this one requires and the release did not, at any depth a client
   must send (a required field of a required object).
 
@@ -105,8 +105,11 @@ def walk(
     prefix: str = "",
     depth: int = 0,
 ) -> set[str]:
-    """Every field of ``schema`` at any depth, by its dotted path (an array is looked through). With
-    ``needed_only``, only those a client must send: a required field whose parents are all required."""
+    """Every field of ``schema`` at any depth, by its dotted path (an array is looked through). A map
+    (``additionalProperties``) is looked through too: its values' fields are on its own path, and the keys
+    its ``propertyNames`` names are fields of it (``by_class.fee_eth``, ``by_class.pending``). With
+    ``needed_only``, only those a client must send: a required field whose parents are all required; a
+    map's entries are never that."""
     found: set[str] = set()
     shape = resolved(spec, schema)
     needs = set(shape.get("required", ()))
@@ -117,6 +120,11 @@ def walk(
         found.add(path)
         if depth < 8:  # a schema that holds itself is walked a few levels down, not forever
             found |= walk(spec, field, needed_only=needed_only, prefix=f"{path}.", depth=depth + 1)
+    values = shape.get("additionalProperties")
+    if isinstance(values, dict) and not needed_only and depth < 8:
+        keys = resolved(spec, shape.get("propertyNames")).get("enum", ())
+        found |= {f"{prefix}{key}" for key in keys}
+        found |= walk(spec, values, needed_only=False, prefix=prefix, depth=depth + 1)
     return found
 
 

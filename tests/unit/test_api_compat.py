@@ -147,3 +147,38 @@ def test_the_repository_lists_the_field_inside_the_events_page() -> None:
 
 def test_the_repository_spec_is_compatible_with_its_newest_release() -> None:
     assert compat.main([]) == 0
+
+
+def summary(fees: dict[str, Any], classes: list[str]) -> dict[str, Any]:
+    """A spec whose answer has maps: ``by_class`` (a class to its Fees) and ``by_app`` (an app to such a map)."""
+    by_class = {
+        "type": "object",
+        "propertyNames": {"enum": classes},
+        "additionalProperties": {"$ref": "#/components/schemas/Fees"},
+    }
+    answer = {
+        "type": "object",
+        "properties": {"by_class": by_class, "by_app": {"type": "object", "additionalProperties": by_class}},
+    }
+    return {
+        "paths": {"/v1/costs/summary": {"get": {"responses": {"200": {"content": {"application/json": {"schema": answer}}}}}}},
+        "components": {"schemas": {"Fees": fees}},
+    }  # fmt: skip
+
+
+def test_a_field_removed_from_a_maps_values_or_a_named_key_is_a_break() -> None:
+    """A map's values are walked as an array's items are, their fields on the map's own path, and the keys
+    its ``propertyNames`` names count as fields: ``by_class`` is ``additionalProperties: Fees`` (Cursor,
+    #232)."""
+    fees = {"type": "object", "properties": {"fee_eth": {}, "fee_usd": {}}}
+    fewer = {"type": "object", "properties": {"fee_usd": {}}}
+    classes = ["delivered", "pending"]
+    assert compat.breaks(summary(fees, classes), summary(fewer, classes)) == [
+        "removed response field by_app.fee_eth from GET /v1/costs/summary 200",
+        "removed response field by_class.fee_eth from GET /v1/costs/summary 200",
+    ]
+    assert compat.breaks(summary(fees, classes), summary(fees, ["delivered"])) == [
+        "removed response field by_app.pending from GET /v1/costs/summary 200",
+        "removed response field by_class.pending from GET /v1/costs/summary 200",
+    ]
+    assert compat.breaks(summary(fees, classes), summary(fees, [*classes, "uncertain"])) == []  # a new key

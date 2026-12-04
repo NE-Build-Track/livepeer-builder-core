@@ -13,9 +13,10 @@ from collections.abc import AsyncIterator
 
 import aiohttp
 import pytest
-from aiohttp import web
+from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestServer
 
+from livepeer_builder.adapters import reservation as reservation_module
 from livepeer_builder.adapters.reservation import SdkReservation
 from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.contracts import ProxiedRequest
@@ -52,6 +53,25 @@ async def moved(_: web.Request) -> web.Response:
     raise web.HTTPFound("http://127.0.0.1:1/elsewhere")
 
 
+async def socket(request: web.Request) -> web.WebSocketResponse:
+    """Greets with what it was asked for, echoes every frame, and closes with 4001 when told "bye"."""
+    answer = web.WebSocketResponse(protocols=("chat",))
+    await answer.prepare(request)
+    await answer.send_str(f"hello {request.path_qs} {request.headers.get('X-Custom', 'none')}")
+    async for message in answer:
+        if message.type == WSMsgType.TEXT and message.data == "bye":
+            await answer.close(code=4001)
+        elif message.type == WSMsgType.TEXT and message.data == "quiet":
+            # a close with no status code (RFC 6455 5.5.1), and the connection held: no reply is read
+            await answer._writer.send_frame(b"", WSMsgType.CLOSE)
+            await asyncio.sleep(5)
+            break
+        elif message.type == WSMsgType.TEXT:
+            await answer.send_str(message.data)
+        elif message.type == WSMsgType.BINARY:
+            await answer.send_bytes(message.data)
+
+
 async def seen(request: web.Request) -> web.Response:
     """What reached the app: the request target as sent, and the headers the proxy may have added."""
     calls = request.app[CALLS]
@@ -62,6 +82,11 @@ async def seen(request: web.Request) -> web.Response:
         "cookie": request.headers.get("Cookie"),
     }
     return web.json_response(said, headers={"Set-Cookie": "runner=1; Path=/"})
+
+
+async def hops(request: web.Request) -> web.Response:
+    """Answers a socket's handshake with a redirect to wherever ``to`` names."""
+    raise web.HTTPFound(request.query["to"])
 
 
 async def calls(request: web.Request) -> web.Response:
@@ -97,9 +122,12 @@ async def app_url() -> AsyncIterator[tuple[str, asyncio.Event]]:
     app.router.add_route("*", "/app/echo", echo)
     app.router.add_get("/app/events", events)
     app.router.add_get("/app/moved", moved)
+    app.router.add_get("/app/socket", socket)
+
     app.router.add_route("*", "/app/seen{tail:.*}", seen)
     app.router.add_put("/app/drops", drops_first)
     app.router.add_get("/calls", calls)
+    app.router.add_get("/app/hops", hops)
     app.router.add_get("/app/breaks", breaks_off)
     server = TestServer(app, host="127.0.0.1")
     await server.start_server()
@@ -176,6 +204,67 @@ async def test_an_app_that_cannot_be_reached_is_unavailable_and_not_named() -> N
         await held.forward(ProxiedRequest(method="GET", path="/echo"))
     assert "127.0.0.1" not in str(unavailable.value)
     await held.stop()
+
+
+async def test_a_socket_relays_frames_as_they_are_and_the_apps_close_code(
+    app_url: tuple[str, asyncio.Event],
+) -> None:
+    held = reservation(app_url[0])
+    offered = (("sec-websocket-protocol", "chat, other"), ("x-custom", "yes"))
+    opened = await held.connect(ProxiedRequest(method="GET", path="/socket", query="room=1", headers=offered))
+    assert opened.protocol == "chat"
+    assert await opened.receive() == "hello /app/socket?room=1 yes"
+    await opened.send("text")
+    assert await opened.receive() == "text"
+    await opened.send(b"\x00\x01binary")
+    assert await opened.receive() == b"\x00\x01binary"  # binary stays binary
+    await opened.send("bye")
+    assert await opened.receive() is None and opened.close_code == 4001
+    await held.stop()
+
+
+async def test_an_app_that_closes_with_no_status_code_closed_normally_and_at_once(
+    app_url: tuple[str, asyncio.Event], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A close frame with no status is a normal close, which the relay sends on as 1000 (1005, no status).
+    aiohttp reads its code as 0 and, closing by itself, waited for the app's next close frame until its
+    ws_close timeout, then reported 1006, an internal error (Cursor, #229). The adapter closes the socket
+    itself, keeps the app's word, and waits for the app's answer to its own close a bounded time."""
+    monkeypatch.setattr(reservation_module, "SOCKET_CLOSE_S", 0.2)
+    held = reservation(app_url[0])
+    opened = await held.connect(ProxiedRequest(method="GET", path="/socket"))
+    assert await opened.receive() is not None  # the greeting
+    await opened.send("quiet")
+    async with asyncio.timeout(1):  # never the ten seconds of aiohttp's ws_close
+        assert await opened.receive() is None
+        await opened.close()
+    assert opened.close_code == 1005
+    await held.stop()
+
+
+async def test_a_stop_closes_an_open_socket(app_url: tuple[str, asyncio.Event]) -> None:
+    held = reservation(app_url[0])
+    opened = await held.connect(ProxiedRequest(method="GET", path="/socket"))
+    assert await opened.receive() is not None
+    await held.stop()
+    assert await opened.receive() is None
+    await opened.send("after")  # dropped, not raised
+    with pytest.raises(SessionAppUnavailable):
+        await held.connect(ProxiedRequest(method="GET", path="/socket"))
+
+
+async def test_an_upgrade_the_app_refuses_or_cannot_answer_is_unavailable(
+    app_url: tuple[str, asyncio.Event],
+) -> None:
+    held = reservation(app_url[0])
+    with pytest.raises(SessionAppUnavailable):  # a route with no socket: the app answers 404 to the upgrade
+        await held.connect(ProxiedRequest(method="GET", path="/echo"))
+    await held.stop()
+    gone = reservation("http://127.0.0.1:1/app")
+    with pytest.raises(SessionAppUnavailable) as unavailable:
+        await gone.connect(ProxiedRequest(method="GET", path="/socket"))
+    assert "127.0.0.1" not in str(unavailable.value)
+    await gone.stop()
 
 
 async def said(reply: object) -> dict[str, object]:
@@ -256,3 +345,28 @@ def test_no_header_back_names_where_the_app_runs() -> None:
         ("X-App", "kept"),
     ]
     assert from_app(sent) == (("x-app", "kept"),)
+
+
+async def test_a_socket_follows_no_redirect(app_url: tuple[str, asyncio.Event]) -> None:
+    """The proxy follows no redirect (engine.md), a socket's handshake included: a 3xx to another origin is
+    the app unavailable, and the engine never connects there (Cursor, #229: SSRF through the upgrade)."""
+    reached: list[str] = []
+
+    async def elsewhere(request: web.Request) -> web.Response:
+        reached.append(request.path)
+        return web.Response(text="reached")
+
+    other = web.Application()
+    other.router.add_get("/{tail:.*}", elsewhere)
+    server = TestServer(other, host="127.0.0.1")
+    await server.start_server()
+    try:
+        target = str(server.make_url("/internal"))
+        with pytest.raises(SessionAppUnavailable) as refused:
+            await reservation(app_url[0]).connect(
+                ProxiedRequest(method="GET", path="/hops", query=f"to={target}")
+            )
+    finally:
+        await server.close()
+    assert reached == []
+    assert "127.0.0.1" not in str(refused.value)

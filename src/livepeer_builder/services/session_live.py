@@ -1,4 +1,4 @@
-"""A session this process holds open, and the rules of its clock (ISS-27; docs/contracts/engine.md).
+"""A session this process holds open, the rules of its clock and its traffic (ISS-27; engine.md).
 
 ``services/sessions.py`` opens, watches and ends sessions; this holds what one open session is while it
 lives and when its watcher looks again. Idle counts the caller's traffic through the proxy only: before
@@ -9,10 +9,11 @@ session held by its keepalive alone for long is logged once (agreed by Mike and 
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
-from livepeer_builder.contracts import Attempt, Job, SecretRef, Session, SessionEnding
-from livepeer_builder.protocols import Reservation
+from livepeer_builder.contracts import Attempt, Job, SecretRef, Session, SessionEnding, SessionRelay
+from livepeer_builder.protocols import AppSocket, ProxiedReply, Reservation
 
 _LOG = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ class LiveSession:
     last_activity: float  # on the event loop's clock: when it opened, then its caller's latest traffic
     opened: float = 0.0  # when it opened, on the event loop's clock: max_duration_s counts from here
     in_flight: int = 0  # requests and sockets open through the proxy: they hold it at the node, no idle
+    ended_as: SessionEnding | None = None  # set as it ends, before its sockets close
     closing: asyncio.Event = field(default_factory=asyncio.Event)
     ending: SessionEnding = "closed"  # what a close means: the owner's, or the engine's stop
     used: bool = False  # its caller has sent traffic: until then the setup deadline counts, not idle
@@ -87,3 +89,81 @@ def warn_if_held(live: LiveSession, now: float) -> None:
                 "quiet_s": round(now - live.last_activity),
             },
         )
+
+
+class StreamingReply:
+    """A proxied answer whose end, however it comes, tells the session its request is done."""
+
+    def __init__(self, reply: ProxiedReply, done: Callable[[], None]) -> None:
+        self.status_code = reply.status_code
+        self.headers = reply.headers
+        self._reply = reply
+        self._done: Callable[[], None] | None = done
+
+    async def chunks(self) -> AsyncIterator[bytes]:
+        try:
+            async for chunk in self._reply.chunks():
+                yield chunk
+        finally:
+            self._finish()
+
+    async def aclose(self) -> None:
+        try:
+            await self._reply.aclose()
+        finally:
+            self._finish()
+
+    def _finish(self) -> None:
+        done, self._done = self._done, None
+        if done is not None:
+            done()
+
+
+class RelayedSocket:
+    """A socket to a session's app that counts as traffic: every frame restarts the idle timer, and its
+    close tells the session that one of its requests is done."""
+
+    def __init__(
+        self,
+        socket: AppSocket,
+        done: Callable[[], None],
+        traffic: Callable[[], None],
+        ending: Callable[[], SessionEnding | None],
+        relay: SessionRelay = "verbatim",
+    ) -> None:
+        self._socket = socket
+        self.protocol = socket.protocol
+        self.relay: SessionRelay = relay
+        self._traffic, self._ending = traffic, ending
+        self._done: Callable[[], None] | None = done
+
+    @property
+    def ending(self) -> SessionEnding | None:
+        return self._ending()
+
+    @property
+    def close_code(self) -> int | None:
+        return self._socket.close_code
+
+    async def receive(self) -> str | bytes | None:
+        frame = await self._socket.receive()
+        if frame is None:
+            self._finish()
+        else:
+            self._traffic()
+        return frame
+
+    async def send(self, frame: str | bytes) -> None:
+        self._traffic()
+        await self._socket.send(frame)
+
+    async def close(self) -> None:
+        try:
+            await self._socket.close()
+        finally:
+            self._finish()
+
+    def _finish(self) -> None:
+        done, self._done = self._done, None
+        if done is not None:
+            done()

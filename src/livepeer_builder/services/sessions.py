@@ -21,7 +21,6 @@ import asyncio
 import contextlib
 import functools
 import logging
-from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -58,6 +57,7 @@ from livepeer_builder.protocols import (
     ReservationTransport,
     SessionAddresses,
     SessionRepo,
+    SessionSocket,
 )
 from livepeer_builder.services.admission import AdmissionLimiter
 from livepeer_builder.services.dispatch import Dispatcher
@@ -67,7 +67,15 @@ from livepeer_builder.services.ownership import check_owner, sees_every_actor
 from livepeer_builder.services.paging import after_job
 from livepeer_builder.services.redaction import ManifestRedaction, shown_to_reader
 from livepeer_builder.services.request_identity import request_fingerprint
-from livepeer_builder.services.session_live import LiveSession, is_idle, next_look, traffic, warn_if_held
+from livepeer_builder.services.session_live import (
+    LiveSession,
+    RelayedSocket,
+    StreamingReply,
+    is_idle,
+    next_look,
+    traffic,
+    warn_if_held,
+)
 from livepeer_builder.services.session_opening import Openings, record_open, recover_found
 from livepeer_builder.utils import run_shielded
 
@@ -198,7 +206,25 @@ class SessionService:
         except BaseException:
             self._quiet(live)
             raise
-        return _Streaming(reply, functools.partial(self._quiet, live))
+        return StreamingReply(reply, functools.partial(self._quiet, live))
+
+    async def connect(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> SessionSocket:
+        """A WebSocket to the session's app. Each frame restarts the idle timer, and no idle ending comes
+        while the socket is open; the session's end closes it."""
+        session = await self._owned(actor, Operation.JOBS_RUN, session_id)
+        live = self._live.get(session.id)
+        if live is None:
+            raise NotFound(f"session {session_id} is not open")
+        live.in_flight += 1
+        self.touch(session.id)
+        try:
+            socket = await live.reservation.connect(request)
+        except BaseException:
+            self._quiet(live)
+            raise
+        on_frame = functools.partial(self.touch, session.id)
+        done = functools.partial(self._quiet, live)
+        return RelayedSocket(socket, done, on_frame, lambda: live.ended_as, live.session.relay)
 
     def touch(self, session_id: UUID) -> None:
         """The caller's traffic through the proxy: the idle timer starts again. The engine's keepalive
@@ -393,6 +419,7 @@ class SessionService:
         stops: the SDK's payment loop never stops by itself while the signer skips cycles (ported from
         John's 893b235c), and a stop the orchestrator answers 404 is one it had released. The session
         stays live until its row and its job are written, so a close can try again after a failed write."""
+        live.ended_as = ending  # first: a relayed socket closes with the stop and says why
         await live.reservation.stop()
         await self._attempt_ended(live)  # before the row says closed: else a restart reads it open (#225)
         ended = self._ended(live.session, "closed", ending)
@@ -428,14 +455,17 @@ class SessionService:
 
 def session_job_request(request: SessionRequest) -> JobRequest:
     """The session's job request: what the job records, and what a repeat is compared by. The reserve
-    sends the runner an empty object; the limits and the keepalive path ride along, so a repeat with others
-    is a conflict (the path decides whether idle runs). A request with no path compares as before it."""
+    sends the runner an empty object; the limits, the keepalive path and the relay ride along, so a repeat
+    with others is a conflict (the path decides whether idle runs, the relay is the caller's protocol). A
+    request with no path, relayed verbatim (the default), compares as before either."""
     limits: dict[str, object] = {
         "max_duration_s": request.max_duration_s,
         "idle_timeout_s": request.idle_timeout_s,
     }
     if request.keepalive_path is not None:
         limits["keepalive_path"] = request.keepalive_path
+    if request.relay != "verbatim":
+        limits["relay"] = request.relay
     return JobRequest(
         app=request.app,
         mode="session",
@@ -450,32 +480,5 @@ def opening_session(job: Job, request: SessionRequest) -> Session:
         id=job.id, job_id=job.id, tenant_id=job.tenant_id, actor_id=job.actor_id, app=request.app,
         state="opening", proxy_path=proxy_path(job.id), created_at=job.created_at, opened_at=None,
         closed_at=None, max_duration_s=request.max_duration_s, idle_timeout_s=request.idle_timeout_s,
+        relay=request.relay,
     )  # fmt: skip
-
-
-class _Streaming:
-    """A proxied answer whose end, however it comes, tells the session its request is done."""
-
-    def __init__(self, reply: ProxiedReply, done: Callable[[], None]) -> None:
-        self.status_code = reply.status_code
-        self.headers = reply.headers
-        self._reply = reply
-        self._done: Callable[[], None] | None = done
-
-    async def chunks(self) -> AsyncIterator[bytes]:
-        try:
-            async for chunk in self._reply.chunks():
-                yield chunk
-        finally:
-            self._finish()
-
-    async def aclose(self) -> None:
-        try:
-            await self._reply.aclose()
-        finally:
-            self._finish()
-
-    def _finish(self) -> None:
-        done, self._done = self._done, None
-        if done is not None:
-            done()

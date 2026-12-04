@@ -318,7 +318,7 @@ sequenceDiagram
 ## 10. Persistent session (M4 · ISS-27)
 
 A session is a job that holds one paid reservation (D70). **The engine proxies all session traffic** (D9):
-HTTP and server-sent events today, WebSocket with ISS-27's last slice.
+HTTP, server-sent events and WebSocket, the socket framed by the engine's `start` and `end` frames.
 
 ```mermaid
 sequenceDiagram
@@ -334,6 +334,9 @@ sequenceDiagram
     E-->>C: 201 Session(proxy_path): never app_url or control_url
     C->>E: HTTP / SSE on {proxy_path}/{path} (authenticated every request)
     E->>O: forward to app_url + path, the answer streamed back
+    C->>E: WebSocket upgrade on {proxy_path}/{path}
+    E->>O: ws(s):// app_url + path
+    E-->>C: {type: start}, then the app's frames and the caller's, unchanged, then {type: end, reason}
     C->>E: close, idle, max_duration, release or stop → stop funding, POST control_url/stop, job succeeded
 ```
 

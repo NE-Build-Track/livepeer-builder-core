@@ -132,6 +132,7 @@ only and spell it out rather than use this shorthand.
 | `start`, `stop` | The lifecycle of an embedded engine. `lpb serve` starts and stops the service's own |
 | `discovery.candidates` | Internal: the runners a job may be sent to, after the job service's own policy check |
 | `keys.bootstrap_admin` | The first admin key, issued by `lpb bootstrap-admin` on the host, never over the network |
+| `sessions.connect` | The WebSocket on `{proxy_path}/{path}` (ISS-27), which OpenAPI does not describe: `jobs.run`, the session's own actor; a refused upgrade is answered with its problem ([engine.md](engine.md#persistent-sessions)) |
 | `payments.get_actor` | The engine's record of an actor's allocation, with no provider call: an embedded application's read. Over REST the allocation route answers the record with its amounts (`payments.get_allocation`) |
 
 ## Breaking changes

@@ -48,6 +48,11 @@ def envelope(**endpoints: dict[str, object]) -> str:
         (json.dumps({"keepalive": 20}), None, None),
         (json.dumps({"protocol": "x"}), None, None),
         ("not json", None, None),
+        (
+            "[" * 10_000 + "]" * 10_000,
+            None,
+            None,
+        ),  # nested past what the decoder reads: no declaration (#224)
         ("[]", None, None),
         (None, None, None),
     ],

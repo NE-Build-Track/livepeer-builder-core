@@ -432,11 +432,11 @@ class SessionService:
         stays live until its row and its job are written, so a close can try again after a failed write."""
         live.ended_as = ending  # first: a relayed socket closes with the stop and says why
         await live.reservation.stop()
+        await self._attempt_ended(live)  # before the row says closed: else a restart reads it open (#225)
         ended = self._ended(live.session, "closed", ending)
         await self._sessions.save_session(ended, None)
         with contextlib.suppress(Exception):
             await self._addresses.forget(live.secret)
-        await self._attempt_ended(live)
         await self._dispatcher.finish(live.job, "succeeded", None, None, live.attempts)
         self._live.pop(live.session.id, None)
         _LOG.info("session ended", extra={"event": "sessions.ended", "session_id": str(live.session.id)})

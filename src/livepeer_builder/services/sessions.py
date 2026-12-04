@@ -50,6 +50,7 @@ from livepeer_builder.protocols import (
 )
 from livepeer_builder.services.admission import AdmissionLimiter
 from livepeer_builder.services.dispatch import Dispatcher
+from livepeer_builder.services.evidence import with_evidence
 from livepeer_builder.services.operations import claim_operation, never_reached_a_runner
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
 from livepeer_builder.services.request_identity import request_fingerprint
@@ -359,10 +360,21 @@ class SessionService:
         await self._sessions.save_session(ended, None)
         with contextlib.suppress(Exception):
             await self._addresses.forget(live.secret)
+        await self._attempt_ended(live)
         await self._dispatcher.finish(live.job, "succeeded", None, None, live.attempts)
         self._live.pop(live.session.id, None)
         _LOG.info("session ended", extra={"event": "sessions.ended", "session_id": str(live.session.id)})
         return ended
+
+    async def _attempt_ended(self, live: _Live) -> None:
+        """The reserving attempt ends with its session, with what the session paid: it stays in flight
+        while the session is open, so a restart resolves an open session as interrupted and maybe paid, not
+        as a lost final save (Cursor, #225)."""
+        held = live.reservation
+        live.attempts[-1] = with_evidence(live.attempts[-1], held.manifest_ids, held.payment_sent).model_copy(
+            update={"outcome": "succeeded", "ended_at": self._clock.now()}
+        )
+        await self._store.finish_attempt(live.attempts[-1])
 
     async def _owned(self, actor: ActorContext, operation: Operation, session_id: UUID) -> Session:
         """A session the caller may act on; another actor's, or none, is ``NotFound`` (D44)."""

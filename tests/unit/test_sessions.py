@@ -94,10 +94,17 @@ async def test_a_session_opens_on_a_persistent_runner_and_its_job_holds_the_rese
     session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
     assert (session.state, session.proxy_path) == ("open", f"/v1/sessions/{session.id}/app")
     job = await engine.jobs.get(ALICE, session.job_id)
-    assert (job.mode, job.state, [a.outcome for a in job.attempts]) == ("session", "running", ["succeeded"])
+    # the reserving attempt is in flight while the session is open, and ends with it (Cursor, #225)
+    assert (job.mode, job.state, [a.outcome for a in job.attempts]) == ("session", "running", ["in_flight"])
     assert job.attempts[0].sessions[0].manifest_id == "manifest-1"  # the payment evidence, as a job's
     shown = session.model_dump_json() + job.model_dump_json()
     assert held.app_url not in shown and held.control_url not in shown  # P2: never on a record
+    await engine.session_service.close(ALICE, session.id)
+    ended = await engine.jobs.get(ALICE, session.job_id)
+    assert (ended.state, [a.outcome for a in ended.attempts]) == ("succeeded", ["succeeded"])
+    assert (
+        ended.attempts[0].ended_at is not None and ended.attempts[0].sessions[0].manifest_id == "manifest-1"
+    )
     assert transport.calls == [(persistent().url, transport.calls[0][1])]
 
 
@@ -164,7 +171,7 @@ async def test_a_reserve_refused_after_signing_fails_over_to_another_orchestrato
     )
     session = await engine.session_service.open(ALICE, SessionRequest(app=APP))
     job = await engine.jobs.get(ALICE, session.job_id)
-    assert [a.outcome for a in job.attempts] == ["refused", "succeeded"]
+    assert [a.outcome for a in job.attempts] == ["refused", "in_flight"]  # until the session ends
     assert len({url for url, _ in transport.calls}) == 2
 
 
@@ -294,6 +301,9 @@ async def test_a_restart_stops_what_it_finds_open_from_the_stored_address(make_e
     assert (recovered.state, recovered.ending) == ("closed", "interrupted")
     job = await later.jobs.get(ALICE, session.job_id)
     assert (job.state, job.failure and job.failure.kind) == ("uncertain", "interrupted")  # it had paid
+    # an open session is in progress, not a lost final save: its attempt is in flight until it ends
+    failure = job.failure and job.failure.reason
+    assert (failure, job.category, job.recovery) == ("restart", "execution", "check")  # Cursor, #225
 
 
 async def test_another_actors_session_is_not_found_and_an_admin_lists_every_actors(

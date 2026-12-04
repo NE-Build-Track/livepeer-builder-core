@@ -202,6 +202,24 @@ async def test_a_repeated_open_answers_the_same_session_and_another_request_is_a
         await engine.jobs.run(ALICE, JobRequest(app=APP, mode="session"))
 
 
+async def test_a_repeat_with_another_keepalive_path_is_a_conflict(make_engine: EngineFactory) -> None:
+    """The keepalive path decides whether idle runs, so it is part of what a repeat is compared by: either
+    way round, another path under the same operation_ref is a conflict, never the first session handed
+    back (Cursor, #225)."""
+    engine, _ = await session_engine(make_engine, [ScriptedReservation(), ScriptedReservation()])
+    held = SessionRequest(app=APP, operation_ref="held", keepalive_path="/healthz")
+    await engine.session_service.open(ALICE, held)
+    for other in (None, "/ping"):
+        with pytest.raises(OperationConflict):
+            await engine.session_service.open(ALICE, held.model_copy(update={"keepalive_path": other}))
+    await engine.session_service.open(ALICE, SessionRequest(app=APP, operation_ref="bare"))
+    with pytest.raises(OperationConflict):
+        await engine.session_service.open(
+            ALICE, SessionRequest(app=APP, operation_ref="bare", keepalive_path="/healthz")
+        )
+    assert await engine.session_service.open(ALICE, held) is not None  # the same request is a repeat
+
+
 async def test_a_close_stops_the_reservation_once_and_ends_the_job(make_engine: EngineFactory) -> None:
     held = ScriptedReservation()
     engine, _ = await session_engine(

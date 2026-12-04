@@ -420,8 +420,14 @@ def _warn_if_held(live: _Live, now: float) -> None:
 
 def _as_job(request: SessionRequest) -> JobRequest:
     """The session's job request: what the job records, and what a repeat is compared by. The reserve
-    sends the runner an empty object; the limits ride along, so a repeat with others is a conflict."""
-    limits = {"max_duration_s": request.max_duration_s, "idle_timeout_s": request.idle_timeout_s}
+    sends the runner an empty object; the limits and the keepalive path ride along, so a repeat with others
+    is a conflict (the path decides whether idle runs). A request with no path compares as before it."""
+    limits: dict[str, object] = {
+        "max_duration_s": request.max_duration_s,
+        "idle_timeout_s": request.idle_timeout_s,
+    }
+    if request.keepalive_path is not None:
+        limits["keepalive_path"] = request.keepalive_path
     return JobRequest(
         app=request.app,
         mode="session",

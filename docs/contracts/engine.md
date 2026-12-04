@@ -1118,8 +1118,10 @@ included, reads a session job's `attempts[].sessions[].manifest_id` as a keyed h
 (`hmac-sha256:` and 32 hex digits): the same for the same manifest, so attempts line up, and of no use to
 reach the session. The credentials that read every actor's records (an admin of the engine or of the
 tenant, and an auditor) read it raw, to reconcile costs. It holds for every answer that carries the job:
-`jobs.get`, `jobs.list_jobs`, a cancel or a result refused with the job, and a problem body's `job`
-(`JobFailed`, `OperationConflict`, ...). The store keeps it raw, for cost sync. The key is derived from
+`jobs.get`, `jobs.list_jobs`, a cancel or a result refused with the job, and the problem bodies that
+carry a `job`: `job_failed`, `operation_exists`, `operation_in_progress`, `job_not_finished`,
+`job_not_queued` and `result_expired`. `operation_conflict`'s body carries none, only the
+`Livepeer-Job-Id` header. The store keeps it raw, for cost sync. The key is derived from
 `LPB_SECRET_KEY`; without one it is random per process, so a hash changes at a restart. The attempt's
 `runner_url` is the runner's discovery address, never a session address. Jobs of other modes are shown as
 stored.

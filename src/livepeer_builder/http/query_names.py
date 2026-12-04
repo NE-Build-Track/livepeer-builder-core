@@ -72,6 +72,7 @@ class EngineRoute(APIRoute):
     it declares, read from its handler and its dependencies."""
 
     query_names: frozenset[str]
+    passes_query: bool = False  # the query is another server's, as the session proxy's (ISS-27)
 
     def __init__(
         self,
@@ -81,6 +82,10 @@ class EngineRoute(APIRoute):
         dependencies: Sequence[params.Depends] | None = None,
         **rest: Any,
     ) -> None:
+        if getattr(endpoint, _PASSES_QUERY, False):
+            super().__init__(path, endpoint, dependencies=dependencies, **rest)
+            self.query_names, self.passes_query = frozenset(), True
+            return
         declared: set[str] = set()  # filled below: the route's parameters are known once it is built
         check = _declared_names_only(declared)
         super().__init__(path, endpoint, dependencies=[*(dependencies or []), Depends(check)], **rest)
@@ -100,6 +105,16 @@ class EngineRoute(APIRoute):
                 _SENT.reset(sent)
 
         return read_once
+
+
+_PASSES_QUERY = "_livepeer_builder_passes_query"
+
+
+def passes_its_query[Endpoint: Callable[..., Any]](endpoint: Endpoint) -> Endpoint:
+    """Mark a route of the engine whose query is not its own: it is handed on whole, as the session
+    proxy hands it to the session's app (ISS-27). Such a route declares no query name and refuses none."""
+    setattr(endpoint, _PASSES_QUERY, True)
+    return endpoint
 
 
 # The values of each query name of the request being answered, in the order the names were first sent.

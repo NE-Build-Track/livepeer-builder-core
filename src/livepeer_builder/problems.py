@@ -40,6 +40,7 @@ from livepeer_builder.errors import (
     ProviderUnavailable,
     ResultExpired,
     SecretReferenceNotKept,
+    SessionAppUnavailable,
 )
 
 PROBLEM_CONTENT_TYPE = "application/problem+json"
@@ -90,6 +91,7 @@ _TITLES = {
     "cursor_mismatch": "Cursor refused",
     "secret_reference_not_kept": "Secret reference not kept",
     "no_capacity": "No capacity",
+    "session_app_unavailable": "Session app unavailable",
     "not_implemented": "Not implemented",
     "internal": "Internal error",
 }
@@ -102,6 +104,7 @@ _SIMPLE: tuple[tuple[type[EngineError], int, str], ...] = (
     (NotProvisioned, 402, "not_provisioned"),
     (IdentityUnavailable, 503, "identity_unavailable"),  # before its parent: the title is not a payment
     (ProviderUnavailable, 503, "provider_unavailable"),
+    (SessionAppUnavailable, 502, "session_app_unavailable"),
 )
 # A boundary error whose recovery is retry asks the caller to come back. A job's wait is its own.
 _RETRY_AFTER = {"provider_unavailable": "5", "identity_unavailable": "5"}
@@ -120,6 +123,7 @@ BOUNDARY: dict[str, tuple[FailureCategory, Recovery]] = {
     "provider_unavailable": ("payment", "retry"),
     "provider_outcome_unknown": ("payment", "check"),
     "runner_list_unread": ("capacity", "retry"),
+    "session_app_unavailable": ("execution", "retry"),
 }
 # The errors about one job, answered with the job and a code of their own (ISS-26).
 _ABOUT_A_JOB: tuple[tuple[type[JobNotFinished | JobNotQueued | ResultExpired], int, str], ...] = (

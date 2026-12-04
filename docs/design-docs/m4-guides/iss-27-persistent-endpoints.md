@@ -190,13 +190,13 @@ Open
 [ ] signer refusal: job failed, unpaid, no failover
 [ ] reply missing session_id/app_url/control_url after payment: stop sent, failed_after_payment
 [ ] session admission full: NoCapacity before any request; job slots unaffected
-[ ] repeated operation_ref returns the existing Session (200, Idempotent-Replayed); a different body is 409
+[x] repeated operation_ref returns the existing Session (200, Idempotent-Replayed); a different body is 409
 Traffic
-[ ] HTTP call through proxy_path reaches app_url+path; body and allowed headers pass, Livepeer-* do not
-[ ] SSE through proxy_path arrives chunk by chunk
+[x] HTTP call through proxy_path reaches app_url+path; body and allowed headers pass, Livepeer-* do not
+[x] SSE through proxy_path arrives chunk by chunk
 [ ] WebSocket relay: binary and text frames both ways, unchanged; runner close code reaches the client
 [ ] WebSocket relay: the first frame is the engine's start frame and the last is its end frame (Q2)
-[ ] another actor's proxy_path is 404; a revoked key mid-session is refused on the next request
+[x] another actor's proxy_path is 404; a revoked key mid-session is refused on the next request
 Funding and endings
 [ ] renewals continue while open; no evidence write per renewal
 [ ] renewal 404: ending released, job succeeded, client socket closed with the ending
@@ -211,7 +211,7 @@ Cost
 [ ] JobCost pending while open; projected after close
 [ ] several Batteries payment sessions for one manifest still match (built only if a live run shows the split, Q7)
 Parity
-[ ] FakeEngine sessions match every row above that the facade exposes
+[x] FakeEngine sessions match every row above that the facade exposes
 ```
 
 **Gears.** Obvious Implementation for routes and limits; Triangulate the ending classification.

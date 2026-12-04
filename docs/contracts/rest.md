@@ -60,7 +60,15 @@ Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITE
 | `POST /v1/costs/sync` | `costs.sync_now` | `admin.costs` | 200 `SyncReport` | `provider_unavailable`, `provider_error`, `cursor_mismatch` |
 | `GET /v1/allowance` | `payments.allowance` | `costs.read` | 200 `Allowance` | `not_found`, `provider_unavailable`, `provider_rejected`, `provider_error` |
 | `GET /v1/events` | `events.after` | `events.read` | 200 `EventPage` (ISS-46) | `not_implemented` until ISS-46 |
-| `POST /v1/sessions` | `sessions.open` | `jobs.run` | 201 `Session` (ISS-27) | `not_implemented` until ISS-27 |
+| `POST /v1/sessions` | `sessions.open` | `jobs.run` | 201 `Session`; 200 with `Idempotent-Replayed` for a repeat (ISS-27) | `job_failed`, `operation_conflict`, `no_capacity`, `invalid_request` |
+| `GET /v1/sessions` | `sessions.list_sessions` | `jobs.read` | 200 `Session[]`, newest first; *paged* | `invalid_cursor` |
+| `GET /v1/sessions/{session_id}` | `sessions.get` | `jobs.read` | 200 `Session` | `not_found` |
+| `POST /v1/sessions/{session_id}/close` | `sessions.close` | `jobs.run` | 200 `Session`, as it ended | `not_found` |
+| `GET /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed | `not_found`, `session_app_unavailable`, `invalid_request` |
+| `POST /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed | `not_found`, `session_app_unavailable`, `invalid_request` |
+| `PUT /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed | `not_found`, `session_app_unavailable`, `invalid_request` |
+| `PATCH /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed | `not_found`, `session_app_unavailable`, `invalid_request` |
+| `DELETE /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed | `not_found`, `session_app_unavailable`, `invalid_request` |
 | `GET /v1/keys` | `keys.list_keys` | `admin.read` | 200 `AccessKey[]` | |
 | `POST /v1/keys` | `keys.issue` | `admin.keys` | 201 `IssuedKey` | `operation_conflict`, `invalid_request` |
 | `GET /v1/keys/{key_id}` | `keys.get` | `admin.read` | 200 `AccessKey` | `not_found` |
@@ -124,7 +132,6 @@ only and spell it out rather than use this shorthand.
 | `start`, `stop` | The lifecycle of an embedded engine. `lpb serve` starts and stops the service's own |
 | `discovery.candidates` | Internal: the runners a job may be sent to, after the job service's own policy check |
 | `keys.bootstrap_admin` | The first admin key, issued by `lpb bootstrap-admin` on the host, never over the network |
-| `sessions.close` | ISS-27 adds its route with the session routes |
 | `payments.get_actor` | The engine's record of an actor's allocation, with no provider call: an embedded application's read. Over REST the allocation route answers the record with its amounts (`payments.get_allocation`) |
 
 ## Breaking changes

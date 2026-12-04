@@ -121,6 +121,7 @@ def test_every_marked_function_is_asked_by_keyword() -> None:
     assert set(MARKED) == {
         "mount_work_routes",
         "add_job_handle_routes",
+        "add_session_routes",
         "mount_clearinghouse_admin_routes",
         "mount_runner_list_routes",
         "mount_tenant_routes",

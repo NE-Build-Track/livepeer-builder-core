@@ -2,8 +2,8 @@
 
 FastAPI reads a whole body into memory before it validates anything, so the limit sits in front of the
 app: a declared ``Content-Length`` over it is refused at once, and a body streamed without one is cut off
-when the bytes received pass it. Only ``/v1/`` is limited; routes an operator adds elsewhere, and a
-persistent endpoint's proxy, carry traffic whose limits are their own.
+when the bytes received pass it. Only ``/v1/`` is limited, a session's proxy too (ISS-27), whose body is
+read whole before it is sent on; routes an operator adds elsewhere carry traffic whose limits are their own.
 """
 
 from fastapi import FastAPI, HTTPException, Request

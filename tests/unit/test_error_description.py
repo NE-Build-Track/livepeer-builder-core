@@ -47,6 +47,7 @@ from livepeer_builder.errors import (
     ResultExpired,
     RunnerCallError,
     SecretReferenceNotKept,
+    SessionAppUnavailable,
     UnsupportedForBackend,
 )
 from livepeer_builder.http import create_app
@@ -201,6 +202,9 @@ CASES = [
     case(IdentityUnavailable("keys"), 503, "identity_unavailable", retry_after="5", category="access", recovery="retry"),
     case(ProviderUnavailable("away"), 503, "provider_unavailable", retry_after="5", category="payment", recovery="retry"),
     case(ProviderOutcomeUnknown("lost the answer"), 503, "provider_outcome_unknown", category="payment", recovery="check"),
+    case(  # a session's app beyond the proxy (ISS-27): the session stays open, so sending again may work
+        SessionAppUnavailable("unreached"), 502, "session_app_unavailable", category="execution", recovery="retry"
+    ),
     case(ProviderError(409, "conflict at the provider"), 409, "provider_rejected"),  # 400, 404, 409, 422 pass
     case(ProviderError(418, "odd answer"), 502, "provider_error"),
     case(RunnerCallError("refused", "https://runner.example/x", payment_sent=False), 500, "internal"),

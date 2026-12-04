@@ -1,0 +1,204 @@
+"""ISS-27, slice 4b: persistent sessions over REST, and their proxy (``http/sessions.py``).
+
+An actor opens a session (201, or 200 with ``Idempotent-Replayed`` for a repeat), reads, lists and closes
+it, and uses it through ``{proxy_path}/{path}``: the app receives the path, the query, the body and the
+caller's headers less its credentials and ``Livepeer-*``; the caller receives the app's status, headers
+and body, streamed, less any header that may name the runner's address (P2). Every request is
+authenticated and owned: another actor's session is 404, and a key revoked mid-session is refused at once.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+
+import httpx
+import pytest
+
+from livepeer_builder import EngineSupply
+from livepeer_builder.contracts import ActorContext
+from livepeer_builder.errors import SessionAppUnavailable
+from livepeer_builder.http import create_app
+from livepeer_builder.runtime import BuilderEngine
+from livepeer_builder.testing import (
+    MemorySecretStore,
+    ScriptedReply,
+    ScriptedReservation,
+    ScriptedReservations,
+)
+from tests.conftest import EngineFactory, allot
+from tests.unit.test_sessions import ALICE, APP, BOB, persistent
+
+OPERATOR = ActorContext(actor_id="operator", credential_kind="clearinghouse_admin")
+
+
+@dataclass
+class Served:
+    client: httpx.AsyncClient
+    engine: BuilderEngine
+    held: list[ScriptedReservation]
+    alice: dict[str, str]
+    bob: dict[str, str]
+    alice_key: str
+
+
+@pytest.fixture
+async def served(make_engine: EngineFactory) -> AsyncIterator[Served]:
+    held = [ScriptedReservation(session_id=f"s-{n}") for n in range(4)]
+    transport = ScriptedReservations(reservations=list(held))
+    supply = EngineSupply(transport=transport, secret_store=MemorySecretStore())
+    engine = await make_engine((persistent(),), supply=supply)
+    await allot(engine, ALICE, BOB)
+    assert engine.keys is not None
+    alice = await engine.keys.issue(OPERATOR, kind="actor", actor_id="alice", operation_ref="key-alice")
+    bob = await engine.keys.issue(OPERATOR, kind="actor", actor_id="bob", operation_ref="key-bob")
+    app = create_app(engine, manage_lifecycle=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
+        yield Served(
+            client, engine, held,
+            {"Authorization": f"Bearer {alice.token}"}, {"Authorization": f"Bearer {bob.token}"}, alice.key.key_id,
+        )  # fmt: skip
+
+
+async def opened(served: Served, **body: object) -> dict[str, object]:
+    answer = await served.client.post("/v1/sessions", json={"app": APP, **body}, headers=served.alice)
+    assert answer.status_code == 201, answer.text
+    return answer.json()  # type: ignore[no-any-return]
+
+
+async def test_a_session_is_opened_read_listed_and_closed_over_rest(served: Served) -> None:
+    client, alice = served.client, served.alice
+    first = await client.post("/v1/sessions", json={"app": APP, "operation_ref": "live"}, headers=alice)
+    assert first.status_code == 201
+    session = first.json()
+    assert first.headers["location"] == f"/v1/sessions/{session['id']}"
+    assert first.headers["livepeer-job-id"] == session["job_id"]
+    again = await client.post("/v1/sessions", json={"app": APP, "operation_ref": "live"}, headers=alice)
+    assert (again.status_code, again.headers["idempotent-replayed"], again.json()) == (200, "true", session)
+    changed = {"app": APP, "operation_ref": "live", "idle_timeout_s": 5}
+    conflict = await client.post("/v1/sessions", json=changed, headers=alice)
+    assert (conflict.status_code, conflict.json()["code"]) == (409, "operation_conflict")
+
+    second = await opened(served)
+    assert (await client.get(f"/v1/sessions/{session['id']}", headers=alice)).json() == session
+    assert (await client.get(f"/v1/sessions/{session['id']}", headers=served.bob)).status_code == 404
+    page = await client.get("/v1/sessions", params={"limit": 1}, headers=alice)
+    assert len(page.json()) == 1 and 'rel="next"' in page.headers["link"]
+    rest = await client.get(page.links["next"]["url"], headers=alice)
+    listed = [item["id"] for item in page.json() + rest.json()]
+    assert sorted(listed) == sorted([session["id"], second["id"]])  # newest first, none twice
+    assert (await client.get("/v1/sessions", headers=served.bob)).json() == []
+
+    closed = await client.post(f"/v1/sessions/{session['id']}/close", headers=alice)
+    assert (closed.status_code, closed.json()["state"], closed.json()["ending"]) == (200, "closed", "closed")
+    job = await client.get(f"/v1/jobs/{session['job_id']}", headers=alice)
+    assert (job.json()["mode"], job.json()["state"]) == ("session", "succeeded")
+
+
+async def test_the_proxy_hands_the_app_the_request_and_the_caller_its_answer(served: Served) -> None:
+    session = await opened(served)
+    sent = await served.client.post(
+        f"{session['proxy_path']}/run/it?lang=en&lang=fr",
+        content=b'{"audio": 1}',
+        headers={
+            **served.alice,
+            "Content-Type": "application/json",
+            "X-Custom": "yes",
+            "Livepeer-Payment": "x",
+        },
+    )
+    assert (sent.status_code, sent.content, sent.headers["content-type"]) == (
+        200,
+        b'{"audio": 1}',
+        "application/json",
+    )
+    (received,) = served.held[0].forwarded
+    assert (received.method, received.path, received.query) == ("POST", "/run/it", "lang=en&lang=fr")
+    names = dict(received.headers)
+    assert names["x-custom"] == "yes" and "authorization" not in names and "livepeer-payment" not in names
+
+    served.held[0].replies.append(
+        ScriptedReply(
+            status_code=404,
+            headers=(("content-type", "text/plain"), ("location", "https://orch.example/s"), ("x-app", "1")),
+            parts=(b"no such route",),
+        )
+    )
+    missing = await served.client.get(f"{session['proxy_path']}/nope", headers=served.alice)
+    assert (missing.status_code, missing.text, missing.headers["x-app"]) == (404, "no such route", "1")
+    assert "location" not in missing.headers  # the app's own 404, and no address with it (P2)
+    root = await served.client.get(f"{session['proxy_path']}/", headers=served.alice)
+    assert root.status_code == 200 and served.held[0].forwarded[-1].path == "/"
+
+
+async def test_an_event_stream_is_streamed_back(served: Served) -> None:
+    session = await opened(served)
+    stream = ScriptedReply(
+        headers=(("content-type", "text/event-stream"),), parts=(b"data: 1\n\n", b"data: 2\n\n")
+    )
+    served.held[0].replies.append(stream)
+    async with served.client.stream("GET", f"{session['proxy_path']}/events", headers=served.alice) as answer:
+        assert answer.headers["content-type"] == "text/event-stream"
+        assert b"".join([chunk async for chunk in answer.aiter_bytes()]) == b"data: 1\n\ndata: 2\n\n"
+
+
+async def test_the_proxy_answers_for_itself_only_before_the_app_does(served: Served) -> None:
+    session = await opened(served)
+    app = session["proxy_path"]
+    assert (await served.client.get(f"{app}/x", headers=served.bob)).status_code == 404  # not bob's
+    bad = await served.client.get(f"{app}/a/%2e%2e/b", headers=served.alice)
+    assert (bad.status_code, bad.json()["code"]) == (400, "invalid_request")
+    served.held[0].replies.append(SessionAppUnavailable("the session's app could not be reached (OSError)"))
+    down = await served.client.get(f"{app}/x", headers=served.alice)
+    assert (down.status_code, down.json()["code"]) == (502, "session_app_unavailable")
+    await served.client.post(f"/v1/sessions/{session['id']}/close", headers=served.alice)
+    gone = await served.client.get(f"{app}/x", headers=served.alice)
+    assert (gone.status_code, gone.json()["code"]) == (404, "not_found")
+
+
+async def test_a_key_revoked_mid_session_is_refused_on_the_next_request(served: Served) -> None:
+    session = await opened(served)
+    assert (await served.client.get(f"{session['proxy_path']}/x", headers=served.alice)).status_code == 200
+    assert served.engine.keys is not None
+    await served.engine.keys.revoke(OPERATOR, served.alice_key)
+    refused = await served.client.get(f"{session['proxy_path']}/x", headers=served.alice)
+    assert refused.status_code == 401
+    assert len(served.held[0].forwarded) == 1  # nothing more reached the app
+
+
+async def raw_get(app: object, path: str, headers: dict[str, str]) -> list[dict[str, object]]:
+    """GET ``path`` straight through ASGI, as uvicorn speaks it, recording every message the app sends."""
+    sent: list[dict[str, object]] = []
+    asked = False
+
+    async def receive() -> dict[str, object]:
+        nonlocal asked
+        if not asked:
+            asked = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()  # the caller stays: the response is cancelled only by its own end
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, object]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
+        "method": "GET", "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"",
+        "root_path": "", "client": ("127.0.0.1", 1), "server": ("engine", 80),
+        "headers": [(b"host", b"engine"), *((k.lower().encode(), v.encode()) for k, v in headers.items())],
+    }  # fmt: skip
+    await app(scope, receive, send)  # type: ignore[operator]
+    return sent
+
+
+async def test_an_answer_the_app_broke_off_is_cut_off_and_not_closed(served: Served) -> None:
+    """The app dropped its connection mid-answer: the caller's transfer ends without its closing message, so
+    it is visibly incomplete, as a job stream's is, and not a short body that looks finished."""
+    session = await opened(served)
+    served.held[0].replies.append(ScriptedReply(parts=(b"half", SessionAppUnavailable("broke off"))))
+    sent = await raw_get(
+        create_app(served.engine, manage_lifecycle=False), f"{session['proxy_path']}/x", served.alice
+    )
+    bodies = [m for m in sent if m["type"] == "http.response.body"]
+    assert [m["body"] for m in bodies] == [b"half"]
+    assert all(m["more_body"] for m in bodies)

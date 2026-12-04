@@ -29,6 +29,7 @@ from livepeer_builder.services.operations import retry_of
 from livepeer_builder.services.ownership import check_owner, job_resource, sees_every_actor
 from livepeer_builder.services.paging import after_job
 from livepeer_builder.services.policy import DefaultPolicy
+from livepeer_builder.services.redaction import ManifestRedaction
 from livepeer_builder.services.request_identity import request_fingerprint
 from livepeer_builder.services.usage_reports import usage_to_store
 from livepeer_builder.testing.fake_async import RESULT_LOCATION, FakeQueue, scripted_failure
@@ -73,7 +74,8 @@ class FakeJobs(FakeQueue):
         self.requests: list[tuple[ActorContext, JobRequest]] = []
         self.usage_reports: list[tuple[UUID, dict[str, int]]] = []
         self.streaming: FakeStreaming | None = FakeStreaming(self) if streaming else None
-        self._discovery = discovery
+        self.discovery = discovery
+        self.redaction = ManifestRedaction()  # what a reader sees of a session job (ISS-27, P2)
         self.policy = DefaultPolicy()  # the engine's default policy and answer rule (D44)
         self._jobs: dict[UUID, Job] = {}
         self._results: dict[UUID, Reply] = {}  # the stored results of async jobs (ISS-26)
@@ -85,11 +87,13 @@ class FakeJobs(FakeQueue):
         self.policy.check(actor, Operation.JOBS_RUN)  # first, as the engine's _admit_request
         if request.mode == "async":  # then the mode, as the engine: an async job is queued with submit
             raise InvalidRequest('mode="async" is queued with jobs.submit; jobs.run and a stream wait')
+        if request.mode == "session":  # as the engine (ISS-27)
+            raise InvalidRequest("a session is opened with sessions.open (POST /v1/sessions), not as a job")
         if request.path and not request.path.startswith("/"):  # then the path, as the engine (#113, C3)
             raise InvalidRequest("path must start with '/'")
         self.requests.append((actor, request))
         self._check_operation(actor, request)
-        listed = self._discovery.candidates(request.app)
+        listed = self.discovery.candidates(request.app)
         if listed and not job_runners(listed):  # as the engine, before any attempt (ISS-27, P1)
             failure = Failure(kind="no_offering", message=persistent_only(request.app), payment_sent=False)
             raise JobFailed(self.record(actor, request, "failed", failure))
@@ -166,7 +170,7 @@ class FakeJobs(FakeQueue):
         """One attempt on the first runner for the app that takes jobs, or none for a failure before
         dispatch. A persistent runner takes no job, as in the engine (ISS-27, P1)."""
         dispatched = failure is None or failure.kind not in NOT_DISPATCHED
-        used = job_runners(self._discovery.candidates(app))[:1] if dispatched else []
+        used = job_runners(self.discovery.candidates(app))[:1] if dispatched else []
         outcome, status = _outcome(state, failure), _status(reply, failure)
         answered = failure is None or outcome == "succeeded"  # also an answer the engine did not keep
         sessions = (SignedSession(manifest_id="manifest-1"),) if answered else ()
@@ -256,7 +260,19 @@ class FakeJobs(FakeQueue):
     async def get(  # NOSONAR - async by protocol (JobsApi); the fake awaits nothing
         self, actor: ActorContext, job_id: UUID
     ) -> Job:
-        return self.owned(actor, Operation.JOBS_READ, job_id)
+        return self.shown(actor, self.owned(actor, Operation.JOBS_READ, job_id))
+
+    def shown(self, actor: ActorContext, job: Job) -> Job:
+        """``job`` as ``actor`` reads it: a session job's manifests hashed for an actor, as the engine."""
+        return self.redaction.job(actor, job)
+
+    def keep(self, job: Job) -> Job:
+        """Store ``job`` as it is now (the FakeEngine's sessions keep their jobs here)."""
+        self._jobs[job.id] = job
+        return job
+
+    def held(self, job_id: UUID) -> Job:
+        return self._jobs[job_id]
 
     def owned(self, actor: ActorContext, operation: Operation, job_id: UUID) -> Job:
         """The engine's answer rule (D44): permission (403), then ownership (404)."""
@@ -296,7 +312,7 @@ class FakeJobs(FakeQueue):
             mine = [
                 job for job in mine if (job.created_at, str(job.id)) < (anchor.created_at, str(anchor.id))
             ]
-        return mine[:limit]
+        return [self.shown(actor, job) for job in mine[:limit]]
 
     def in_scope(self, tenant_id: str, actor_id: str | None) -> list[Job]:
         """The jobs of one tenant, and of one actor when given: what an admin or an actor sees."""

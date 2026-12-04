@@ -6,16 +6,58 @@ A test opts in by supplying it as the engine's transport: the engine then opens 
 to the engine's recorder as the real reserve does before its paid request (D54), or a ``RunnerCallError``
 the reserve raises. A reservation's funding runs until the test ends it (``release``, ``stop_funding``)
 or the engine stops it.
+
+A reservation's ``forward`` answers each proxied request with the next of its ``replies``, or with an
+echo when none is left: status 200, the request's body and content type. ``forwarded`` records what the
+app received. A ``ScriptedReply`` with ``held`` set keeps streaming until the test sets it or the
+reservation is stopped, as a server-sent event stream does.
 """
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
-from livepeer_builder.contracts import CallTimings, Runner
-from livepeer_builder.errors import RunnerCallError
+from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner
+from livepeer_builder.contracts.sessions import from_app
+from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd, OnSigned
 from livepeer_builder.testing.fakes import ScriptedStreamTransport, report_signed
+
+
+@dataclass
+class ScriptedReply:
+    status_code: int = 200
+    headers: tuple[tuple[str, str], ...] = (("content-type", "text/plain"),)
+    parts: tuple[bytes | Exception, ...] = (b"ok",)  # an Exception is raised there: the app broke off
+    held: asyncio.Event | None = None  # set by the test: the stream ends after its parts
+
+
+class ScriptedProxiedReply:
+    def __init__(self, script: ScriptedReply, stopped: asyncio.Event) -> None:
+        self.status_code, self.headers = script.status_code, from_app(script.headers)
+        self._script, self._stopped = script, stopped
+        self.closed = False
+
+    async def chunks(self) -> AsyncIterator[bytes]:
+        for part in self._script.parts:
+            if isinstance(part, Exception):
+                raise part
+            yield part
+        if self._script.held is not None:
+            ends = [asyncio.ensure_future(event.wait()) for event in (self._script.held, self._stopped)]
+            try:
+                await asyncio.wait(ends, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for waiting in ends:
+                    waiting.cancel()
+
+    async def aclose(self) -> None:  # NOSONAR - async by protocol (ProxiedReply)
+        self.closed = True
+
+
+def echo(request: ProxiedRequest) -> ScriptedReply:
+    kind = dict(request.headers).get("content-type", "application/octet-stream")
+    return ScriptedReply(headers=(("content-type", kind),), parts=(request.body,) if request.body else ())
 
 
 @dataclass
@@ -27,9 +69,12 @@ class ScriptedReservation:
     control_url: str = "https://orch.example/session/s-1/control"
     timings: CallTimings = field(default_factory=CallTimings)
     stops: int = 0  # how often the engine stopped it
+    replies: list[ScriptedReply | SessionAppUnavailable] = field(default_factory=list)
+    forwarded: list[ProxiedRequest] = field(default_factory=list)
+    _funding: "asyncio.Future[FundingEnd | None] | None" = None
+    _stopped: asyncio.Event = field(default_factory=asyncio.Event)
     keepalive: str | None = None  # the keepalive path the runner declares
     kept: list[str] = field(default_factory=list)  # the paths the engine kept it alive with
-    _funding: "asyncio.Future[FundingEnd | None] | None" = None
     _gone: asyncio.Event = field(default_factory=asyncio.Event)
 
     def _funded(self) -> "asyncio.Future[FundingEnd | None]":
@@ -60,8 +105,20 @@ class ScriptedReservation:
 
     async def stop(self) -> None:  # NOSONAR - async by protocol (Reservation)
         self.stops += 1
+        self._stopped.set()
         if not self._funded().done():
             self._funded().set_result(None)  # the engine's own stop: no funding end to report
+
+    async def forward(  # NOSONAR - async by protocol (Reservation)
+        self, request: ProxiedRequest
+    ) -> ScriptedProxiedReply:
+        if self._stopped.is_set():
+            raise SessionAppUnavailable("the session has ended")
+        self.forwarded.append(request)
+        step = self.replies.pop(0) if self.replies else echo(request)
+        if isinstance(step, SessionAppUnavailable):
+            raise step
+        return ScriptedProxiedReply(step, self._stopped)
 
 
 @dataclass

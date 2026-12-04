@@ -5,6 +5,7 @@ it funded, proxies every request to it and ends it; a caller sees the session an
 never the runner's addresses (D9, P2).
 """
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -13,6 +14,7 @@ from pydantic import Field, field_validator
 
 from livepeer_builder.contracts.common import Contract, StoredText
 from livepeer_builder.contracts.http import request_path
+from livepeer_builder.contracts.jobs import HttpMethod
 from livepeer_builder.contracts.operations import OperationRef
 
 
@@ -81,3 +83,59 @@ PROXY_PATH = "/v1/sessions/{session_id}/app"
 
 def proxy_path(session_id: UUID) -> str:
     return PROXY_PATH.format(session_id=session_id)
+
+
+# What a caller's request may not carry to a session's app, nor its answer back (P2, D9): the caller's own
+# credentials, the connection's framing, and anything that names the runner's addresses or the payment.
+_HOP = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "te",
+        "trailer",
+        "upgrade",
+        "transfer-encoding",
+        "content-length",
+        "host",
+        "expect",
+    }
+)
+_NOT_TO_APP = _HOP | {"authorization", "proxy-authorization", "cookie", "x-api-key", "api-key", "forwarded"}
+_NOT_FROM_APP = _HOP | {
+    *("set-cookie", "set-cookie2", "location", "content-location", "refresh", "link", "server"),
+    *("forwarded", "via", "alt-svc", "www-authenticate", "proxy-authenticate"),  # a host or realm URL (P2)
+}
+
+
+def _passes(name: str, refused: frozenset[str]) -> bool:
+    return name not in refused and not name.startswith(("livepeer-", "x-forwarded-", "sec-websocket-"))
+
+
+def to_app(headers: Iterable[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
+    """The caller's headers a session's app receives: all but credentials, framing and ``Livepeer-*``."""
+    return tuple((name.lower(), value) for name, value in headers if _passes(name.lower(), _NOT_TO_APP))
+
+
+def from_app(headers: Iterable[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
+    """The app's headers its caller receives: all but framing, cookies and any that may name an address
+    (``Location``, ``Link``, ...), which would hand the caller the runner's (P2)."""
+    return tuple((name.lower(), value) for name, value in headers if _passes(name.lower(), _NOT_FROM_APP))
+
+
+class ProxiedRequest(Contract):
+    """One request through a session's proxy (ISS-27): what follows ``proxy_path``, its query, the
+    caller's headers as ``to_app`` passes them, and its body (bounded as every ``/v1/`` body is)."""
+
+    method: HttpMethod
+    path: str = "/"  # appended to the session's app address; normal, as a job's path (request_path)
+    query: str = ""
+    headers: tuple[tuple[str, str], ...] = ()
+    body: bytes = b""
+
+    @field_validator("path")
+    @classmethod
+    def _normal(cls, value: str) -> str:
+        if not value.startswith("/") or "?" in value:
+            raise ValueError("a proxied path starts with '/' and carries no query")
+        return request_path(value)

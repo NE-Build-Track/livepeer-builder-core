@@ -63,6 +63,7 @@ GUIDE = "docs/design-docs/m4-guides/iss-31-payment-configurations.md"
 WORK = {
     "services/admission.py",
     "services/sessions.py",  # persistent sessions: a job that holds a reservation (ISS-27)
+    "services/session_live.py",  # an open session and its clock (ISS-27)
     "services/redaction.py",  # what a reader sees of a session job's manifests (ISS-27, P2)
     "services/session_opening.py",  # how a session comes up, and what a restart does with one (ISS-27)
     "services/async_held.py",  # a job the worker holds, and the end the worker owes it (ISS-26)
@@ -85,6 +86,7 @@ WORK = {
     "services/usage_intake.py",
     "services/usage_reports.py",
     "http/job_handles.py",  # an async job's result and its cancel (ISS-26)
+    "http/sessions.py",  # persistent sessions and their proxy (ISS-27)
     "http/streaming.py",
     "http/work.py",
 }
@@ -175,6 +177,7 @@ BEHIND_THE_PORTS = {
 NOT_PAYMENTS = {
     "SessionRepo",  # sessions and the reference to their stop address (ISS-27); no key, no allocation
     "SessionAddresses",  # a session's stop address, kept apart from payment keys (ISS-27, D84)
+    "ProxiedReply",  # a session app's answer, streamed back through the proxy (ISS-27)
     "Clock",
     "Authenticator",
     "AccessPolicy",

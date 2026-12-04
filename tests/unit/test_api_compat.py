@@ -1,12 +1,15 @@
 """ISS-29, D72 point 5: ``scripts/check_api_compat.py`` reports every breaking change to the REST API since a
-release, on small specs: a removed operation, a removed field of a success answer, a new required request
-field or parameter. An added operation, an added optional field and a new error answer are not breaks. A
-break listed in ``rest.md`` passes.
+release, on small specs: a removed operation, a removed success answer or a field of one at any depth, a
+new required request field (at any depth a client must send) or parameter. An added operation, an added
+optional field and a new error answer are not breaks. A break listed in ``rest.md`` under the newest
+release's heading passes; the newest release is by PEP 440.
 """
 
 import importlib.util
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_api_compat.py"
 _spec = importlib.util.spec_from_file_location("check_api_compat", SCRIPT)
@@ -72,13 +75,74 @@ def test_a_new_required_request_field_or_parameter_is_a_break() -> None:
 
 
 def test_rest_md_lists_the_breaks_it_allows() -> None:
-    listed = compat.allowed(
-        "## Breaking changes\n\n### Upgrading: the breaks the compatibility check allows\n\n"
+    rest = (
+        "## Breaking changes\n\n### Upgrading: the breaks the compatibility check allows since v0.3.0rc1\n\n"
         "- `removed operation POST /v1/jobs`: D84\n- prose that is no break\n\n## Next section\n"
         "- `removed operation GET /v1/other`: not under the heading\n"
     )
-    assert listed == {"removed operation POST /v1/jobs"}
-    assert compat.allowed("no such heading") == set()
+    assert compat.allowed(rest, "v0.3.0rc1") == {"removed operation POST /v1/jobs"}
+    assert compat.allowed(rest, "v0.3.0") == set()  # an older release's list exempts nothing (Cursor, #232)
+    assert compat.allowed("no such heading", "v0.3.0rc1") == set()
+
+
+def page(event: dict[str, Any], status: str = "200") -> dict[str, Any]:
+    """A spec whose answer is an object that wraps an array: GET /v1/events' page of EngineEvent."""
+    events = {"type": "array", "items": {"$ref": "#/components/schemas/Event"}}
+    answer = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page"}}}}
+    return {
+        "paths": {"/v1/events": {"get": {"responses": {status: answer}}}},
+        "components": {"schemas": {
+            "Page": {"type": "object", "properties": {"events": events, "next_cursor": {}}},
+            "Event": event,
+        }},
+    }  # fmt: skip
+
+
+def test_a_field_removed_inside_a_page_or_with_its_status_is_a_break() -> None:
+    """The fields are walked at any depth, through arrays and references; a success status the release
+    answered and this one does not removes its every field (Cursor, #232)."""
+    event = {"type": "object", "properties": {"id": {}, "application_id": {}}}
+    renamed = {"type": "object", "properties": {"id": {}, "tenant_id": {}}}
+    assert compat.breaks(page(event), page(renamed)) == [
+        "removed response field events.application_id from GET /v1/events 200"
+    ]
+    assert compat.breaks(page(event), page(event, "202")) == [
+        "removed success answer 200 from GET /v1/events",
+        *[f"removed response field {f} from GET /v1/events 200" for f in sorted(compat.fields(page(event), {"$ref": "#/components/schemas/Page"}))],
+    ]  # fmt: skip
+
+
+def test_a_new_required_field_a_client_must_send_is_a_break_at_any_depth() -> None:
+    nested = {"type": "object", "properties": {"name": {}}, "required": []}
+    body = {
+        "type": "object",
+        "properties": {"app": {}, "spec": nested, "extra": nested},
+        "required": ["app", "spec"],
+    }
+    stricter = {**nested, "required": ["name"]}
+    new_body = {**body, "properties": {**body["properties"], "spec": stricter, "extra": stricter}}
+    # spec is required, so its new required name is a break; extra is optional, so its own is not
+    assert compat.breaks(spec(JOB, body), spec(JOB, new_body)) == [
+        "new required request field spec.name in POST /v1/jobs"
+    ]
+
+
+def test_the_newest_release_is_by_pep_440() -> None:
+    """``v0.3.0rc1`` comes before ``v0.3.0``, as hatch versions the package; git's ``v:refname`` puts it
+    after, and a pre-release would stay the baseline once its final release is out (Cursor, #232)."""
+    assert compat.newest_release(["v0.3.0rc1", "v0.3.0", "v0.2.1", "notes-v1", "v0.3.0rc2"]) == "v0.3.0"
+    assert compat.newest_release(["v0.3.0rc1", "v0.3.0rc2", "v0.2.1"]) == "v0.3.0rc2"
+    assert compat.newest_release(["v0.3.0", "v0.4.0a1", "v0.3.1"]) == "v0.4.0a1"
+    assert compat.newest_release(["v0.10.0", "v0.9.0"]) == "v0.10.0"
+    assert compat.newest_release(["vnext"]) is None and compat.newest_release([]) is None
+
+
+def test_the_repository_lists_the_field_inside_the_events_page() -> None:
+    if compat.newest_release() != "v0.3.0rc1":
+        pytest.skip("the allowed list is v0.3.0rc1's; this checkout has another newest release, or none")
+    current = compat.json.loads((compat.ROOT / compat.SPEC).read_text())
+    found = compat.breaks(compat.released_spec("v0.3.0rc1"), current)
+    assert "removed response field events.application_id from GET /v1/events 200" in found
 
 
 def test_the_repository_spec_is_compatible_with_its_newest_release() -> None:

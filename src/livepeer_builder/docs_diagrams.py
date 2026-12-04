@@ -99,6 +99,7 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "SessionSocket": (RelayedSocket,),
     "CostSnapshot": (SqlCostSnapshot,),
     "AllocationCostSnapshot": (SqlCostSnapshot,),
+    "PendingCostSnapshot": (SqlCostSnapshot,),
     "Clock": (SystemClock,),
     "EventFeed": (ReservedEventFeed,),
     "SessionManager": (ReservedSessions,),

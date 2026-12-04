@@ -36,7 +36,7 @@ Additive ([payments.md](payments.md#job-cost-status)).
 
 | What | Before | Now |
 | --- | --- | --- |
-| `EngineHealth` (`/readyz`) | | `costs_pending_too_long` and `oldest_pending_cost_s`: ended jobs whose cost stayed `pending` past `LPB_COST_PENDING_ALERT_S`, as of the last cost sync; `null` before it or with a store that cannot count them |
+| `EngineHealth` (`/readyz`) | | `costs_pending_too_long` and `oldest_pending_cost_s`: ended jobs whose cost stayed `pending` past `LPB_COST_PENDING_ALERT_S`, as of the last cost sync; `null` before it, with a store that cannot count them, or when the last sync could not (`costs.pending_count_failed` is logged) |
 | `Reconciliation` | | `pending_too_long` (`PendingTooLong`: `job_id`, `ended_at`, `reporting` / `admin`; the oldest 100) and `pending_too_long_count` |
 | Settings | | `LPB_COST_PENDING_ALERT_S` (3600) |
 | A supplied store | | Optional `PendingCostReads.pending_costs_ended_before`; a store without it reports none |

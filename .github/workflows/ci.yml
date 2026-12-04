@@ -31,6 +31,8 @@ jobs:
       - run: uv run mypy
       - run: uv run python scripts/check_docs.py
       - run: uv run lpb gen-docs --check
+      - name: REST compatibility with the newest release (ISS-29)
+        run: uv run python scripts/check_api_compat.py
 
   postgres:
     name: store suite (PostgreSQL 16)

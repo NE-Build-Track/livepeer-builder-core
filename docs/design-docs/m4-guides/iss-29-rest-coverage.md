@@ -201,8 +201,8 @@ Modes (land with ISS-26, ISS-27)
 [ ] session open, read, list, close round trip; another actor's session is 404
 [ ] events: EventPage and 410 cursor_expired                  (lands with ISS-46)
 Compatibility
-[ ] check_api_compat fails on a removed operation and on a new required field
-[ ] check_api_compat passes on an added optional field
+[x] check_api_compat fails on a removed operation and on a new required field
+[x] check_api_compat passes on an added optional field
 [x] GET /v1/me returns the caller's actor, tenant, kind and permissions
 ```
 

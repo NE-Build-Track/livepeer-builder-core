@@ -1091,8 +1091,11 @@ session's app and with no redirect followed. The path is the open request's `kee
 absolute path, no query), else the one the runner declares in its registration metadata (live-runner-
 standard), else there is none: never a guess. The session returns it as `keepalive_path`; `null` means only
 an open request or socket holds the session at the node, so a caller whose traffic bypasses the proxy
-should hold one. The runner's answer and any failure to send are ignored until the next interval; only the
-node's own `404 {"error":"session not found"}` ends the session. A keepalive is the engine's traffic, not
+should hold one. The node moves its deadline only for a probe it forwarded, so a probe that failed to send or
+that a 5xx answered is tried again after 2 s: two misses that each take the 5 s request timeout still leave
+a third inside the 30 s. Any other answer waits the interval. Only the node's own 404 ends the session:
+`{"error":"session not found"}`, or `{"error":"proxy not found"}` for a released generated proxy
+(`/run/{id}`, `/proxy/{id}`). A keepalive is the engine's traffic, not
 the caller's: it never resets the idle limit.
 
 **Ending.** A session ends at the first of: its owner's `sessions.close`; its caller's idle limit; the

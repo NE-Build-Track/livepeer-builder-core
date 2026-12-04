@@ -31,6 +31,7 @@ from livepeer_builder.errors import (
     NotFound,
     NotImplementedInMilestone,
     OperationConflict,
+    OperationInProgress,
     RunnerCallError,
 )
 from livepeer_builder.runtime import BuilderEngine
@@ -96,11 +97,18 @@ async def test_a_session_opens_on_a_persistent_runner_and_its_job_holds_the_rese
     session = await engine.sessions.open(ALICE, SessionRequest(app=APP))
     assert (session.state, session.proxy_path) == ("open", f"/v1/sessions/{session.id}/app")
     job = await engine.jobs.get(ALICE, session.job_id)
-    assert (job.mode, job.state, [a.outcome for a in job.attempts]) == ("session", "running", ["succeeded"])
+    # the reserving attempt is in flight while the session is open, and ends with it (Cursor, #225)
+    assert (job.mode, job.state, [a.outcome for a in job.attempts]) == ("session", "running", ["in_flight"])
     evidence = await engine.jobs.get(ADMIN, session.job_id)  # its owner reads a keyed hash (P2)
     assert evidence.attempts[0].sessions[0].manifest_id == "manifest-1"  # the payment evidence, as a job's
     shown = session.model_dump_json() + job.model_dump_json()
     assert held.app_url not in shown and held.control_url not in shown  # P2: never on a record
+    await engine.sessions.close(ALICE, session.id)
+    ended = await engine.jobs.get(ADMIN, session.job_id)
+    assert (ended.state, [a.outcome for a in ended.attempts]) == ("succeeded", ["succeeded"])
+    assert (
+        ended.attempts[0].ended_at is not None and ended.attempts[0].sessions[0].manifest_id == "manifest-1"
+    )
     assert transport.calls == [(persistent().url, transport.calls[0][1])]
 
 
@@ -167,7 +175,7 @@ async def test_a_reserve_refused_after_signing_fails_over_to_another_orchestrato
     )
     session = await engine.sessions.open(ALICE, SessionRequest(app=APP))
     job = await engine.jobs.get(ALICE, session.job_id)
-    assert [a.outcome for a in job.attempts] == ["refused", "succeeded"]
+    assert [a.outcome for a in job.attempts] == ["refused", "in_flight"]  # until the session ends
     assert len({url for url, _ in transport.calls}) == 2
 
 
@@ -201,6 +209,82 @@ async def test_a_repeated_open_answers_the_same_session_and_another_request_is_a
         await engine.sessions.open(ALICE, SessionRequest(app=APP, operation_ref="live-1", idle_timeout_s=5))
     with pytest.raises(InvalidRequest, match=r"sessions\.open"):
         await engine.jobs.run(ALICE, JobRequest(app=APP, mode="session"))
+
+
+async def test_a_repeat_with_another_keepalive_path_is_a_conflict(make_engine: EngineFactory) -> None:
+    """The keepalive path decides whether idle runs, so it is part of what a repeat is compared by: either
+    way round, another path under the same operation_ref is a conflict, never the first session handed
+    back (Cursor, #225)."""
+    engine, _ = await session_engine(make_engine, [ScriptedReservation(), ScriptedReservation()])
+    held = SessionRequest(app=APP, operation_ref="held", keepalive_path="/healthz")
+    await engine.sessions.open(ALICE, held)
+    for other in (None, "/ping"):
+        with pytest.raises(OperationConflict):
+            await engine.sessions.open(ALICE, held.model_copy(update={"keepalive_path": other}))
+    await engine.sessions.open(ALICE, SessionRequest(app=APP, operation_ref="bare"))
+    with pytest.raises(OperationConflict):
+        await engine.sessions.open(
+            ALICE, SessionRequest(app=APP, operation_ref="bare", keepalive_path="/healthz")
+        )
+    assert await engine.sessions.open(ALICE, held) is not None  # the same request is a repeat
+
+
+async def test_an_open_that_loses_the_race_for_its_reference_answers_the_winners_session(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two opens of one request can both find the reference free. The one whose job write loses is a
+    repeat (D70 point 5): it answers the winner's session, not the immediate-job rule's
+    operation_in_progress, and reserves nothing (Cursor, #225)."""
+    engine, transport = await session_engine(make_engine, [ScriptedReservation()])
+    request = SessionRequest(app=APP, operation_ref="raced")
+    first = await engine.sessions.open(ALICE, request)
+
+    async def free(*args: object) -> tuple[None, None]:
+        return None, None  # as when the other open had not written its job yet
+
+    monkeypatch.setattr(engine.sessions, "_repeat", free)
+    OPERATION_REPLAYED.set(False)
+    assert await engine.sessions.open(ALICE, request) == first
+    assert OPERATION_REPLAYED.get() and len(transport.calls) == 1
+
+
+async def test_a_session_job_whose_row_is_not_written_yet_is_in_progress(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Between its job and its session row, an open holds its reference with no session to answer: a
+    repeat is in progress, not a conflict, which would say the request differed (Cursor, #225)."""
+    engine, _ = await session_engine(make_engine, [ScriptedReservation()])
+    request = SessionRequest(app=APP, operation_ref="half")
+    await engine.sessions.open(ALICE, request)
+
+    async def unwritten(session_id: UUID) -> None:
+        return None
+
+    monkeypatch.setattr(engine.sessions._sessions, "get_session", unwritten)
+    with pytest.raises(OperationInProgress):
+        await engine.sessions.open(ALICE, request)
+
+
+async def test_a_session_row_that_cannot_be_written_ends_its_job(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job is written before the session row: when the row fails, the job ends as a failed reserve's
+    does, so it never holds its reference running, and a repeat opens anew (Cursor, #225)."""
+    engine, transport = await session_engine(make_engine, [ScriptedReservation()])
+    request = SessionRequest(app=APP, operation_ref="unwritten")
+    create = engine.sessions._sessions.create_session
+
+    async def fails(session: object) -> None:
+        raise OSError("the store went away")
+
+    monkeypatch.setattr(engine.sessions._sessions, "create_session", fails)
+    with pytest.raises(OSError, match="went away"):
+        await engine.sessions.open(ALICE, request)
+    (job,) = await engine.jobs.list_jobs(ALICE)
+    assert (job.state, transport.calls) == ("failed", [])
+    monkeypatch.setattr(engine.sessions._sessions, "create_session", create)
+    opened = await engine.sessions.open(ALICE, request)  # supersedes the job that never reached one
+    assert opened.state == "open" and opened.job_id != job.id
 
 
 async def test_a_close_stops_the_reservation_once_and_ends_the_job(make_engine: EngineFactory) -> None:
@@ -273,6 +357,9 @@ async def test_a_restart_stops_what_it_finds_open_from_the_stored_address(make_e
     assert (recovered.state, recovered.ending) == ("closed", "interrupted")
     job = await later.jobs.get(ALICE, session.job_id)
     assert (job.state, job.failure and job.failure.kind) == ("uncertain", "interrupted")  # it had paid
+    # an open session is in progress, not a lost final save: its attempt is in flight until it ends
+    failure = job.failure and job.failure.reason
+    assert (failure, job.category, job.recovery) == ("restart", "execution", "check")  # Cursor, #225
 
 
 async def test_another_actors_session_is_not_found_and_an_admin_lists_every_actors(

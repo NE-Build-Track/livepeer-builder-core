@@ -1174,8 +1174,8 @@ as binary, unchanged: the relay adds, drops, merges and reorders nothing. Neithe
 the engine: each is sent before the next is read. When the app's side closes, the caller's socket closes
 with the code for how the session ended and its name as the reason: `closed` 1000, `engine_stopped`
 1001, `interrupted` 1012, `idle` 4001, `max_duration` 4002, `released` 4003, `funding_stopped` 4004; or,
-when the app closed the socket itself, with the app's own code (1011 for one a close frame cannot carry)
-and `app_closed`. The ending is also on the session's record, which answers after an abnormal close too.
+when the app closed the socket itself, with the app's own code and `app_closed`: 1000 for a close with no
+status, and 1011 for a code a close frame cannot carry (1004, 1006, 1015, 1016 to 2999, 5000 and above). The ending is also on the session's record, which answers after an abnormal close too.
 A caller that leaves closes the app's socket. Each frame restarts the idle timer, and no
 idle ending comes while a socket is open. Serving it needs a WebSocket library in the server, which the
 `[server]` extra installs (`websockets`).

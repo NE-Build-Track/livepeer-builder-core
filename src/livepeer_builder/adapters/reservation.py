@@ -66,6 +66,8 @@ RESERVE_LIMIT = 64 * 1024  # a reserve answer is three addresses; more is not on
 STOP_TIMEOUT_S = 5.0  # the SDK's stop_runner_session default
 SOCKET_FRAME_LIMIT = 16 * 1024 * 1024  # the largest frame relayed from an app, as uvicorn's own default
 PROXY_CONNECT_S = 10.0  # connecting to a session's app; its answer then streams for as long as it lasts
+SOCKET_CLOSE_S = 2.0  # how long a socket's close waits for the app to answer it
+NO_STATUS = 1005  # RFC 6455 7.1.5: the app closed with no status code, a normal close
 _FIELDS = ("session_id", "app_url", "control_url")
 
 
@@ -165,7 +167,13 @@ class SdkReservation:
         sent = [(name, value) for name, value in request.headers if name != "sec-websocket-protocol"]
         try:
             socket = await client.ws_connect(
-                url, headers=sent, protocols=protocols, max_msg_size=SOCKET_FRAME_LIMIT, autoping=True
+                url,
+                headers=sent,
+                protocols=protocols,
+                max_msg_size=SOCKET_FRAME_LIMIT,
+                autoping=True,
+                autoclose=False,  # SdkAppSocket answers the app's close: aiohttp's own waits on a code of 0
+                timeout=aiohttp.ClientWSTimeout(ws_close=SOCKET_CLOSE_S),
             )
         except _Redirected:
             redirected = "the session's app answered the socket with a redirect, which is not followed"
@@ -229,7 +237,10 @@ class SdkAppSocket:
                 return bytes(message.data)
             if message.type in (aiohttp.WSMsgType.PING, aiohttp.WSMsgType.PONG):
                 continue
-            self.close_code = self._socket.close_code  # CLOSE, CLOSING, CLOSED or ERROR: the socket is done
+            if message.type == aiohttp.WSMsgType.CLOSE:  # the app's own close: its code, 0 for none (#229)
+                self.close_code = int(message.data) or NO_STATUS
+                return None
+            self.close_code = self._socket.close_code  # CLOSING, CLOSED or ERROR: the socket is done
             return None
 
     async def send(self, frame: str | bytes) -> None:
@@ -240,6 +251,7 @@ class SdkAppSocket:
                 await self._socket.send_bytes(frame)
 
     async def close(self) -> None:
+        """Close, or answer the app's close; its own answer is waited for ``SOCKET_CLOSE_S`` at most."""
         await self._socket.close()
 
 

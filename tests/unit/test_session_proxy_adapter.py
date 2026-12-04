@@ -16,6 +16,7 @@ import pytest
 from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestServer
 
+from livepeer_builder.adapters import reservation as reservation_module
 from livepeer_builder.adapters.reservation import SdkReservation
 from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.contracts import ProxiedRequest
@@ -60,6 +61,11 @@ async def socket(request: web.Request) -> web.WebSocketResponse:
     async for message in answer:
         if message.type == WSMsgType.TEXT and message.data == "bye":
             await answer.close(code=4001)
+        elif message.type == WSMsgType.TEXT and message.data == "quiet":
+            # a close with no status code (RFC 6455 5.5.1), and the connection held: no reply is read
+            await answer._writer.send_frame(b"", WSMsgType.CLOSE)
+            await asyncio.sleep(5)
+            break
         elif message.type == WSMsgType.TEXT:
             await answer.send_str(message.data)
         elif message.type == WSMsgType.BINARY:
@@ -214,6 +220,25 @@ async def test_a_socket_relays_frames_as_they_are_and_the_apps_close_code(
     assert await opened.receive() == b"\x00\x01binary"  # binary stays binary
     await opened.send("bye")
     assert await opened.receive() is None and opened.close_code == 4001
+    await held.stop()
+
+
+async def test_an_app_that_closes_with_no_status_code_closed_normally_and_at_once(
+    app_url: tuple[str, asyncio.Event], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A close frame with no status is a normal close, which the relay sends on as 1000 (1005, no status).
+    aiohttp reads its code as 0 and, closing by itself, waited for the app's next close frame until its
+    ws_close timeout, then reported 1006, an internal error (Cursor, #229). The adapter closes the socket
+    itself, keeps the app's word, and waits for the app's answer to its own close a bounded time."""
+    monkeypatch.setattr(reservation_module, "SOCKET_CLOSE_S", 0.2)
+    held = reservation(app_url[0])
+    opened = await held.connect(ProxiedRequest(method="GET", path="/socket"))
+    assert await opened.receive() is not None  # the greeting
+    await opened.send("quiet")
+    async with asyncio.timeout(1):  # never the ten seconds of aiohttp's ws_close
+        assert await opened.receive() is None
+        await opened.close()
+    assert opened.close_code == 1005
     await held.stop()
 
 

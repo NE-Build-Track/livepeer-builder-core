@@ -248,6 +248,17 @@ async def test_the_reservation_keeps_the_keepalive_path_its_runner_declares(net:
     assert silent.keepalive is None  # declared nowhere: no keepalive unless the caller names a path
 
 
+async def test_metadata_nested_past_what_the_decoder_reads_declares_no_keepalive(net: Net) -> None:
+    """Runner metadata is discovery text with no length cap. Read before the paid call, metadata the
+    decoder cannot read is no declaration, and the reserve goes on: it never fails after funding started,
+    with no handle left to stop it (Cursor, #224)."""
+    net.replies = [net.reserved("s-1")]
+    nested = net.persistent().model_copy(update={"metadata": "[" * 10_000 + "]" * 10_000})
+    reservation = await SdkRunnerTransport(net.url).reserve(nested, "lpg_k", Recorder(net))
+    assert reservation.keepalive is None
+    await reservation.stop()
+
+
 async def test_a_kept_alive_session_ends_when_the_node_says_it_is_gone(net: Net) -> None:
     net.replies = [net.reserved("s-1")]
     reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))

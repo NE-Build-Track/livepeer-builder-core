@@ -25,7 +25,7 @@ public and its private listener's routes in one document, each tagged with its l
 | --- | --- | --- |
 | A metered stream whose paying session the orchestrator released while it ran (a renewal 404) | `succeeded` when the runner then ended the stream cleanly | `uncertain`, `abandoned` / `released`, `execution` / `check` ([engine.md](engine.md#failures)) |
 | `FailureReason` | | Also `released`. A `match` on the reason needs a case for it, or a default |
-| `RunnerStream` (a supplied transport) | | Also `released`: `True` once the stream's payment loop ended on a release. A stream with no renewals answers `False` |
+| `RunnerStream` (a supplied transport) | | Also `released`: `True` once the stream's payment loop ended on a release, and still `True` after `aclose`: the engine reads it after closing the stream. A stream with no renewals answers `False` |
 | A session job a restart found open | `interrupted` / `final_save_failed`, `reporting` / `check` | `interrupted` / `restart`, `execution` / `check`: its succeeded attempt is the reservation, not a lost answer |
 | Schema | Revision 0020 | 0021: no table and no column. A downgrade to 0020 sets the reason `released` to `null` ([persistence.md](persistence.md#migrations)) |
 

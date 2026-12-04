@@ -429,6 +429,34 @@ async def test_a_session_whose_job_end_was_lost_is_a_lost_final_save(
     )
 
 
+async def test_the_attempt_is_written_succeeded_before_the_session_row_says_closed(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A closed session row comes after the attempt's succeeded, never before: a restart that finds the
+    attempt in flight then finds the session open too, and one that finds the attempt succeeded finds
+    the lost final save, free or paid. The row's write failing after the attempt's is that lost end
+    (Cursor, #225)."""
+    free, secrets = ScriptedReservation(manifest_ids=(), payment_sent=False), MemorySecretStore()
+    engine, _ = await session_engine(make_engine, [free], secrets=secrets)
+    session = await engine.sessions.open(ALICE, SessionRequest(app=APP))
+    save = engine.sessions._sessions.save_session
+
+    async def lost(ended: Session, secret: object) -> None:
+        if ended.state == "closed":
+            raise OSError("the store went away")
+        await save(ended, secret)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(engine.sessions._sessions, "save_session", lost)
+    with pytest.raises(OSError, match="went away"):
+        await engine.sessions.close(ALICE, session.id)
+    monkeypatch.undo()
+    later, _ = await session_engine(make_engine, [], secrets=secrets)
+    await later.jobs.recover_interrupted()
+    job = await later.jobs.get(ALICE, session.job_id)
+    assert [a.outcome for a in job.attempts] == ["succeeded"]
+    assert (job.state, job.failure and job.failure.reason) == ("uncertain", "final_save_failed")
+
+
 async def test_another_actors_session_is_not_found_and_an_admin_lists_every_actors(
     make_engine: EngineFactory,
 ) -> None:

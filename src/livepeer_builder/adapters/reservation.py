@@ -198,6 +198,7 @@ async def reserve(
     """The paid reserve. A refusal is the paid call's own error (a 503 after signing fails over, D52). An
     answer without the three addresses, or with one on another origin, is a paid failure: what it
     reserved is stopped, when its stop address may be called."""
+    keepalive = keepalive_path(runner.metadata)  # before the paid call: nothing after it may fail unstopped
     async with paid.client_session(aiohttp.ClientTimeout(total=timeout_s)) as session:
         with translated(events):
             response, funding = await paid.answer(session)
@@ -215,7 +216,6 @@ async def reserve(
         if unusable.control_url:
             await post_stop(unusable.control_url)
         raise events.error("http", str(unusable), status_code=response.status) from None
-    keepalive = keepalive_path(runner.metadata)
     return SdkReservation(session_id, app_url, control_url, events, funding, keepalive)
 
 

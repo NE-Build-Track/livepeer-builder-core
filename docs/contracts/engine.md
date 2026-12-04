@@ -1067,13 +1067,17 @@ over HTTP. What follows is what the service does, and what those calls will do.
 it refuses a `max_duration_s` past `LPB_SESSION_MAX_DURATION_S` and an `idle_timeout_s` past
 `LPB_SESSION_MAX_IDLE_S` (400), and a session past `LPB_MAX_SESSIONS` or the actor's
 `LPB_MAX_SESSIONS_PER_ACTOR` (`NoCapacity`, 503). A repeated `operation_ref` answers the session it
-names, in any state (D70 point 5), with `Idempotent-Replayed`; another request under it is
-`operation_conflict`, and one that never reached a runner is superseded (D57). The job is written with
+names, in any state (D70 point 5), with `Idempotent-Replayed`, also when two opens of it race; another
+request under it (other limits, another `keepalive_path`) is `operation_conflict`, one that never reached
+a runner is superseded (D57), and one whose session row is not written yet is `operation_in_progress`. A
+session row that cannot be written ends its job as a failed reserve does. The job is written with
 mode `session` (its id is the session's) and the session `opening`; then the engine reserves one of the
 app's persistent runners through its own paid call (`adapters/reservation.py`): the attempts, the
 payment evidence stored before signing (D54), the refusals that fail over to another orchestrator (D52)
-and the cap on paid failover (D55) are a job's. An app no persistent runner serves fails
-`no_offering`. The session is `open` once its stop address is kept apart from every record
+and the cap on paid failover (D55) are a job's. The attempt that reserved stays `in_flight` while the
+session is open and ends `succeeded` with it, so a restart finds an open session in progress
+(`interrupted` / `restart`, `uncertain` once it paid), not a lost final save. An app no persistent runner
+serves fails `no_offering`. The session is `open` once its stop address is kept apart from every record
 (`SessionAddresses`: the SecretStore, under the session's name). The built-in store keeps nothing without
 `LPB_SECRET_KEY`: the address is then held in memory, and only the stop after a restart is lost (refusing
 the open there would come after its payment). A job with mode `session` sent to

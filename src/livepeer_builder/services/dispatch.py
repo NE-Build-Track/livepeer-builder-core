@@ -396,7 +396,7 @@ class Dispatcher:
                 last = error
                 continue
             attempts[-1] = with_evidence(attempts[-1], held.manifest_ids, held.payment_sent).model_copy(
-                update={"outcome": "succeeded", "status_code": 200, "ended_at": self._clock.now()}
+                update={"status_code": 200}  # in flight until SessionService._end: a restart finds it open
             )
             try:
                 await self._store.finish_attempt(attempts[-1])

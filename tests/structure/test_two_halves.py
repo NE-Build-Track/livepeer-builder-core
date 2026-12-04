@@ -195,6 +195,7 @@ NOT_PAYMENTS = {
     "CostRepo",
     "CostSnapshot",
     "AllocationCostSnapshot",
+    "PendingCostSnapshot",
     "StoreMaintenance",
     "EventFeed",
     "SessionManager",

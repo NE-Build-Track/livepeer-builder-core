@@ -546,6 +546,61 @@ async def test_a_close_waiting_on_an_open_cancelled_under_anyio_wakes_to_its_fai
     await opening
 
 
+async def test_an_opening_row_written_before_its_insert_raised_ends_open_failed(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``create_session`` can raise after its insert committed (a cancel or a pool error while the connection
+    goes back): the row is recorded ``open_failed`` too, never left ``opening`` for a close or a repeat to
+    answer (Cursor, #225, #226). An update for an insert that did not commit matches no row."""
+    engine, transport = await session_engine(make_engine, [ScriptedReservation()])
+    create = engine.sessions._sessions.create_session
+
+    async def committed_then_raised(session: Session) -> None:
+        await create(session)
+        raise OSError("the connection did not go back")
+
+    monkeypatch.setattr(engine.sessions._sessions, "create_session", committed_then_raised)
+    with pytest.raises(OSError, match="did not go back"):
+        await engine.sessions.open(ALICE, SessionRequest(app=APP))
+    (row,) = await engine.sessions.list_sessions(ALICE)
+    assert (row.state, row.ending, transport.calls) == ("failed", "open_failed", [])
+
+
+async def test_a_close_whose_read_overlapped_a_failed_open_answers_the_failure(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The open can fail and settle while the close is reading the row: the close then finds nothing to
+    wait for, and reads the row again rather than answer the ``opening`` it read (Cursor, #225)."""
+    refused = RunnerCallError("refused", "HTTP 503", payment_sent=False, status_code=503)
+    engine, transport = await session_engine(make_engine, [refused])
+    reserve, asked, fail = transport.reserve, asyncio.Event(), asyncio.Event()
+
+    async def fails_when_told(*args: Any, **kwargs: Any) -> ScriptedReservation:
+        asked.set()
+        await fail.wait()
+        return await reserve(*args, **kwargs)
+
+    get, opens = engine.sessions._sessions.get_session, list[asyncio.Future[Session]]()
+
+    async def stale(session_id: UUID) -> Session | None:
+        read = await get(session_id)
+        if read is not None and read.state == "opening" and not fail.is_set():
+            fail.set()  # the open fails while this read is under way, and settles before it returns
+            await asyncio.wait(opens)
+        return read
+
+    monkeypatch.setattr(transport, "reserve", fails_when_told)
+    opening = asyncio.ensure_future(engine.sessions.open(ALICE, SessionRequest(app=APP)))
+    opens.append(opening)
+    await asyncio.wait_for(asked.wait(), 5)
+    (row,) = await engine.sessions.list_sessions(ALICE)
+    monkeypatch.setattr(engine.sessions._sessions, "get_session", stale)
+    closed = await asyncio.wait_for(engine.sessions.close(ALICE, row.id), 5)
+    assert (closed.state, closed.ending) == ("failed", "open_failed")
+    with pytest.raises(JobFailed):
+        await opening
+
+
 async def test_a_restart_stops_a_session_that_never_reached_open_and_ends_it_open_failed(
     make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:

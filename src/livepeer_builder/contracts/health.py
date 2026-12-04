@@ -24,6 +24,11 @@ class EngineHealth(Contract):
     # usage rows cost sync could not read or store and left out, in all (#114, C13); None until the first
     # cost sync of this process
     cost_sync_set_aside: int | None = None
+    # Ended jobs whose cost has stayed pending past LPB_COST_PENDING_ALERT_S, and how long ago the oldest
+    # ended (ISS-28, D71 Q4): usage that has not arrived or matched. None until the first cost sync of this
+    # process, or with a store that cannot count them. Alert on a count that stays above zero.
+    costs_pending_too_long: int | None = None
+    oldest_pending_cost_s: float | None = None
     running_jobs: int
     # Async jobs waiting for a worker, and how long the oldest has waited (ISS-26). Alert on the age, not
     # on the depth: a deep queue that drains is healthy, and one old job means nothing is being claimed.

@@ -89,8 +89,7 @@ class EngineSettings(Contract):
     # it, so a command that builds an engine and never starts it needs none (#154, require_discovery_url).
     discovery_url: str | None = None
     discovery_interval_s: float = Field(default=15.0, gt=0)
-    # How old an orchestrator-stamped rate may be before its offering is stale (D62 (3)). D63: the reader
-    # keeps price_info as advertised, and this age is catalog policy.
+    # How old an orchestrator-stamped rate may be before its offering is stale (D62 (3); D63: catalog policy)
     rate_max_age_s: float = Field(default=600.0, gt=0)
     max_payment_challenge_retries: int = Field(default=3, ge=0)
 
@@ -129,6 +128,7 @@ class EngineSettings(Contract):
     batteries_timeout_s: float = Field(default=30.0, gt=0)  # each Batteries HTTP request
     secret_key: SecretStr | None = None  # Fernet key for the encrypted-database SecretStore
     cost_sync_interval_s: float = Field(default=30.0, gt=0)
+    cost_pending_alert_s: float = Field(default=3600.0, gt=0)  # how long an ended job's cost may stay pending
     # An engine that uses a payment clearinghouse (D84, #168): its address, the tenant admin key and the
     # tenant's id, which is its grant's id (D83). Set together or not at all, and never with a Batteries
     # setting: allotment, the allowance and usage then reach the clearinghouse. Signing does not: the

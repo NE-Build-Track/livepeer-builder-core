@@ -32,6 +32,7 @@ release ([what changes](contracts/index.md#upgrading-to-the-domain-language-name
 | `LPB_ASYNC_POLL_S` | `1` | How often the async worker looks at the queue while jobs wait. A submit wakes it at once, and an engine with nothing queued does not look. It is also how long the worker backs off after a step that failed, how long a job that was given back or whose claim failed is left alone (doubling each time, up to 32 intervals), and how often an end the store refused is written again |
 | `LPB_ASYNC_DRAIN_TIMEOUT_S` | `30` | On stop, how long running async jobs may take to end before they are cancelled: one stopped before its first attempt goes back to the queue (on the third claim that counts it ends `failed`, `interrupted`; a claim given back by a job that only had to wait does not count), and any other ends `uncertain` when it may have paid |
 | `LPB_DISCOVERY_INTERVAL_S`, `LPB_COST_SYNC_INTERVAL_S` | `15`, `30` | Background loops |
+| `LPB_COST_PENDING_ALERT_S` | `3600` | How long after its job ended a cost may stay `pending` before health counts it and reconciliation lists it (ISS-28, Q4). Its usage has not arrived or not matched: look at the usage feed. The job and its cost class do not change |
 | `LPB_RATE_MAX_AGE_S` | `600` | An orchestrator-stamped rate older than this makes its offering `stale` ([engine.md](contracts/engine.md#rates-iss-10)). Catalog policy (D62 (3)). The default is two of livepeer/node `livepeer-discovery`'s default 5-minute refreshes |
 | `LPB_STREAM_FINALIZE_TIMEOUT_S` | `10` | The most a stream's closing writes may take; the slot is released regardless (D34) |
 | `LPB_STREAM_DRAIN_TIMEOUT_S` | `30` | On stop, how long open streams may finish before they are abandoned (D36) |
@@ -163,7 +164,10 @@ engine, so a health check may use either. The log line `http.listeners_bound` na
 
 Health is reported by `GET /readyz` (and `engine.health()`): the engine's role (#169), discovery
 freshness and errors, the last cost sync, its error and the count of usage rows it has set aside
-(`cost_sync_set_aside`), running jobs, the async jobs waiting (`queued_jobs`) and how long the oldest
+(`cost_sync_set_aside`), the ended jobs whose cost has stayed `pending` longer than
+`LPB_COST_PENDING_ALERT_S` and how long ago the oldest ended (`costs_pending_too_long`,
+`oldest_pending_cost_s`, as of the last cost sync, `null` when that sync could not count them and logged
+`costs.pending_count_failed`; ISS-28, D71 Q4), running jobs, the async jobs waiting (`queued_jobs`) and how long the oldest
 has waited in seconds (`oldest_queued_s`, `null` when none waits; ISS-26), and the version. Alert on
 `oldest_queued_s`, not on the depth of the queue: a deep queue that drains is healthy, and one old
 job means nothing is being claimed. Both numbers are the worker's last count, read without a database

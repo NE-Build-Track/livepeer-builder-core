@@ -248,6 +248,16 @@ class CostSummary(Contract):
     by_app: dict[str, dict[CostClass, Fees]] = Field(default_factory=dict)
 
 
+class PendingTooLong(Contract):
+    """An ended job whose cost is still ``pending`` past the threshold (ISS-28, Q4). Its state and its cost
+    class do not change; the usage it waits for may still come."""
+
+    job_id: UUID
+    ended_at: datetime
+    category: Literal["reporting"] = "reporting"
+    recovery: Literal["admin"] = "admin"
+
+
 class Reconciliation(Contract):
     """Batteries spent = delivered + failed_after_payment + uncertain + unattributed (per allocation)."""
 
@@ -261,3 +271,10 @@ class Reconciliation(Contract):
     by_class: dict[CostClass, Fees]
     unattributed: Fees
     balanced: bool | None  # None when the provider figure is unavailable
+    # The reconciled allocation's ended jobs whose cost has stayed pending past LPB_COST_PENDING_ALERT_S
+    # (ISS-28, D71 Q4): those whose waiting payment session is on an attempt it paid, read in the same
+    # snapshot as ``by_class``. Their usage has not arrived, or not been matched. ``reporting`` / ``admin``:
+    # an operator looks at the usage feed. The oldest first, at most 100; ``pending_too_long_count`` counts
+    # them all. Both ``None`` when a supplied store's snapshot cannot read them: unknown, not none overdue.
+    pending_too_long: tuple[PendingTooLong, ...] | None = None
+    pending_too_long_count: int | None = None

@@ -47,6 +47,8 @@ from livepeer_builder.protocols.persistence import EngineStore as EngineStore
 from livepeer_builder.protocols.persistence import JobRepo as JobRepo
 from livepeer_builder.protocols.persistence import KeyRepo as KeyRepo
 from livepeer_builder.protocols.persistence import OperationRepo as OperationRepo
+from livepeer_builder.protocols.persistence import PendingCostReads as PendingCostReads
+from livepeer_builder.protocols.persistence import PendingCostSnapshot as PendingCostSnapshot
 from livepeer_builder.protocols.persistence import SecretRepo as SecretRepo
 from livepeer_builder.protocols.persistence import SessionRepo as SessionRepo
 from livepeer_builder.protocols.persistence import StoreMaintenance as StoreMaintenance

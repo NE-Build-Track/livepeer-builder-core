@@ -152,7 +152,9 @@ class SessionService:
             try:
                 await self._sessions.create_session(session)
             except BaseException as exc:  # the job holds its reference running: end it as a failed reserve
-                await run_shielded(self._openings.unopened(session, job, attempts, exc, row=False))
+                await run_shielded(
+                    self._openings.unopened(session, job, attempts, exc)
+                )  # it may have committed
                 raise
             try:
                 held = await self._dispatcher.reserve(job, actor, job_request, attempts, self._transport)
@@ -171,7 +173,7 @@ class SessionService:
     async def close(self, actor: ActorContext, session_id: UUID) -> Session:
         """End a session its caller may run: the session as it ended, or as it is when it already had."""
         session = await self._owned(actor, Operation.JOBS_RUN, session_id)
-        if await self._openings.settled(session.id):  # still opening here: close what it opens (#225)
+        if await self._openings.settled(session.id) or session.state == "opening":  # read again once settled
             session = await self._owned(actor, Operation.JOBS_RUN, session_id)
         live = self._live.get(session.id)
         if live is None or live.watcher is None:

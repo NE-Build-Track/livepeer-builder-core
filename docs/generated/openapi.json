@@ -2165,17 +2165,29 @@
             "type": "array"
           },
           "pending_too_long": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/PendingTooLong"
-            },
-            "title": "Pending Too Long",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PendingTooLong"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Too Long"
           },
           "pending_too_long_count": {
-            "default": 0,
-            "title": "Pending Too Long Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Too Long Count"
           },
           "provider_spent": {
             "anyOf": [

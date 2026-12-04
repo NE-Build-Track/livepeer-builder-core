@@ -92,7 +92,10 @@ on both, as its issuer granted. Other credentials (`lpk_` keys, an enterprise's 
 
 | Tool | Facade call | Answer (`structuredContent`) |
 | --- | --- | --- |
-| `list_offerings(app?)` | `discovery.offerings` | `{offerings: [Offering]}`, as `GET /v1/offerings` (the whole catalog, not the compact form of D73) |
+| `list_offerings(search?, mode?, limit, offset)` | `discovery.offerings` | `{offerings: [{app, currency, unit, modes, rate_status, ready_count, runner_count, stale}], total}`: the catalog in short rows (D73 point 1), one per app and (currency, unit) as in `GET /v1/offerings`, filtered by a part of the app's name and a runner's discovery mode (`single-shot` or `persistent`, not `run_job`'s), both in any case. At most `limit` rows (50 by default) from `offset`; `total` counts every match |
+| `describe_offering(app)` | `discovery.offerings(app=…)` | `{offerings: [Offering]}`, as `GET /v1/offerings?app=` |
+| `whoami()` | `whoami` | `Me`, as `GET /v1/me` |
+| `cancel_job(job_id)` | `jobs.cancel` | `Job`, as `POST /v1/jobs/{job_id}/cancel`: a queued async job ends `failed` / `cancelled`; one a worker took or that ended is `job_not_queued` |
 | `get_rates(app)` | `discovery.runners` | `{runners: [Runner]}`, as `GET /v1/runners` |
 | `run_job(app, path, method, payload, raw_body_base64, content_type, operation_ref, mode, timeout_s, max_attempts)` | `jobs.run` | `{job, status_code, content_type, size_bytes, data, note}` plus the result as content. An immediate job only: `mode: "async"` is 400 |
 | `get_job(job_id)` | `jobs.get` | `Job` |
@@ -103,8 +106,9 @@ on both, as its issuer granted. Other credentials (`lpk_` keys, an enterprise's 
 | `get_allowance()` | `payments.allowance` | `Allowance` |
 
 `run_job` is the only tool that pays: it runs one paid job on the network from the caller's allocation.
-Every other tool reads. No tool queues or cancels an async job; that is done over REST
-([engine.md](engine.md#async-jobs)), and the job is then read here.
+`cancel_job` is the only other write: it cancels an async job while it is still queued, so nothing is
+dispatched or paid. Every other tool reads. No tool queues an async job; that is done over REST
+([engine.md](engine.md#async-jobs)), and the job is then read and cancelled here.
 
 Each answer is also a JSON text block for clients that read only text. `run_job` adds the runner's bytes by
 content type: JSON and `text/*` as text, `image/*` as image, `audio/*` as audio, anything else as an embedded
@@ -130,20 +134,19 @@ adapters cannot drift: the codes are REST's ([rest.md](rest.md), [engine.md](eng
 
 | Case | `status` | `code` |
 | --- | --- | --- |
-| A job that failed: no allocation (`not_provisioned`), a signer refusal, a runner error, cancelled while queued | as REST, by its `kind` and `reason` | `job_failed`, with the job, its `kind`, `reason`, `category` and `recovery` |
+| A job that failed: no allocation (`not_provisioned`), a signer refusal, a runner error; and `get_job_result` of a job cancelled while queued | as REST, by its `kind` and `reason` | `job_failed`, with the job, its `kind`, `reason`, `category` and `recovery` |
 | Missing permission | 403 | `access_denied` |
 | Another actor's job, or none | 404 | `not_found` |
 | Repeated `operation_ref` | 409 | `operation_exists` / `operation_in_progress` / `operation_conflict` |
 | `mode: "async"`, and any request `jobs.run` refuses | 400 | `invalid_request` |
 | Result of a job that has not ended | 409 | `job_not_finished` (with the job) |
+| `cancel_job` of a job a worker took, or that ended other than cancelled (a cancelled one is answered again, as a `Job`) | 409 | `job_not_queued` (with the job) |
 | Result the engine does not hold: expired, or an immediate job's | 410 | `result_expired` (with the job) |
 | Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. `app` and `job_id` are plain text in the tools' schema and checked by the tool, so the SDK never refuses one first in words that would quote it |
 
 ## Not yet
 
-What the guide and D73 ask for and this code does not do yet: the tools `whoami` and `cancel_job`; a
-compact, filterable `list_offerings` and a call that describes one offering; queueing an async job from
-`run_job`; the size and SHA-256 named beside the note of a result over the cap (they are in the job's
+What the guide and D73 ask for and this code does not do yet: queueing an async job from `run_job`; the size and SHA-256 named beside the note of a result over the cap (they are in the job's
 `result`); the interoperability evidence with the pinned host (Claude Code, D73 point 7), which needs a dev
 stack. Without `LPB_MCP_RESOURCE` the engine serves no metadata, and an OAuth-only MCP client cannot find
 the identity provider by itself: give it a token or a key as a header.

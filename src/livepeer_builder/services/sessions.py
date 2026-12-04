@@ -403,11 +403,9 @@ class SessionService:
         """Stop the reservation, record the ending, drop the stop address and end the job. Every ending
         stops: the SDK's payment loop never stops by itself while the signer skips cycles (ported from
         John's 893b235c), and a stop the orchestrator answers 404 is one it had released. The session
-        stays live until its row and its job are written, so a close can try again after a failed write.
-        The attempt is written succeeded before the row says closed: a restart that finds the attempt in
-        flight finds the session open, and one that finds it succeeded, the lost final save (#225)."""
+        stays live until its row and its job are written, so a close can try again after a failed write."""
         await live.reservation.stop()
-        await self._attempt_ended(live)
+        await self._attempt_ended(live)  # before the row says closed: else a restart reads it open (#225)
         ended = self._ended(live.session, "closed", ending)
         await self._sessions.save_session(ended, None)
         with contextlib.suppress(Exception):

@@ -15,6 +15,7 @@ from livepeer_gateway import remote_signer
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
 from livepeer_builder.contracts import ActorContext, JobRequest
 from livepeer_builder.errors import JobFailed
+from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import ScriptedStreamTransport, StreamScript
 from tests.conftest import EngineFactory
 from tests.unit.livepeer_net import Net, Reply
@@ -99,3 +100,44 @@ async def test_a_release_that_lands_as_the_stream_closes_is_still_the_release(
         "abandoned",
         "released",
     )
+
+
+async def test_a_caller_that_completes_a_released_stream_succeeds_as_it_said(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedStreamTransport
+) -> None:
+    """``complete()`` is the caller saying the stream's own format said it was done (D38): the job
+    succeeds, released or not. Only the runner closing the body is read as the release's end (Cursor,
+    #230)."""
+    engine = await allotted(make_engine, admin)
+    transport.opens = [StreamScript(events=list(CHUNKS), released=True)]
+    stream = await engine.jobs.streaming.stream(alice, JobRequest(app=APP))
+    async for _ in stream:
+        break  # the caller has what it needs
+    await stream.complete()
+    assert (await engine.jobs.get(alice, stream.job.id)).state == "succeeded"
+
+
+async def test_a_released_stream_whose_end_cannot_be_written_ends_as_any_stream_whose_end_was_lost(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    alice: ActorContext,
+    transport: ScriptedStreamTransport,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The release is told to the caller only once the job's end is written: a lost write leaves the job
+    running for the next start to resolve (D34), and the stream ends as a stream whose end was lost does,
+    with no JobFailed that carries a running job (Cursor, #230)."""
+    engine = await allotted(make_engine, admin)
+    transport.opens = [StreamScript(events=list(CHUNKS), released=True)]
+    stream = await engine.jobs.streaming.stream(alice, JobRequest(app=APP))
+
+    async def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("database is gone")
+
+    monkeypatch.setattr(store, "finish_job", broken)
+    received: list[bytes] = []
+    await drained(stream, received)  # no JobFailed
+    assert b"".join(received) == b"".join(CHUNKS)
+    monkeypatch.undo()
+    assert (await engine.jobs.get(alice, stream.job.id)).state == "running"

@@ -1067,8 +1067,10 @@ over HTTP. What follows is what the service does, and what those calls will do.
 it refuses a `max_duration_s` past `LPB_SESSION_MAX_DURATION_S` and an `idle_timeout_s` past
 `LPB_SESSION_MAX_IDLE_S` (400), and a session past `LPB_MAX_SESSIONS` or the actor's
 `LPB_MAX_SESSIONS_PER_ACTOR` (`NoCapacity`, 503). A repeated `operation_ref` answers the session it
-names, in any state (D70 point 5), with `Idempotent-Replayed`; another request under it is
-`operation_conflict`, and one that never reached a runner is superseded (D57). The job is written with
+names, in any state (D70 point 5), with `Idempotent-Replayed`, also when two opens of it race; another
+request under it (other limits, another `keepalive_path`) is `operation_conflict`, one that never reached
+a runner is superseded (D57), and one whose session row is not written yet is `operation_in_progress`. A
+session row that cannot be written ends its job as a failed reserve does. The job is written with
 mode `session` (its id is the session's) and the session `opening`; then the engine reserves one of the
 app's persistent runners through its own paid call (`adapters/reservation.py`): the attempts, the
 payment evidence stored before signing (D54), the refusals that fail over to another orchestrator (D52)

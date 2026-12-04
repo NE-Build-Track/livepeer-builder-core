@@ -38,7 +38,14 @@ from livepeer_builder.contracts import (
     SessionRequest,
 )
 from livepeer_builder.contracts.sessions import proxy_path
-from livepeer_builder.errors import InvalidRequest, JobFailed, NotFound, OperationConflict
+from livepeer_builder.errors import (
+    InvalidRequest,
+    JobFailed,
+    NotFound,
+    OperationConflict,
+    OperationExists,
+    OperationInProgress,
+)
 from livepeer_builder.protocols import (
     AccessPolicy,
     Clock,
@@ -51,7 +58,7 @@ from livepeer_builder.protocols import (
 from livepeer_builder.services.admission import AdmissionLimiter
 from livepeer_builder.services.dispatch import Dispatcher
 from livepeer_builder.services.evidence import with_evidence
-from livepeer_builder.services.operations import claim_operation, never_reached_a_runner
+from livepeer_builder.services.operations import CLAIMS, never_reached_a_runner
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
 from livepeer_builder.services.request_identity import request_fingerprint
 from livepeer_builder.utils import run_shielded
@@ -134,10 +141,16 @@ class SessionService:
             # NoCapacity, before anything is written or paid
             await slot.enter_async_context(self._admission.admit(f"{actor.tenant_id}/{actor.actor_id}"))
             job = self._new_job(actor, job_request)
-            await claim_operation(self._store, job, fingerprint, retrying)
+            if (raced := await self._claim(job, fingerprint, retrying)) is not None:
+                OPERATION_REPLAYED.set(True)
+                return raced
             session = _opening(job, request)
-            await self._sessions.create_session(session)
             attempts: list[Attempt] = []
+            try:
+                await self._sessions.create_session(session)
+            except BaseException as exc:  # the job holds its reference running: end it as a failed reserve
+                await run_shielded(self._dispatcher.close_after_error(job, attempts, exc))
+                raise
             try:
                 held = await self._dispatcher.reserve(job, actor, job_request, attempts, self._transport)
             except JobFailed:
@@ -242,14 +255,40 @@ class SessionService:
         if found is None:
             return None, None
         holder, held_fingerprint = found
-        if holder.mode != "session" or held_fingerprint not in (None, fingerprint):
+        if held_fingerprint not in (None, fingerprint):
+            raise OperationConflict(holder)
+        return await self._held_by(holder)
+
+    async def _held_by(self, holder: Job) -> tuple[UUID | None, Session | None]:
+        """A repeat of the request ``holder`` holds the reference for: the job a new session supersedes,
+        or the session to answer with. Its session row comes after its job: while it is not written yet
+        the open is in progress, and a holder that ended without one ran (Cursor, #225)."""
+        if holder.mode != "session":
             raise OperationConflict(holder)
         if never_reached_a_runner(holder):
             return holder.id, None
         session = await self._sessions.get_session(holder.id)
-        if session is None:  # a session job whose record a supplied store did not keep
-            raise OperationConflict(holder)
+        if session is None:
+            raise OperationInProgress(holder) if holder.state == "running" else OperationExists(holder)
         return None, session
+
+    async def _claim(self, job: Job, fingerprint: str, retrying: UUID | None) -> Session | None:
+        """Write the session's job before anything is paid; ``None`` once it is written. An open that took
+        the reference since ``_repeat`` holds it for the same request (the store compared fingerprints),
+        so this one is its repeat and answers its session (D70 point 5), never the immediate-job rule."""
+        for _ in range(CLAIMS):
+            try:
+                found = {} if retrying is None else {"retry_of": retrying}
+                await self._store.create_job(job, fingerprint, **found)
+                return None
+            except OperationExists as taken:
+                if taken.job is None:  # a JobRepo raises with the job; anything else is not ours to answer
+                    raise
+                holder = taken.job
+                retrying, session = await self._held_by(holder)
+                if session is not None:
+                    return session
+        raise OperationInProgress(holder)  # other opens keep taking it first
 
     def _new_job(self, actor: ActorContext, request: JobRequest) -> Job:
         now = self._clock.now()

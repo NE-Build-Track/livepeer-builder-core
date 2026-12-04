@@ -7,6 +7,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -17,11 +18,11 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp_types import CallToolResult, ImageContent, TextContent
 
 from livepeer_builder.config import EngineSettings
-from livepeer_builder.contracts import ActorContext, RunnerReply
+from livepeer_builder.contracts import ActorContext, PriceInfo, Runner, RunnerReply
 from livepeer_builder.http import create_app
 from livepeer_builder.http.mcp import mount_mcp
 from livepeer_builder.runtime import BuilderEngine
-from livepeer_builder.testing import ScriptedTransport
+from livepeer_builder.testing import ScriptedTransport, runner
 from tests.conftest import EngineFactory, allot
 
 TOOLS = {
@@ -68,9 +69,9 @@ class Stack:
         self.engine, self.rest, self.connect = engine, rest, connect
 
 
-@pytest.fixture
-async def stack(make_engine: EngineFactory) -> AsyncIterator[Stack]:
-    engine = await make_engine()
+@asynccontextmanager
+async def serving(engine: BuilderEngine) -> AsyncIterator[Stack]:
+    """REST and MCP over one engine, in this task."""
     app = create_app(engine, manage_lifecycle=False)
     mount_mcp(app, engine, EngineSettings(mcp=True, mcp_allowed_origins=("http://allowed.example",)))
     asgi = httpx2.ASGITransport(app=app)
@@ -89,6 +90,12 @@ async def stack(make_engine: EngineFactory) -> AsyncIterator[Stack]:
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as rest,
     ):
         yield Stack(engine, rest, connect)
+
+
+@pytest.fixture
+async def stack(make_engine: EngineFactory) -> AsyncIterator[Stack]:
+    async with serving(await make_engine()) as served:
+        yield served
 
 
 async def key(engine: BuilderEngine, actor_id: str, permissions: list[str] | None = None) -> str:
@@ -172,43 +179,85 @@ async def test_tools_list_is_the_m4_table_with_schemas(stack: Stack) -> None:
 # -- tools -----------------------------------------------------------------------------------------
 
 
-async def test_list_offerings_is_short_and_describe_offering_matches_rest(stack: Stack) -> None:
-    """D73 point 1: the catalog in short rows, filtered by a part of the app's name or a mode, and one app
-    in full, as GET /v1/offerings?app= lists it."""
-    rest = (await stack.rest.get("/v1/offerings")).json()
-    app = rest[0]["app"]
-    async with stack.connect(await key(stack.engine, "alice")) as client:
-        short = await client.call_tool("list_offerings", {})
-        found = await client.call_tool("list_offerings", {"search": app.upper()[2:], "limit": 1})
-        none = await client.call_tool("list_offerings", {"mode": "no-such-mode"})
-        full = await client.call_tool("describe_offering", {"app": app})
-    assert short.structured_content is not None and short.structured_content["total"] == len(rest)
-    assert set(short.structured_content["offerings"][0]) == {
-        "app", "modes", "rate_status", "ready_count", "runner_count", "stale",
+def catalog() -> tuple[Runner, ...]:
+    """Three apps: example/echo paid per call and per second (two offerings), acme/voice on persistent
+    runners only, and acme/free-text with no rate."""
+    per_second = PriceInfo(price=Decimal("0.2"), currency="wei", unit="seconds")
+    return (
+        runner(),
+        runner(url="https://runner-2.example").model_copy(update={"price_info": per_second}),
+        runner("acme/voice", "https://runner-3.example").model_copy(update={"mode": "persistent"}),
+        runner("acme/free-text", "https://runner-4.example", price=None),
+    )
+
+
+async def test_list_offerings_is_short_and_describe_offering_matches_rest(make_engine: EngineFactory) -> None:
+    """D73 point 1: the catalog in short rows, one per app and (currency, unit), filtered by a part of the
+    app's name and a runner's discovery mode, both in any case, and paged by offset; one app in full, as
+    GET /v1/offerings?app= lists it (Cursor, #238)."""
+    async with serving(await make_engine(catalog())) as stack:
+        rest = (await stack.rest.get("/v1/offerings")).json()
+        expected = (await stack.rest.get("/v1/offerings", params={"app": "example/echo"})).json()
+        async with stack.connect(await key(stack.engine, "alice")) as client:
+
+            async def rows(**arguments: Any) -> dict[str, Any]:
+                answered = await client.call_tool("list_offerings", arguments)
+                assert answered.structured_content is not None and not answered.is_error, answered.content
+                return answered.structured_content
+
+            every, acme = await rows(), await rows(search="ACME")
+            first, second = await rows(search="acme", limit=1), await rows(search="acme", limit=1, offset=1)
+            persistent, single = await rows(mode="Persistent"), await rows(mode="single-shot")
+            both, other = await rows(search="echo", mode="persistent"), await rows(mode="async")
+            full = await client.call_tool("describe_offering", {"app": "example/echo"})
+
+    def apps(answer: dict[str, Any]) -> list[str]:
+        return sorted(row["app"] for row in answer["offerings"])
+
+    assert every["total"] == len(rest) == 4
+    assert set(every["offerings"][0]) == {
+        "app", "currency", "unit", "modes", "rate_status", "ready_count", "runner_count", "stale",
     }  # fmt: skip
-    assert found.structured_content is not None and [
-        row["app"] for row in found.structured_content["offerings"]
-    ] == [app]
-    assert none.structured_content == {"offerings": [], "total": 0}
-    expected = (await stack.rest.get("/v1/offerings", params={"app": app})).json()
+    paid_in = {(row["app"], row["currency"], row["unit"]) for row in every["offerings"]}
+    assert {("example/echo", "wei", "fixed"), ("example/echo", "wei", "seconds")} <= paid_in
+    assert ("acme/free-text", None, None) in paid_in
+    assert (apps(acme), acme["total"]) == (["acme/free-text", "acme/voice"], 2)
+    assert (first["total"], second["total"], len(first["offerings"]), len(second["offerings"])) == (
+        2,
+        2,
+        1,
+        1,
+    )
+    assert sorted(apps(first) + apps(second)) == apps(acme)  # the second page goes on from the first
+    assert apps(persistent) == ["acme/voice"]
+    assert (apps(single), single["total"]) == (["acme/free-text", "example/echo", "example/echo"], 3)
+    assert (
+        both == other == {"offerings": [], "total": 0}
+    )  # both filters at once; run_job's modes are not these
     assert full.structured_content == {"offerings": expected}
 
 
-async def test_whoami_and_cancel_job(stack: Stack) -> None:
-    """D73 point 1: who the session's credential is (ISS-29), and the cancel of a queued job (ISS-26)."""
+async def test_whoami_and_cancel_job(stack: Stack, transport: ScriptedTransport) -> None:
+    """D73 point 1: who the session's credential is (ISS-29), and the cancel of a queued job (ISS-26), each
+    as REST answers it: GET /v1/me, and POST /v1/jobs/{id}/cancel's job_not_queued for a job that ended."""
     token = await key(stack.engine, "alice")
     await provision(stack.engine, "alice")
-    queued = await stack.rest.post(
-        "/v1/jobs",
-        json={"app": "example/echo", "mode": "async"},
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    headers = {"Authorization": f"Bearer {token}"}
+    queued = await stack.rest.post("/v1/jobs", json={"app": "example/echo", "mode": "async"}, headers=headers)
     async with stack.connect(token) as client:
         me = await client.call_tool("whoami", {})
         cancelled = await client.call_tool("cancel_job", {"job_id": queued.json()["id"]})
         again = await client.call_tool("cancel_job", {"job_id": queued.json()["id"]})
-    assert me.structured_content is not None
+        transport.steps = [ScriptedTransport.ok()]
+        ran = await client.call_tool("run_job", {"app": "example/echo"})
+        assert ran.structured_content is not None and not ran.is_error, ran.content
+        ended = ran.structured_content["job"]["id"]
+        not_queued = await client.call_tool("cancel_job", {"job_id": ended})
+    assert me.structured_content == (await stack.rest.get("/v1/me", headers=headers)).json()
     assert (me.structured_content["actor_id"], me.structured_content["kind"]) == ("alice", "actor")
+    refused = await stack.rest.post(f"/v1/jobs/{ended}/cancel", headers=headers)
+    assert not_queued.is_error and refused.status_code == 409
+    assert body(not_queued) == {**refused.json(), "status": 409}
     assert cancelled.structured_content is not None and not cancelled.is_error
     job = cancelled.structured_content
     assert (job["state"], job["failure"]["reason"], job["recovery"]) == ("failed", "cancelled", "final")

@@ -13,8 +13,8 @@
 - **Branches:** one pull request per slice of the guide, stacked with ISS-28, ISS-29 and ISS-30 in
   dependency order, each based on the one before it: P1 (`tasks/m4/iss-27-p1-persistent-runners`, on
   `releases/m4`), then the reservation adapter, the session service, the routes and the WebSocket relay.
-- **Progress:** slices 1 (defect P1), 2 (the reservation adapter) and 3 (the session service) of 5 are
-  built.
+- **Progress:** slices 1 (defect P1), 2 (the reservation adapter), 3 (the session service) and 4a (P2
+  redaction) of 5 are built.
 
 ## Goal
 
@@ -76,11 +76,25 @@ From ISS-27, as amended on 13 November 2026.
   address, once the job recovery resolved its job. The store is `lpb_sessions` (migration 0020). A job
   request with mode `session` is refused. `engine.sessions` stays reserved until slice 4 (see the
   decision log). Shown by `tests/unit/test_sessions.py`, with `testing.ScriptedReservations`.
-- [ ] Slice 4: the REST routes, the HTTP and SSE proxy, P2 redaction, `engine.sessions` served, the
-  embedded `SessionManager` with `get` and `list_sessions`, the FakeEngine's parity, the documents.
+- [x] **2 December 2026, slice 4a: P2 redaction.** An actor reads a session job's `manifest_id` as a
+  keyed hash (`services/redaction.py`, HMAC-SHA256 keyed from `LPB_SECRET_KEY`, random per process
+  without it); the admins and an auditor read it raw. It covers every answer that carries the job: the job
+  reads, and the job a refusal or a problem body carries, through one decorator on the job and session
+  services' public methods. The store keeps it raw. D9's wording is amended. Shown by
+  `tests/unit/test_session_redaction.py`.
+- [ ] Slice 4b: the REST routes, the HTTP and SSE proxy, `engine.sessions` served, the embedded
+  `SessionManager` with `get` and `list_sessions`, the FakeEngine's parity, the documents.
 - [ ] Slice 5: the WebSocket relay, `websockets` in `[server]`, and the live evidence.
 
 ## Decision log
+
+- **2 December 2026, slice 4a (Q6).** "Non-admin" is read as "not a credential that reads every actor's
+  records": an auditor reads the manifest raw, as the admins do. An auditor does every admin read, the
+  usage rows included, which carry the manifest raw, so a hash on its job reads would hide nothing and
+  break its reconciliation. The key source for installs without `LPB_SECRET_KEY` is a random key per
+  process: nothing else in such an install is secret, and a hash that changes at a restart still hides the
+  manifest. The hash is 128 bits of HMAC-SHA256, prefixed `hmac-sha256:`. Source: this pull request, for
+  Mike's review.
 
 - **2 December 2026, slice 3.** `engine.sessions` (and so `POST /v1/sessions`) stays the reserved
   placeholder until the routes and the proxy land: a session opened before them would be paid for and

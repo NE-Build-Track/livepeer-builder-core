@@ -1123,6 +1123,20 @@ its kept address (best effort) and ends it `interrupted`, or `failed` / `open_fa
 any job left running (`uncertain` when anything may have paid). `get` and `list_sessions` read them back
 (another actor's is `not_found`; an admin of the engine lists every actor's). Its cost is the job's.
 
+**What a reader sees of a session job (defect P2; D70 point 6).** A session is named by the manifest its
+reserve was paid with, so a raw `manifest_id` is a handle on a session that runs. An actor, the job's own
+included, reads a session job's `attempts[].sessions[].manifest_id` as a keyed hash
+(`hmac-sha256:` and 32 hex digits): the same for the same manifest, so attempts line up, and of no use to
+reach the session. The credentials that read every actor's records (an admin of the engine or of the
+tenant, and an auditor) read it raw, to reconcile costs. It holds for every answer that carries the job:
+`jobs.get`, `jobs.list_jobs`, a cancel or a result refused with the job, and the problem bodies that
+carry a `job`: `job_failed`, `operation_exists`, `operation_in_progress`, `job_not_finished`,
+`job_not_queued` and `result_expired`. `operation_conflict`'s body carries none, only the
+`Livepeer-Job-Id` header. The store keeps it raw, for cost sync. The key is derived from
+`LPB_SECRET_KEY`; without one it is random per process, so a hash changes at a restart. The attempt's
+`runner_url` is the runner's discovery address, never a session address. Jobs of other modes are shown as
+stored.
+
 **A job never reaches a persistent runner** (ISS-27, defect P1). A persistent runner's `url` is its
 orchestrator's reserve route, so immediate, streamed and queued jobs leave every runner whose `mode` is
 `persistent` out before their first attempt, and every runner at a URL that any record marks

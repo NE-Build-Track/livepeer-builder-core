@@ -60,6 +60,7 @@ from livepeer_builder.services.dispatch import Dispatcher
 from livepeer_builder.services.evidence import with_evidence
 from livepeer_builder.services.operations import CLAIMS, never_reached_a_runner
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
+from livepeer_builder.services.redaction import ManifestRedaction, shown_to_reader
 from livepeer_builder.services.request_identity import request_fingerprint
 from livepeer_builder.services.session_opening import Openings, record_open, recover_found
 from livepeer_builder.utils import run_shielded
@@ -112,7 +113,9 @@ class SessionService:
         policy: AccessPolicy,
         clock: Clock,
         limits: SessionLimits | None = None,
+        redaction: ManifestRedaction | None = None,
     ) -> None:
+        self.redaction = redaction or ManifestRedaction()  # what the caller sees of a failed open's job (P2)
         self._store = store
         self._sessions = sessions
         self._addresses = addresses
@@ -129,6 +132,7 @@ class SessionService:
 
     # -- the facade (SessionManager) -------------------------------------------------------------------
 
+    @shown_to_reader
     async def open(self, actor: ActorContext, request: SessionRequest) -> Session:
         """Reserve and fund a session; the existing one for a repeated ``operation_ref``."""
         self._policy.check(actor, Operation.JOBS_RUN, ResourceRef(kind="job", tenant_id=actor.tenant_id))

@@ -229,6 +229,17 @@ async def test_a_repeat_with_another_keepalive_path_is_a_conflict(make_engine: E
     assert await engine.sessions.open(ALICE, held) is not None  # the same request is a repeat
 
 
+async def test_a_repeat_with_another_relay_is_a_conflict(make_engine: EngineFactory) -> None:
+    """The relay is the caller's wire protocol, so a repeat is compared by it too; the default compares as
+    a request that names verbatim (Cursor, #225)."""
+    engine, _ = await session_engine(make_engine, [ScriptedReservation()])
+    framed = SessionRequest(app=APP, operation_ref="framed", relay="frames")
+    first = await engine.sessions.open(ALICE, framed)
+    with pytest.raises(OperationConflict):
+        await engine.sessions.open(ALICE, framed.model_copy(update={"relay": "verbatim"}))
+    assert await engine.sessions.open(ALICE, framed) == first
+
+
 async def test_an_open_that_loses_the_race_for_its_reference_answers_the_winners_session(
     make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:

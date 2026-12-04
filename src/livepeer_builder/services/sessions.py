@@ -466,14 +466,17 @@ class SessionService:
 
 def session_job_request(request: SessionRequest) -> JobRequest:
     """The session's job request: what the job records, and what a repeat is compared by. The reserve
-    sends the runner an empty object; the limits and the keepalive path ride along, so a repeat with others
-    is a conflict (the path decides whether idle runs). A request with no path compares as before it."""
+    sends the runner an empty object; the limits, the keepalive path and the relay ride along, so a repeat
+    with others is a conflict (the path decides whether idle runs, the relay is the caller's protocol). A
+    request with no path, relayed verbatim (the default), compares as before either."""
     limits: dict[str, object] = {
         "max_duration_s": request.max_duration_s,
         "idle_timeout_s": request.idle_timeout_s,
     }
     if request.keepalive_path is not None:
         limits["keepalive_path"] = request.keepalive_path
+    if request.relay != "verbatim":
+        limits["relay"] = request.relay
     return JobRequest(
         app=request.app,
         mode="session",

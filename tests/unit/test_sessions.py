@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
+import anyio
 import pytest
 
 from livepeer_builder import EngineSupply
@@ -486,6 +487,63 @@ async def test_a_close_while_the_session_is_still_opening_ends_what_it_opens(
     await opening
     closed = await asyncio.wait_for(closing, 5)
     assert (closed.state, closed.ending, held.stops) == ("closed", "closed", 1)
+
+
+async def test_a_close_as_soon_as_the_opening_row_is_readable_waits_for_the_open(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wait is armed before the ``opening`` row is written: a close that reads the row the moment it
+    commits, before the reserve starts, still waits for the open and ends it (Cursor, #225, #227)."""
+    held = ScriptedReservation()
+    engine, _ = await session_engine(make_engine, [held])
+    create, written, go = engine.sessions._sessions.create_session, asyncio.Event(), asyncio.Event()
+
+    async def held_after_commit(session: Session) -> None:
+        await create(session)
+        written.set()
+        await go.wait()
+
+    monkeypatch.setattr(engine.sessions._sessions, "create_session", held_after_commit)
+    opening = asyncio.ensure_future(engine.sessions.open(ALICE, SessionRequest(app=APP)))
+    await asyncio.wait_for(written.wait(), 5)
+    (row,) = await engine.sessions.list_sessions(ALICE)
+    closing = asyncio.ensure_future(engine.sessions.close(ALICE, row.id))
+    await asyncio.wait({closing}, timeout=0.5)  # time for its reads: a close that does not wait has returned
+    assert not closing.done()
+    go.set()
+    await opening
+    closed = await asyncio.wait_for(closing, 5)
+    assert (closed.state, closed.ending, held.stops) == ("closed", "closed", 1)
+
+
+async def test_a_close_waiting_on_an_open_cancelled_under_anyio_wakes_to_its_failure(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under anyio (Starlette) a cancelled scope raises again at every await, so an open's cleanup runs as
+    one shielded task, which settles it last: the waiting close wakes to ``open_failed`` (Cursor, #227)."""
+    engine, transport = await session_engine(make_engine, [ScriptedReservation()])
+    asked, scopes = asyncio.Event(), list[anyio.CancelScope]()
+
+    async def hangs(*args: Any, **kwargs: Any) -> ScriptedReservation:
+        asked.set()
+        await asyncio.Event().wait()
+        raise AssertionError("never answered")
+
+    async def opens() -> None:
+        with anyio.CancelScope() as scope:
+            scopes.append(scope)
+            await engine.sessions.open(ALICE, SessionRequest(app=APP))
+
+    monkeypatch.setattr(transport, "reserve", hangs)
+    opening = asyncio.ensure_future(opens())
+    await asyncio.wait_for(asked.wait(), 5)
+    (row,) = await engine.sessions.list_sessions(ALICE)
+    closing = asyncio.ensure_future(engine.sessions.close(ALICE, row.id))
+    await settled()
+    scopes[0].cancel()
+    closed = await asyncio.wait_for(closing, 5)
+    assert (closed.state, closed.ending) == ("failed", "open_failed")
+    await opening
 
 
 async def test_a_restart_stops_a_session_that_never_reached_open_and_ends_it_open_failed(

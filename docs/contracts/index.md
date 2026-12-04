@@ -45,9 +45,9 @@ Additive ([payments.md](payments.md#job-cost-status)).
 | What | Before | Now |
 | --- | --- | --- |
 | `EngineHealth` (`/readyz`) | | `costs_pending_too_long` and `oldest_pending_cost_s`: ended jobs whose cost stayed `pending` past `LPB_COST_PENDING_ALERT_S`, as of the last cost sync; `null` before it, with a store that cannot count them, or when the last sync could not (`costs.pending_count_failed` is logged) |
-| `Reconciliation` | | `pending_too_long` (`PendingTooLong`: `job_id`, `ended_at`, `reporting` / `admin`; the oldest 100) and `pending_too_long_count` |
+| `Reconciliation` | | `pending_too_long` (`PendingTooLong`: `job_id`, `ended_at`, `reporting` / `admin`; the oldest 100) and `pending_too_long_count`: the reconciled allocation's, from its snapshot |
 | Settings | | `LPB_COST_PENDING_ALERT_S` (3600) |
-| A supplied store | | Optional `PendingCostReads.pending_costs_ended_before`; a store without it reports none |
+| A supplied store | | Optional `PendingCostReads.pending_costs_ended_before` for health (`null` without it) and `PendingCostSnapshot.pending_costs_for` on its cost snapshot for reconciliation (without it the list is empty and the count 0, which says nothing about what is overdue) |
 
 ## Upgrading to released streams (ISS-28, T17)
 

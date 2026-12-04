@@ -64,18 +64,16 @@ class Openings:
         attempts: list[Attempt],
         exc: BaseException | None = None,
         reservation: Reservation | None = None,
-        *,
-        row: bool = True,
     ) -> None:
         """Clean up an open that did not complete, in one task: stop what it reserved, end its job as the
-        error ends it, record its row ``open_failed`` (``row``: once written), then settle it."""
+        error ends it, record its row ``open_failed``, then settle it. The row is written even when its
+        insert raised: it may have committed first, and an update for one that did not matches no row."""
         try:
             if reservation is not None:
                 await reservation.stop()
             if exc is not None:
                 await self._dispatcher.close_after_error(job, attempts, exc)
-            if row:
-                await self._sessions.save_session(self._ended(session, "failed", "open_failed"), None)
+            await self._sessions.save_session(self._ended(session, "failed", "open_failed"), None)
         finally:
             self.done(session.id)
 

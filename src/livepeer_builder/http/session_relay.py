@@ -41,7 +41,10 @@ CLOSE_CODES: Final[dict[RelayEnd, int]] = {
     "released": 4003,
     "funding_stopped": 4004,
 }
-_UNSENDABLE: Final = {1005: 1000, 1006: 1011, 1015: 1011}  # codes a close frame may not carry
+# The codes below 3000 a close frame may carry (RFC 6455 7.4.1, as websockets, which lpb serve runs on,
+# checks them); 3000 to 4999 are registered or private. An app's close can deliver any other (aiohttp
+# takes 5000 and above), and sending one on raises (Cursor, #229).
+_SENDABLE: Final = frozenset({1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014})
 
 
 @dataclass(frozen=True)
@@ -75,8 +78,16 @@ class RelayPlan:
         """The caller's close code and reason: the app's own code when it closed the socket itself, as far
         as a close frame can carry it; else the code for how the session ended, with its name."""
         if ended == "app_closed" and app_code is not None:
-            return _UNSENDABLE.get(app_code, app_code), ended
+            return _sendable(app_code), ended
         return CLOSE_CODES[ended], ended
+
+
+def _sendable(code: int) -> int:
+    """``code`` as a close frame can carry it: no status (1005) is a normal close, 1000; any code a frame
+    may not carry (1004, 1006, 1015, 1016 to 2999, 5000 and above) is the server's failure, 1011."""
+    if code == 1005:
+        return 1000
+    return code if code in _SENDABLE or 3000 <= code < 5000 else 1011
 
 
 def _frame(kind: str, job_id: UUID, **fields: str) -> str:

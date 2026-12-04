@@ -11,7 +11,7 @@ the contract is fixed but the implementation is scheduled later; calling it answ
 | [payments.md](payments.md): allocations, allotment, units, cost classification | ISS-04 | Implemented for self-hosted payments; the payment clearinghouse (D82) is M4 work (ISS-31) |
 | [events.md](events.md): versioned event feed | ISS-02 | Defined; held in M3 (D60) |
 | [persistence.md](persistence.md): store, migrations, retention, backup | ISS-06 | Implemented |
-| [mcp.md](mcp.md): MCP tools over Streamable HTTP, beside the work routes, with REST's auth and problems | ISS-30 | Implemented, off by default (`LPB_MCP=true`, the `[mcp]` extra); served where the work routes are, never by an engine in its `clearinghouse` role. RFC 9728 metadata and the audience list are ISS-30's next slice (D73) |
+| [mcp.md](mcp.md): MCP tools over Streamable HTTP, beside the work routes, with REST's auth and problems | ISS-30 | Implemented, off by default (`LPB_MCP=true`, the `[mcp]` extra); served where the work routes are, never by an engine in its `clearinghouse` role. With `jwt` and `LPB_MCP_RESOURCE`, it serves RFC 9728 metadata and takes only tokens whose audience is the endpoint's (D73 point 2) |
 | [discovery.md](discovery.md): livepeer/node's `/discovery` contract | ISS-09, #45, D63 | `HttpDiscoverySource` reads `LPB_DISCOVERY_URL`. This repository ships no discovery process; a clearinghouse's engine serves the document it read (#166) |
 
 The REST surface is generated into [../generated/openapi.json](../generated/openapi.json): every route
@@ -45,9 +45,9 @@ Additive ([payments.md](payments.md#job-cost-status)).
 | What | Before | Now |
 | --- | --- | --- |
 | `EngineHealth` (`/readyz`) | | `costs_pending_too_long` and `oldest_pending_cost_s`: ended jobs whose cost stayed `pending` past `LPB_COST_PENDING_ALERT_S`, as of the last cost sync; `null` before it, with a store that cannot count them, or when the last sync could not (`costs.pending_count_failed` is logged) |
-| `Reconciliation` | | `pending_too_long` (`PendingTooLong`: `job_id`, `ended_at`, `reporting` / `admin`; the oldest 100) and `pending_too_long_count` |
+| `Reconciliation` | | `pending_too_long` (`PendingTooLong`: `job_id`, `ended_at`, `reporting` / `admin`; the oldest 100) and `pending_too_long_count`: the reconciled allocation's, from its snapshot |
 | Settings | | `LPB_COST_PENDING_ALERT_S` (3600) |
-| A supplied store | | Optional `PendingCostReads.pending_costs_ended_before`; a store without it reports none |
+| A supplied store | | Optional `PendingCostReads.pending_costs_ended_before` for health (`null` without it) and `PendingCostSnapshot.pending_costs_for` on its cost snapshot for reconciliation (without it the list is empty and the count 0, which says nothing about what is overdue) |
 
 ## Upgrading to released streams (ISS-28, T17)
 

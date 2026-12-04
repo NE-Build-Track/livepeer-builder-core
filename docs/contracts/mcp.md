@@ -72,6 +72,22 @@ problem REST answers (code `not_authenticated`). A credential the listener does 
 `lpk_` key in `Authorization: Bearer`, a JWT (`LPB_AUTH=jwt`), or an enterprise's own header reader. The
 engine is not an authorization server (D13), and the SDK's built-in OAuth is not used.
 
+**As an OAuth protected resource** (D73 point 2, Q2). With `jwt` and `LPB_MCP_RESOURCE` (the endpoint's
+URL, whose path is `LPB_MCP_PATH`), the engine serves RFC 9728 metadata, with no credential, at
+`/.well-known/oauth-protected-resource{LPB_MCP_PATH}`: `resource` (that URL), `authorization_servers`
+(`LPB_JWT_ISSUER`), `scopes_supported` (`LPB_JWT_SCOPE_PREFIX` and `discover`, `jobs.run`, `jobs.read`,
+`costs.read`) and `bearer_methods_supported` (`header`). The endpoint's 401 adds
+`resource_metadata="…"` to the chain's `Bearer` challenge, so a client that only speaks OAuth finds the
+issuer and asks it for a token for the resource (RFC 8707). The endpoint then takes only a JWT whose `aud`
+holds `LPB_MCP_RESOURCE`, and REST only one whose `aud` holds one of `LPB_JWT_AUDIENCE`: a token issued
+for one is refused at the other. `LPB_MCP_RESOURCE` is published in the document and in every 401, so the
+engine refuses to start unless it is the endpoint's own absolute URL: https (http only with
+`LPB_JWT_ALLOW_HTTP`), a host, the path `LPB_MCP_PATH`, no user or password, no query or fragment (RFC
+8707), and nothing a header cannot carry (plain ASCII; no quote, backslash, space or control
+character). It also refuses to start with `LPB_MCP_RESOURCE` in `LPB_JWT_AUDIENCE`,
+which would let REST take a token issued for the endpoint alone; a token whose `aud` names both is taken
+on both, as its issuer granted. Other credentials (`lpk_` keys, an enterprise's own) are unchanged.
+
 ## Tools
 
 | Tool | Facade call | Answer (`structuredContent`) |
@@ -125,13 +141,12 @@ adapters cannot drift: the codes are REST's ([rest.md](rest.md), [engine.md](eng
 
 ## Not yet
 
-What the guide and D73 ask for and this code does not do yet (ISS-30's slice 3 brings the metadata and the
-audiences): the tools `whoami` and `cancel_job`; a compact,
-filterable `list_offerings` and a call that describes one offering; queueing an async job from `run_job`;
-RFC 9728 protected-resource metadata and `resource_metadata` on the 401; `LPB_JWT_AUDIENCE` as a list and
-`LPB_MCP_RESOURCE`; the size and SHA-256 named beside the note of a result over the cap (they are in the
-job's `result`); the evidence page with the pinned host. Until the metadata exists an OAuth-only MCP client
-cannot discover the identity provider by itself; give it a token or a key as a header.
+What the guide and D73 ask for and this code does not do yet: the tools `whoami` and `cancel_job`; a
+compact, filterable `list_offerings` and a call that describes one offering; queueing an async job from
+`run_job`; the size and SHA-256 named beside the note of a result over the cap (they are in the job's
+`result`); the interoperability evidence with the pinned host (Claude Code, D73 point 7), which needs a dev
+stack. Without `LPB_MCP_RESOURCE` the engine serves no metadata, and an OAuth-only MCP client cannot find
+the identity provider by itself: give it a token or a key as a header.
 
 ## Connecting a client
 

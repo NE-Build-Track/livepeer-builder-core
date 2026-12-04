@@ -18,7 +18,7 @@ import binascii
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 import httpx
 import jwt
 
+from livepeer_builder.adapters import jwt_claims
 from livepeer_builder.adapters.auth import bearer_token
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import ActorContext, AuthProvenance, AuthRequest, Operation
@@ -43,7 +44,8 @@ GRANTABLE = frozenset(
 @dataclass(frozen=True)
 class JwtSettings:
     issuer: str
-    audience: str
+    audience: tuple[str, ...]  # REST's: a token for any of them (D73 point 2)
+    mcp: tuple[str, str] | None = None  # (path, resource): MCP takes only its resource, REST the rest (Q2)
     algorithms: tuple[str, ...] = ("RS256", "ES256")
     actor_claim: str = "sub"
     tenant_claim: str | None = None  # exactly one of these (#163 review): the claim naming the tenant,
@@ -67,7 +69,7 @@ class JwtSettings:
     def tenant(self, claims: dict[str, Any]) -> str:
         """The token's tenant: its claim's value, or the one tenant every token is in."""
         if self.tenant_claim is not None:
-            return _identity(claims, self.tenant_claim)
+            return jwt_claims.identity(claims, self.tenant_claim)
         assert self.tenant_id is not None  # __post_init__: exactly one is set
         return self.tenant_id
 
@@ -325,7 +327,8 @@ class JwtBearerAuthenticator:
             header = jwt.get_unverified_header(token)
         except (jwt.PyJWTError, RecursionError) as exc:  # a nested header is unreadable too (#113, C22)
             raise NotAuthenticated(f"the token's header is invalid: {type(exc).__name__}") from exc
-        claims = await self._verified(token, header)
+        on_mcp = (mcp := self._settings.mcp) is not None and request.path.rstrip("/") == mcp[0]  # Q2
+        claims = await self._verified(token, header, [mcp[1]] if mcp and on_mcp else self._settings.audience)
         return self._actor(claims)
 
     def challenge(self) -> str | None:
@@ -343,32 +346,19 @@ class JwtBearerAuthenticator:
         if not isinstance(kind, str) or kind.lower() not in self._settings.token_types:
             raise NotAuthenticated(f"the token type {kind!r} is not an access token (at+jwt)")
 
-    async def _verified(self, token: str, header: dict[str, Any]) -> dict[str, Any]:
+    async def _verified(self, token: str, header: dict[str, Any], audience: Sequence[str]) -> dict[str, Any]:
         settings = self._settings
         algorithm = header.get("alg")
         if algorithm not in settings.algorithms:
             raise NotAuthenticated(f"the token's algorithm {algorithm!r} is not allowed")
         self._check_type(header)
-        kid = header.get("kid")
-        signing = await self._keys.key(kid)
-        if signing is None:
-            if kid is None:
-                raise NotAuthenticated("the token has no kid and the identity provider has several keys")
-            raise NotAuthenticated(f"unknown signing key {kid!r}")
-        if signing.algorithm is not None and signing.algorithm != algorithm:  # RFC 8725 3.1
-            raise NotAuthenticated(
-                f"the token's algorithm {algorithm!r} is not the one its key was published for"
-            )
-        if KEY_TYPE_FOR_ALGORITHM.get(algorithm[:2]) != signing.key.key_type:
-            raise NotAuthenticated(
-                f"the token's algorithm {algorithm!r} cannot use its {signing.key.key_type} key"
-            )
+        signing = await self._signing_key(header.get("kid"), algorithm)
         try:
             claims = jwt.decode(
                 token,
                 signing.key.key,
                 algorithms=[algorithm],
-                audience=settings.audience,
+                audience=[audience] if isinstance(audience, str) else list(audience),  # one, or a list
                 issuer=settings.issuer,
                 leeway=settings.leeway_s,
                 options={"require": _required(settings), "enforce_minimum_key_length": True},
@@ -399,11 +389,28 @@ class JwtBearerAuthenticator:
             )
         return claims
 
+    async def _signing_key(self, kid: str | None, algorithm: str) -> SigningKey:
+        """The published key the token's ``kid`` names, if ``algorithm`` may use it."""
+        signing = await self._keys.key(kid)
+        if signing is None:
+            if kid is None:
+                raise NotAuthenticated("the token has no kid and the identity provider has several keys")
+            raise NotAuthenticated(f"unknown signing key {kid!r}")
+        if signing.algorithm is not None and signing.algorithm != algorithm:  # RFC 8725 3.1
+            raise NotAuthenticated(
+                f"the token's algorithm {algorithm!r} is not the one its key was published for"
+            )
+        if KEY_TYPE_FOR_ALGORITHM.get(algorithm[:2]) != signing.key.key_type:
+            raise NotAuthenticated(
+                f"the token's algorithm {algorithm!r} cannot use its {signing.key.key_type} key"
+            )
+        return signing
+
     def _actor(self, claims: dict[str, Any]) -> ActorContext:
         settings = self._settings
-        actor_id = _identity(claims, settings.actor_claim)
+        actor_id = jwt_claims.identity(claims, settings.actor_claim)
         tenant_id = settings.tenant(claims)
-        scopes = _scopes(claims.get(settings.scope_claim))
+        scopes = jwt_claims.scopes(claims.get(settings.scope_claim))
         named = {
             scope.removeprefix(settings.scope_prefix)
             for scope in scopes
@@ -427,13 +434,12 @@ class JwtBearerAuthenticator:
 
 def jwt_authenticator(settings: EngineSettings, *, timeout_s: float = 3.0) -> JwtBearerAuthenticator:
     """The authenticator ``LPB_AUTH=jwt`` builds from ``LPB_JWT_*``; the caller closes it (``aclose``)."""
-    if settings.jwt_issuer is None or settings.jwt_audience is None:
-        raise ValueError(
-            "LPB_JWT_ISSUER and LPB_JWT_AUDIENCE are required for jwt"
-        )  # the settings check it first
+    if settings.jwt_issuer is None or not settings.jwt_audience:  # the settings check it first
+        raise ValueError("LPB_JWT_ISSUER and LPB_JWT_AUDIENCE are required for jwt")
     config = JwtSettings(
         issuer=settings.jwt_issuer,
         audience=settings.jwt_audience,
+        mcp=(settings.mcp_path, settings.mcp_resource) if settings.mcp_resource else None,
         algorithms=settings.jwt_algorithms,
         actor_claim=settings.jwt_actor_claim,
         tenant_claim=settings.jwt_tenant_claim,
@@ -472,28 +478,3 @@ def _unverified_issuer(token: str) -> object:
     except (binascii.Error, ValueError, RecursionError):  # a nested payload is unreadable too (#113, C22)
         return None
     return claims.get("iss") if isinstance(claims, dict) else None
-
-
-def _text(claims: dict[str, Any], name: str) -> str:
-    value = claims.get(name)
-    if not isinstance(value, str) or not value:
-        raise NotAuthenticated(f"the token has no {name} claim")
-    return value
-
-
-def _identity(claims: dict[str, Any], name: str) -> str:
-    """An actor or tenant id, which every record stores in 200 characters (``store.schema.ID``).
-    A longer one is refused here, not cut: cutting could merge two people (John, #53 review)."""
-    value = _text(claims, name)
-    if len(value) > 200:
-        raise NotAuthenticated(f"the token's {name} claim is longer than 200 characters")
-    return value
-
-
-def _scopes(value: object) -> set[str]:
-    """RFC 9068's space-separated ``scope``, or a list such as Entra's ``scp``."""
-    if isinstance(value, str):
-        return set(value.split())
-    if isinstance(value, list):
-        return {item for item in value if isinstance(item, str)}
-    return set()

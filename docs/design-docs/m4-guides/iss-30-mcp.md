@@ -93,8 +93,8 @@ is then by construction; tests prove it.
   `authorization_servers` = [`LPB_JWT_ISSUER`], `scopes_supported` = `LPB_JWT_SCOPE_PREFIX` + `discover`,
   `jobs.run`, `jobs.read`, `costs.read`, `bearer_methods_supported` = `["header"]`. The issuer publishes RFC
   8414/OIDC metadata itself (D13). Clients send RFC 8707 `resource` = the MCP URL (verify), so the token's
-  `aud` is that URL: `LPB_JWT_AUDIENCE` becomes a list so one engine accepts its REST and MCP resource
-  identifiers (Q2). The engine never forwards the token (`access.md`, appendix), which also satisfies the
+  `aud` is that URL: `LPB_JWT_AUDIENCE` becomes a list so one engine accepts each of its REST identifiers,
+  and `LPB_MCP_RESOURCE` is the MCP one, never also in that list, or REST would take MCP's tokens (Q2). The engine never forwards the token (`access.md`, appendix), which also satisfies the
   spec's no-passthrough rule.
 - **Authorization** is the services' `AccessPolicy`: the tools add no checks of their own, and an MCP admin
   surface is out of scope (Q1).
@@ -169,8 +169,8 @@ Transport and auth
 [ ] an enterprise Authenticator reading another header is honored (no bearer needed)
 [ ] Origin outside LPB_MCP_ALLOWED_ORIGINS: 403; no Origin: allowed            (verify)
 [ ] GET /mcp: 405
-[ ] JWT on: PRM document fields; 401 carries resource_metadata
-[ ] token for the MCP resource accepted; token for another audience refused
+[x] JWT on: PRM document fields; 401 carries resource_metadata
+[x] token for the MCP resource accepted; token for another audience refused
 Tools
 [ ] list_offerings matches GET /v1/offerings
 [ ] get_rates without discover: tool error 403, as REST

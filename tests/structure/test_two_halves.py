@@ -191,7 +191,7 @@ NOT_PAYMENTS = {
     "OperationRepo",
     "UsageOnceRepo",
     "UsageSetAsideRepo",
-    "PendingCostReads",  # ended jobs whose cost is still pending, for health and reconciliation (ISS-28, Q4)
+    "PendingCostReads",  # ended jobs whose cost is still pending, for health's count (ISS-28, Q4)
     "CostRepo",
     "CostSnapshot",
     "AllocationCostSnapshot",

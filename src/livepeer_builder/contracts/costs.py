@@ -275,6 +275,6 @@ class Reconciliation(Contract):
     # (ISS-28, D71 Q4): those whose waiting payment session is on an attempt it paid, read in the same
     # snapshot as ``by_class``. Their usage has not arrived, or not been matched. ``reporting`` / ``admin``:
     # an operator looks at the usage feed. The oldest first, at most 100; ``pending_too_long_count`` counts
-    # them all.
-    pending_too_long: tuple[PendingTooLong, ...] = ()
-    pending_too_long_count: int = 0
+    # them all. Both ``None`` when a supplied store's snapshot cannot read them: unknown, not none overdue.
+    pending_too_long: tuple[PendingTooLong, ...] | None = None
+    pending_too_long_count: int | None = None

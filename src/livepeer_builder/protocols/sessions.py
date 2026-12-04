@@ -43,7 +43,9 @@ class Reservation(Protocol):
 
     async def kept_alive(self, path: str, in_flight: Callable[[], bool]) -> None:
         """Keep the session alive through its proxy with ``GET {app_url}{path}`` every 10 s while
-        ``in_flight()`` is false; return once livepeer/node answers 404 ``session not found``."""
+        ``in_flight()`` is false, and 2 s after a probe that failed to send or that a 5xx answered, so two
+        misses still leave a third inside the node's 30 s. Return once livepeer/node answers 404 ``session
+        not found``, or ``proxy not found`` for a released generated proxy (adapters/session_keepalive)."""
         ...
 
     async def stop(self) -> None:

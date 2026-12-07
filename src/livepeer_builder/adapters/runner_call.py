@@ -183,9 +183,9 @@ class PaidRequest:
         self.connected = False  # a runner connection exists; a later deadline may follow a send
 
     async def respond(self, timeout_s: float, max_bytes: int | None = None) -> tuple[int, ReplyBody, str]:
-        async with self._session(aiohttp.ClientTimeout(total=timeout_s)) as session:
+        async with self.client_session(aiohttp.ClientTimeout(total=timeout_s)) as session:
             with translated(self._events):
-                response, funding = await self._timed_answer(session)
+                response, funding = await self.answer(session)
                 try:
                     body = await read_reply(response, max_bytes)  # whole, or in pieces with a bound
                 finally:
@@ -195,10 +195,10 @@ class PaidRequest:
 
     async def open(self, connect_timeout_s: float) -> "SdkRunnerStream":
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=connect_timeout_s, sock_read=None)
-        session = self._session(timeout)
+        session = self.client_session(timeout)
         try:
             with translated(self._events):
-                response, funding = await self._timed_answer(session)
+                response, funding = await self.answer(session)
         except BaseException:
             await session.close()
             raise
@@ -211,7 +211,7 @@ class PaidRequest:
         done.set_result(None)
         return done
 
-    def _session(self, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:
+    def client_session(self, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:
         trace = aiohttp.TraceConfig()
         trace.on_connection_create_end.append(self._note_connected)
         trace.on_connection_reuseconn.append(self._note_connected)
@@ -223,7 +223,7 @@ class PaidRequest:
         session._retry_connection = False
         return session
 
-    async def _timed_answer(
+    async def answer(
         self, session: aiohttp.ClientSession
     ) -> tuple[aiohttp.ClientResponse, asyncio.Task[Any] | None]:
         try:

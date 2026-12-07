@@ -79,13 +79,13 @@ class ManifestRedaction:
             return type(found)(self.job(reader, item) for item in found)
         return found
 
-    def runner_cause(self, error: BaseException | None, message: str) -> RunnerCallError | None:
+    def attach_runner_cause(self, failed: JobFailed, error: BaseException | None) -> None:
         """Keep structured reserve evidence. The transport's body and chained exceptions are private."""
         if not isinstance(error, RunnerCallError):
-            return None
-        return RunnerCallError(
+            return
+        failed.__cause__ = RunnerCallError(
             error.kind,
-            message,
+            str(failed),
             payment_sent=error.payment_sent,
             manifest_ids=tuple(self.hashed(name) for name in error.manifest_ids),
             status_code=error.status_code,
@@ -119,9 +119,7 @@ def shown_to_reader[F: Callable[..., Awaitable[Any]]](method: F) -> F:
                 exc.job = public_job  # type: ignore[attr-defined]
                 raise
             failed = JobFailed(public_job)
-            cause = self.redaction.runner_cause(exc.__cause__, str(failed))
-            if isinstance(cause, RunnerCallError):
-                failed.__cause__ = cause
+            self.redaction.attach_runner_cause(failed, exc.__cause__)
         else:
             return self.redaction.answer(reader, found)
         # Raise outside the handler so the transport's exception cannot become the implicit context.

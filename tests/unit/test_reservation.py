@@ -18,13 +18,18 @@ from collections.abc import AsyncIterator
 import pytest
 from livepeer_gateway import remote_signer
 
+from livepeer_builder import EngineSupply
 from livepeer_builder.adapters.reservation import SdkReservation
 from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
-from livepeer_builder.errors import RunnerCallError
+from livepeer_builder.contracts import SessionRequest
+from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import ReservationTransport
+from livepeer_builder.testing import MemorySecretStore
+from tests.conftest import EngineFactory, allot
 from tests.unit.livepeer_net import Net, Reply, start
 from tests.unit.test_runner_call import Recorder
+from tests.unit.test_sessions import ALICE
 
 
 @pytest.fixture
@@ -151,6 +156,28 @@ async def test_an_answer_over_the_reserve_limit_is_refused_for_its_size(net: Net
     counted = net.log.count("renewal m-1")
     await asyncio.sleep(0.08)
     assert net.log.count("renewal m-1") == counted  # nothing is funded
+
+
+async def test_a_malformed_reserve_is_stopped_before_the_actor_receives_the_error(
+    net: Net,
+    make_engine: EngineFactory,
+) -> None:
+    runner = net.persistent()
+    net.replies = [net.reserved("s-1", app_url="")]
+    engine = await make_engine(
+        (runner,),
+        supply=EngineSupply(transport=SdkRunnerTransport(net.url), secret_store=MemorySecretStore()),
+    )
+    await allot(engine, ALICE)
+    assert engine.session_service is not None
+    with pytest.raises(JobFailed) as failed:
+        await engine.session_service.open(ALICE, SessionRequest(app=runner.app))
+
+    assert net.log.count("stop s-1") == 1
+    cause = failed.value.__cause__
+    assert isinstance(cause, RunnerCallError)
+    assert failed.value.__context__ is None and cause.__context__ is None and cause.__cause__ is None
+    assert f"{net.url}/session/s-1/control" not in failed.value.job.model_dump_json()
 
 
 @pytest.mark.parametrize("missing", ["session_id", "app_url", "control_url"])

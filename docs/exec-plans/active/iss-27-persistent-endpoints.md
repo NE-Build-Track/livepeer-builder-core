@@ -82,11 +82,17 @@ From ISS-27, as amended on 13 November 2026.
   reads, and the job a refusal or a problem body carries, through one decorator on the job and session
   services' public methods. The store keeps it raw. D9's wording is amended. Shown by
   `tests/unit/test_session_redaction.py`.
+- [x] **7 December 2026, slice 4a review.** Covered actor-visible failure text, prefixed manifest IDs and
+  cleanup of malformed reserve responses in the redaction and reservation suites.
 - [ ] Slice 4b: the REST routes, the HTTP and SSE proxy, `engine.sessions` served, the embedded
   `SessionManager` with `get` and `list_sessions`, the FakeEngine's parity, the documents.
 - [ ] Slice 5: the WebSocket relay, `websockets` in `[server]`, and the live evidence.
 
 ## Decision log
+
+- **7 December 2026, slice 4a.** Runner diagnostics and underlying exceptions can carry a session handle.
+  An actor gets the structured failure and a fresh runner cause built from payment and status evidence.
+  Every transport manifest is hashed, including IDs that already begin with the display prefix.
 
 - **2 December 2026, slice 4a (Q6).** "Non-admin" is read as "not a credential that reads every actor's
   records": an auditor reads the manifest raw, as the admins do. An auditor does every admin read, the

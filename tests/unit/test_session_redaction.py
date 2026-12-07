@@ -16,6 +16,7 @@ from livepeer_builder.errors import (
     OperationConflict,
     RunnerCallError,
 )
+from livepeer_builder.problems import describe
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.services.redaction import HASHED, ManifestRedaction
 from livepeer_builder.testing import FixedClock, ScriptedReservation
@@ -94,28 +95,46 @@ async def test_a_session_that_fails_after_payment_raises_its_job_redacted(make_e
     assert manifests(failed.value.job.attempts)[0].startswith(HASHED)
 
 
-def chain(error: BaseException) -> list[BaseException]:
-    """``error`` and every error behind it, as a caller who catches it can walk them."""
-    found: list[BaseException] = []
-    while error is not None and error not in found:
-        found.append(error)
-        error = error.__cause__ or error.__context__  # type: ignore[assignment]
-    return found
-
-
-async def test_the_error_behind_a_failed_session_names_its_manifest_hashed(
-    make_engine: EngineFactory,
+@pytest.mark.parametrize("raw", [RAW, HASHED + "a" * 32])
+async def test_a_failed_reserve_exposes_only_structured_evidence_to_the_actor(
+    make_engine: EngineFactory, raw: str
 ) -> None:
-    """The ``JobFailed`` an actor catches keeps the ``RunnerCallError`` behind it, whose ``manifest_ids`` name
-    the session the orchestrator may still hold after payment: hashed there too, as on the job (P2)."""
-    # a paid refusal that fails over to no other runner: the JobFailed is raised from it
-    refused = RunnerCallError("http", "HTTP 400", payment_sent=True, manifest_ids=(RAW,), status_code=400)
+    refused = RunnerCallError(
+        "http",
+        f"reserve failed for {raw}",
+        payment_sent=True,
+        manifest_ids=(raw,),
+        status_code=400,
+        body=f"runner diagnostic for {raw}",
+    )
     engine, _ = await session_engine(make_engine, [refused])
     assert engine.session_service is not None
     with pytest.raises(JobFailed) as failed:
         await engine.session_service.open(ALICE, SessionRequest(app=APP))
-    behind = chain(failed.value)
-    assert any(isinstance(error, RunnerCallError) for error in behind)
-    named = [name for error in behind for name in getattr(error, "manifest_ids", ())]
-    assert named and all(name.startswith(HASHED) for name in named)
-    assert RAW not in " ".join(str(error) for error in behind)
+
+    job = await engine.jobs.get(ALICE, failed.value.job.id)
+    assert job == failed.value.job
+    assert job.failure is not None and job.failure.body is None
+    assert raw not in job.model_dump_json()
+    assert raw not in str(describe(failed.value).body)
+    with pytest.raises(JobFailed) as replayed:
+        await engine.jobs.result(ALICE, job.id)
+    assert describe(replayed.value).body == describe(failed.value).body
+
+    cause = failed.value.__cause__
+    assert isinstance(cause, RunnerCallError)
+    assert cause.manifest_ids == (engine.session_service.redaction.hashed(raw),)
+    assert list(cause.manifest_ids) == manifests(job.attempts)
+    assert (cause.status_code, cause.payment_sent, cause.body) == (400, True, None)
+    assert raw not in str(cause)
+    assert failed.value.__context__ is None and cause.__context__ is None and cause.__cause__ is None
+
+    for reader in (ADMIN, AUDITOR):
+        evidence = await engine.jobs.get(reader, job.id)
+        assert evidence.failure is not None
+        assert (evidence.failure.message, evidence.failure.body) == (
+            str(refused),
+            f"runner diagnostic for {raw}",
+        )
+        assert manifests(evidence.attempts) == [raw]
+    assert refused.manifest_ids == (raw,)

@@ -16,16 +16,15 @@ carries. The problem bodies that show that job whole are ``job_failed``, ``opera
 ``operation_conflict`` drops it (``problems.py``), though its exception keeps it, redacted too.
 """
 
-import contextlib
 import functools
 import hashlib
 import hmac
 import secrets
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, cast
 
 from livepeer_builder.contracts import ActorContext, Job, JobResult
-from livepeer_builder.errors import EngineError
+from livepeer_builder.errors import EngineError, JobFailed, RunnerCallError
 from livepeer_builder.services.ownership import sees_every_actor
 
 HASHED = "hmac-sha256:"  # what a redacted manifest_id starts with
@@ -62,7 +61,13 @@ class ManifestRedaction:
             )
             for attempt in job.attempts
         )
-        return job.model_copy(update={"attempts": attempts})
+        failure = job.failure
+        if failure is not None and (attempts or failure.body is not None):
+            # A transport can quote session handles in either free-text field.
+            failure = failure.model_copy(
+                update={"message": f"Session job failed ({failure.kind}).", "body": None}
+            )
+        return job.model_copy(update={"attempts": attempts, "failure": failure})
 
     def answer[T](self, reader: ActorContext, found: T) -> T:
         """A service's answer as ``reader`` sees it: a job, a list of jobs, or a job's result."""
@@ -74,31 +79,20 @@ class ManifestRedaction:
             return type(found)(self.job(reader, item) for item in found)
         return found
 
-    @contextlib.contextmanager
-    def errors(self, reader: ActorContext) -> Iterator[None]:
-        """The job an error carries, as ``reader`` sees it."""
-        try:
-            yield
-        except EngineError as exc:
-            carried = getattr(exc, "job", None)
-            if isinstance(carried, Job):
-                exc.job = self.job(reader, carried)  # type: ignore[attr-defined]
-                if carried.mode == "session" and not sees_every_actor(reader):
-                    self._causes(exc)
-            raise
-
-    def _causes(self, error: BaseException) -> None:
-        """Every error behind a session job's names its manifests hashed, as the job does: the
-        ``RunnerCallError`` a ``JobFailed`` was raised from holds the raw ``manifest_ids`` (P2)."""
-        seen: list[BaseException] = []
-        behind: BaseException | None = error
-        while behind is not None and behind not in seen:
-            seen.append(behind)
-            named = getattr(behind, "manifest_ids", None)
-            if isinstance(named, tuple) and named:
-                hashed = tuple(n if n.startswith(HASHED) else self.hashed(n) for n in named)
-                behind.manifest_ids = hashed  # type: ignore[attr-defined]
-            behind = behind.__cause__ or behind.__context__
+    def runner_cause(self, error: BaseException | None, message: str) -> RunnerCallError | None:
+        """Keep structured reserve evidence. The transport's body and chained exceptions are private."""
+        if not isinstance(error, RunnerCallError):
+            return None
+        return RunnerCallError(
+            error.kind,
+            message,
+            payment_sent=error.payment_sent,
+            manifest_ids=tuple(self.hashed(name) for name in error.manifest_ids),
+            status_code=error.status_code,
+            payment_unknown=error.payment_unknown,
+            timings=error.timings,
+            reason=error.reason,
+        )
 
 
 class Redacts(Protocol):
@@ -112,7 +106,23 @@ def shown_to_reader[F: Callable[..., Awaitable[Any]]](method: F) -> F:
     @functools.wraps(method)
     async def shown(self: Redacts, *args: Any, **kwargs: Any) -> Any:
         reader: ActorContext = args[0] if args else kwargs["actor"]
-        with self.redaction.errors(reader):
-            return self.redaction.answer(reader, await method(self, *args, **kwargs))
+        try:
+            found = await method(self, *args, **kwargs)
+        except EngineError as exc:
+            carried = getattr(exc, "job", None)
+            if not isinstance(carried, Job):
+                raise
+            public_job = self.redaction.job(reader, carried)
+            if public_job is carried:
+                raise
+            if not isinstance(exc, JobFailed):
+                exc.job = public_job  # type: ignore[attr-defined]
+                raise
+            failed = JobFailed(public_job)
+            cause = self.redaction.runner_cause(exc.__cause__, str(failed))
+        else:
+            return self.redaction.answer(reader, found)
+        # Raise outside the handler so the transport's exception cannot become the implicit context.
+        raise failed from cause
 
     return cast(F, shown)

@@ -1,11 +1,16 @@
 """Shared fixtures: a real SQLite store, a fixed clock, fakes, and an engine factory."""
 
+import asyncio
 import contextlib
 import gc
+import sqlite3
+import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
+import aiosqlite
 import pytest
 from livepeer_gateway.remote_signer import get_signer_info
 
@@ -53,9 +58,50 @@ def clock() -> FixedClock:
     return FixedClock()
 
 
+async def _migrated_schema() -> str:
+    """Migrate one file to head, checkpoint its WAL, and return the ``iterdump()``.
+
+    The script is the tables, the indexes and the ``lpb_alembic_version`` row. A worker keeps that
+    text and replays it; the file itself is not the database the tests use.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "template.db"
+        opened = await SqlStore.connect(f"sqlite+aiosqlite:///{path}")
+        await opened.close()
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            script = "\n".join(connection.iterdump())
+    if 'INSERT INTO "lpb_alembic_version"' not in script:
+        raise RuntimeError("the schema template has no lpb_alembic_version row")
+    return script
+
+
+async def _load_schema(opened: SqlStore, script: str) -> None:
+    """Run ``script`` on the connection ``opened`` already holds."""
+    async with opened.engine.connect() as conn:
+        raw = await conn.get_raw_connection()
+        driver = raw.driver_connection
+        if not isinstance(driver, aiosqlite.Connection):
+            raise RuntimeError("the memory store is not an aiosqlite connection")
+        await driver.executescript(script)
+        await conn.commit()
+
+
+@pytest.fixture(scope="session")
+def migrated_schema() -> str:
+    """The head schema, migrated once per worker."""
+    return asyncio.run(_migrated_schema())
+
+
 @pytest.fixture
-async def store() -> AsyncIterator[SqlStore]:
-    opened = await SqlStore.connect(MEMORY_URL)
+async def store(migrated_schema: str) -> AsyncIterator[SqlStore]:
+    """An empty migrated database on the one connection a ``:memory:`` store keeps.
+
+    Alembic ran in ``migrated_schema``. This opens with ``migrate=False`` and applies that script, then
+    closes the store as before. A file copy would not be that single connection.
+    """
+    opened = await SqlStore.connect(MEMORY_URL, migrate=False)
+    await _load_schema(opened, migrated_schema)
     yield opened
     await opened.close()
 

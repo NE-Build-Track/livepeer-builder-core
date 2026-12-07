@@ -49,6 +49,7 @@ dev = [
     "uvicorn>=0.30",
     "websockets>=13",
     "asyncpg>=0.29",
+    "pytest-xdist>=3.6",
 ]
 
 [tool.hatch.version]

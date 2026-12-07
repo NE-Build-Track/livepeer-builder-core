@@ -12,8 +12,9 @@ from livepeer_builder.contracts.http import request_headers, request_path
 from livepeer_builder.contracts.operations import OperationRef
 
 # "immediate": the caller waits for the runner's answer (jobs.run). "async": the job is queued and a worker
-# runs it; the caller reads its end back by id (jobs.submit, ISS-26).
-ExecutionMode = Literal["immediate", "async"]
+# runs it; the caller reads its end back by id (jobs.submit, ISS-26). "session": the job holds a
+# persistent runner's reservation, opened with sessions.open (ISS-27, D70 point 5); no job request has it.
+ExecutionMode = Literal["immediate", "async", "session"]
 
 HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
 SessionMatch = Literal["unmatched", "matched", "ambiguous"]

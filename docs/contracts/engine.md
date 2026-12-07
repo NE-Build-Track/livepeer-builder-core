@@ -1051,16 +1051,77 @@ room for that id without a new table.
 
 ## Persistent sessions
 
-Reserved for M4 (ISS-27). `sessions.open(actor, SessionRequest)` reserves a runner session through
-the SDK (`reserve_session`), and the SDK funds it with time-based payments until it is closed. **The
-engine proxies all traffic**: HTTP, SSE and WebSocket go through `Session.proxy_path`, with the actor
-authenticated on every request. Clients never receive the runner's `app_url`. Each session is a job
-whose cost grows while it is open (the same payment session, many signings), so its cost reaches
-`corrected`. Limits: `max_duration_s`, `idle_timeout_s`, and concurrent sessions per actor.
-Funding lives in the engine process, so an engine restart lets the session lapse. Persistent
-sessions are distinct from continuous media streaming, which is stretch scope. Today
-`POST /v1/sessions` answers 501, after the caller's `jobs.run` permission is checked (ISS-29): a caller
-without it is refused 403.
+A session (ISS-27, D70) is a job that holds one paid reservation of a persistent runner. The engine
+reserves it, keeps it funded, proxies its traffic and ends it; a caller holds the `Session` and its
+`proxy_path`, never the runner's `app_url` or `control_url` (D9, P2). Persistent sessions are distinct
+from continuous media streaming, which is stretch scope.
+
+**Built, not yet served.** The engine builds its session service (`services/sessions.py`) when it runs
+jobs, its transport reserves persistent runners and its store keeps sessions; it ends what a restart left
+open and closes what is open when it stops. Until the session routes and their proxy land (ISS-27's next
+slice), `engine.sessions.open` and `POST /v1/sessions` still answer 501, after the caller's `jobs.run`
+permission is checked (ISS-29; without it, 403): a session opened there could be neither used nor closed
+over HTTP. What follows is what the service does, and what those calls will do.
+
+**Opening.** `sessions.open(actor, SessionRequest)` needs `jobs.run`. Before anything is written or paid,
+it refuses a `max_duration_s` past `LPB_SESSION_MAX_DURATION_S` and an `idle_timeout_s` past
+`LPB_SESSION_MAX_IDLE_S` (400), and a session past `LPB_MAX_SESSIONS` or the actor's
+`LPB_MAX_SESSIONS_PER_ACTOR` (`NoCapacity`, 503). A repeated `operation_ref` answers the session it
+names, in any state (D70 point 5), with `Idempotent-Replayed`, also when two opens of it race; another
+request under it (other limits, another `keepalive_path`) is `operation_conflict`, one that never reached
+a runner is superseded (D57), and one whose session row is not written yet is `operation_in_progress`. A
+session row that cannot be written ends its job as a failed reserve does. The job is written with
+mode `session` (its id is the session's) and the session `opening`; then the engine reserves one of the
+app's persistent runners through its own paid call (`adapters/reservation.py`): the attempts, the
+payment evidence stored before signing (D54), the refusals that fail over to another orchestrator (D52)
+and the cap on paid failover (D55) are a job's. The attempt that reserved stays `in_flight` while the
+session is open and ends `succeeded` with it, so a restart finds an open session in progress
+(`interrupted` / `restart`, `uncertain` once it paid), not a lost final save. A session that ended and
+whose job end was then lost is that lost final save (`final_save_failed`, `uncertain`), as for any job. An app no persistent runner
+serves fails `no_offering`. The session is `open` once its stop address is kept apart from every record
+(`SessionAddresses`: the SecretStore, under the session's name). The built-in store keeps nothing without
+`LPB_SECRET_KEY`: the address is then held in memory, and only the stop after a restart is lost (refusing
+the open there would come after its payment). A job with mode `session` sent to
+`jobs.run` is refused: a session is opened with `sessions.open`.
+
+**Keepalive.** livepeer/node releases a session 30 s after the last request through its session proxy
+ends; an open WebSocket or SSE request holds it, and WebRTC media, Trickle traffic and payments do not.
+While nothing is open through the proxy, the engine sends `GET {app_url}{path}` every 10 s, under the
+session's app and with no redirect followed. The path is the open request's `keepalive_path` (a normal
+absolute path, no query), else the one the runner declares in its registration metadata (live-runner-
+standard), else there is none: never a guess. The session returns it as `keepalive_path`; `null` means only
+an open request or socket holds the session at the node, so a caller whose traffic bypasses the proxy
+should hold one. The node moves its deadline only for a probe it forwarded, so a probe that failed to send or
+that a 5xx answered is tried again after 2 s: two misses that each take the 5 s request timeout still leave
+a third inside the 30 s. Any other answer waits the interval. Only the node's own 404 ends the session:
+`{"error":"session not found"}`, or `{"error":"proxy not found"}` for a released generated proxy
+(`/run/{id}`, `/proxy/{id}`). A keepalive is the engine's traffic, not
+the caller's: it never resets the idle limit.
+
+**Ending.** A session ends at the first of: its owner's `sessions.close`; its caller's idle limit; the
+setup deadline; `max_duration_s` after it opened; a renewal or keepalive 404 the engine did not ask for
+(`interrupted`: the 404 carries no reason, and an orchestrator that restarted answers it too); a renewal
+refused for good (any other 4xx but 408 and 429: `funding_stopped`, D70 point 8); and the engine's stop
+(`engine_stopped`, after at most `LPB_SESSION_DRAIN_TIMEOUT_S`). The idle limit, `idle_timeout_s`
+(default 30 s, livepeer/node's own; at most `LPB_SESSION_MAX_IDLE_S`), counts the caller's traffic through
+the proxy only. It does not run while a request or socket is open through the proxy, nor while the
+keepalive holds the session: a peer-to-peer call sends the engine nothing, so `max_duration_s` is then
+what ends a session its caller left, and is the cost ceiling to set for it. A session its caller has not
+used within 10 s of the open ends `idle` (the setup deadline), keepalive or not. One held by its keepalive
+alone, with no caller traffic for 15 minutes, is logged once (`sessions.held_by_keepalive`): a runner that
+does not stop a session nobody uses keeps it paid for. Every ending stops funding and tells the
+orchestrator to stop the session: the SDK's payment loop does not stop by itself while the signer skips
+cycles, and a stop answered 404 is one the orchestrator had already released. The engine then records
+`state` `closed` with its `ending` and `closed_at`, forgets its stop address and ends its job `succeeded`:
+the session was open and paid for. A session whose end could not be written stays live, and a later
+`sessions.close` writes it. One that never opened is `failed` /
+`open_failed`, and its job says why. A close of a session this engine is still opening waits for the
+open to settle, then ends what it opened. The stop address's reference is on the `opening` row before
+the row says `open`. Funding lives in the engine process: a restart stops every session it finds live from
+its kept address (best effort) and ends it `interrupted`, or `failed` / `open_failed` if it never reached
+`open`, and resolves its job as
+any job left running (`uncertain` when anything may have paid). `get` and `list_sessions` read them back
+(another actor's is `not_found`; an admin of the engine lists every actor's). Its cost is the job's.
 
 **A job never reaches a persistent runner** (ISS-27, defect P1). A persistent runner's `url` is its
 orchestrator's reserve route, so immediate, streamed and queued jobs leave every runner whose `mode` is

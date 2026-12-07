@@ -52,6 +52,7 @@ from livepeer_builder.protocols import (
     UsageSource,
 )
 from livepeer_builder.runtime.payment_defaults import payment_defaults
+from livepeer_builder.runtime.session_parts import built_sessions, checked
 from livepeer_builder.services.admission import AdmissionLimiter
 from livepeer_builder.services.async_jobs import AsyncJobWorker, AsyncLimits
 from livepeer_builder.services.costs import CostService, CostSyncWorker
@@ -64,6 +65,7 @@ from livepeer_builder.services.payments import PaymentsService
 from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
 from livepeer_builder.services.runner_list import RunnerList
+from livepeer_builder.services.sessions import SessionService
 from livepeer_builder.services.sightings import SightingRecorder
 from livepeer_builder.services.streams import StreamLimits
 from livepeer_builder.services.tenant_usage import TenantUsage
@@ -227,14 +229,6 @@ def _discovery_source(settings: EngineSettings, stack: contextlib.AsyncExitStack
     return http_source
 
 
-def _checked[T](part: T, policy: AccessPolicy) -> T:
-    """A reserved placeholder bound to the engine's final policy, which it checks before its 501 (ISS-29);
-    a supplied implementation as it is."""
-    if isinstance(part, ReservedEventFeed | ReservedSessions):
-        return part.checked_by(policy)  # type: ignore[return-value]
-    return part
-
-
 def _supplied[T](part: T | _Unset, default: Callable[[], T]) -> T:
     """The part the caller supplied, or its default, which is built only when none was supplied."""
     return default() if isinstance(part, _Unset) else part
@@ -294,6 +288,7 @@ class EngineServices:
     admission: AdmissionLimiter
     events: EventFeed
     sessions: SessionManager
+    session_service: SessionService | None  # the engine's own, until the session routes land (ISS-27)
     own_authenticators: int  # the deployment's, tried before API keys
 
 
@@ -381,6 +376,7 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
     jobs = JobService(
         parts.store, dispatcher, parts.transport, parts.policy, admission, parts.clock, stream_limits, worker
     )
+    session_service = built_sessions(settings, parts, dispatcher, runs_jobs)
     # Cost sync attributes the provider's usage to this engine's jobs: an engine that runs none has no
     # worker. A tenant's usage route reads the provider itself (TenantUsage, above).
     source = parts.usage_source if runs_jobs else None
@@ -400,8 +396,9 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         keys=keys,
         runner_list=runner_list,
         admission=admission,
-        events=_checked(parts.events, parts.policy),
-        sessions=_checked(parts.sessions, parts.policy),
+        events=checked(parts.events, parts.policy),
+        sessions=checked(parts.sessions, parts.policy),
+        session_service=session_service,
         own_authenticators=len(parts.authenticators),
     )
 

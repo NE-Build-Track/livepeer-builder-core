@@ -219,6 +219,11 @@ like a source checkout. Version table: `lpb_alembic_version`.
   and the migrations disagree.
 - **Retained records:** `test_upgrade_preserves_records_written_at_each_revision` writes rows at
   revision 0001 and upgrades.
+- **0020, persistent sessions (ISS-27, D70):** it adds `lpb_sessions`, one row per session, whose job is
+  the `lpb_jobs` row with mode `session`. The session's stop address is never in it (P2):
+  `control_secret_ref` names where it is kept, and is cleared when the session ends. The upgrade changes
+  no row. A downgrade drops the table and writes each session job's mode as `immediate`, which the release
+  at 0019 reads; one still `running` is resolved `uncertain`, `interrupted`, with a payment assumed.
 
 ## Retention
 

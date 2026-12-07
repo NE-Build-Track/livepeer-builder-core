@@ -119,10 +119,10 @@ def shown_to_reader[F: Callable[..., Awaitable[Any]]](method: F) -> F:
                 exc.job = public_job  # type: ignore[attr-defined]
                 raise
             failed = JobFailed(public_job)
-            cause = self.redaction.runner_cause(exc.__cause__, str(failed))
+            failed.__cause__ = self.redaction.runner_cause(exc.__cause__, str(failed))
         else:
             return self.redaction.answer(reader, found)
         # Raise outside the handler so the transport's exception cannot become the implicit context.
-        raise failed from cause
+        raise failed
 
     return cast(F, shown)

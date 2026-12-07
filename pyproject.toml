@@ -54,6 +54,7 @@ dev = [
     "asyncpg>=0.29",
     "mcp==2.3.0",
     "mcp-types==2.3.0",
+    "pytest-xdist>=3.6",
 ]
 
 [tool.hatch.version]

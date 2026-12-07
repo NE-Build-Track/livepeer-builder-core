@@ -48,6 +48,11 @@ def persistent_only(app: str) -> str:
     )
 
 
+def session_runners(runners: Sequence[Runner]) -> list[Runner]:
+    """The runners a session may reserve: the persistent ones (ISS-27)."""
+    return [runner for runner in runners if runner.mode == PERSISTENT]
+
+
 class MostCapacityFirst:
     """Default SelectionPolicy: most free capacity first; unknown capacity counts as one free slot. A
     runner advertising zero stays, tried last: the hint can lag, so the engine still asks (#114, C17)."""

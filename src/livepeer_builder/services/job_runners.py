@@ -25,6 +25,7 @@ from livepeer_builder.services.discovery import (
     job_runners,
     paid_candidates,
     persistent_only,
+    session_runners,
 )
 from livepeer_builder.services.failover import Candidates
 
@@ -73,13 +74,23 @@ class JobRunners:
         return not candidates or (self._pays and not paid_candidates(candidates))
 
     async def choose(
-        self, job_id: UUID, actor: ActorContext, request: JobRequest, *, queued: bool
+        self,
+        job_id: UUID,
+        actor: ActorContext,
+        request: JobRequest,
+        *,
+        queued: bool,
+        persistent: bool = False,
     ) -> tuple[Candidates, PaymentKey]:
         """The runners to try, in order, and the credential to try them with. Raises ``Nobody`` when
-        the job fails before payment, and ``NotNow`` when a queued job has to wait."""
+        the job fails before payment, and ``NotNow`` when a queued job has to wait. ``persistent``: the
+        runners a session reserves (ISS-27), where a job is never sent."""
         if queued:
             credential = await self._readable(actor)
             listed, candidates = self._listed(request.app, queued)
+        elif persistent:
+            listed, candidates = self._reservable(request.app)
+            credential = await self._provisioned(actor)
         else:
             listed, candidates = self._listed(request.app, queued)
             credential = await self._provisioned(actor)
@@ -90,9 +101,11 @@ class JobRunners:
         # ticket.
         if paid and not (candidates := paid_candidates(candidates)):
             _nobody(queued, "no_capacity", f"every runner for {request.app!r} is busy")
-        # A policy may return a runner discovery did not list, but never a persistent one: checked again,
-        # by the same rule, so a runner it kept cannot put a reserve route back on the job path (#216).
-        ordered = tuple(job_runners(self._selection.order(candidates, request), listed))
+        # A policy may return a runner discovery did not list, but never one of the other kind: checked
+        # again, by the same rule, so a runner it kept cannot put a reserve route back on the job path
+        # (#216), nor send a session's reserve to a runner that takes jobs (ISS-27).
+        chosen = self._selection.order(candidates, request)
+        ordered = tuple(session_runners(chosen) if persistent else job_runners(chosen, listed))
         if paid:  # a runner with no usable ceiling is refused at its 402 (D62)
             ordered = capped_first(ordered)
         if not ordered:  # an enterprise SelectionPolicy may filter every runner out
@@ -108,6 +121,17 @@ class JobRunners:
             if listed:
                 message = persistent_only(app)
             _nobody(queued, "no_offering", message)
+        return listed, candidates
+
+    def _reservable(self, app: str) -> tuple[list[Runner], list[Runner]]:
+        """Every runner discovery lists for ``app``, and those a session may reserve."""
+        listed = self._discovery.candidates(app)
+        candidates = session_runners(listed)
+        if not candidates:
+            message = f"no runner advertises app {app!r}"
+            if listed:
+                message = f"no persistent runner serves app {app!r}: run it as a job"
+            raise Nobody("no_offering", message)
         return listed, candidates
 
     async def _provisioned(self, actor: ActorContext) -> PaymentKey:

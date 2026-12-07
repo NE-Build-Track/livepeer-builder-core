@@ -13,6 +13,7 @@ The tests that serve bind loopback on a port the system picked, and leave nothin
 import asyncio
 import contextlib
 import logging
+import os
 import signal
 import socket
 from collections.abc import Awaitable, Callable, Iterator
@@ -39,11 +40,42 @@ from tests.unit.test_service_mode_example import settings
 TENANTS = "/v1/clearinghouse/tenants"
 
 
+# One band per worker, under Linux's ephemeral range (32768), so a bind of port 0 cannot be handed
+# the port another worker's free_port() just closed. A test needs only a couple of ports at once.
+_PORT_BAND_START = 20000
+_PORT_BAND_WIDTH = 100
+_issued_for: str | None = None
+_issued: set[int] = set()
+
+
 def free_port() -> int:
-    """A loopback port nothing listens on: the system picks it, and it is closed again at once."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+    """A loopback port nothing listens on, closed again at once so the test can bind it.
+
+    Each worker draws from its own band. A port given out during a test is not given out again until
+    the next test, so two calls in one test cannot collide, and neither can two workers.
+    """
+    global _issued_for, _issued
+    # ``PYTEST_CURRENT_TEST`` is ``<nodeid> (setup|call|teardown)``. The phase is not part of the key:
+    # a port taken while a fixture is setting up stays taken through the test body.
+    current = os.environ.get("PYTEST_CURRENT_TEST", "")
+    node = current.split(" ", 1)[0]
+    if node != _issued_for:
+        _issued_for = node
+        _issued = set()
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "gw0")
+    index = int(worker[2:]) if worker.startswith("gw") and worker[2:].isdigit() else 0
+    start = _PORT_BAND_START + index * _PORT_BAND_WIDTH
+    for port in range(start, start + _PORT_BAND_WIDTH):
+        if port in _issued:
+            continue
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        _issued.add(port)
+        return port
+    raise RuntimeError(f"no free loopback port between {start} and {start + _PORT_BAND_WIDTH - 1}")
 
 
 def listening(port: int) -> bool:

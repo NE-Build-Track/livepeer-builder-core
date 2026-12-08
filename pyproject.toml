@@ -32,6 +32,9 @@ dependencies = [
 [project.optional-dependencies]
 server = ["fastapi>=0.115", "starlette>=0.37.2", "uvicorn>=0.30", "websockets>=13"]
 postgres = ["asyncpg>=0.29"]
+# ISS-30: the MCP endpoint `lpb serve` mounts with LPB_MCP=true. Exact pin: the SDK's API moved in 2.x.
+# mcp-types is the SDK's own types package, imported directly, so it is named at the SDK's version.
+mcp = ["livepeer-builder[server]", "mcp==2.3.0", "mcp-types==2.3.0"]
 
 [project.scripts]
 lpb = "livepeer_builder.cli:main"
@@ -49,6 +52,8 @@ dev = [
     "uvicorn>=0.30",
     "websockets>=13",
     "asyncpg>=0.29",
+    "mcp==2.3.0",
+    "mcp-types==2.3.0",
     "pytest-xdist>=3.6",
 ]
 

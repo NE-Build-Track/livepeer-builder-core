@@ -25,6 +25,8 @@ HEAVY = (
     "fastapi",
     "starlette",
     "uvicorn",
+    "mcp",
+    "mcp_types",
 )
 # A heavy module the light imports cannot avoid, with the reason. Empty today.
 UNAVOIDABLE: dict[str, str] = {}

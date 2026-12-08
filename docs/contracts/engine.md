@@ -1170,7 +1170,10 @@ carry a `job`: `job_failed`, `operation_exists`, `operation_in_progress`, `job_n
 `Livepeer-Job-Id` header. The store keeps it raw, for cost sync. The key is derived from
 `LPB_SECRET_KEY`; without one it is random per process, so a hash changes at a restart. The attempt's
 `runner_url` is the runner's discovery address, never a session address. Jobs of other modes are shown as
-stored.
+stored. On a failed session job with a runner attempt, an actor receives the failure kind, status and
+payment evidence. The engine supplies the failure message and omits the runner's diagnostic body because
+either field can quote a session handle. An embedded caller receives the same redacted job and, when the
+reserve supplied a runner error as its cause, only its structured evidence with hashed manifest IDs.
 
 **A job never reaches a persistent runner** (ISS-27, defect P1). A persistent runner's `url` is its
 orchestrator's reserve route, so immediate, streamed and queued jobs leave every runner whose `mode` is

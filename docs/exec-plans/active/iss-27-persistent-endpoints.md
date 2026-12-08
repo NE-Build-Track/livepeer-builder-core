@@ -172,3 +172,7 @@ From ISS-27, as amended on 13 November 2026.
   `0020` is back to the shipped version, and revision `0021` adds the column with a server default of
   `verbatim`, so every row stored before it reads `verbatim`. Shown by
   `tests/store/test_sessions_migration.py`. Source: Cursor's review of #227.
+- **8 December 2026, 0021 joins the stack before ISS-28's 0022 (stack update).** ISS-28's failure reason
+  revision, first numbered `0021` on its own branch, became `0022` when it stacked on this one: two
+  revisions cannot share a number. The chain is 0020, 0021 (`relay`), 0022 (`released`); ISS-28's head
+  pins and its downgrade target (0021) follow it.

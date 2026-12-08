@@ -52,9 +52,10 @@ from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 
+from livepeer_builder.adapters.payment_events import PaymentEvents, translated
 from livepeer_builder.adapters.reply_body import ReplyBody, read_reply
 from livepeer_builder.adapters.runner_address import as_built, origin, runner_address
-from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, stop_funding, translated
+from livepeer_builder.adapters.runner_call import PaidRequest, stop_funding
 from livepeer_builder.adapters.session_keepalive import KEEPALIVE_INTERVAL_S, keep_alive, keepalive_path
 from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner
 from livepeer_builder.contracts.sessions import from_app

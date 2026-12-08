@@ -63,6 +63,7 @@ classDiagram
         +headers tuple~str str~[]
         +manifest_ids str[]
         +payment_sent bool
+        +released bool
         +status_code int
         +__aiter__() AsyncIterator
         +async aclose() None

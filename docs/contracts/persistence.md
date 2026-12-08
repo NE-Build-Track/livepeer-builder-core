@@ -228,6 +228,9 @@ like a source checkout. Version table: `lpb_alembic_version`.
   a server default of `verbatim`, so every row stored before it reads `verbatim` and the upgrade changes
   no row. The column is not inside 0020: a database already stamped `0020` never runs that file again
   (Cursor, #227). A downgrade drops the column.
+- **0022, a metered stream the orchestrator released (ISS-28, T17):** no table and no column. The failure
+  reason `released` is written from now on, on a streamed job that ended `uncertain` / `abandoned` after a
+  release. The upgrade changes no row; a downgrade to 0021 sets that reason to `null`.
 
 ## Retention
 

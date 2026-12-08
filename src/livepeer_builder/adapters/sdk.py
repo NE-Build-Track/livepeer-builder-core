@@ -18,10 +18,11 @@ from pydantic import SecretStr
 
 from livepeer_builder.adapters.clean_errors import bare, raised
 from livepeer_builder.adapters.discovery_inventory import read_inventory
+from livepeer_builder.adapters.payment_events import PaymentEvents
 from livepeer_builder.adapters.reply_body import json_object
 from livepeer_builder.adapters.reservation import SdkReservation, post_stop, reserve
 from livepeer_builder.adapters.runner_address import runner_address
-from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, SdkRunnerStream
+from livepeer_builder.adapters.runner_call import PaidRequest, SdkRunnerStream
 from livepeer_builder.adapters.signer_failures import unavailable_before_signing
 from livepeer_builder.contracts import JobRequest, Runner, RunnerReply, SignerNotReady, SignerReadiness
 from livepeer_builder.contracts.payments import payable_rate

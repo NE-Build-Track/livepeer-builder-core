@@ -203,6 +203,7 @@ FailureReason = Literal[
     "final_save_failed",
     "queue_expired",
     "not_connected",
+    "released",
 ]
 _REASON_KINDS: dict[str, FailureKind] = {
     "signer_unknown": "payment_unknown",
@@ -211,14 +212,16 @@ _REASON_KINDS: dict[str, FailureKind] = {
     "final_save_failed": "interrupted",
     "queue_expired": "no_capacity",
     "not_connected": "unreachable",
+    "released": "abandoned",
 }
 
 
 def reason_fits(kind: FailureKind, reason: FailureReason) -> bool:
     """``signer_unknown`` belongs to ``payment_unknown``, ``cancelled`` to ``abandoned`` (the caller gave
-    the job up), ``restart`` and ``final_save_failed`` to ``interrupted``, ``queue_expired`` to
-    ``no_capacity``, and ``not_connected`` to ``unreachable``; every other reason belongs to ``payment``
-    (D58)."""
+        the job up), ``restart`` and ``final_save_failed`` to ``interrupted``, ``queue_expired`` to
+        ``no_capacity``, ``not_connected`` to ``unreachable``, and ``released`` (the orchestrator released a
+    metered stream's session while it ran, T17) to ``abandoned``; every other reason belongs to ``payment``
+        (D58)."""
     return kind == _REASON_KINDS.get(reason, "payment")
 
 

@@ -27,13 +27,15 @@ def projection_current() -> ColumnElement[bool]:
     return t.cost_projections.c.evidence_version >= t.jobs.c.evidence_version
 
 
+def projection_stands() -> ColumnElement[bool]:
+    """The stored projection stands for its job: computed after the job ended, from its current evidence.
+    What cost classification reads in place of computing the job again (``services/costs.py``)."""
+    return and_(t.cost_projections.c.updated_at >= t.jobs.c.completed_at, projection_current())
+
+
 def projection_out_of_date() -> ColumnElement[bool]:
     """No projection, one stored before the job ended, or one computed from older evidence."""
-    return or_(
-        t.cost_projections.c.job_id.is_(None),
-        t.jobs.c.completed_at > t.cost_projections.c.updated_at,
-        ~projection_current(),
-    )
+    return or_(t.cost_projections.c.job_id.is_(None), ~projection_stands())
 
 
 async def bump_evidence(conn: AsyncConnection, job_ids: Iterable[str]) -> None:

@@ -2,9 +2,10 @@
 
 Every tool is one call on the work half of the facade (``WorkApi``) with the authenticated actor; the
 services' AccessPolicy decides, so the tools add no checks of their own. There is no admin tool, no write
-besides ``run_job``, no streaming tool and no session tool: a streamed runner is run buffered, and sockets
-(ISS-27) stay on REST. ``run_job`` runs an immediate job (``jobs.run``): an async job is queued and
-cancelled over REST, and its stored result is read here with ``get_job_result``.
+besides ``run_job`` and ``cancel_job``, no streaming tool and no session tool: a streamed runner is run
+buffered, and sockets (ISS-27) stay on REST. ``run_job`` runs an immediate job (``jobs.run``): an async job
+is queued over REST, cancelled while it is queued with ``cancel_job``, and its stored result is read here
+with ``get_job_result``.
 
 ``run_job`` sends liveness progress (``running, Ns``) while it waits, when the client asked for progress.
 That is not inference streaming: no runner bytes ever ride a progress notice.
@@ -28,6 +29,7 @@ from livepeer_builder.contracts import (
     CostSummary,
     JobCost,
     JobRequest,
+    Me,
     Offering,
     Runner,
 )
@@ -57,6 +59,32 @@ class Offerings(BaseModel):
     offerings: list[Offering]
 
 
+class OfferingRow(BaseModel):
+    """An offering in short (D73 point 1): the full catalog ran to 55 KB for 96 offerings in the spike. An
+    offering is one app in one currency and unit, so the row keeps the pair that tells an app's offerings
+    apart (Cursor, #238): ``None`` for its runners with no rate. describe_offering gives the range."""
+
+    app: str
+    currency: str | None
+    unit: str | None
+    modes: tuple[str, ...]
+    rate_status: str  # available, or missing: describe_offering gives the range
+    ready_count: int
+    runner_count: int
+    stale: bool
+
+    @classmethod
+    def of(cls, offering: Offering) -> "OfferingRow":
+        rate = offering.rate_low
+        paid_in = {"currency": rate.currency, "unit": rate.unit} if rate else {"currency": None, "unit": None}
+        return cls.model_validate({**offering.model_dump(include=set(cls.model_fields)), **paid_in})
+
+
+class OfferingRows(BaseModel):
+    offerings: list[OfferingRow] = Field(description="The matches from offset on, at most limit of them")
+    total: int = Field(description="Every offering that matches: when it is more, ask again with offset")
+
+
 class Runners(BaseModel):
     runners: list[Runner]
 
@@ -72,6 +100,8 @@ AppName = Annotated[
     str, Field(description="A runner app as the catalog names it, such as livepeer-example/hello")
 ]
 JobId = Annotated[str, Field(description="A job id from run_job or list_jobs")]
+# A runner's discovery mode, as the catalog lists it (contracts/discovery.py): not run_job's mode
+_MODE = "Only apps with a runner in this discovery mode, any case: single-shot or persistent"
 
 
 def _job_id(value: object) -> UUID:
@@ -83,6 +113,8 @@ def _job_id(value: object) -> UUID:
 
 class _Arguments(BaseModel):
     app: StoredText | None = None
+    search: StoredText | None = None
+    mode: StoredText | None = None
     job_id: Annotated[UUID, BeforeValidator(_job_id)] | None = None
     cursor: CursorText | None = None
 
@@ -121,14 +153,57 @@ def register_tools(
 
     @server.tool(title="List offerings", annotations=READ)
     async def list_offerings(
-        app: Annotated[str | None, Field(description="Only this app")] = None,
-    ) -> Annotated[CallToolResult, Offerings]:
-        """The live catalog: which apps the network offers, their modes, rate range and readiness.
-        Start here. Names no runner address and spends nothing."""
-        only = None if app is None else _app(app)
-        if isinstance(only, CallToolResult):
-            return only
-        return answer(Offerings(offerings=engine.discovery.offerings(app=only)))
+        search: Annotated[str | None, Field(description="Part of an app's name, any case")] = None,
+        mode: Annotated[str | None, Field(description=_MODE)] = None,
+        limit: Annotated[int, Field(ge=1, le=500, description="The most rows to answer")] = 50,
+        offset: Annotated[
+            int, Field(ge=0, description="How many matches to skip: the rows listed so far")
+        ] = 0,
+    ) -> Annotated[CallToolResult, OfferingRows]:
+        """The live catalog, one short row per offering (an app in one currency and unit): the app, its
+        currency and unit, its runners' modes, whether it has a rate, how many runners are ready. At most
+        limit rows from offset; total counts every match, so a total above offset plus the rows means more
+        to read. Start here, then describe_offering for one app's rates. Spends nothing."""
+        try:
+            asked = _Arguments(search=search, mode=mode)
+        except ValidationError as exc:
+            return invalid_arguments(exc)
+        found = [
+            row
+            for row in engine.discovery.offerings()
+            if (asked.search is None or asked.search.lower() in row.app.lower())
+            and (asked.mode is None or asked.mode.lower() in {mode.lower() for mode in row.modes})
+        ]
+        listed = found[offset : offset + limit]
+        return answer(OfferingRows(offerings=[OfferingRow.of(row) for row in listed], total=len(found)))
+
+    @server.tool(title="Describe an offering", annotations=READ)
+    async def describe_offering(app: AppName) -> Annotated[CallToolResult, Offerings]:
+        """One app's offerings in full, as GET /v1/offerings?app= lists them: each currency and unit with its
+        rate range, its age and its readiness. Names no runner address and spends nothing."""
+        named = _app(app)
+        if isinstance(named, CallToolResult):
+            return named
+        return answer(Offerings(offerings=engine.discovery.offerings(app=named)))
+
+    @server.tool(title="Who am I", annotations=READ)
+    async def whoami(ctx: Ctx) -> Annotated[CallToolResult, Me]:
+        """The credential this session uses: your actor, tenant, kind of credential and permissions."""
+        return await _call(ctx, lambda actor: _model(engine.whoami(actor)))
+
+    @server.tool(
+        title="Cancel a queued job",
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False
+        ),
+    )
+    async def cancel_job(job_id: JobId, ctx: Ctx) -> Annotated[CallToolResult, JobOutput]:
+        """Cancel one of your async jobs that is still queued: nothing is dispatched or paid. A job a worker
+        took, or one that ended, is job_not_queued; cancelling a cancelled job answers it again."""
+        job = _job(job_id)
+        if isinstance(job, CallToolResult):
+            return job
+        return await _call(ctx, lambda actor: _model(engine.jobs.cancel(actor, job)))
 
     @server.tool(title="Get rates", annotations=READ)
     async def get_rates(app: AppName, ctx: Ctx) -> Annotated[CallToolResult, Runners]:

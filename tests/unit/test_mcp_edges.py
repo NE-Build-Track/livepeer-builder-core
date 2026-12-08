@@ -79,7 +79,10 @@ async def test_an_app_or_a_job_id_the_contract_refuses_is_named_never_echoed(sta
     cases = [
         ("get_rates", {"app": "x" * 201 + "secret-a"}, "app"),
         ("get_rates", {"app": "secret-b\u0000"}, "app"),
-        ("list_offerings", {"app": "secret-c\u0000"}, "app"),
+        ("list_offerings", {"search": "secret-c\u0000"}, "search"),
+        ("list_offerings", {"mode": "x" * 201 + "secret-h"}, "mode"),
+        ("describe_offering", {"app": "secret-i\u0000"}, "app"),
+        ("cancel_job", {"job_id": "secret-j"}, "job_id"),
         ("run_job", {"app": "secret-d\u0000"}, "app"),
         ("get_job", {"job_id": "secret-e"}, "job_id"),
         ("get_job_result", {"job_id": "secret-f\u0000"}, "job_id"),

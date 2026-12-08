@@ -62,7 +62,7 @@ From ISS-28, as amended on 13 November 2026.
 - [x] **2 December 2026, slice 3c: T17 and the session rows.** `RunnerStream.released` reads the SDK
   payment loop's result (a renewal 404), and a stream that ends after a release ends `uncertain`,
   `abandoned` with the new reason `released`, `execution` / `check`, however cleanly the runner ended it
-  (`services/streams.py`). Migration 0021 changes no row; its downgrade clears the reason. A session
+  (`services/streams.py`). Migration 0022 changes no row; its downgrade clears the reason. A session
   that was open ends its job `succeeded` (its `ending` says why); one that never opened is classified as
   its failure says; a session a restart found ends `interrupted` / `restart`, `check`, never `resume`
   (`interrupted_end` no longer reads a session's reservation as a lost answer). T17 is closed. Shown by
@@ -124,3 +124,8 @@ From ISS-28, as amended on 13 November 2026.
   `sock_connect`, so a handshake that never finishes is a plain `TimeoutError`. It is `not_connected`
   when no connection exists, and `timeout` once one does. `not_connected` is the job's reason only
   when every attempt is that outcome. Source: review of this pull request, against D71 Q2.
+- **8 December 2026, the reason's migration is 0022, not 0021 (stack update).** ISS-27's `0021`, the
+  session's `relay` column, joined the stack first, and two revisions cannot share a number: this
+  branch's revision was renumbered to `0022`, revising `0021`. Its downgrade still clears the reason to
+  the release at 0021, which reads the same closed set the release at 0020 did. Source: stack update
+  after #227's review fix (#229, `ecac9ede`).

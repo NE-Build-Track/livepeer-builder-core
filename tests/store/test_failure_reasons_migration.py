@@ -79,9 +79,9 @@ async def test_the_downgrade_clears_only_the_reasons_revision_0017_cannot_read(
 
 def test_a_downgrade_to_0017_clears_every_reason_added_since() -> None:
     """A reason added to ``FailureReason`` later needs a revision whose downgrade clears it: 0018 clears
-    three, 0019 ``not_connected`` and 0021 ``released``."""
+    three, 0019 ``not_connected`` and 0022 ``released``."""
     since_0017 = import_module("livepeer_builder.store.migrations.versions.0018_failure_reasons")
     since_0018 = import_module("livepeer_builder.store.migrations.versions.0019_not_connected")
-    since_0020 = import_module("livepeer_builder.store.migrations.versions.0021_released")
-    cleared = since_0017.REASONS_SINCE_0017 | since_0018.REASONS_SINCE_0018 | since_0020.REASONS_SINCE_0020
+    since_0021 = import_module("livepeer_builder.store.migrations.versions.0022_released")
+    cleared = since_0017.REASONS_SINCE_0017 | since_0018.REASONS_SINCE_0018 | since_0021.REASONS_SINCE_0021
     assert set(get_args(FailureReason)) - REASONS_AT_0017 == cleared

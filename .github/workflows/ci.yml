@@ -119,11 +119,13 @@ jobs:
       # GitHub does not provide analysis credentials to external fork PRs; they still run the tests.
       SONAR_ENABLED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
+      # The default ref, as `checks` and `postgres` use: on a pull request, its merge into the base, so a
+      # branch behind the base is tested as it would merge (#106 review). The scan records the head commit
+      # all the same (sonar.scm.revision, below).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0  # hatch-vcs derives the dev version; diff-cover compares against the base branch
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --all-extras --frozen
       - name: Tests with branch coverage

@@ -1,6 +1,6 @@
-"""ISS-28, T17: migration 0021, for the failure reason ``released``. SQLite and PostgreSQL.
+"""ISS-28, T17: migration 0022, for the failure reason ``released``. SQLite and PostgreSQL.
 
-The upgrade changes no row. The downgrade leaves every job readable by the release at 0020, whose
+The upgrade changes no row. The downgrade leaves every job readable by the release at 0021, whose
 ``FailureReason`` is a closed set without ``released``: the reason is cleared, and the kind, the state and
 ``payment_sent`` stay.
 """
@@ -20,7 +20,7 @@ async def test_the_downgrade_clears_the_released_reason(database_url: str, clock
     engine = create_engine(database_url)
     try:
         await upgrade(engine)
-        assert await current_revision(engine) == head_revision() == "0021"
+        assert await current_revision(engine) == head_revision() == "0022"
         store = SqlStore(engine)
         job = make_job(clock, state="running")
         await store.create_job(job, None)
@@ -28,7 +28,7 @@ async def test_the_downgrade_clears_the_released_reason(database_url: str, clock
         failure = Failure(kind="abandoned", message="released", payment_sent=True, reason="released")
         await store.finish_job(job.id, "uncertain", failure, None, clock.now())
 
-        await downgrade(engine, "0020")
+        await downgrade(engine, "0021")
         async with engine.connect() as conn:
             kept = (
                 await conn.execute(text("SELECT failure FROM lpb_jobs WHERE id = :id"), {"id": str(job.id)})

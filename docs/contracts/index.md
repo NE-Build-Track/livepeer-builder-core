@@ -49,7 +49,7 @@ Additive ([payments.md](payments.md#job-cost-status)).
 | `FailureReason` | | Also `released`. A `match` on the reason needs a case for it, or a default |
 | `RunnerStream` (a supplied transport) | | Also `released`: `True` once the stream's payment loop ended on a release, and still `True` after `aclose`: the engine reads it after closing the stream. A stream with no renewals answers `False` |
 | A session job a restart found open | `interrupted` / `final_save_failed`, `reporting` / `check` | `interrupted` / `restart`, `execution` / `check`: its succeeded attempt is the reservation, not a lost answer |
-| Schema | Revision 0020 | 0021: no table and no column. A downgrade to 0020 sets the reason `released` to `null` ([persistence.md](persistence.md#migrations)) |
+| Schema | Revision 0021 | 0022: no table and no column. A downgrade to 0021 sets the reason `released` to `null` ([persistence.md](persistence.md#migrations)) |
 
 ## Upgrading to the session WebSocket relay (ISS-27)
 
@@ -94,7 +94,7 @@ yet: `sessions.open` and `POST /v1/sessions` answer 501 until the session routes
 | `Session` | | Also `created_at`, `max_duration_s`, `idle_timeout_s` and `ending` (`SessionEnding`); `SessionRequest.app` is stored text, as a job's. Both move to `contracts/sessions.py`, and stay importable from `contracts.reserved` |
 | Settings | | `LPB_MAX_SESSIONS`, `LPB_MAX_SESSIONS_PER_ACTOR`, `LPB_SESSION_MAX_DURATION_S`, `LPB_SESSION_MAX_IDLE_S`, `LPB_SESSION_DRAIN_TIMEOUT_S` ([RELIABILITY.md](../RELIABILITY.md)) |
 | A supplied store or transport | | The engine builds its sessions only with a store that is a `SessionRepo` and a transport that is a `ReservationTransport`; otherwise sessions stay reserved |
-| Schema | Revision 0019 | 0020: the table `lpb_sessions`; no row changes. A downgrade writes each session job's mode as `immediate` and resolves a running one `uncertain` ([persistence.md](persistence.md#migrations)) |
+| Schema | Revision 0019 | 0020: the table `lpb_sessions`; 0021: its `relay` column, default `verbatim`; no row changes. A downgrade of 0020 writes each session job's mode as `immediate` and resolves a running one `uncertain` ([persistence.md](persistence.md#migrations)) |
 
 ## Upgrading to cursor paging and `GET /v1/me` (ISS-29)
 

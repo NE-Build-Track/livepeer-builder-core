@@ -11,9 +11,13 @@ The key is derived from ``LPB_SECRET_KEY`` when the engine has one, so a hash st
 restarts. Without one it is random per process, and a hash changes when the engine restarts.
 
 ``shown_to_reader`` applies it to a service method's answer, and to the job any error leaving the method
-carries. The problem bodies that show that job whole are ``job_failed``, ``operation_exists``,
-``operation_in_progress``, ``job_not_finished``, ``job_not_queued`` and ``result_expired``;
-``operation_conflict`` drops it (``problems.py``), though its exception keeps it, redacted too.
+carries. A session ``JobFailed`` is rebuilt for every reader, an admin and an auditor included: the cause
+is a new ``RunnerCallError`` with the structured evidence and none of the transport exception, whose
+context can hold the session's stop address. Those credentials' job on that error stays the stored one,
+failure text included. The stored job is not a local of the frame that raises. The problem bodies that
+show that job whole are ``job_failed``, ``operation_exists``, ``operation_in_progress``,
+``job_not_finished``, ``job_not_queued`` and ``result_expired``; ``operation_conflict`` drops it
+(``problems.py``), though its exception keeps it, redacted too.
 """
 
 import functools
@@ -79,15 +83,46 @@ class ManifestRedaction:
             return type(found)(self.job(reader, item) for item in found)
         return found
 
-    def attach_runner_cause(self, failed: JobFailed, error: BaseException | None) -> None:
-        """Keep structured reserve evidence. The transport's body and chained exceptions are private."""
+    def caller_error(self, reader: ActorContext, error: EngineError) -> EngineError:
+        """The exception ``reader`` may catch.
+
+        A session ``JobFailed`` is always a new exception, so a reader who sees the stored job (an admin
+        or an auditor) does not keep the transport exception it was raised from. The stored job is a
+        local here only: the frame that raises the result does not keep it on its traceback.
+        """
+        carried = getattr(error, "job", None)
+        if not isinstance(carried, Job) or carried.mode != "session":
+            return error
+        shown = self.job(reader, carried)
+        if not isinstance(error, JobFailed):
+            error.job = shown  # type: ignore[attr-defined]
+            return error
+        failed = JobFailed(shown)
+        self.attach_runner_cause(failed, error.__cause__, redact_manifests=shown is not carried)
+        return failed
+
+    def attach_runner_cause(
+        self,
+        failed: JobFailed,
+        error: BaseException | None,
+        *,
+        redact_manifests: bool = True,
+    ) -> None:
+        """Keep structured reserve evidence. The transport's body and chained exceptions are private.
+
+        ``redact_manifests`` is false for a reader who sees the stored job: the manifest stays raw there,
+        as it does on the job. The new cause is never the transport exception, so its context is empty.
+        """
         if not isinstance(error, RunnerCallError):
             return
+        manifest_ids = error.manifest_ids
+        if redact_manifests:
+            manifest_ids = tuple(self.hashed(name) for name in error.manifest_ids)
         failed.__cause__ = RunnerCallError(
             error.kind,
             str(failed),
             payment_sent=error.payment_sent,
-            manifest_ids=tuple(self.hashed(name) for name in error.manifest_ids),
+            manifest_ids=manifest_ids,
             status_code=error.status_code,
             payment_unknown=error.payment_unknown,
             timings=error.timings,
@@ -109,20 +144,11 @@ def shown_to_reader[F: Callable[..., Awaitable[Any]]](method: F) -> F:
         try:
             found = await method(self, *args, **kwargs)
         except EngineError as exc:
-            carried = getattr(exc, "job", None)
-            if not isinstance(carried, Job):
-                raise
-            public_job = self.redaction.job(reader, carried)
-            if public_job is carried:
-                raise
-            if not isinstance(exc, JobFailed):
-                exc.job = public_job  # type: ignore[attr-defined]
-                raise
-            failed = JobFailed(public_job)
-            self.redaction.attach_runner_cause(failed, exc.__cause__)
+            outgoing = self.redaction.caller_error(reader, exc)
         else:
             return self.redaction.answer(reader, found)
-        # Raise outside the handler so the transport's exception cannot become the implicit context.
-        raise failed
+        # Outside the handler, so the caught error is not this raise's context. This frame holds the
+        # exception the caller may see, not the stored job ``caller_error`` redacted.
+        raise outgoing
 
     return cast(F, shown)

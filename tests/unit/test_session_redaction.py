@@ -6,9 +6,11 @@ credentials that read every actor's records (the admins and an auditor) do, to r
 session job to a caller is covered: the job reads, and the errors that carry the job into a problem body.
 """
 
+from typing import Any
+
 import pytest
 
-from livepeer_builder.contracts import ActorContext, JobRequest, SessionRequest
+from livepeer_builder.contracts import ActorContext, Job, JobRequest, SessionRequest
 from livepeer_builder.errors import (
     JobFailed,
     JobNotFinished,
@@ -20,7 +22,7 @@ from livepeer_builder.problems import describe
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.services.redaction import HASHED, ManifestRedaction
 from livepeer_builder.testing import FixedClock, ScriptedReservation
-from tests.conftest import EngineFactory
+from tests.conftest import EngineFactory, allot
 from tests.store.conftest import make_attempt, make_job
 from tests.unit.test_sessions import ADMIN, ALICE, APP, session_engine
 
@@ -30,6 +32,56 @@ RAW = "manifest-1"
 
 def manifests(job_attempts: object) -> list[str]:
     return [signed.manifest_id for attempt in job_attempts for signed in attempt.sessions]  # type: ignore[attr-defined]
+
+
+class _StopAddress(Exception):
+    """A malformed reserve's transport exception: the stop address is an attribute, not the message."""
+
+    def __init__(
+        self,
+        control_url: str,
+    ) -> None:
+        super().__init__("unusable reserve")
+        self.control_url = control_url
+
+
+def _refused(control_url: str, raw: str) -> RunnerCallError:
+    """A paid reserve error whose context is the transport exception, as ``raise ... from None`` leaves it."""
+    try:
+        try:
+            raise _StopAddress(control_url)
+        except _StopAddress:
+            raise RunnerCallError(
+                "http",
+                f"reserve failed for {raw}",
+                payment_sent=True,
+                manifest_ids=(raw,),
+                status_code=400,
+                body=f"runner diagnostic for {raw}",
+            ) from None
+    except RunnerCallError as error:
+        return error
+
+
+def _shown_locals(error: BaseException) -> dict[str, Any]:
+    """Locals of the redaction wrapper that raised ``error``. That frame must not hold the stored job."""
+    frame = error.__traceback__
+    while frame is not None:
+        if frame.tb_frame.f_code.co_name == "shown":
+            return dict(frame.tb_frame.f_locals)
+        frame = frame.tb_next
+    raise AssertionError("the redaction wrapper did not raise")
+
+
+def _jobs_in(locals_: dict[str, Any]) -> list[Job]:
+    found: list[Job] = []
+    for value in locals_.values():
+        if isinstance(value, Job):
+            found.append(value)
+        held = getattr(value, "job", None)
+        if isinstance(held, Job):
+            found.append(held)
+    return found
 
 
 async def opened(make_engine: EngineFactory, **settings: object) -> tuple[BuilderEngine, object]:
@@ -80,6 +132,10 @@ async def test_errors_that_carry_a_session_job_carry_it_redacted(make_engine: En
         await engine.jobs.run(ALICE, JobRequest(app=APP, operation_ref="live"))
     for carried in (not_queued.value.job, not_finished.value.job, conflict.value.job):
         assert carried is not None and RAW not in carried.model_dump_json()
+    for raised in (not_queued.value, not_finished.value, conflict.value):
+        shown = _shown_locals(raised)
+        assert "carried" not in shown and "exc" not in shown and shown.get("outgoing") is raised
+        assert all(RAW not in job.model_dump_json() for job in _jobs_in(shown))
     with pytest.raises(JobNotQueued) as admins:
         await engine.jobs.cancel(ADMIN, job_id)
     assert manifests(admins.value.job.attempts) == [RAW]
@@ -128,6 +184,9 @@ async def test_a_failed_reserve_exposes_only_structured_evidence_to_the_actor(
     assert (cause.status_code, cause.payment_sent, cause.body) == (400, True, None)
     assert raw not in str(cause)
     assert failed.value.__context__ is None and cause.__context__ is None and cause.__cause__ is None
+    shown = _shown_locals(failed.value)
+    assert shown.get("outgoing") is failed.value and "carried" not in shown and "exc" not in shown
+    assert all(raw not in job.model_dump_json() for job in _jobs_in(shown))
 
     for reader in (ADMIN, AUDITOR):
         evidence = await engine.jobs.get(reader, job.id)
@@ -138,3 +197,47 @@ async def test_a_failed_reserve_exposes_only_structured_evidence_to_the_actor(
         )
         assert manifests(evidence.attempts) == [raw]
     assert refused.manifest_ids == (raw,)
+
+
+@pytest.mark.parametrize(
+    "reader",
+    [
+        ADMIN,
+        ActorContext(actor_id="tenant-operator", credential_kind="tenant_admin"),
+    ],
+)
+async def test_an_admin_open_keeps_the_failure_text_and_drops_the_stop_address(
+    make_engine: EngineFactory,
+    reader: ActorContext,
+) -> None:
+    """An admin who opens a session sees the stored failure, and not the transport exception.
+
+    An auditor sees every actor too, so the same branch applies, but an auditor credential cannot open
+    a session: that is a read-only credential and the policy refuses ``jobs.run`` before a reserve.
+    """
+    control = "https://orch.example/session/s-1/control"
+    refused = _refused(control, RAW)
+    engine, _ = await session_engine(make_engine, [refused])
+    await allot(engine, reader)
+    assert engine.session_service is not None
+    with pytest.raises(JobFailed) as failed:
+        await engine.session_service.open(reader, SessionRequest(app=APP))
+
+    job = failed.value.job
+    assert job.failure is not None
+    assert (job.failure.message, job.failure.body) == (
+        str(refused),
+        f"runner diagnostic for {RAW}",
+    )
+    assert manifests(job.attempts) == [RAW]
+    stored = await engine.store.get_job(job.id)
+    assert stored is not None and stored.failure == job.failure
+    cause = failed.value.__cause__
+    assert isinstance(cause, RunnerCallError) and cause is not refused
+    assert cause.manifest_ids == (RAW,)
+    assert (cause.status_code, cause.payment_sent, cause.body) == (400, True, None)
+    assert failed.value.__context__ is None and cause.__context__ is None and cause.__cause__ is None
+    assert control not in job.model_dump_json() and control not in str(cause)
+    shown = _shown_locals(failed.value)
+    assert shown.get("outgoing") is failed.value and "carried" not in shown and "exc" not in shown
+    assert all(getattr(value, "control_url", None) != control for value in shown.values())

@@ -22,14 +22,14 @@ from livepeer_builder import EngineSupply
 from livepeer_builder.adapters.reservation import SdkReservation
 from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
-from livepeer_builder.contracts import SessionRequest
+from livepeer_builder.contracts import ActorContext, SessionRequest
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import ReservationTransport
 from livepeer_builder.testing import MemorySecretStore
 from tests.conftest import EngineFactory, allot
 from tests.unit.livepeer_net import Net, Reply, start
 from tests.unit.test_runner_call import Recorder
-from tests.unit.test_sessions import ALICE
+from tests.unit.test_sessions import ADMIN, ALICE
 
 
 @pytest.fixture
@@ -158,9 +158,11 @@ async def test_an_answer_over_the_reserve_limit_is_refused_for_its_size(net: Net
     assert net.log.count("renewal m-1") == counted  # nothing is funded
 
 
-async def test_a_malformed_reserve_is_stopped_before_the_actor_receives_the_error(
+@pytest.mark.parametrize("reader", [ALICE, ADMIN])
+async def test_a_malformed_reserve_is_stopped_before_the_caller_receives_the_error(
     net: Net,
     make_engine: EngineFactory,
+    reader: ActorContext,
 ) -> None:
     runner = net.persistent()
     net.replies = [net.reserved("s-1", app_url="")]
@@ -168,16 +170,23 @@ async def test_a_malformed_reserve_is_stopped_before_the_actor_receives_the_erro
         (runner,),
         supply=EngineSupply(transport=SdkRunnerTransport(net.url), secret_store=MemorySecretStore()),
     )
-    await allot(engine, ALICE)
+    await allot(engine, reader)
     assert engine.session_service is not None
     with pytest.raises(JobFailed) as failed:
-        await engine.session_service.open(ALICE, SessionRequest(app=runner.app))
+        await engine.session_service.open(reader, SessionRequest(app=runner.app))
 
     assert net.log.count("stop s-1") == 1
     cause = failed.value.__cause__
     assert isinstance(cause, RunnerCallError)
     assert failed.value.__context__ is None and cause.__context__ is None and cause.__cause__ is None
-    assert f"{net.url}/session/s-1/control" not in failed.value.job.model_dump_json()
+    control = f"{net.url}/session/s-1/control"
+    failure = failed.value.job.failure
+    assert failure is not None and control not in failed.value.job.model_dump_json()
+    assert control not in str(cause) and cause.__context__ is None
+    if reader.credential_kind == "actor":
+        assert failure.body is None and "missing app_url" not in failure.message
+    else:
+        assert "missing app_url" in failure.message
 
 
 @pytest.mark.parametrize("missing", ["session_id", "app_url", "control_url"])

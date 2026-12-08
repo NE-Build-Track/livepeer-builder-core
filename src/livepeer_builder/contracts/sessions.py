@@ -17,6 +17,12 @@ from livepeer_builder.contracts.http import request_path
 from livepeer_builder.contracts.jobs import HttpMethod
 from livepeer_builder.contracts.operations import OperationRef
 
+# How a session's relayed WebSocket carries its start and end, the caller's wire protocol and not an
+# operator's setting. "verbatim" (the default) adds no frame: the ids are in POST /v1/sessions's answer and
+# the upgrade's headers, the ending in the close code and reason. "frames" sends the engine's first
+# {"type": "start", ...} and last {"type": "end", ...} frames around the app's (D70 point 2 as amended).
+SessionRelay = Literal["verbatim", "frames"]
+
 
 class SessionRequest(Contract):
     app: StoredText = Field(min_length=1)
@@ -26,6 +32,7 @@ class SessionRequest(Contract):
     # The path the engine's keepalive asks under the session's app while nothing is open through the proxy:
     # a GET with no side effect. Given, it comes before the one the runner declares; neither, no keepalive.
     keepalive_path: str | None = None
+    relay: SessionRelay = "verbatim"  # how its relayed WebSocket carries its start and end (ISS-27)
 
     @field_validator("keepalive_path")
     @classmethod
@@ -57,7 +64,8 @@ SessionEnding = Literal[
 
 
 class Session(Contract):
-    """A persistent runner session. The engine proxies all traffic; clients never see the app URL."""
+    """A persistent runner session. The engine proxies all traffic; clients never see the app URL. Its
+    ``id`` is its job's: ``id == job_id``, from the session's open on."""
 
     id: UUID
     job_id: UUID
@@ -75,6 +83,7 @@ class Session(Contract):
     # open request or socket holds it at the node, and idle_timeout_s counts. While a keepalive holds it,
     # idle_timeout_s does not run and max_duration_s is what ends a session its caller left (ISS-27).
     keepalive_path: str | None = None
+    relay: SessionRelay = "verbatim"
     ending: SessionEnding | None = None  # set when the session ended
 
 
@@ -109,7 +118,10 @@ _NOT_FROM_APP = _HOP | {
 
 
 def _passes(name: str, refused: frozenset[str]) -> bool:
-    return name not in refused and not name.startswith(("livepeer-", "x-forwarded-", "sec-websocket-"))
+    # A socket's own handshake headers are the engine's to send, but the subprotocols its caller offers
+    if name.startswith("sec-websocket-") and name != "sec-websocket-protocol":
+        return False
+    return name not in refused and not name.startswith(("livepeer-", "x-forwarded-"))
 
 
 def to_app(headers: Iterable[tuple[str, str]]) -> tuple[tuple[str, str], ...]:

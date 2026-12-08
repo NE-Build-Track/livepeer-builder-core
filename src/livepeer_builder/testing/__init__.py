@@ -14,6 +14,7 @@ from livepeer_builder.testing.fake_reservations import (
     ScriptedReply,
     ScriptedReservation,
     ScriptedReservations,
+    ScriptedSocket,
 )
 from livepeer_builder.testing.fake_sessions import FakeSessions
 from livepeer_builder.testing.fake_stream import FakeJobStream
@@ -46,6 +47,7 @@ __all__ = [
     "ScriptedReply",
     "ScriptedReservation",
     "ScriptedReservations",
+    "ScriptedSocket",
     "ScriptedStream",
     "ScriptedStreamTransport",
     "ScriptedTransport",

@@ -1076,7 +1076,7 @@ it refuses a `max_duration_s` past `LPB_SESSION_MAX_DURATION_S` and an `idle_tim
 `LPB_SESSION_MAX_IDLE_S` (400), and a session past `LPB_MAX_SESSIONS` or the actor's
 `LPB_MAX_SESSIONS_PER_ACTOR` (`NoCapacity`, 503). A repeated `operation_ref` answers the session it
 names, in any state (D70 point 5), with `Idempotent-Replayed`, also when two opens of it race; another
-request under it (other limits, another `keepalive_path`) is `operation_conflict`, one that never reached
+request under it (other limits, another `keepalive_path` or `relay`) is `operation_conflict`, one that never reached
 a runner is superseded (D57), and one whose session row is not written yet is `operation_in_progress`. A
 session row that cannot be written ends its job as a failed reserve does. The job is written with
 mode `session` (its id is the session's) and the session `opening`; then the engine reserves one of the
@@ -1156,7 +1156,36 @@ only before the app does: 404 for a session that is not the caller's or not open
 not normal or a target that cannot be sent as written, 502 `session_app_unavailable` for an app it cannot
 connect to (the session stays open). Traffic restarts the idle timer, and no idle ending comes
 while an answer streams: the timer counts from the end of the last one. When the session ends, an answer
-still streaming ends there. WebSocket traffic is ISS-27's next slice.
+still streaming ends there.
+
+**The WebSocket relay** (D70 point 2). The same `{proxy_path}/{path}` takes a WebSocket upgrade
+(`sessions.connect` in-process; `jobs.run`, the session's own actor). The upgrade is authenticated as
+any request; one the engine refuses (no credential, another actor's or a closed session, an app that
+refuses or does not answer the socket) is answered with its problem and status, as HTTP would answer it.
+The app is asked at `ws(s)://` for its `app_url` plus the path and query, sent as written as an HTTP
+request's target is, with the headers the proxy passes and the subprotocols the caller offered; the
+caller's socket takes the one the app chose. The handshake follows no redirect: a 3xx to it is 502
+`session_app_unavailable`, and the engine connects nowhere else. The upgrade asks `jobs.run` alone, as the
+HTTP proxy does. How the socket carries its start and end is the session's `relay`, the caller's wire
+protocol (D70 point 2 as amended):
+
+- `verbatim`, the default, adds no frame, so a runner's protocol reaches its caller unchanged (an OpenAI
+  Realtime client expects `session.created` first). The start is in the upgrade's answer, as
+  `Livepeer-Job-Id` and `Livepeer-Session-Id` (one value: a session's id is its job's); a browser, which
+  cannot read them, has both from `POST /v1/sessions`'s answer.
+- `frames` sends the engine's first frame, `{"type": "start", "job_id", "session_id"}`, before any of the
+  app's, and its last, `{"type": "end", "job_id", "reason"}`, before the close.
+
+Every other frame is the app's, and every frame the caller sends reaches the app, text as text and binary
+as binary, unchanged: the relay adds, drops, merges and reorders nothing. Neither side's frames queue in
+the engine: each is sent before the next is read. When the app's side closes, the caller's socket closes
+with the code for how the session ended and its name as the reason: `closed` 1000, `engine_stopped`
+1001, `interrupted` 1012, `idle` 4001, `max_duration` 4002, `released` 4003, `funding_stopped` 4004; or,
+when the app closed the socket itself, with the app's own code and `app_closed`: 1000 for a close with no
+status, and 1011 for a code a close frame cannot carry (1004, 1006, 1015, 1016 to 2999, 5000 and above). The ending is also on the session's record, which answers after an abnormal close too.
+A caller that leaves closes the app's socket. Each frame restarts the idle timer, and no
+idle ending comes while a socket is open. Serving it needs a WebSocket library in the server, which the
+`[server]` extra installs (`websockets`).
 
 **What a reader sees of a session job (defect P2; D70 point 6).** A session is named by the manifest its
 reserve was paid with, so a raw `manifest_id` is a handle on a session that runs. An actor, the job's own

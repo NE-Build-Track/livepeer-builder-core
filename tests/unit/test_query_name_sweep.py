@@ -19,7 +19,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, APIWebSocketRoute
 
 from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext
@@ -39,6 +39,8 @@ REFUSED = {
     "input": "1",
 }
 FASTAPI_OWN = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}  # not the engine's routes
+# The session proxy's WebSocket hands its query on whole, as the proxy's HTTP routes do (ISS-27)
+SOCKETS = {"/v1/sessions/{session_id}/app/{path:path}"}
 KINDS = ("clearinghouse_admin", "tenant_admin", "auditor", "actor")
 # A clearinghouse has two listeners, never one (http/listeners.py).
 LISTENERS: dict[Role, tuple[ListenerName, ...]] = {
@@ -110,6 +112,9 @@ async def test_every_route_refuses_a_query_name_it_does_not_declare(
     wrong: list[str] = []
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
         for route in app.routes:
+            if isinstance(route, APIWebSocketRoute):
+                assert route.path in SOCKETS, f"{route!r}: say here whether this socket refuses a query name"
+                continue
             if not isinstance(route, APIRoute):
                 assert getattr(route, "path", None) in FASTAPI_OWN, (
                     f"{route!r} is no APIRoute and none of FastAPI's own pages: say here whether it "

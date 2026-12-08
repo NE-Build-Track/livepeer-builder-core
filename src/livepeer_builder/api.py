@@ -63,6 +63,7 @@ from livepeer_builder.contracts import (
     WalletReport,
 )
 from livepeer_builder.protocols import Authenticator, EventFeed, SessionManager
+from livepeer_builder.protocols import SessionSocket as SessionSocket  # what sessions.connect hands out
 
 # -- the actor API -------------------------------------------------------------------------------
 

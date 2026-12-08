@@ -6,6 +6,8 @@ allocation paid were still counted against the second, so it never balanced agai
 allocation at a time: only the attempts that allocation paid.
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Any
 
@@ -313,3 +315,61 @@ async def test_a_store_that_cannot_say_which_allocation_paid_reconciles_as_befor
     assert await engine.costs.reconcile(admin, "default", "alice", second) == report
     with pytest.raises(NotFound, match="never paid"):
         await engine.costs.reconcile(admin, "default", "alice", first)
+
+
+async def test_the_overdue_costs_listed_are_the_reconciled_allocations_own(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedTransport,
+    clock: FixedClock,
+) -> None:  # fmt: skip
+    """Q4's list follows the reconciled allocation, as the classes do: the waiting payment sessions of the
+    attempts it paid, read in the same snapshot. It followed the actor, so a revoked allocation's overdue
+    jobs showed on the new one's answer (Cursor, #231)."""
+    engine = await make_engine(default_currency="ETH", cost_pending_alert_s=60)
+    first = (await engine.payments.allot(admin, allot("allot-1"))).allocation_id
+    transport.steps = [ScriptedTransport.ok(manifest_ids=("m-1",))]
+    one = (await engine.jobs.run(alice, JobRequest(app=APP))).job
+    await engine.payments.revoke(admin, "default", "alice")
+    second = (await engine.payments.allot(admin, allot("allot-2"))).allocation_id
+    transport.steps = [ScriptedTransport.ok(manifest_ids=("m-2",))]
+    two = (await engine.jobs.run(alice, JobRequest(app=APP))).job
+    clock.advance(61)
+    await engine.costs.sync_once()  # no usage arrives: both costs stay pending, and overdue
+    current = await engine.costs.reconcile(admin, "default", "alice")
+    earlier = await engine.costs.reconcile(admin, "default", "alice", first)
+    assert (current.allocation_id, earlier.allocation_id) == (second, first)
+    assert ([p.job_id for p in current.pending_too_long], current.pending_too_long_count) == ([two.id], 1)
+    assert ([p.job_id for p in earlier.pending_too_long], earlier.pending_too_long_count) == ([one.id], 1)
+
+
+class WithoutPendingReads:
+    """A supplied store's cost snapshot that cannot read the overdue pending costs."""
+
+    def __init__(self, reads: Any) -> None:
+        self._reads = reads
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "pending_costs_for":
+            raise AttributeError(name)
+        return getattr(self._reads, name)
+
+
+async def test_a_snapshot_that_cannot_read_the_overdue_costs_reports_them_unknown(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedTransport,
+    store: SqlStore, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    """Null, as health is for a store that cannot count: a 0 and an empty list would say nothing is
+    overdue, the condition the report exists to rule out (Cursor, #231)."""
+    engine = await make_engine(default_currency="ETH", cost_pending_alert_s=60)
+    await engine.payments.allot(admin, allot("allot-1"))
+    read = await engine.costs.reconcile(admin, "default", "alice")
+    assert (read.pending_too_long, read.pending_too_long_count) == ((), 0)  # read, and nothing overdue
+    snapshot = store.cost_snapshot
+
+    @asynccontextmanager
+    async def without() -> AsyncIterator[Any]:
+        async with snapshot() as reads:
+            yield WithoutPendingReads(reads)
+
+    monkeypatch.setattr(store, "cost_snapshot", without)
+    unread = await engine.costs.reconcile(admin, "default", "alice")
+    assert (unread.pending_too_long, unread.pending_too_long_count) == (None, None)

@@ -57,8 +57,15 @@ From ISS-28, as amended on 13 November 2026.
   Migration 0019 changes no row and its downgrade writes the outcome back as `unreachable`. Shown by
   `tests/unit/test_connect_phase.py` (a real refused connection in `test_runner_call.py`) and
   `tests/store/test_not_connected_migration.py`.
-- [ ] Later in the stack: health's count of costs left `pending` past a threshold, and their listing
-  in reconciliation (Q4). Health already counts the usage rows cost sync set aside (#114).
+- [x] **2 December 2026, slice 3d: costs pending too long (Q4).** Health counts the ended jobs whose
+  cost stayed `pending` past `LPB_COST_PENDING_ALERT_S` (default 3600) and the oldest's age
+  (`costs_pending_too_long`, `oldest_pending_cost_s`), counted after each cost sync, `null` when a sync
+  could not count them; reconciliation lists the reconciled allocation's (`pending_too_long`, `reporting` /
+  `admin`, the oldest 100, and their count): the jobs whose waiting payment session is on an attempt that
+  allocation paid, read in its snapshot. The store answers with one query (`store/pending_costs.py`) that
+  applies cost classification's pending rule, so no live classification pass is needed: health through
+  `PendingCostReads`, reconciliation through `PendingCostSnapshot.pending_costs_for`. The job and its cost class do not change.
+  Shown by `tests/store/test_pending_costs.py` and `tests/unit/test_pending_costs.py`.
 - [x] **2 December 2026, slice 3c: T17 and the session rows.** `RunnerStream.released` reads the SDK
   payment loop's result (a renewal 404), and a stream that ends after a release ends `uncertain`,
   `abandoned` with the new reason `released`, `execution` / `check`, however cleanly the runner ended it
@@ -73,6 +80,17 @@ From ISS-28, as amended on 13 November 2026.
 - [ ] The consumers (ChatLPT and inference-gateway) switch to `recovery`.
 
 ## Decision log
+
+- **2 December 2026, slice 3d (Q4).** The age is counted from the job's end, not from its last cost
+  sync, and health's figure is as of the last sync, so `/readyz` reads no database. Reconciliation
+  lists the reconciled actor's jobs (or the tenant's), whatever allocation paid them. Source: this pull
+  request, for Mike's review. **Changed 4 December 2026** (Cursor, #231): reconciliation answers for one
+  allocation (#115, C9), so the list and its count are that allocation's, read in its snapshot.
+  **Changed 8 December 2026** (review of #231): a job whose stored projection still stands for it
+  (stored after it ended, from its current evidence) and is not `pending` is not counted, whatever its
+  usage rows say now. Classification reads that projection in place of the rows, and
+  `LPB_RETENTION_USAGE_DAYS` deletes rows while keeping their jobs, so the raw rule alone counted
+  observed costs again once retention ran.
 
 - **2 December 2026, slice 3c.** A session released by its orchestrator ends its job `succeeded`, not
   `failed` / `final` when no traffic flowed as #73's table proposed: the session was open and paid for,

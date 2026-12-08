@@ -309,6 +309,28 @@ class SessionRepo(Protocol):
 
 
 @runtime_checkable
+class PendingCostReads(Protocol):
+    """Optional for a store: the ended jobs whose cost is still ``pending`` (ISS-28, D71 Q4), for health's
+    count. The packaged SQL store has it; with a supplied store without it, ``/readyz`` publishes the count
+    as ``null``. Reconciliation does not read it: its list is ``PendingCostSnapshot.pending_costs_for``."""
+
+    async def pending_costs_ended_before(
+        self,
+        ended_before: datetime,
+        tenant_id: str | None = None,
+        actor_id: str | None = None,
+        limit: int = 100,
+    ) -> tuple[int, list[tuple[UUID, datetime]]]:
+        """How many jobs ended before ``ended_before`` with a cost still pending, and the oldest ``limit`` of
+        them with when each ended. Pending is what cost classification says: a manifest that is not
+        ``unpaid`` and is ``unmatched``, or ``matched`` with no applied usage row yet, unless a projection
+        stored after the job ended, from its current evidence, says otherwise (usage retention deletes rows
+        and leaves projections). Every tenant's when ``tenant_id`` is ``None``; one actor's when
+        ``actor_id`` is given."""
+        ...
+
+
+@runtime_checkable
 class UsageSetAsideRepo(Protocol):
     """Optional for a store: where cost sync records the usage rows it left out (#114, C13). The packaged
     SQL store has it. A supplied store without it still syncs: such a row is left out and logged once per
@@ -372,6 +394,22 @@ class CostSnapshot(Protocol):
     async def usage_for_payment_sessions(self, payment_session_ids: Sequence[str]) -> list[UsageRow]: ...
 
     async def unattributed_usage(self, allocation_id: str) -> list[UsageRow]: ...
+
+
+@runtime_checkable
+class PendingCostSnapshot(CostSnapshot, Protocol):
+    """A cost snapshot that also reads the overdue pending costs one allocation paid for (ISS-28, D71 Q4),
+    so a reconciliation lists them from the same snapshot as its classes. Optional, as the others: without
+    it, the reconciliation's ``pending_too_long`` and ``pending_too_long_count`` are ``null``."""
+
+    async def pending_costs_for(
+        self,
+        allocation_id: str,
+        ended_before: datetime,
+        tenant_id: str,
+        actor_id: str | None,
+        limit: int = 100,
+    ) -> tuple[int, list[tuple[UUID, datetime]]]: ...
 
 
 @runtime_checkable

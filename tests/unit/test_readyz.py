@@ -186,6 +186,8 @@ async def test_readyz_without_a_credential_serves_codes_not_exception_text(
         "cost_sync_at",
         "cost_sync_error",
         "cost_sync_set_aside",  # a count (#114, C13)
+        "costs_pending_too_long",  # a count, and the oldest's age in seconds (ISS-28, Q4)
+        "oldest_pending_cost_s",
         "queued_jobs",  # a count, and the age of the oldest in seconds (ISS-26)
         "oldest_queued_s",
         "running_jobs",

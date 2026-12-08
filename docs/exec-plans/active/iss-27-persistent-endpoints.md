@@ -74,7 +74,8 @@ From ISS-27, as amended on 13 November 2026.
   traffic, `max_duration_s` (both on the event loop's clock), the orchestrator's release, a renewal
   refused for good (Q8) and the engine's stop (`LPB_SESSION_DRAIN_TIMEOUT_S`); its job then ends
   `succeeded`. A restart ends each session it finds open `interrupted`, after a stop from its kept
-  address, once the job recovery resolved its job. The store is `lpb_sessions` (migration 0020). A job
+  address, once the job recovery resolved its job. The store is `lpb_sessions` (migration 0020; its
+  `relay` column arrives in 0021). A job
   request with mode `session` is refused. `engine.sessions` stays reserved until slice 4 (see the
   decision log). Shown by `tests/unit/test_sessions.py`, with `testing.ScriptedReservations`.
 - [x] **2 December 2026, slice 4a: P2 redaction.** An actor reads a session job's `manifest_id` as a
@@ -165,3 +166,9 @@ From ISS-27, as amended on 13 November 2026.
   path (a URL marked `persistent` on any record, and a policy's answer checked again) stays, and becomes
   the routing rule. A policy may still return a runner discovery did not list, as the contract allows;
   only a persistent one is refused. Source: John's review of #216, pending Mike.
+- **8 December 2026, the relay's migration is its own revision (Cursor, #227).** `lpb_sessions.relay`
+  was first added by editing migration `0020`, which `releases/m4` had already shipped: a database
+  stamped `0020` never runs that file again, so it never gained the column the store reads and writes.
+  `0020` is back to the shipped version, and revision `0021` adds the column with a server default of
+  `verbatim`, so every row stored before it reads `verbatim`. Shown by
+  `tests/store/test_sessions_migration.py`. Source: Cursor's review of #227.

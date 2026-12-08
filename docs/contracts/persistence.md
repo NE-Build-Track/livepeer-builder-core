@@ -224,6 +224,10 @@ like a source checkout. Version table: `lpb_alembic_version`.
   `control_secret_ref` names where it is kept, and is cleared when the session ends. The upgrade changes
   no row. A downgrade drops the table and writes each session job's mode as `immediate`, which the release
   at 0019 reads; one still `running` is resolved `uncertain`, `interrupted`, with a payment assumed.
+- **0021, the session's relay (ISS-27, D70):** it adds `lpb_sessions.relay`, `VARCHAR(16) NOT NULL` with
+  a server default of `verbatim`, so every row stored before it reads `verbatim` and the upgrade changes
+  no row. The column is not inside 0020: a database already stamped `0020` never runs that file again
+  (Cursor, #227). A downgrade drops the column.
 
 ## Retention
 

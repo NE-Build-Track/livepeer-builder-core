@@ -19,6 +19,13 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to redacted session manifests (ISS-27, P2)
+
+Only session jobs change, and the engine opens none yet over its routes. An actor reads a session job's
+`manifest_id` as `hmac-sha256:` and 32 hex digits, in every answer that carries the job, problem bodies
+included; an admin or an auditor reads it raw ([engine.md](engine.md#persistent-sessions)). A client that
+matched a session job's manifest to usage rows does so with an admin's or an auditor's credential.
+
 ## Upgrading to persistent sessions, held by the engine (ISS-27)
 
 The engine now keeps sessions and their store, and ends what a restart left open, but does not open one

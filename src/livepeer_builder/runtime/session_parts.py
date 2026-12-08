@@ -21,6 +21,7 @@ from livepeer_builder.protocols import (
     SessionRepo,
 )
 from livepeer_builder.services.dispatch import Dispatcher
+from livepeer_builder.services.redaction import ManifestRedaction
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
 from livepeer_builder.services.sessions import SessionLimits, SessionService
 
@@ -29,7 +30,11 @@ if TYPE_CHECKING:
 
 
 def built_sessions(
-    settings: EngineSettings, parts: "EngineParts", dispatcher: Dispatcher, runs_jobs: bool
+    settings: EngineSettings,
+    parts: "EngineParts",
+    dispatcher: Dispatcher,
+    runs_jobs: bool,
+    redaction: ManifestRedaction,
 ) -> SessionService | None:
     """The engine's sessions (ISS-27) when nothing else was supplied, it runs jobs, its transport reserves
     and its store keeps sessions; otherwise none."""
@@ -46,7 +51,9 @@ def built_sessions(
         drain_timeout_s=settings.session_drain_timeout_s,
     )
     addresses = StoredSessionAddresses(parts.secret_store)
-    return SessionService(store, store, addresses, dispatcher, transport, parts.policy, parts.clock, limits)
+    return SessionService(
+        store, store, addresses, dispatcher, transport, parts.policy, parts.clock, limits, redaction
+    )
 
 
 def checked[T](part: T, policy: AccessPolicy) -> T:

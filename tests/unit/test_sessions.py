@@ -101,11 +101,12 @@ async def test_a_session_opens_on_a_persistent_runner_and_its_job_holds_the_rese
     job = await engine.jobs.get(ALICE, session.job_id)
     # the reserving attempt is in flight while the session is open, and ends with it (Cursor, #225)
     assert (job.mode, job.state, [a.outcome for a in job.attempts]) == ("session", "running", ["in_flight"])
-    assert job.attempts[0].sessions[0].manifest_id == "manifest-1"  # the payment evidence, as a job's
+    evidence = await engine.jobs.get(ADMIN, session.job_id)  # its owner reads a keyed hash (P2)
+    assert evidence.attempts[0].sessions[0].manifest_id == "manifest-1"  # the payment evidence, as a job's
     shown = session.model_dump_json() + job.model_dump_json()
     assert held.app_url not in shown and held.control_url not in shown  # P2: never on a record
     await engine.session_service.close(ALICE, session.id)
-    ended = await engine.jobs.get(ALICE, session.job_id)
+    ended = await engine.jobs.get(ADMIN, session.job_id)
     assert (ended.state, [a.outcome for a in ended.attempts]) == ("succeeded", ["succeeded"])
     assert (
         ended.attempts[0].ended_at is not None and ended.attempts[0].sessions[0].manifest_id == "manifest-1"

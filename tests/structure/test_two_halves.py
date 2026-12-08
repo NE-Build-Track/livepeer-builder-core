@@ -63,6 +63,7 @@ GUIDE = "docs/design-docs/m4-guides/iss-31-payment-configurations.md"
 WORK = {
     "services/admission.py",
     "services/sessions.py",  # persistent sessions: a job that holds a reservation (ISS-27)
+    "services/redaction.py",  # what a reader sees of a session job's manifests (ISS-27, P2)
     "services/session_opening.py",  # how a session comes up, and what a restart does with one (ISS-27)
     "services/async_held.py",  # a job the worker holds, and the end the worker owes it (ISS-26)
     "services/async_jobs.py",  # the worker that runs queued jobs (ISS-26)

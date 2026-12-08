@@ -66,6 +66,7 @@ from livepeer_builder.services.ownership import (
     sees_every_actor,
 )
 from livepeer_builder.services.paging import after_job
+from livepeer_builder.services.redaction import ManifestRedaction, shown_to_reader
 from livepeer_builder.services.request_identity import request_fingerprint
 from livepeer_builder.services.streams import JobStream, Streaming, StreamLimits
 from livepeer_builder.services.usage_reports import report_once
@@ -86,8 +87,10 @@ class JobService:
         clock: Clock,
         stream_limits: StreamLimits | None = None,
         worker: AsyncJobWorker | None = None,
+        redaction: ManifestRedaction | None = None,
     ) -> None:
         self._store = store
+        self.redaction = redaction or ManifestRedaction()  # what a reader sees of a session job (P2)
         self._dispatcher = dispatcher
         # Runs what submit queues (ISS-26). The engine starts its loop; a test steps it with run_once().
         self.worker = worker or AsyncJobWorker(store, dispatcher, admission, clock)
@@ -103,6 +106,7 @@ class JobService:
         )
         self._open_streams: set[JobStream] = set()
 
+    @shown_to_reader
     async def run(self, actor: ActorContext, request: JobRequest) -> JobResult:
         """Dispatch one immediate job and wait for its result. Raises JobFailed, OperationExists
         (``OperationInProgress`` while the reference's job runs) and OperationConflict."""
@@ -123,6 +127,7 @@ class JobService:
                 await run_shielded(self._dispatcher.close_after_error(job, attempts, exc))
                 raise
 
+    @shown_to_reader
     async def _stream(
         self, actor: ActorContext, request: JobRequest, *, transport: StreamingRunnerTransport
     ) -> JobStream:
@@ -181,6 +186,7 @@ class JobService:
             finishing = [stream.wait_ended() for stream in open_now if stream not in left]
             await asyncio.gather(*(stream.abandon(message) for stream in left), *finishing)
 
+    @shown_to_reader
     async def submit(self, actor: ActorContext, request: JobRequest) -> Job:
         """Queue one async job and return it at once, ``queued`` (ISS-26). Nothing is dispatched, paid or
         admitted here: a worker claims the job and runs the paid call ``run`` runs
@@ -248,6 +254,7 @@ class JobService:
             return held
         return None
 
+    @shown_to_reader
     async def result(self, actor: ActorContext, job_id: UUID) -> JobResult:
         """The stored result of an async job (ISS-26), after the permission and ownership checks (D44),
         and for the job's own actor only: whoever else may read the job as a record, an admin or an
@@ -275,6 +282,7 @@ class JobService:
             data=json_body(content, stored.content_type),
         )
 
+    @shown_to_reader
     async def cancel(self, actor: ActorContext, job_id: UUID) -> Job:
         """Cancel a job that is still queued (D69): one conditional write ends it ``failed``, reason
         ``cancelled``, with nothing dispatched and nothing paid. A job a worker already claimed, or one
@@ -290,9 +298,11 @@ class JobService:
             raise JobNotQueued(now)
         return now
 
+    @shown_to_reader
     async def get(self, actor: ActorContext, job_id: UUID) -> Job:
         return await self._owned(actor, Operation.JOBS_READ, job_id)
 
+    @shown_to_reader
     async def list_jobs(
         self,
         actor: ActorContext,
@@ -313,6 +323,7 @@ class JobService:
         found = {} if after is None else {"after": after}  # a supplied store without paging lists as before
         return await self._store.list_jobs(actor.tenant_id, target, limit=limit, before=before, **found)
 
+    @shown_to_reader
     async def report_usage(self, actor: ActorContext, job_id: UUID, quantities: Mapping[str, int]) -> Job:
         """The application measured the work and reports it once (service-mode default): it is stored once,
         and an identical repeat is answered with the stored usage (#115, C20; ``services/usage_reports``).

@@ -1,16 +1,21 @@
 """Store fixtures: every store test runs on a SQLite file and, when configured, on PostgreSQL.
 
-Set LPB_TEST_POSTGRES_URL to a *throwaway* database (CI uses a service container). Its public
-schema is dropped and recreated for every test.
+Set LPB_TEST_POSTGRES_URL to a *throwaway* database (CI uses a service container). Under pytest-xdist
+each worker gets its own database derived from that URL, and the public schema is dropped and
+recreated for every test within it, so workers never share a schema and the suite runs with -n auto.
 """
 
+import asyncio
+import contextlib
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 from sqlalchemy import Table, column, table, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.sql.expression import TableClause
 
@@ -18,20 +23,83 @@ from livepeer_builder.contracts import Attempt, Job, SignedSession
 from livepeer_builder.testing import FixedClock
 
 
+def _worker_database(url: str, worker_id: str) -> str:
+    """The worker's own database: the configured URL with its database name replaced."""
+    parsed = make_url(url)
+    return parsed.set(database=f"lpb_test_{worker_id}").render_as_string(hide_password=False)
+
+
+def _maintenance_url(url: str) -> str:
+    """The same server's ``postgres`` database, to connect to while creating or dropping a database."""
+    return make_url(url).set(database="postgres").render_as_string(hide_password=False)
+
+
+def _asyncpg_url(url: str) -> str:
+    """asyncpg speaks the plain scheme; SQLAlchemy's ``postgresql+asyncpg`` is its dialect name."""
+    return url.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+async def _create_worker_database(url: str) -> None:
+    """Drop and recreate the worker's database, so a crashed earlier run cannot leave one behind."""
+    name = make_url(url).database or ""
+    maintenance = await asyncpg.connect(_asyncpg_url(_maintenance_url(url)), timeout=10)
+    try:
+        await maintenance.execute(f'DROP DATABASE IF EXISTS "{name}"')
+        await maintenance.execute(f'CREATE DATABASE "{name}"')
+    finally:
+        await maintenance.close()
+
+
+async def _drop_worker_database(url: str) -> None:
+    """Drop the worker's database at session end, so repeated runs do not accumulate them. ``FORCE``
+    ends the connections this run's tests left open."""
+    name = make_url(url).database or ""
+    maintenance = await asyncpg.connect(_asyncpg_url(_maintenance_url(url)), timeout=10)
+    try:
+        await maintenance.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    finally:
+        await maintenance.close()
+
+
+@pytest.fixture(scope="session")
+def worker_database(request: pytest.FixtureRequest) -> Iterator[str] | None:
+    """This xdist worker's own PostgreSQL database, created once and dropped after; None with no Postgres.
+
+    Sync on purpose: a session-scoped async fixture is bound to one event loop by pytest-asyncio, which
+    would fight the ``asyncio.run`` calls. Setup drops and recreates the database, so a crashed earlier
+    run cannot leave one behind; the teardown drop is best effort, for servers that are not throwaway.
+    It yields on both paths: a generator fixture that returns without yielding is an error to
+    pytest-asyncio, and ``database_url`` requests it on every store test, Postgres configured or not.
+    """
+    url = os.environ.get("LPB_TEST_POSTGRES_URL")
+    if not url:
+        yield None
+        return
+    worker_id = getattr(request.config, "workerinput", {}).get("workerid", "master")
+    url = _worker_database(url, worker_id)
+    asyncio.run(_create_worker_database(url))
+    try:
+        yield url
+    finally:
+        with contextlib.suppress(Exception):  # the server may already be gone (CI's service container)
+            asyncio.run(_drop_worker_database(url))
+
+
 @pytest.fixture(params=["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)])
-async def database_url(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[str]:
+async def database_url(
+    request: pytest.FixtureRequest, tmp_path: Path, worker_database: str | None
+) -> AsyncIterator[str]:
     if request.param == "sqlite":
         yield f"sqlite+aiosqlite:///{tmp_path / 'engine.db'}"
         return
-    url = os.environ.get("LPB_TEST_POSTGRES_URL")
-    if not url:
+    if worker_database is None:
         pytest.skip("LPB_TEST_POSTGRES_URL is not set")
-    engine = create_async_engine(url)
+    engine = create_async_engine(worker_database)
     async with engine.begin() as conn:
         await conn.execute(text("DROP SCHEMA public CASCADE"))
         await conn.execute(text("CREATE SCHEMA public"))
     await engine.dispose()
-    yield url
+    yield worker_database
 
 
 # Columns a revision after 0014 added, which neither 0014 nor any revision before it has: 0015 records an

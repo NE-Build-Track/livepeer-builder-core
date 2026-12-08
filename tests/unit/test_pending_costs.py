@@ -65,6 +65,33 @@ async def test_usage_that_arrives_takes_a_job_off_the_count(
     assert (await engine.costs.for_job(ALICE, done.id)).status == "observed"
 
 
+async def test_usage_retention_does_not_put_an_observed_cost_back_on_the_count(
+    make_engine: EngineFactory, transport: ScriptedStreamTransport, clock: FixedClock
+) -> None:
+    """``LPB_RETENTION_USAGE_DAYS`` deletes usage rows and keeps the job. Its stored projection still
+    stands for it, and classification reads that, so the cost stays ``observed``: the count and the
+    reconciliation list agree with it (#231 review)."""
+    page: list[dict[str, object]] = []
+    supply = EngineSupply(usage_source=batteries(page))
+    engine = await make_engine(supply=supply, cost_pending_alert_s=60, retention_usage_days=1)
+    await allot(engine, ALICE)
+    transport.steps = [transport.ok(manifest_ids=("m-1",))]
+    done = (await engine.jobs.run(ALICE, JobRequest(app="example/echo"))).job
+    paid_by = (await engine.jobs.get(OPERATOR, done.id)).attempts[0].allocation_id
+    page.append(item("u-1", manifest_id="m-1", allocation_id=paid_by))
+    await engine.costs.sync_once()
+    page.clear()  # the feed has moved on
+
+    clock.advance(3 * 86400)
+    report = await engine.purge()
+    assert (report.jobs_deleted, report.usage_rows_deleted) == (0, 1)
+    await engine.costs.sync_once()
+    assert (await engine.costs.for_job(ALICE, done.id)).status == "observed"
+    assert (engine.health().costs_pending_too_long, engine.health().oldest_pending_cost_s) == (0, None)
+    reconciled = await engine.costs.reconcile(OPERATOR, "default", "alice")
+    assert (reconciled.pending_too_long, reconciled.pending_too_long_count) == ((), 0)
+
+
 async def test_a_count_the_sync_could_not_take_is_unknown_and_logged(
     make_engine: EngineFactory,
     transport: ScriptedStreamTransport,

@@ -55,7 +55,9 @@ jobs:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --all-extras --frozen
-      - run: uv run pytest tests/store -q -m "postgres or not postgres"
+      # Each xdist worker creates its own database from LPB_TEST_POSTGRES_URL (tests/store/conftest.py),
+      # so workers never share a schema and the suite runs in parallel.
+      - run: uv run pytest tests/store -q -n auto -m "postgres or not postgres"
 
   container:
     name: engine image + container smoke
@@ -125,7 +127,8 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --all-extras --frozen
       - name: Tests with branch coverage
-        # This job only. -n auto is not in addopts: the Postgres job shares one database across tests.
+        # This job only. -n auto is not in addopts: this job runs the whole suite, and the Postgres job
+        # gives each xdist worker its own database (tests/store/conftest.py), so it parallelizes too.
         run: uv run --frozen pytest -q -n auto --cov --cov-report=xml --cov-report=json --cov-report=term
       - name: Per-layer coverage floors
         run: uv run python scripts/check_coverage.py >> "$GITHUB_STEP_SUMMARY"

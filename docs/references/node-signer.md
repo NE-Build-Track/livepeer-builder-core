@@ -21,9 +21,13 @@ Baseline livepeer/node `889d0fa` (v1.0.10; was `eee09c4` / v1.0.7, `f45d83f`, 10
   after 30 seconds without a refresh; both are fixed in `eth/payment_observer.go`, and no flag or config
   option changes them. From v1.0.10 (node #97), an observer that started on a chain reporting L1 block
   numbers (Arbitrum) allows 60 seconds without L1 progress, because Arbitrum's L1 height can stay flat
-  across many L2 blocks; the view and head ages keep the 30-second limit. From v1.0.8 (node #92),
-  readiness names the reason a view is rejected (`chain_view_stale`, `chain_l1_progress_stale`,
-  `recipient_inactive`, and so on). Measured on the dev stack on 17 and 18 November: about 28 RPC requests per
+  across many L2 blocks; the view and head ages keep the 30-second limit. From v1.0.8 (node #92), the
+  observer names the reason a view is rejected (`chain_view_stale`, `chain_l1_progress_stale`,
+  `recipient_inactive`, and so on), but only the orchestrator's readiness check logs it (`payment
+  readiness rejected`, `orchestrator/metrics.go`). The signer's `/readyz` still answers `ready` or 503
+  `signer payment dependencies unavailable`, and its refresh log (`chain observation state changed`)
+  records `healthy`, `degraded` or `unavailable`, with no reason; `chain_view_healthy` and
+  `chain_view_age_seconds` on its metrics port show the view. Measured on the dev stack on 17 and 18 November: about 28 RPC requests per
   refresh with no jobs running (about 480,000 a day), most of them one `eth_getBlockByNumber` per
   Arbitrum block; the first payment to an orchestrator added 2 foreground requests
   (`livepeer_rpc_work_total{work="foreground",kind="transport"}` on the metrics port). An operator's RPC

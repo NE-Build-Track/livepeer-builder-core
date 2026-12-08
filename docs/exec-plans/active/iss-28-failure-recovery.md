@@ -69,10 +69,12 @@ From ISS-28, as amended on 13 November 2026.
 - [x] **2 December 2026, slice 3c: T17 and the session rows.** `RunnerStream.released` reads the SDK
   payment loop's result (a renewal 404), and a stream that ends after a release ends `uncertain`,
   `abandoned` with the new reason `released`, `execution` / `check`, however cleanly the runner ended it
-  (`services/streams.py`). Migration 0022 changes no row; its downgrade clears the reason. A session
-  that was open ends its job `succeeded` (its `ending` says why); one that never opened is classified as
-  its failure says; a session a restart found ends `interrupted` / `restart`, `check`, never `resume`
-  (`interrupted_end` no longer reads a session's reservation as a lost answer). T17 is closed. Shown by
+  (`services/streams.py`). Migration 0022 changes no row; its downgrade clears the reason. The
+  session-end rows this slice pins, already on the base from ISS-27 (#225): a session that was open ends
+  its job `succeeded` (its `ending` says why); one that never opened is classified as its failure says;
+  a session a restart found ends `interrupted` / `restart`, `check`, never `resume` — an open session's
+  attempt stays `in_flight`, and `final_save_failed` is the end only when its attempt had already
+  succeeded and the job's end was lost. T17 is closed. Shown by
   `tests/unit/test_released_streams.py` (the loopback signer's renewal 404),
   `tests/store/test_released_migration.py` and `tests/unit/test_session_recovery.py`.
 - [ ] The consumers (ChatLPT and inference-gateway) switch to `recovery`.

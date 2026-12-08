@@ -42,8 +42,10 @@ class McpGate:
         engine: WorkApi,
         allowed_origins: Sequence[str] = (),
         accepts: Accepts | None = None,
+        resource_metadata: str | None = None,
     ) -> None:
         self._app = app
+        self._resource_metadata = resource_metadata  # RFC 9728: named in a 401's challenge when served
         self._engine = engine
         self._origins = frozenset(origin.rstrip("/") for origin in allowed_origins)
         self._accepts = accepts
@@ -79,6 +81,7 @@ class McpGate:
             path=scope["path"],
             headers=headers,
             client_address=client[0] if client else None,
+            endpoint="mcp",
         )
         actor = await self._engine.authenticator.authenticate(request)
         if actor is None:
@@ -94,6 +97,8 @@ class McpGate:
         headers = dict(problem.headers)
         if isinstance(exc, NotAuthenticated) and (challenge := self._engine.authenticator.challenge()):
             headers["WWW-Authenticate"] = challenge
+            if self._resource_metadata is not None:  # RFC 9728 5.1: where the client learns its issuer
+                headers["WWW-Authenticate"] = f'{challenge}, resource_metadata="{self._resource_metadata}"'
         await _send_json(send, problem.status, {**problem.body, "code": problem.code}, headers)
 
 

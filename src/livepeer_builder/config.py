@@ -17,7 +17,7 @@ from pydantic import (
 )
 
 from livepeer_builder.contracts import Contract, Currency, Role
-from livepeer_builder.contracts.access import reserved_scope
+from livepeer_builder.contracts.access import reserved_scope, resource_refusal
 from livepeer_builder.contracts.common import GrantId, without_input
 
 ENV_PREFIX = "LPB_"
@@ -62,15 +62,16 @@ def _runner_list_by_default(values: dict[str, Any]) -> dict[str, Any]:
     return {**values, "discovery_url": address.strip().rstrip("/") + CLEARINGHOUSE_RUNNER_LIST}
 
 
+COMMA_SEPARATED = ("auth", "jwt_algorithms", "jwt_token_types", "jwt_audience", "mcp_allowed_origins")
+
+
 class EngineSettings(Contract):
-    # A refused value is never echoed (settings may be or carry secrets): this hides it from str(error), and
-    # _a_refusal_holds_no_value, below every rule, from every other form; each rule's words name the setting
-    # and what it needs (tests/unit/test_settings_refusals.py tries every refusal with a value of its own).
+    # A refused value is never echoed (a setting may be a secret): this hides it from str(error), and
+    # _a_refusal_holds_no_value every other form (tests/unit/test_settings_refusals.py tries every refusal).
     model_config = ConfigDict(hide_input_in_errors=True)  # merged with Contract's frozen, extra="forbid"
 
     engine_id: str = Field(default="livepeer-builder", min_length=1)  # namespaces provider idempotency keys
-    # Which half this deployment runs (D84, #169): "both" (self-hosted payments), "work" (an enterprise that
-    # uses a clearinghouse) or "clearinghouse" (never runs jobs); the settings below must agree with it.
+    # The half this deployment runs (D84, #169): both, work (uses a clearinghouse) or clearinghouse (no jobs)
     role: Role = "both"
 
     # persistence
@@ -127,9 +128,8 @@ class EngineSettings(Contract):
     secret_key: SecretStr | None = None  # Fernet key for the encrypted-database SecretStore
     cost_sync_interval_s: float = Field(default=30.0, gt=0)
     cost_pending_alert_s: float = Field(default=3600.0, gt=0)  # how long an ended job's cost may stay pending
-    # An engine that uses a payment clearinghouse (D84, #168): its address, tenant admin key and tenant id
-    # (its grant's, D83). All or none, never with a Batteries setting: allotment, allowance and usage go
-    # there. Signing does not: signer_url, the clearinghouse's signer, with each actor's own key.
+    # A payment clearinghouse (D84, #168): address, tenant admin key, tenant id (D83); all or none, never with
+    # Batteries; allotment, allowance and usage go there, signing to signer_url with each actor's own key.
     clearinghouse_url: str | None = None
     clearinghouse_token: SecretStr | None = None  # the tenant admin key; sent as a bearer, never logged
     clearinghouse_tenant_id: GrantId | None = None
@@ -142,11 +142,10 @@ class EngineSettings(Contract):
     auth: tuple[AuthMode, ...] = ("api_keys",)  # LPB_AUTH=api_keys | jwt | jwt,api_keys
     jwt_issuer: str | None = None  # matched exactly against iss; its discovery document gives the JWKS
     jwt_jwks_url: str | None = None  # overrides discovery
-    jwt_audience: str | None = None  # must be in aud: this engine
+    jwt_audience: tuple[str, ...] = ()  # one must be in aud: this engine's (a list, D73 point 2)
     jwt_algorithms: tuple[str, ...] = ("RS256", "ES256")
     jwt_actor_claim: str = Field(default="sub", min_length=1)
-    # With jwt, exactly one says a token's tenant, and neither has a default (#163 review): the claim that
-    # names it, or the one tenant every token is in, at most 200 characters as records store it
+    # With jwt, exactly one, no default (#163 review): the claim naming a token's tenant, or every token's one
     jwt_tenant_claim: str | None = Field(default=None, min_length=1)
     jwt_tenant_id: str | None = Field(default=None, min_length=1, max_length=200)
     jwt_scope_claim: str = Field(default="scope", min_length=1)
@@ -165,8 +164,7 @@ class EngineSettings(Contract):
     log_json: bool = True
     http_host: str = "127.0.0.1"
     http_port: int = Field(default=8080, ge=1, le=65535)
-    # The private listener (D84, #167). Unset: one listener serves every route. Set: http_host/http_port are
-    # the public one, without the clearinghouse admin's routes, which this one serves alone (on loopback).
+    # The private listener (D84, #167): unset, one serves all; set, it alone serves the clearinghouse admin's
     http_private_host: str = "127.0.0.1"
     http_private_port: int | None = Field(default=None, ge=1, le=65535)
     # A /v1/ body over this is refused with 413 before it is read (D59); fits an 8 MiB raw_body as base64
@@ -175,8 +173,9 @@ class EngineSettings(Contract):
     mcp_path: str = Field(default="/mcp", pattern=r"^/[A-Za-z0-9/_-]*[A-Za-z0-9_-]$")
     mcp_allowed_origins: tuple[str, ...] = ()  # a request with another Origin is 403 (DNS rebinding)
     mcp_max_result_bytes: int = Field(default=1024 * 1024, ge=0)  # larger results: ResultRef and a note
+    mcp_resource: str | None = None  # the MCP endpoint's URL: its RFC 9728 metadata and JWT audience (Q2)
 
-    @field_validator("auth", "jwt_algorithms", "jwt_token_types", "mcp_allowed_origins", mode="before")
+    @field_validator(*COMMA_SEPARATED, mode="before")
     @classmethod
     def _comma_separated(cls, value: Any) -> Any:
         return (
@@ -411,17 +410,19 @@ class EngineSettings(Contract):
 
     @model_validator(mode="after")
     def _jwt_is_configured(self) -> "EngineSettings":
-        if "jwt" in self.auth:
-            for name in ("jwt_issuer", "jwt_audience"):
-                if not getattr(self, name):
-                    raise ValueError(f"LPB_{name.upper()} is required when LPB_AUTH includes jwt")
-        if not self.jwt_allow_http:
-            for name in ("jwt_issuer", "jwt_jwks_url"):
-                value = getattr(self, name)
-                if value and not value.startswith("https://"):
-                    raise ValueError(
-                        f"LPB_{name.upper()} must be https (LPB_JWT_ALLOW_HTTP=true for local development)"
-                    )
+        missing = next((name for name in ("jwt_issuer", "jwt_audience") if not getattr(self, name)), None)
+        if "jwt" in self.auth and missing:
+            raise ValueError(f"LPB_{missing.upper()} is required when LPB_AUTH includes jwt")
+        why = self.mcp_resource and resource_refusal(self.mcp_resource, self.mcp_path, self.jwt_allow_http)
+        if why:  # the resource is published in RFC 9728's document and in every 401 (Cursor, #237)
+            raise ValueError(why)
+        if self.mcp_resource is not None and self.mcp_resource in self.jwt_audience:  # D73 point 2, one each
+            raise ValueError("LPB_MCP_RESOURCE is in LPB_JWT_AUDIENCE: REST would take a token meant for MCP")
+        plain = [n for n in ("jwt_issuer", "jwt_jwks_url") if (u := getattr(self, n)) and u[:8] != "https://"]
+        if plain and not self.jwt_allow_http:
+            raise ValueError(
+                f"LPB_{plain[0].upper()} must be https (LPB_JWT_ALLOW_HTTP=true for local development)"
+            )
         if self.jwt_admin_scope is not None and reserved_scope(self.jwt_admin_scope, self.jwt_scope_prefix):
             raise ValueError(f"jwt_admin_scope is {_ORDINARY_SCOPE}, so every user would be an admin")
         read = self.jwt_admin_read_scope
@@ -447,8 +448,7 @@ class EngineSettings(Contract):
             )
         return self
 
-    # The last model validator: pydantic runs each one defined after it outside it, where its refusal would
-    # carry every setting given (tests/unit/test_settings_refusals.py fails if one is).
+    # The last model validator: one defined after it would run outside it and its refusal show every setting
     @model_validator(mode="wrap")
     @classmethod
     def _a_refusal_holds_no_value(

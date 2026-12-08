@@ -425,6 +425,21 @@ RULE_REFUSALS: dict[str, list[Refused]] = {
             value_error(None, "LPB_JWT_ISSUER is required when LPB_AUTH includes jwt"),
         ),
         Refused(
+            "an MCP resource that is not the MCP endpoint's address",
+            {"mcp_resource": f"https://engine.invalid/{CREDENTIAL}"},
+            value_error(None, "LPB_MCP_RESOURCE must be the MCP endpoint's URL: its path is LPB_MCP_PATH"),
+        ),
+        Refused(
+            "an MCP resource that is a REST audience too",
+            {
+                "mcp_resource": f"https://{CREDENTIAL}.invalid/mcp",
+                "jwt_audience": f"https://{CREDENTIAL}.invalid/mcp",
+            },
+            value_error(
+                None, "LPB_MCP_RESOURCE is in LPB_JWT_AUDIENCE: REST would take a token meant for MCP"
+            ),
+        ),
+        Refused(
             "an issuer that is not https",
             {"jwt_issuer": f"http://idp.invalid/{CREDENTIAL}"},
             value_error(None, "LPB_JWT_ISSUER must be https (LPB_JWT_ALLOW_HTTP=true for local development)"),

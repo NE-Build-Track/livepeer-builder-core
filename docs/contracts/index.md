@@ -11,7 +11,7 @@ the contract is fixed but the implementation is scheduled later; calling it answ
 | [payments.md](payments.md): allocations, allotment, units, cost classification | ISS-04 | Implemented for self-hosted payments; the payment clearinghouse (D82) is M4 work (ISS-31) |
 | [events.md](events.md): versioned event feed | ISS-02 | Defined; held in M3 (D60) |
 | [persistence.md](persistence.md): store, migrations, retention, backup | ISS-06 | Implemented |
-| [mcp.md](mcp.md): MCP tools over Streamable HTTP, beside the work routes, with REST's auth and problems | ISS-30 | Implemented, off by default (`LPB_MCP=true`, the `[mcp]` extra); served where the work routes are, never by an engine in its `clearinghouse` role. RFC 9728 metadata and the audience list are ISS-30's next slice (D73) |
+| [mcp.md](mcp.md): MCP tools over Streamable HTTP, beside the work routes, with REST's auth and problems | ISS-30 | Implemented, off by default (`LPB_MCP=true`, the `[mcp]` extra); served where the work routes are, never by an engine in its `clearinghouse` role. With `jwt` and `LPB_MCP_RESOURCE`, it serves RFC 9728 metadata and takes only tokens whose audience is the endpoint's (D73 point 2) |
 | [discovery.md](discovery.md): livepeer/node's `/discovery` contract | ISS-09, #45, D63 | `HttpDiscoverySource` reads `LPB_DISCOVERY_URL`. This repository ships no discovery process; a clearinghouse's engine serves the document it read (#166) |
 
 The REST surface is generated into [../generated/openapi.json](../generated/openapi.json): every route
@@ -19,6 +19,15 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 `clearinghouse` role, whose allotment and rotation answer the allocation with its key, are generated
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
+
+## Upgrading to audiences and the MCP resource (ISS-30)
+
+| What | Before | Now |
+| --- | --- | --- |
+| `LPB_JWT_AUDIENCE` | One value | A comma-separated list; a token for any of them is taken. One value reads as before |
+| `JwtSettings.audience` (embedding the JWT adapter) | `str` | `tuple[str, ...]` (a `str` is still taken as one); `mcp_resource` names the MCP endpoint's resource, and may not be one of `audience` |
+| `LPB_MCP_RESOURCE` | | The MCP endpoint's URL: with `jwt`, RFC 9728 metadata at `/.well-known/oauth-protected-resource{LPB_MCP_PATH}`, `resource_metadata` on MCP's 401, and a token for it is taken at MCP alone, and REST's at REST alone |
+| `AuthRequest` (a supplied authenticator) | | Also `endpoint`, `rest` or `mcp`: the endpoint the engine routed the request to. Defaults to `rest`; read it, not the path, to treat MCP apart |
 
 ## Upgrading to the MCP endpoint (ISS-30)
 

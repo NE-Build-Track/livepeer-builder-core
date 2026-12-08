@@ -1462,6 +1462,8 @@ most 100 (`pending_too_long`, each `reporting` / `admin`, and `pending_too_long_
 payment session is on an attempt that allocation paid, read in the same snapshot as its classes (both
 `null` when a supplied store's snapshot cannot read them). Neither changes the job
 or its cost class: the usage may still come, and an operator looks at the usage feed when it does not.
+Pending here is what a cost read answers, so a job whose projection covers it and is not `pending` is not
+counted after usage retention (`LPB_RETENTION_USAGE_DAYS`) deleted its rows.
 
 Only cost sync stores projections (`lpb_cost_projections`), and only for jobs that have ended: a
 running job may still pay, so a projection of it would go stale (#33). Every read (`for_job`,

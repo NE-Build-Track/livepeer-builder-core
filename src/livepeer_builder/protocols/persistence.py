@@ -323,8 +323,10 @@ class PendingCostReads(Protocol):
     ) -> tuple[int, list[tuple[UUID, datetime]]]:
         """How many jobs ended before ``ended_before`` with a cost still pending, and the oldest ``limit`` of
         them with when each ended. Pending is what cost classification says: a manifest that is not
-        ``unpaid`` and is ``unmatched``, or ``matched`` with no applied usage row yet. Every tenant's when
-        ``tenant_id`` is ``None``; one actor's when ``actor_id`` is given."""
+        ``unpaid`` and is ``unmatched``, or ``matched`` with no applied usage row yet, unless a projection
+        stored after the job ended, from its current evidence, says otherwise (usage retention deletes rows
+        and leaves projections). Every tenant's when ``tenant_id`` is ``None``; one actor's when
+        ``actor_id`` is given."""
         ...
 
 

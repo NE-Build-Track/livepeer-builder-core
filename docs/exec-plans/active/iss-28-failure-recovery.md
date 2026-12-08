@@ -86,6 +86,11 @@ From ISS-28, as amended on 13 November 2026.
   lists the reconciled actor's jobs (or the tenant's), whatever allocation paid them. Source: this pull
   request, for Mike's review. **Changed 4 December 2026** (Cursor, #231): reconciliation answers for one
   allocation (#115, C9), so the list and its count are that allocation's, read in its snapshot.
+  **Changed 8 December 2026** (review of #231): a job whose stored projection still stands for it
+  (stored after it ended, from its current evidence) and is not `pending` is not counted, whatever its
+  usage rows say now. Classification reads that projection in place of the rows, and
+  `LPB_RETENTION_USAGE_DAYS` deletes rows while keeping their jobs, so the raw rule alone counted
+  observed costs again once retention ran.
 
 - **2 December 2026, slice 3c.** A session released by its orchestrator ends its job `succeeded`, not
   `failed` / `final` when no traffic flowed as #73's table proposed: the session was open and paid for,

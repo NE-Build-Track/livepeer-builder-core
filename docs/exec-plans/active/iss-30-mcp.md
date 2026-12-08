@@ -56,6 +56,12 @@ From ISS-30, as amended on 13 and 18 November 2026.
 
 ## Decision log
 
+- **8 December 2026, slice 2, the embedder's mount.** `mount_mcp` takes the engine's settings with no
+  default, so an embedder's mount serves its `LPB_MCP_*` and not `/mcp` with no allowed origin, and it
+  refuses an app that already serves its path, so `extend` cannot mount a second session manager beside
+  `LPB_MCP=true`'s. An embedder passes `functools.partial(mount_mcp, settings=settings)` as `extend`.
+  `WorkApi` does not grow a `settings` property for it. Source: review of #236, for Mike's review.
+
 - **2 December 2026, slice 2.** The spike's error codes of its own (`not_provisioned`, `cancelled`) give
   way to REST's code table (D72, ISS-29): such a job is `job_failed`, with its `kind` and `reason`. A tool
   answer's job is a `JobOutput`, whose schema is pydantic's serialization one: the SDK checks a tool's

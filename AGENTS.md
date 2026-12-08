@@ -42,6 +42,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy                              # strict
 uv run python scripts/check_docs.py      # links, anchors, indexes, exec-plan shape
 uv run lpb gen-docs                      # regenerate docs/generated after schema/API changes
+uv run python scripts/check_api_compat.py  # REST breaks since the newest v* tag by PEP 440 (rest.md lists allowed ones under its heading)
 uv run lpb smoke                         # import, migrate, start, health, stop (a throwaway database)
 ```
 

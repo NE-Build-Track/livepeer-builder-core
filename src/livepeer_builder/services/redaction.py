@@ -11,21 +11,25 @@ The key is derived from ``LPB_SECRET_KEY`` when the engine has one, so a hash st
 restarts. Without one it is random per process, and a hash changes when the engine restarts.
 
 ``shown_to_reader`` applies it to a service method's answer, and to the job any error leaving the method
-carries. The problem bodies that show that job whole are ``job_failed``, ``operation_exists``,
-``operation_in_progress``, ``job_not_finished``, ``job_not_queued`` and ``result_expired``;
-``operation_conflict`` drops it (``problems.py``), though its exception keeps it, redacted too.
+carries. A session ``JobFailed`` is rebuilt for every reader, an admin and an auditor included: the cause
+is a new ``RunnerCallError`` with the structured evidence and none of the transport exception, whose
+context can hold the session's stop address. Those credentials' job on that error stays the stored one,
+failure text included. Any other refusal carrying a session job a reader sees redacted is rebuilt too, so
+no frame on the traceback the caller catches holds the stored job. The problem bodies that
+show that job whole are ``job_failed``, ``operation_exists``, ``operation_in_progress``,
+``job_not_finished``, ``job_not_queued`` and ``result_expired``; ``operation_conflict`` drops it
+(``problems.py``), though its exception keeps it, redacted too.
 """
 
-import contextlib
 import functools
 import hashlib
 import hmac
 import secrets
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, cast
 
 from livepeer_builder.contracts import ActorContext, Job, JobResult
-from livepeer_builder.errors import EngineError
+from livepeer_builder.errors import EngineError, JobFailed, RunnerCallError
 from livepeer_builder.services.ownership import sees_every_actor
 
 HASHED = "hmac-sha256:"  # what a redacted manifest_id starts with
@@ -62,7 +66,13 @@ class ManifestRedaction:
             )
             for attempt in job.attempts
         )
-        return job.model_copy(update={"attempts": attempts})
+        failure = job.failure
+        if failure is not None and (attempts or failure.body is not None):
+            # A transport can quote session handles in either free-text field.
+            failure = failure.model_copy(
+                update={"message": f"Session job failed ({failure.kind}).", "body": None}
+            )
+        return job.model_copy(update={"attempts": attempts, "failure": failure})
 
     def answer[T](self, reader: ActorContext, found: T) -> T:
         """A service's answer as ``reader`` sees it: a job, a list of jobs, or a job's result."""
@@ -74,31 +84,60 @@ class ManifestRedaction:
             return type(found)(self.job(reader, item) for item in found)
         return found
 
-    @contextlib.contextmanager
-    def errors(self, reader: ActorContext) -> Iterator[None]:
-        """The job an error carries, as ``reader`` sees it."""
-        try:
-            yield
-        except EngineError as exc:
-            carried = getattr(exc, "job", None)
-            if isinstance(carried, Job):
-                exc.job = self.job(reader, carried)  # type: ignore[attr-defined]
-                if carried.mode == "session" and not sees_every_actor(reader):
-                    self._causes(exc)
-            raise
+    def caller_error(self, reader: ActorContext, error: EngineError) -> EngineError:
+        """The exception ``reader`` may catch.
 
-    def _causes(self, error: BaseException) -> None:
-        """Every error behind a session job's names its manifests hashed, as the job does: the
-        ``RunnerCallError`` a ``JobFailed`` was raised from holds the raw ``manifest_ids`` (P2)."""
-        seen: list[BaseException] = []
-        behind: BaseException | None = error
-        while behind is not None and behind not in seen:
-            seen.append(behind)
-            named = getattr(behind, "manifest_ids", None)
-            if isinstance(named, tuple) and named:
-                hashed = tuple(n if n.startswith(HASHED) else self.hashed(n) for n in named)
-                behind.manifest_ids = hashed  # type: ignore[attr-defined]
-            behind = behind.__cause__ or behind.__context__
+        A session ``JobFailed`` is always a new exception, so a reader who sees the stored job (an admin
+        or an auditor) does not keep the transport exception it was raised from. The stored job is a
+        local here only: the frame that raises the result does not keep it on its traceback.
+        """
+        carried = getattr(error, "job", None)
+        if not isinstance(carried, Job) or carried.mode != "session":
+            return error
+        shown = self.job(reader, carried)
+        if not isinstance(error, JobFailed):
+            return error if shown is carried else _refusal_with(error, shown)
+        failed = JobFailed(shown)
+        self.attach_runner_cause(failed, error.__cause__, redact_manifests=shown is not carried)
+        return failed
+
+    def attach_runner_cause(
+        self,
+        failed: JobFailed,
+        error: BaseException | None,
+        *,
+        redact_manifests: bool = True,
+    ) -> None:
+        """Keep structured reserve evidence. The transport's body and chained exceptions are private.
+
+        ``redact_manifests`` is false for a reader who sees the stored job: the manifest stays raw there,
+        as it does on the job. The new cause is never the transport exception, so its context is empty.
+        """
+        if not isinstance(error, RunnerCallError):
+            return
+        manifest_ids = error.manifest_ids
+        if redact_manifests:
+            manifest_ids = tuple(self.hashed(name) for name in error.manifest_ids)
+        failed.__cause__ = RunnerCallError(
+            error.kind,
+            str(failed),
+            payment_sent=error.payment_sent,
+            manifest_ids=manifest_ids,
+            status_code=error.status_code,
+            payment_unknown=error.payment_unknown,
+            timings=error.timings,
+            reason=error.reason,
+        )
+
+
+def _refusal_with(error: EngineError, job: Job) -> EngineError:
+    """A new refusal of ``error``'s type, message and fields, carrying ``job``. It has no traceback and no
+    chain: the original's traceback holds the service's frames, whose locals hold the stored job.
+    Built without ``__init__``, whose arguments differ by type (``JobNotQueued``, ``OperationInProgress``)."""
+    fresh = type(error).__new__(type(error), *error.args)
+    fresh.__dict__.update(error.__dict__)
+    fresh.job = job  # type: ignore[attr-defined]
+    return fresh
 
 
 class Redacts(Protocol):
@@ -112,7 +151,14 @@ def shown_to_reader[F: Callable[..., Awaitable[Any]]](method: F) -> F:
     @functools.wraps(method)
     async def shown(self: Redacts, *args: Any, **kwargs: Any) -> Any:
         reader: ActorContext = args[0] if args else kwargs["actor"]
-        with self.redaction.errors(reader):
-            return self.redaction.answer(reader, await method(self, *args, **kwargs))
+        try:
+            found = await method(self, *args, **kwargs)
+        except EngineError as exc:
+            outgoing = self.redaction.caller_error(reader, exc)
+        else:
+            return self.redaction.answer(reader, found)
+        # Outside the handler, so the caught error is not this raise's context. This frame holds the
+        # exception the caller may see, not the stored job ``caller_error`` redacted.
+        raise outgoing
 
     return cast(F, shown)

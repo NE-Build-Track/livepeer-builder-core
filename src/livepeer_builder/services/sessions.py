@@ -19,8 +19,9 @@ its stored address, best effort, and ends ``interrupted``; its job is resolved a
 
 import asyncio
 import contextlib
+import functools
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -31,12 +32,13 @@ from livepeer_builder.contracts import (
     Job,
     JobRequest,
     Operation,
+    ProxiedRequest,
     ResourceRef,
-    SecretRef,
     Session,
     SessionEnding,
     SessionRequest,
 )
+from livepeer_builder.contracts.paging import SESSIONS
 from livepeer_builder.contracts.sessions import proxy_path
 from livepeer_builder.errors import (
     InvalidRequest,
@@ -50,27 +52,35 @@ from livepeer_builder.protocols import (
     AccessPolicy,
     Clock,
     JobRepo,
+    ProxiedReply,
     Reservation,
     ReservationTransport,
     SessionAddresses,
     SessionRepo,
+    SessionSocket,
 )
 from livepeer_builder.services.admission import AdmissionLimiter
 from livepeer_builder.services.dispatch import Dispatcher
 from livepeer_builder.services.evidence import with_evidence
 from livepeer_builder.services.operations import CLAIMS, never_reached_a_runner
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
+from livepeer_builder.services.paging import after_job
 from livepeer_builder.services.redaction import ManifestRedaction, shown_to_reader
 from livepeer_builder.services.request_identity import request_fingerprint
+from livepeer_builder.services.session_live import (
+    LiveSession,
+    RelayedSocket,
+    StreamingReply,
+    is_idle,
+    next_look,
+    traffic,
+    warn_if_held,
+)
 from livepeer_builder.services.session_opening import Openings, record_open, recover_found
 from livepeer_builder.utils import run_shielded
 
 _LOG = logging.getLogger(__name__)
 RESERVE_TIMEOUT_S = 30.0  # the reserve: a 402, a signature and the paid answer
-
-
-SETUP_DEADLINE_S = 10.0  # a session its caller has not used within this of the open ends idle (ISS-27)
-HELD_WARNING_S = 900.0  # a session only the keepalive holds, with no caller activity this long, is logged
 
 
 @dataclass(frozen=True)
@@ -80,26 +90,6 @@ class SessionLimits:
     max_duration_s: int = 86_400  # LPB_SESSION_MAX_DURATION_S: the most a request may ask for
     max_idle_s: int = 3600  # LPB_SESSION_MAX_IDLE_S
     drain_timeout_s: float = 10.0  # LPB_SESSION_DRAIN_TIMEOUT_S
-
-
-@dataclass
-class _Live:
-    """A session this process holds open: its reservation, its job's attempts and its watcher."""
-
-    session: Session
-    job: Job
-    reservation: Reservation
-    secret: SecretRef  # where its stop address is kept
-    attempts: list[Attempt]
-    last_activity: float  # on the event loop's clock: when it opened, then its caller's latest traffic
-    opened: float = 0.0  # when it opened, on the event loop's clock: max_duration_s counts from here
-    closing: asyncio.Event = field(default_factory=asyncio.Event)
-    ending: SessionEnding = "closed"  # what a close means: the owner's, or the engine's stop
-    used: bool = False  # its caller has sent traffic: until then the setup deadline counts, not idle
-    in_flight: int = 0  # requests and sockets open through the proxy, which hold it at the node
-    nudged: asyncio.Event = field(default_factory=asyncio.Event)  # the caller's traffic: look again
-    warned: bool = False  # logged as held by the keepalive alone since its caller's last traffic
-    watcher: "asyncio.Task[Session] | None" = None
 
 
 class SessionService:
@@ -127,7 +117,7 @@ class SessionService:
         # Counted apart from jobs, by actor: the limiter's per-key cap is the per-actor one.
         limits = self.limits
         self._admission = AdmissionLimiter(limits.max_sessions, limits.max_per_actor, noun="session")
-        self._live: dict[UUID, _Live] = {}
+        self._live: dict[UUID, LiveSession] = {}
         self._openings = Openings(sessions, dispatcher, self._ended)  # those this process is opening (#225)
 
     # -- the facade (SessionManager) -------------------------------------------------------------------
@@ -136,8 +126,9 @@ class SessionService:
     async def open(self, actor: ActorContext, request: SessionRequest) -> Session:
         """Reserve and fund a session; the existing one for a repeated ``operation_ref``."""
         self._policy.check(actor, Operation.JOBS_RUN, ResourceRef(kind="job", tenant_id=actor.tenant_id))
+        OPERATION_REPLAYED.set(False)  # set again below for a repeat, as jobs.submit marks one
         self._within_ceilings(request)
-        job_request = _as_job(request)
+        job_request = session_job_request(request)
         fingerprint = request_fingerprint(job_request)
         retrying, existing = await self._repeat(actor, request, fingerprint)
         if existing is not None:
@@ -150,7 +141,7 @@ class SessionService:
             if (raced := await self._claim(job, fingerprint, retrying)) is not None:
                 OPERATION_REPLAYED.set(True)
                 return raced
-            session = _opening(job, request)
+            session = opening_session(job, request)
             attempts: list[Attempt] = []
             self._openings.start(session.id)  # before the row is readable; done at the watcher, or unopened
             try:
@@ -190,21 +181,62 @@ class SessionService:
     async def get(self, actor: ActorContext, session_id: UUID) -> Session:
         return await self._owned(actor, Operation.JOBS_READ, session_id)
 
-    async def list_sessions(self, actor: ActorContext, limit: int = 50) -> list[Session]:
-        """Newest first: the caller's own; an admin's or an auditor's, every actor's in its tenant."""
+    async def list_sessions(
+        self, actor: ActorContext, *, limit: int = 50, cursor: str | None = None
+    ) -> list[Session]:
+        """Newest first: the caller's own; an admin's or an auditor's, every actor's in its tenant.
+        ``cursor`` continues after a page's last session (ISS-29)."""
         target = None if sees_every_actor(actor) else actor.actor_id
         resource = ResourceRef(kind="job", tenant_id=actor.tenant_id, owner_actor_id=target)
         self._policy.check(actor, Operation.JOBS_READ, resource)
-        return await self._sessions.list_sessions(actor.tenant_id, target, limit)
+        after = after_job(cursor, SESSIONS)
+        return await self._sessions.list_sessions(actor.tenant_id, target, limit, after)
+
+    async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> ProxiedReply:
+        """One request to the session's app, its answer streamed back. The idle timer does not run while
+        an answer streams, and starts again when the last one ends."""
+        session = await self._owned(actor, Operation.JOBS_RUN, session_id)
+        live = self._live.get(session.id)
+        if live is None:  # opening, ended, or held by an engine that is gone
+            raise NotFound(f"session {session_id} is not open")
+        live.in_flight += 1
+        self.touch(session.id)
+        try:
+            reply = await live.reservation.forward(request)
+        except BaseException:
+            self._quiet(live)
+            raise
+        return StreamingReply(reply, functools.partial(self._quiet, live))
+
+    async def connect(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> SessionSocket:
+        """A WebSocket to the session's app. Each frame restarts the idle timer, and no idle ending comes
+        while the socket is open; the session's end closes it."""
+        session = await self._owned(actor, Operation.JOBS_RUN, session_id)
+        live = self._live.get(session.id)
+        if live is None:
+            raise NotFound(f"session {session_id} is not open")
+        live.in_flight += 1
+        self.touch(session.id)
+        try:
+            socket = await live.reservation.connect(request)
+        except BaseException:
+            self._quiet(live)
+            raise
+        on_frame = functools.partial(self.touch, session.id)
+        done = functools.partial(self._quiet, live)
+        return RelayedSocket(socket, done, on_frame, lambda: live.ended_as, live.session.relay)
 
     def touch(self, session_id: UUID) -> None:
         """The caller's traffic through the proxy: the idle timer starts again. The engine's keepalive
         is not traffic here."""
         live = self._live.get(session_id)
         if live is not None:
-            live.last_activity = asyncio.get_running_loop().time()
-            live.used, live.warned = True, False
-            live.nudged.set()
+            traffic(live)
+
+    def _quiet(self, live: LiveSession) -> None:
+        """One proxied request ended: when it was the last, the idle timer counts from now."""
+        live.in_flight -= 1
+        traffic(live)
 
     # -- the engine's lifecycle ------------------------------------------------------------------------
 
@@ -305,7 +337,7 @@ class SessionService:
         reservation: Reservation,
         attempts: list[Attempt],
         keepalive: str | None,
-    ) -> _Live:
+    ) -> LiveSession:
         """Keep the stop address, then record the session open (``record_open``). A write failing stops
         what it holds."""
         try:
@@ -315,14 +347,14 @@ class SessionService:
             await run_shielded(self._openings.unopened(session, job, attempts, exc, reservation))
             raise
         now = asyncio.get_running_loop().time()
-        live = _Live(opened, job, reservation, secret, attempts, last_activity=now, opened=now)
+        live = LiveSession(opened, job, reservation, secret, attempts, last_activity=now, opened=now)
         self._live[session.id] = live
         return live
 
     def _ended(self, session: Session, state: str, ending: SessionEnding) -> Session:
         return session.model_copy(update={"state": state, "ending": ending, "closed_at": self._clock.now()})
 
-    async def _watch(self, live: _Live, slot: contextlib.AsyncExitStack) -> Session:
+    async def _watch(self, live: LiveSession, slot: contextlib.AsyncExitStack) -> Session:
         """End the session at its first ending, then give its slot back, whatever happens. A wait that
         fails ends it ``interrupted``; an end whose writes fail leaves it live, for a later close."""
         async with slot:
@@ -340,7 +372,7 @@ class SessionService:
                 live.ending = "interrupted"
             return await run_shielded(self._end(live, live.ending))
 
-    async def _first_ending(self, live: _Live) -> SessionEnding:
+    async def _first_ending(self, live: LiveSession) -> SessionEnding:
         loop = asyncio.get_running_loop()
         ends_at = live.opened + live.session.max_duration_s
         funding: asyncio.Future[Any] = asyncio.ensure_future(live.reservation.ended())
@@ -349,7 +381,7 @@ class SessionService:
         nudged: asyncio.Future[Any] = asyncio.ensure_future(live.nudged.wait())
         try:
             while True:
-                wait = max(0.0, _next_look(live, ends_at) - loop.time())
+                wait = max(0.0, next_look(live, ends_at) - loop.time())
                 waits = {funding, closing, kept, nudged}
                 await asyncio.wait(waits, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
                 if closing.done():
@@ -362,9 +394,9 @@ class SessionService:
                 now = loop.time()
                 if now >= ends_at:
                     return "max_duration"
-                if _idle(live, now):
+                if is_idle(live, now):
                     return "idle"
-                _warn_if_held(live, now)
+                warn_if_held(live, now)
                 if funding.done():  # an unfunded runner's: nothing more to wait for there
                     funding = asyncio.ensure_future(asyncio.Event().wait())
                 if nudged.done():
@@ -374,7 +406,7 @@ class SessionService:
             for waiting in (funding, closing, kept, nudged):
                 waiting.cancel()
 
-    async def _kept_alive(self, live: _Live) -> None:
+    async def _kept_alive(self, live: LiveSession) -> None:
         """The keepalive, until the node says the session is gone; for none, a wait that never ends."""
         path = live.session.keepalive_path
         if path is None:
@@ -382,11 +414,12 @@ class SessionService:
             return
         await live.reservation.kept_alive(path, lambda: live.in_flight > 0)
 
-    async def _end(self, live: _Live, ending: SessionEnding) -> Session:
+    async def _end(self, live: LiveSession, ending: SessionEnding) -> Session:
         """Stop the reservation, record the ending, drop the stop address and end the job. Every ending
         stops: the SDK's payment loop never stops by itself while the signer skips cycles (ported from
         John's 893b235c), and a stop the orchestrator answers 404 is one it had released. The session
         stays live until its row and its job are written, so a close can try again after a failed write."""
+        live.ended_as = ending  # first: a relayed socket closes with the stop and says why
         await live.reservation.stop()
         await self._attempt_ended(live)  # before the row says closed: else a restart reads it open (#225)
         ended = self._ended(live.session, "closed", ending)
@@ -398,7 +431,7 @@ class SessionService:
         _LOG.info("session ended", extra={"event": "sessions.ended", "session_id": str(live.session.id)})
         return ended
 
-    async def _attempt_ended(self, live: _Live) -> None:
+    async def _attempt_ended(self, live: LiveSession) -> None:
         """The reserving attempt ends with its session, with what the session paid: it stays in flight
         while the session is open, so a restart resolves an open session as interrupted and maybe paid, not
         as a lost final save (Cursor, #225)."""
@@ -420,58 +453,19 @@ class SessionService:
         return session
 
 
-def _next_look(live: _Live, ends_at: float) -> float:
-    """When the watcher looks again, on the event loop's clock, unless the caller's traffic wakes it."""
-    times = [ends_at]
-    if not live.used:
-        times.append(live.opened + min(SETUP_DEADLINE_S, live.session.idle_timeout_s))
-    elif live.in_flight:
-        pass  # an open request or socket holds it; its end is traffic, which wakes the watcher
-    elif live.session.keepalive_path is None:
-        times.append(live.last_activity + live.session.idle_timeout_s)
-    elif not live.warned:
-        times.append(live.last_activity + HELD_WARNING_S)
-    return min(times)
-
-
-def _idle(live: _Live, now: float) -> bool:
-    """Idle counts the caller's traffic only. Before its first, the setup deadline; after it, the idle
-    limit, which does not run while a request or socket is open or while the keepalive holds the session:
-    max_duration_s is then the backstop, so a peer-to-peer call is not ended mid-call (ISS-27)."""
-    if not live.used:
-        return now >= live.opened + min(SETUP_DEADLINE_S, live.session.idle_timeout_s)
-    if live.in_flight or live.session.keepalive_path is not None:
-        return False
-    return now >= live.last_activity + live.session.idle_timeout_s
-
-
-def _warn_if_held(live: _Live, now: float) -> None:
-    """A session only the keepalive holds, with no caller traffic for HELD_WARNING_S, is logged once: a
-    runner that never stops a session its caller left keeps it paid for until max_duration_s."""
-    if live.warned or live.in_flight or live.session.keepalive_path is None:
-        return
-    if live.used and now >= live.last_activity + HELD_WARNING_S:
-        live.warned = True
-        _LOG.warning(
-            "a session is held by its keepalive alone",
-            extra={
-                "event": "sessions.held_by_keepalive",
-                "session_id": str(live.session.id),
-                "quiet_s": round(now - live.last_activity),
-            },
-        )
-
-
-def _as_job(request: SessionRequest) -> JobRequest:
+def session_job_request(request: SessionRequest) -> JobRequest:
     """The session's job request: what the job records, and what a repeat is compared by. The reserve
-    sends the runner an empty object; the limits and the keepalive path ride along, so a repeat with others
-    is a conflict (the path decides whether idle runs). A request with no path compares as before it."""
+    sends the runner an empty object; the limits, the keepalive path and the relay ride along, so a repeat
+    with others is a conflict (the path decides whether idle runs, the relay is the caller's protocol). A
+    request with no path, relayed verbatim (the default), compares as before either."""
     limits: dict[str, object] = {
         "max_duration_s": request.max_duration_s,
         "idle_timeout_s": request.idle_timeout_s,
     }
     if request.keepalive_path is not None:
         limits["keepalive_path"] = request.keepalive_path
+    if request.relay != "verbatim":
+        limits["relay"] = request.relay
     return JobRequest(
         app=request.app,
         mode="session",
@@ -481,9 +475,10 @@ def _as_job(request: SessionRequest) -> JobRequest:
     )
 
 
-def _opening(job: Job, request: SessionRequest) -> Session:
+def opening_session(job: Job, request: SessionRequest) -> Session:
     return Session(
         id=job.id, job_id=job.id, tenant_id=job.tenant_id, actor_id=job.actor_id, app=request.app,
         state="opening", proxy_path=proxy_path(job.id), created_at=job.created_at, opened_at=None,
         closed_at=None, max_duration_s=request.max_duration_s, idle_timeout_s=request.idle_timeout_s,
+        relay=request.relay,
     )  # fmt: skip

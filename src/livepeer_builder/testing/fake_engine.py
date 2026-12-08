@@ -46,6 +46,7 @@ from livepeer_builder.services.costs import classify, summarize
 from livepeer_builder.services.ownership import sees_every_actor
 from livepeer_builder.testing.fake_jobs import FakeJobs, FakeStreaming
 from livepeer_builder.testing.fake_parts import FakeAllowance, FakeDiscovery
+from livepeer_builder.testing.fake_sessions import FakeSessions
 from livepeer_builder.testing.scripts import Fails, Raises, Reply
 from livepeer_builder.utils import utc
 
@@ -117,6 +118,7 @@ class FakeEngine:
         self.jobs = FakeJobs(replies or {}, streaming, self.discovery)
         self.costs = FakeCosts(costs or {}, summary, self.jobs)
         self.payments = FakeAllowance(allowance, self.jobs.policy)
+        self.sessions = FakeSessions(self.jobs)  # the app's persistent runners are the discovery's (ISS-27)
         self._health = health
         self.started = False
         self.stopped = False

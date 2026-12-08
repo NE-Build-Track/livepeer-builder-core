@@ -3,8 +3,6 @@
 A reserved placeholder is bound to the engine's final policy, which it checks before its 501, and a
 supplied implementation is kept as it was given. The engine builds its own ``SessionService`` when nothing
 else was supplied, it runs jobs, its transport reserves persistent runners and its store keeps sessions.
-Until the session routes and their proxy land (ISS-27's next slice), the service is the engine's own:
-``engine.sessions`` stays reserved, so no session opens that could be neither used nor closed over HTTP.
 """
 
 import logging

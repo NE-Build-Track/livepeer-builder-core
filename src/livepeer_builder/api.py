@@ -63,6 +63,7 @@ from livepeer_builder.contracts import (
     WalletReport,
 )
 from livepeer_builder.protocols import Authenticator, EventFeed, SessionManager
+from livepeer_builder.protocols import SessionSocket as SessionSocket  # what sessions.connect hands out
 
 # -- the actor API -------------------------------------------------------------------------------
 
@@ -146,10 +147,13 @@ class AllowanceApi(Protocol):
 
 
 class ActorApi(Protocol):
-    """What an end-user application needs: run jobs, read their results and costs, see the catalog."""
+    """What an end-user application needs: run jobs, read their results and costs, see the catalog, and
+    hold persistent sessions (ISS-27)."""
 
     @property
     def jobs(self) -> JobsApi: ...
+    @property
+    def sessions(self) -> SessionManager: ...
     @property
     def costs(self) -> CostsApi: ...
     @property
@@ -222,8 +226,6 @@ class WorkApi(ActorApi, Protocol):
     def authenticator(self) -> Authenticator: ...
     @property
     def events(self) -> EventFeed: ...
-    @property
-    def sessions(self) -> SessionManager: ...
 
 
 # -- the clearinghouse half ------------------------------------------------------------------------

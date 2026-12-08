@@ -288,6 +288,7 @@ job_results = Table(
 Index("lpb_job_results_expires", job_results.c.expires_at)
 
 # -- 0020: persistent sessions (ISS-27, D70) -------------------------------------------------------------
+# ``relay`` (0021) is how the session's relayed WebSocket carries its start and end.
 
 # One row per session; its job is the job row with mode "session". ``control_secret_ref`` names the
 # SecretStore entry that holds the session's stop address (P2: never on a record), for a stop after a
@@ -305,6 +306,7 @@ sessions = Table(
     Column("max_duration_s", Integer, nullable=False),
     Column("idle_timeout_s", Integer, nullable=False),
     Column("keepalive_path", Text, nullable=True),
+    Column("relay", String(16), nullable=False, server_default="verbatim"),
     Column("control_secret_ref", Text, nullable=True),
     Column("created_at", UTCDateTime, nullable=False),
     Column("opened_at", UTCDateTime, nullable=True),

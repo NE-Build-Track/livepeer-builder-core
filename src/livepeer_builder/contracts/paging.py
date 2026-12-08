@@ -16,6 +16,7 @@ from uuid import UUID
 JOBS = "jobs"  # GET /v1/jobs: a job's id
 COSTS = "costs"  # GET /v1/costs/projections: a job's id
 ACTORS = "actors"  # the actors lists: a tenant's and an actor's id
+SESSIONS = "sessions"  # GET /v1/sessions: a session's id (ISS-27)
 
 
 def encode(kind: str, *key: str) -> str:

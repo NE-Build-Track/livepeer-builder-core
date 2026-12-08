@@ -151,7 +151,7 @@ classDiagram
         <<interface>>
         +async create_session(session) None
         +async get_session(session_id) Session?
-        +async list_sessions(tenant_id, actor_id, limit) Session[]
+        +async list_sessions(tenant_id, actor_id, limit, after) Session[]
         +async live_sessions() tuple~Session SecretRef?~[]
         +async save_session(session, control_secret_ref) None
     }
@@ -168,9 +168,34 @@ classDiagram
     }
     class Reservation {
         <<interface>>
+        +async connect(request) AppSocket
         +async ended() enum?
+        +async forward(request) ProxiedReply
         +async kept_alive(path, in_flight) None
         +async stop() None
+    }
+    class ProxiedReply {
+        <<interface>>
+        +async aclose() None
+        +chunks() AsyncIterator
+    }
+    class AppSocket {
+        <<interface>>
+        +close_code int?
+        +protocol str?
+        +async close() None
+        +async receive() str or bytes?
+        +async send(frame) None
+    }
+    class SessionSocket {
+        <<interface>>
+        +close_code int?
+        +ending enum?
+        +protocol str?
+        +relay enum
+        +async close() None
+        +async receive() str or bytes?
+        +async send(frame) None
     }
     class CostSnapshot {
         <<interface>>
@@ -200,6 +225,10 @@ classDiagram
     class SessionManager {
         <<interface>>
         +async close(actor, session_id) Session
+        +async connect(actor, session_id, request) SessionSocket
+        +async forward(actor, session_id, request) ProxiedReply
+        +async get(actor, session_id) Session
+        +async list_sessions(actor, limit, cursor) Session[]
         +async open(actor, request) Session
     }
     class ApiKeyAuthenticator
@@ -215,9 +244,12 @@ classDiagram
     class JwtBearerAuthenticator
     class MostCapacityFirst
     class PaymentsService
+    class RelayedSocket
     class ReservedEventFeed
     class ReservedSessions
     class RoutingSecretStore
+    class SdkAppSocket
+    class SdkProxiedReply
     class SdkReservation
     class SdkRunnerStream
     class SdkRunnerTransport
@@ -262,6 +294,9 @@ classDiagram
     SessionAddresses <|.. StoredSessionAddresses
     ReservationTransport <|.. SdkRunnerTransport
     Reservation <|.. SdkReservation
+    ProxiedReply <|.. SdkProxiedReply
+    AppSocket <|.. SdkAppSocket
+    SessionSocket <|.. RelayedSocket
     CostSnapshot <|.. SqlCostSnapshot
     AllocationCostSnapshot <|.. SqlCostSnapshot
     Clock <|.. SystemClock
@@ -309,6 +344,9 @@ classDiagram
 | `SessionAddresses` | `StoredSessionAddresses` | `livepeer_builder.runtime.session_parts` |
 | `ReservationTransport` | `SdkRunnerTransport` | `livepeer_builder.adapters.sdk` |
 | `Reservation` | `SdkReservation` | `livepeer_builder.adapters.reservation` |
+| `ProxiedReply` | `SdkProxiedReply` | `livepeer_builder.adapters.reservation` |
+| `AppSocket` | `SdkAppSocket` | `livepeer_builder.adapters.reservation` |
+| `SessionSocket` | `RelayedSocket` | `livepeer_builder.services.session_live` |
 | `CostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `AllocationCostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `Clock` | `SystemClock` | `livepeer_builder.adapters.clock` |

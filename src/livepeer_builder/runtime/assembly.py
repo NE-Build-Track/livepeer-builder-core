@@ -66,7 +66,6 @@ from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.services.redaction import ManifestRedaction
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
 from livepeer_builder.services.runner_list import RunnerList
-from livepeer_builder.services.sessions import SessionService
 from livepeer_builder.services.sightings import SightingRecorder
 from livepeer_builder.services.streams import StreamLimits
 from livepeer_builder.services.tenant_usage import TenantUsage
@@ -289,7 +288,6 @@ class EngineServices:
     admission: AdmissionLimiter
     events: EventFeed
     sessions: SessionManager
-    session_service: SessionService | None  # the engine's own, until the session routes land (ISS-27)
     own_authenticators: int  # the deployment's, tried before API keys
 
 
@@ -401,8 +399,7 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         runner_list=runner_list,
         admission=admission,
         events=checked(parts.events, parts.policy),
-        sessions=checked(parts.sessions, parts.policy),
-        session_service=session_service,
+        sessions=session_service or checked(parts.sessions, parts.policy),
         own_authenticators=len(parts.authenticators),
     )
 

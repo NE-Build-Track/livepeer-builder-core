@@ -21,6 +21,7 @@ from livepeer_builder.errors import (
 from livepeer_builder.problems import describe
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.services.redaction import HASHED, ManifestRedaction
+from livepeer_builder.services.sessions import SessionService
 from livepeer_builder.testing import FixedClock, ScriptedReservation
 from tests.conftest import EngineFactory, allot
 from tests.store.conftest import make_attempt, make_job
@@ -95,8 +96,7 @@ def _traceback_hides(error: BaseException, secret: str, control_url: str | None 
 
 async def opened(make_engine: EngineFactory, **settings: object) -> tuple[BuilderEngine, object]:
     engine, _ = await session_engine(make_engine, [ScriptedReservation()], **settings)
-    assert engine.session_service is not None
-    return engine, await engine.session_service.open(ALICE, SessionRequest(app=APP, operation_ref="live"))
+    return engine, await engine.sessions.open(ALICE, SessionRequest(app=APP, operation_ref="live"))
 
 
 async def test_the_owner_reads_a_keyed_hash_and_an_admin_or_an_auditor_the_manifest(
@@ -155,9 +155,8 @@ async def test_errors_that_carry_a_session_job_carry_it_redacted(make_engine: En
 async def test_a_session_that_fails_after_payment_raises_its_job_redacted(make_engine: EngineFactory) -> None:
     refused = RunnerCallError("refused", "HTTP 503", payment_sent=True, manifest_ids=(RAW,), status_code=503)
     engine, _ = await session_engine(make_engine, [refused])
-    assert engine.session_service is not None
     with pytest.raises(JobFailed) as failed:
-        await engine.session_service.open(ALICE, SessionRequest(app=APP))
+        await engine.sessions.open(ALICE, SessionRequest(app=APP))
     assert RAW not in failed.value.job.model_dump_json()
     assert manifests(failed.value.job.attempts)[0].startswith(HASHED)
 
@@ -175,9 +174,9 @@ async def test_a_failed_reserve_exposes_only_structured_evidence_to_the_actor(
         body=f"runner diagnostic for {raw}",
     )
     engine, _ = await session_engine(make_engine, [refused])
-    assert engine.session_service is not None
+    assert isinstance(engine.sessions, SessionService)
     with pytest.raises(JobFailed) as failed:
-        await engine.session_service.open(ALICE, SessionRequest(app=APP))
+        await engine.sessions.open(ALICE, SessionRequest(app=APP))
 
     job = await engine.jobs.get(ALICE, failed.value.job.id)
     assert job == failed.value.job
@@ -190,7 +189,7 @@ async def test_a_failed_reserve_exposes_only_structured_evidence_to_the_actor(
 
     cause = failed.value.__cause__
     assert isinstance(cause, RunnerCallError)
-    assert cause.manifest_ids == (engine.session_service.redaction.hashed(raw),)
+    assert cause.manifest_ids == (engine.sessions.redaction.hashed(raw),)
     assert list(cause.manifest_ids) == manifests(job.attempts)
     assert (cause.status_code, cause.payment_sent, cause.body) == (400, True, None)
     assert raw not in str(cause)
@@ -228,9 +227,9 @@ async def test_an_admin_open_keeps_the_failure_text_and_drops_the_stop_address(
     refused = _refused(control, RAW)
     engine, _ = await session_engine(make_engine, [refused])
     await allot(engine, reader)
-    assert engine.session_service is not None
+    assert engine.sessions is not None
     with pytest.raises(JobFailed) as failed:
-        await engine.session_service.open(reader, SessionRequest(app=APP))
+        await engine.sessions.open(reader, SessionRequest(app=APP))
 
     job = failed.value.job
     assert job.failure is not None

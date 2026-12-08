@@ -19,7 +19,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, APIWebSocketRoute
 
 from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext
@@ -39,6 +39,8 @@ REFUSED = {
     "input": "1",
 }
 FASTAPI_OWN = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}  # not the engine's routes
+# The session proxy's WebSocket hands its query on whole, as the proxy's HTTP routes do (ISS-27)
+SOCKETS = {"/v1/sessions/{session_id}/app/{path:path}"}
 KINDS = ("clearinghouse_admin", "tenant_admin", "auditor", "actor")
 # A clearinghouse has two listeners, never one (http/listeners.py).
 LISTENERS: dict[Role, tuple[ListenerName, ...]] = {
@@ -72,7 +74,10 @@ async def callers(engine: BuilderEngine, keys: bool) -> dict[str, dict[str, str]
 
 def filled(path: str) -> str:
     """The path with an id in each place: a job's is a UUID, and any other is stored text."""
-    return re.sub(r"\{(\w+)\}", lambda name: str(uuid4()) if name.group(1) == "job_id" else "default", path)
+    ids = ("job_id", "session_id")
+    return re.sub(
+        r"\{(\w+)(?::path)?\}", lambda name: str(uuid4()) if name.group(1) in ids else "default", path
+    )
 
 
 def declared(app: FastAPI, method: str, path: str) -> list[str]:
@@ -102,15 +107,22 @@ async def test_every_route_refuses_a_query_name_it_does_not_declare(
     stored_before, calls_before = await everything_stored(engine), list(manager.calls)
 
     visited: set[tuple[str, str]] = set()
+    passed: set[tuple[str, str]] = set()  # routes that hand their query on whole, and refuse no name
     with_names = 0
     wrong: list[str] = []
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
         for route in app.routes:
+            if isinstance(route, APIWebSocketRoute):
+                assert route.path in SOCKETS, f"{route!r}: say here whether this socket refuses a query name"
+                continue
             if not isinstance(route, APIRoute):
                 assert getattr(route, "path", None) in FASTAPI_OWN, (
                     f"{route!r} is no APIRoute and none of FastAPI's own pages: say here whether it "
                     "refuses a query name it does not declare, and test that it does"
                 )
+                continue
+            if getattr(route, "passes_query", False):  # the session proxy: its query is the app's (ISS-27)
+                passed |= {(method, route.path) for method in route.methods}
                 continue
             for method in sorted(route.methods):
                 visited.add((method, route.path))
@@ -136,7 +148,9 @@ async def test_every_route_refuses_a_query_name_it_does_not_declare(
         "engine registers is added inside a function marked @engine_routes "
         "(src/livepeer_builder/http/query_names.py), which refuses such a name:\n" + "\n".join(wrong)
     )
-    assert visited == set(served(app))  # every route the app registers was asked
+    assert visited | passed == set(served(app))  # every route the app registers was asked
+    proxied = {"/v1/sessions/{session_id}/app/{path:path}"}
+    assert {path for _, path in passed} <= proxied  # no route but the session proxy hands its query on
     key_sets = [prefix for prefix in ("/v1/keys", "/v1/clearinghouse/keys", "/v1/clearinghouse/tenants/{tenant_id}/keys")
                 if ("GET", prefix) in visited]  # fmt: skip
     assert bool(key_sets) == keys

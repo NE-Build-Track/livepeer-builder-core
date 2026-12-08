@@ -19,9 +19,33 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to the session WebSocket relay (ISS-27)
+
+| What | Before | Now |
+| --- | --- | --- |
+| `{proxy_path}/{path}` | HTTP and SSE | Also a WebSocket, framed by the engine's `start` and `end` frames ([engine.md](engine.md#persistent-sessions)) |
+| `[server]` extra | `fastapi`, `starlette`, `uvicorn` | Also `websockets`, so `lpb serve` accepts the upgrade. A deployment that installs its own server needs a WebSocket library in it |
+| `SessionManager` (a supplied one) | | Also `connect(actor, session_id, ProxiedRequest) -> SessionSocket` |
+| `Reservation` (a supplied transport) | | Also `connect(ProxiedRequest) -> AppSocket` |
+| `livepeer_builder.testing` | | `ScriptedSocket`: an app's socket that echoes, for `ScriptedReservation` and `FakeSessions` |
+
+## Upgrading to persistent sessions over REST (ISS-27)
+
+The engine now opens sessions, and proxies their traffic ([engine.md](engine.md#persistent-sessions)).
+
+| What | Before | Now |
+| --- | --- | --- |
+| `POST /v1/sessions`, `sessions.open` | 501 after the permission | 201 `Session`, or 200 with `Idempotent-Replayed` for a repeat |
+| Routes | | `GET /v1/sessions` (paged), `GET /v1/sessions/{session_id}`, `POST /v1/sessions/{session_id}/close`, and the proxy `{proxy_path}/{path}` (GET, POST, PUT, PATCH, DELETE) |
+| `ActorApi` | | `sessions`, which `WorkApi` had alone: an application typed against `ActorApi` holds sessions too. The FakeEngine has them (`testing.FakeSessions`) |
+| `SessionManager` (a supplied one) | `open`, `close` | Also `get`, `list_sessions(actor, *, limit, cursor)` and `forward(actor, session_id, ProxiedRequest) -> ProxiedReply`. A supplied manager without them fails the engine's conformance as a type, and answers 500 on those routes |
+| `SessionRepo.list_sessions` (a supplied store) | `(tenant_id, actor_id, limit)` | Also `after: UUID | None`, which pages and raises `InvalidCursor` for a session the list does not hold |
+| Problem codes | | `session_app_unavailable` (502), `SessionAppUnavailable` in Python |
+| `Reservation` (a supplied transport) | `ended`, `stop` | Also `forward(ProxiedRequest) -> ProxiedReply` |
+
 ## Upgrading to redacted session manifests (ISS-27, P2)
 
-Only session jobs change, and the engine opens none yet over its routes. An actor reads a session job's
+Only session jobs change. An actor reads a session job's
 `manifest_id` as `hmac-sha256:` and 32 hex digits, in every answer that carries the job, problem bodies
 included; an admin or an auditor reads it raw ([engine.md](engine.md#persistent-sessions)). A client that
 matched a session job's manifest to usage rows does so with an admin's or an auditor's credential.
@@ -38,7 +62,7 @@ yet: `sessions.open` and `POST /v1/sessions` answer 501 until the session routes
 | `Session` | | Also `created_at`, `max_duration_s`, `idle_timeout_s` and `ending` (`SessionEnding`); `SessionRequest.app` is stored text, as a job's. Both move to `contracts/sessions.py`, and stay importable from `contracts.reserved` |
 | Settings | | `LPB_MAX_SESSIONS`, `LPB_MAX_SESSIONS_PER_ACTOR`, `LPB_SESSION_MAX_DURATION_S`, `LPB_SESSION_MAX_IDLE_S`, `LPB_SESSION_DRAIN_TIMEOUT_S` ([RELIABILITY.md](../RELIABILITY.md)) |
 | A supplied store or transport | | The engine builds its sessions only with a store that is a `SessionRepo` and a transport that is a `ReservationTransport`; otherwise sessions stay reserved |
-| Schema | Revision 0019 | 0020: the table `lpb_sessions`; no row changes. A downgrade writes each session job's mode as `immediate` and resolves a running one `uncertain` ([persistence.md](persistence.md#migrations)) |
+| Schema | Revision 0019 | 0020: the table `lpb_sessions`; 0021: its `relay` column, default `verbatim`; no row changes. A downgrade of 0020 writes each session job's mode as `immediate` and resolves a running one `uncertain` ([persistence.md](persistence.md#migrations)) |
 
 ## Upgrading to cursor paging and `GET /v1/me` (ISS-29)
 

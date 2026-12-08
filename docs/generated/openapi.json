@@ -2426,7 +2426,7 @@
       },
       "Session": {
         "additionalProperties": false,
-        "description": "A persistent runner session. The engine proxies all traffic; clients never see the app URL.",
+        "description": "A persistent runner session. The engine proxies all traffic; clients never see the app URL. Its\n``id`` is its job's: ``id == job_id``, from the session's open on.",
         "properties": {
           "actor_id": {
             "title": "Actor Id",
@@ -2521,6 +2521,15 @@
             "title": "Proxy Path",
             "type": "string"
           },
+          "relay": {
+            "default": "verbatim",
+            "enum": [
+              "verbatim",
+              "frames"
+            ],
+            "title": "Relay",
+            "type": "string"
+          },
           "state": {
             "enum": [
               "opening",
@@ -2595,6 +2604,15 @@
               }
             ],
             "title": "Operation Ref"
+          },
+          "relay": {
+            "default": "verbatim",
+            "enum": [
+              "verbatim",
+              "frames"
+            ],
+            "title": "Relay",
+            "type": "string"
           }
         },
         "required": [
@@ -6610,6 +6628,88 @@
       }
     },
     "/v1/sessions": {
+      "get": {
+        "description": "Newest first. A full page has a `Link: rel=\"next\"` header whose `cursor` continues after its\nlast session (ISS-29).",
+        "operationId": "list_sessions_v1_sessions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `cursor` of the page before's `Link: rel=\"next\"` header; opaque.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3235,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `cursor` of the page before's `Link: rel=\"next\"` header; opaque.",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Session"
+                  },
+                  "title": "Response List Sessions V1 Sessions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Sessions",
+        "tags": [
+          "work half"
+        ]
+      },
       "post": {
         "operationId": "open_session_v1_sessions_post",
         "requestBody": {
@@ -6623,6 +6723,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "The session the `operation_ref` already named"
+          },
           "201": {
             "content": {
               "application/json": {
@@ -6660,6 +6770,464 @@
           }
         ],
         "summary": "Open Session",
+        "tags": [
+          "work half"
+        ]
+      }
+    },
+    "/v1/sessions/{session_id}": {
+      "get": {
+        "operationId": "get_session_v1_sessions__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Session",
+        "tags": [
+          "work half"
+        ]
+      }
+    },
+    "/v1/sessions/{session_id}/app/{path}": {
+      "delete": {
+        "operationId": "proxy_session_delete_v1_sessions__session_id__app__path__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The path on the session's app, after `/app/` (empty: its root); the query is the app's",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The app's own answer: its status, headers and body, streamed"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "`session_app_unavailable`: the app could not be reached"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Proxy Session Delete",
+        "tags": [
+          "work half"
+        ]
+      },
+      "get": {
+        "operationId": "proxy_session_get_v1_sessions__session_id__app__path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The path on the session's app, after `/app/` (empty: its root); the query is the app's",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The app's own answer: its status, headers and body, streamed"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "`session_app_unavailable`: the app could not be reached"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Proxy Session Get",
+        "tags": [
+          "work half"
+        ]
+      },
+      "patch": {
+        "operationId": "proxy_session_patch_v1_sessions__session_id__app__path__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The path on the session's app, after `/app/` (empty: its root); the query is the app's",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The app's own answer: its status, headers and body, streamed"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "`session_app_unavailable`: the app could not be reached"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Proxy Session Patch",
+        "tags": [
+          "work half"
+        ]
+      },
+      "post": {
+        "operationId": "proxy_session_post_v1_sessions__session_id__app__path__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The path on the session's app, after `/app/` (empty: its root); the query is the app's",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The app's own answer: its status, headers and body, streamed"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "`session_app_unavailable`: the app could not be reached"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Proxy Session Post",
+        "tags": [
+          "work half"
+        ]
+      },
+      "put": {
+        "operationId": "proxy_session_put_v1_sessions__session_id__app__path__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The path on the session's app, after `/app/` (empty: its root); the query is the app's",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The app's own answer: its status, headers and body, streamed"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "`session_app_unavailable`: the app could not be reached"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Proxy Session Put",
+        "tags": [
+          "work half"
+        ]
+      }
+    },
+    "/v1/sessions/{session_id}/close": {
+      "post": {
+        "operationId": "close_session_v1_sessions__session_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            },
+            "description": "An RFC 9457 problem (`application/problem+json`): branch on its `code` (docs/contracts/engine.md#problems)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Close Session",
         "tags": [
           "work half"
         ]

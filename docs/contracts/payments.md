@@ -1471,6 +1471,17 @@ is kept, from the newer evidence of the two (#158). Reads compute an out-of-date
 when a sync stopped (a crash, an error) before it reached that job, or a concurrent sync saved an older
 classification. A state between two of sync's commits therefore still counts every row once.
 
+### A persistent session's cost
+
+A session (ISS-27, D70) is one job, and its cost is that job's. Its reserve is the paid call: the manifest
+is stored before the signer is asked (D54), as any attempt's. Its renewals, one payment cycle every few
+seconds while it is open, reuse that manifest and are no evidence writes: no new `SignedSession` row. Its
+cost is `pending` while the session is open (the job is `running`), and is projected as any ended job's
+once it closed: its job ends `succeeded`, so its paid attempt is `delivered`. Whether one long session
+stays one Batteries payment session is for the live run to confirm (Q7); if it does not, matching takes
+several Batteries sessions for one key when the engine has one entry for it. A session that ended
+`interrupted` (a restart) is resolved as any job left running: `uncertain` when it paid.
+
 ## Attribution
 
 A cost reaches a job, and from the job its attempts, through engine records only (D60, ISS-18):

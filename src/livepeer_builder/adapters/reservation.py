@@ -34,15 +34,19 @@ The payment loop the paid call starts keeps running for the reservation, and its
 session ended: a renewal 404 is ``released``, any other 4xx but 408 and 429 ``funding_stopped`` (Q8).
 
 The addresses never leave the engine (D9, P2): the reservation holds them, and a caller sees the engine's
-proxy path only. ``stop`` ends the funding and posts to ``{control_url}/stop`` once, as the SDK's
-``stop_runner_session`` does, without following a redirect. It never raises: a session the orchestrator
-did not hear stop lapses when its credit runs out.
+proxy path only. ``forward`` sends one proxied request to ``app_url`` on the reservation's own HTTP
+client, which follows no redirect and does not decompress, so the caller gets the app's bytes as the app
+wrote them; the answer streams back as it arrives. ``stop`` ends the funding, closes that client (a reply
+still streaming ends there) and posts to ``{control_url}/stop`` once, as the SDK's ``stop_runner_session``
+does, without following a redirect. It never raises: a session the orchestrator did not hear stop lapses
+when its credit runs out.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -52,13 +56,18 @@ from livepeer_builder.adapters.reply_body import ReplyBody, read_reply
 from livepeer_builder.adapters.runner_address import as_built, origin, runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, PaymentEvents, stop_funding, translated
 from livepeer_builder.adapters.session_keepalive import KEEPALIVE_INTERVAL_S, keep_alive, keepalive_path
-from livepeer_builder.contracts import CallTimings, Runner
-from livepeer_builder.errors import RunnerCallError
+from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner
+from livepeer_builder.contracts.sessions import from_app
+from livepeer_builder.errors import InvalidRequest, RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd
 
 _LOG = logging.getLogger(__name__)
 RESERVE_LIMIT = 64 * 1024  # a reserve answer is three addresses; more is not one
 STOP_TIMEOUT_S = 5.0  # the SDK's stop_runner_session default
+SOCKET_FRAME_LIMIT = 16 * 1024 * 1024  # the largest frame relayed from an app, as uvicorn's own default
+PROXY_CONNECT_S = 10.0  # connecting to a session's app; its answer then streams for as long as it lasts
+SOCKET_CLOSE_S = 2.0  # how long a socket's close waits for the app to answer it
+NO_STATUS = 1005  # RFC 6455 7.1.5: the app closed with no status code, a normal close
 _FIELDS = ("session_id", "app_url", "control_url")
 
 
@@ -84,6 +93,7 @@ class SdkReservation:
         self.timings: CallTimings = events.timer.timings
         self._funding = funding
         self._stopped = False
+        self._client: aiohttp.ClientSession | None = None  # the proxy's, opened by its first request
         self._stopping: asyncio.Future[None] | None = None
 
     async def ended(self) -> FundingEnd | None:
@@ -116,7 +126,163 @@ class SdkReservation:
 
     async def _stop(self) -> None:
         await stop_funding(self._funding)
+        if self._client is not None:
+            await self._client.close()
         await post_stop(self.control_url)
+
+    async def forward(self, request: ProxiedRequest) -> "SdkProxiedReply":
+        """``request`` to the app. No connection, or one that broke before the answer began, is
+        ``SessionAppUnavailable``; the app's own answer, whatever its status, is the reply."""
+        if self._stopped:
+            raise SessionAppUnavailable("the session has ended")
+        address = self._app_address(request)
+        client = self._proxy_client()
+        try:
+            response = await client.request(
+                request.method,
+                as_built(address),
+                headers=list(request.headers),
+                data=request.body or None,
+                allow_redirects=False,
+                # nothing the caller left out: no Content-Type for a body that had none
+                skip_auto_headers=("Accept-Encoding", "User-Agent", "Content-Type"),
+            )
+        except (aiohttp.ClientError, OSError) as error:  # TimeoutError is an OSError
+            # the error's text names the address (P2): the caller is told what happened, not where
+            raise SessionAppUnavailable(
+                f"the session's app could not be reached ({type(error).__name__})"
+            ) from None
+        return SdkProxiedReply(response, lambda: self._stopped)
+
+    async def connect(self, request: ProxiedRequest) -> "SdkAppSocket":
+        """A WebSocket to the app: ``ws://`` or ``wss://`` for its ``http`` or ``https`` address. Frames are
+        relayed as they are; aiohttp answers pings. The caller's subprotocols are offered to the app."""
+        if self._stopped:
+            raise SessionAppUnavailable("the session has ended")
+        address = self._app_address(request)
+        client = self._proxy_client()
+        url = as_built("ws" + address.removeprefix("http"))  # http → ws, https → wss; sent as written
+        offered = dict(request.headers).get("sec-websocket-protocol", "")
+        protocols = tuple(name.strip() for name in offered.split(",") if name.strip())
+        sent = [(name, value) for name, value in request.headers if name != "sec-websocket-protocol"]
+        try:
+            socket = await client.ws_connect(
+                url,
+                headers=sent,
+                protocols=protocols,
+                max_msg_size=SOCKET_FRAME_LIMIT,
+                autoping=True,
+                autoclose=False,  # SdkAppSocket answers the app's close: aiohttp's own waits on a code of 0
+                timeout=aiohttp.ClientWSTimeout(ws_close=SOCKET_CLOSE_S),
+            )
+        except _Redirected:
+            redirected = "the session's app answered the socket with a redirect, which is not followed"
+            raise SessionAppUnavailable(redirected) from None
+        except (aiohttp.ClientError, OSError) as error:  # a refused upgrade is a WSServerHandshakeError
+            unreached = f"the session's app refused or did not answer the socket ({type(error).__name__})"
+            raise SessionAppUnavailable(unreached) from None
+        return SdkAppSocket(socket)
+
+    def _app_address(self, request: ProxiedRequest) -> str:
+        """The app's address with the request's path and query, built as a runner call's is (#113, C3):
+        sent as written, never decoded or resolved. One that cannot be sent is the caller's 400, in words
+        that do not name the app (P2)."""
+        target = request.path + (f"?{request.query}" if request.query else "")
+        try:
+            return runner_address(self.app_url, target)
+        except RunnerCallError:
+            raise InvalidRequest("the proxied path or query cannot be sent as written") from None
+
+    def _proxy_client(self) -> aiohttp.ClientSession:
+        if self._client is None:
+            timeout = aiohttp.ClientTimeout(total=None, sock_connect=PROXY_CONNECT_S)
+            # no cookie of its own: from_app and to_app keep the app's cookies from the caller and back
+            jar = aiohttp.DummyCookieJar()
+            # ws_connect follows redirects and takes no allow_redirects: this refuses each one before it is
+            # followed, so a handshake never leaves the app's address (requests pass allow_redirects=False)
+            hops = aiohttp.TraceConfig()
+            hops.on_request_redirect.append(_refuse_redirect)
+            self._client = aiohttp.ClientSession(
+                timeout=timeout, auto_decompress=False, cookie_jar=jar, trace_configs=[hops]
+            )
+            self._client._retry_connection = False  # the caller's one attempt goes out once, never twice
+        return self._client
+
+
+class _Redirected(Exception):
+    """A redirect the session proxy does not follow: it follows none, a socket's handshake included."""
+
+
+async def _refuse_redirect(  # NOSONAR - async: aiohttp awaits each trace callback
+    _: object, __: object, hop: aiohttp.TraceRequestRedirectParams
+) -> None:
+    hop.response.close()  # nothing more is read from it, and nothing is sent where it points
+    raise _Redirected
+
+
+class SdkAppSocket:
+    """A WebSocket to a session's app, closed with the reservation's client when the session ends."""
+
+    def __init__(self, socket: aiohttp.ClientWebSocketResponse) -> None:
+        self._socket = socket
+        self.protocol: str | None = socket.protocol
+        self.close_code: int | None = None
+
+    async def receive(self) -> str | bytes | None:
+        while True:
+            message = await self._socket.receive()
+            if message.type == aiohttp.WSMsgType.TEXT:
+                return str(message.data)
+            if message.type == aiohttp.WSMsgType.BINARY:
+                return bytes(message.data)
+            if message.type in (aiohttp.WSMsgType.PING, aiohttp.WSMsgType.PONG):
+                continue
+            if message.type == aiohttp.WSMsgType.CLOSE:  # the app's own close: its code, 0 for none (#229)
+                self.close_code = int(message.data) or NO_STATUS
+                return None
+            self.close_code = self._socket.close_code  # CLOSING, CLOSED or ERROR: the socket is done
+            return None
+
+    async def send(self, frame: str | bytes) -> None:
+        with contextlib.suppress(aiohttp.ClientError, ConnectionError, RuntimeError):  # closed meanwhile
+            if isinstance(frame, str):
+                await self._socket.send_str(frame)
+            else:
+                await self._socket.send_bytes(frame)
+
+    async def close(self) -> None:
+        """Close, or answer the app's close; its own answer is waited for ``SOCKET_CLOSE_S`` at most."""
+        await self._socket.close()
+
+
+class SdkProxiedReply:
+    """The app's answer as it streams. The headers are passed by ``from_app``: none names an address."""
+
+    def __init__(self, response: aiohttp.ClientResponse, stopped: Callable[[], bool]) -> None:
+        self._response = response
+        self._stopped = stopped
+        self.status_code = response.status
+        raw = ((name.decode("latin-1"), value.decode("latin-1")) for name, value in response.raw_headers)
+        self.headers = from_app(raw)
+
+    async def chunks(self) -> AsyncIterator[bytes]:
+        try:
+            async for chunk in self._response.content.iter_any():
+                yield chunk
+        except (aiohttp.ClientError, OSError):
+            if self._stopped():
+                return  # the session ended under it: the body ends here
+            # the app dropped the connection mid-answer: not the end of its body, and not where it is (P2)
+            raise SessionAppUnavailable("the session's app broke off its answer") from None
+        except RuntimeError:
+            if not self._stopped():
+                raise
+            return  # aiohttp's word for a read after the stop closed the connection: the body ends here too
+        finally:
+            self._response.release()
+
+    async def aclose(self) -> None:  # NOSONAR - async by protocol (ProxiedReply)
+        self._response.close()
 
 
 async def reserve(

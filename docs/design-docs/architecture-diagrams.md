@@ -315,27 +315,29 @@ sequenceDiagram
     BE->>BE: discovery refresh, then the background loops (discovery, cost sync, retention, the async worker)
 ```
 
-## 10. Persistent session (planned, M4 · ISS-27)
+## 10. Persistent session (M4 · ISS-27)
 
-Defined in the contract and not implemented yet; `POST /v1/sessions` answers 501 today. **The engine
-proxies all session traffic** (D9).
+A session is a job that holds one paid reservation (D70). **The engine proxies all session traffic** (D9):
+HTTP, server-sent events and WebSocket, the socket framed by the engine's `start` and `end` frames.
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor C as Client
-    participant E as Engine (SessionManager, planned)
-    participant SDK as SDK reserve_session
+    participant E as Engine (SessionService)
     participant O as Orchestrator /apps/{runner}/session
     participant Sg as Signer
     C->>E: POST /v1/sessions {app}
-    E->>SDK: reserve_session(signer, actor's lpg_ key, app)
-    SDK->>O: reserve → app_url, control_url
-    SDK->>Sg: time-based payments (funded in the engine process)
-    E-->>C: Session(proxy_path) — never the app_url
-    C->>E: HTTP / SSE / WebSocket on proxy_path (authenticated every request)
-    E->>O: forward to app_url
-    C->>E: close → stop funding, stop the session
+    E->>E: limits, job (mode session), manifest stored before signing (D54)
+    E->>O: paid reserve (402, signed, POST) → session_id, app_url, control_url
+    E->>Sg: renewals while open (the payment loop, funded in the engine process)
+    E-->>C: 201 Session(proxy_path): never app_url or control_url
+    C->>E: HTTP / SSE on {proxy_path}/{path} (authenticated every request)
+    E->>O: forward to app_url + path, the answer streamed back
+    C->>E: WebSocket upgrade on {proxy_path}/{path}
+    E->>O: ws(s):// app_url + path
+    E-->>C: {type: start}, then the app's frames and the caller's, unchanged, then {type: end, reason}
+    C->>E: close, idle, max_duration, release or stop → stop funding, POST control_url/stop, job succeeded
 ```
 
 ## 11. State machines

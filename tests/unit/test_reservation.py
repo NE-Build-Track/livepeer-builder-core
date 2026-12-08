@@ -171,9 +171,9 @@ async def test_a_malformed_reserve_is_stopped_before_the_caller_receives_the_err
         supply=EngineSupply(transport=SdkRunnerTransport(net.url), secret_store=MemorySecretStore()),
     )
     await allot(engine, reader)
-    assert engine.session_service is not None
+    assert engine.sessions is not None
     with pytest.raises(JobFailed) as failed:
-        await engine.session_service.open(reader, SessionRequest(app=runner.app))
+        await engine.sessions.open(reader, SessionRequest(app=runner.app))
 
     assert net.log.count("stop s-1") == 1
     cause = failed.value.__cause__

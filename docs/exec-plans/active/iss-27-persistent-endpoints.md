@@ -83,6 +83,8 @@ From ISS-27, as amended on 13 November 2026.
   reads, and the job a refusal or a problem body carries, through one decorator on the job and session
   services' public methods. The store keeps it raw. D9's wording is amended. Shown by
   `tests/unit/test_session_redaction.py`.
+- [x] **7 December 2026, slice 4a review.** Covered actor-visible failure text, prefixed manifest IDs and
+  cleanup of malformed reserve responses in the redaction and reservation suites.
 - [x] **2 December 2026, slice 4b: sessions served.** `engine.sessions` is the service when the engine
   can hold sessions; `ActorApi` has `sessions`, and `SessionManager` gains `get`, `list_sessions` (paged)
   and `forward`. The routes are `http/sessions.py`: open (201, or 200 replayed), list, read, close, and
@@ -108,6 +110,10 @@ From ISS-27, as amended on 13 November 2026.
   (Q4), with the Batteries check (Q7). It needs a funded dev stack and a persistent runner.
 
 ## Decision log
+
+- **7 December 2026, slice 4a.** Runner diagnostics and underlying exceptions can carry a session handle.
+  An actor gets the structured failure and a fresh runner cause built from payment and status evidence.
+  Every transport manifest is hashed, including IDs that already begin with the display prefix.
 
 - **2 December 2026, slice 4b.** The proxy reads a request body whole, under the `/v1/` body limit, and
   streams only the answer: the limit already covers the path, and a streamed upload can come with the

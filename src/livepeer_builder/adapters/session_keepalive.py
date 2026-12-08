@@ -3,10 +3,11 @@
 
 livepeer/node (v1.0.9 and later) releases a persistent session ``SessionIdleTimeout`` (30 s) after it is
 admitted (a priced session when it is activated, not at its pending reserve), or after the last request
-it forwarded through the session's proxy ends, whichever is later (``orchestrator/registry.go``). An open WebSocket or SSE request holds it; WebRTC media,
-Trickle channels and payments do not. A session whose caller's media goes peer to peer (a browser's
-WebRTC call) therefore sends the node nothing, and would be released mid-call. While nothing is open
-through the proxy, the engine sends ``GET {app_url}{keepalive}`` every ``KEEPALIVE_INTERVAL_S``.
+it forwarded through the session's proxy ends, whichever is later (``orchestrator/registry.go``). An open
+WebSocket or SSE request holds it; WebRTC media, Trickle channels and payments do not. A session whose
+caller's media goes peer to peer (a browser's WebRTC call) therefore sends the node nothing, and would be
+released mid-call. While nothing is open through the proxy, the engine sends ``GET {app_url}{keepalive}``
+every ``KEEPALIVE_INTERVAL_S``.
 
 The path is the open request's ``keepalive_path`` when the caller gives one, else the runner's own
 declaration, else there is no keepalive (``services/sessions.py`` chooses); never a guess. A runner

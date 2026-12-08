@@ -4,6 +4,10 @@ A job's cost is pending once it ended while one of its manifests that may have c
 waits for usage: ``unmatched``, or ``matched`` to a Batteries session no ``applied`` usage row carries yet.
 The same rule cost classification applies to one job (``services/cost_classes.py``), here as one query
 over every job, so health and reconciliation need no live classification pass.
+
+Classification reads a stored projection that still stands for the job instead of computing it again, so
+this does too: a job whose standing projection is not ``pending`` is not pending, whatever its usage rows
+say now. ``LPB_RETENTION_USAGE_DAYS`` deletes rows and keeps their jobs (#231 review).
 """
 
 from datetime import datetime
@@ -13,7 +17,7 @@ from sqlalchemy import FromClause, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.matching import ENDED
+from livepeer_builder.store.matching import ENDED, projection_stands
 
 
 async def read_pending(
@@ -49,10 +53,16 @@ async def read_pending(
     )
     if allocation_id is not None:
         waiting = waiting.where(attempts.c.allocation_id == allocation_id)
+    settled = exists().where(
+        t.cost_projections.c.job_id == t.jobs.c.id,
+        projection_stands(),
+        t.cost_projections.c.status != "pending",
+    )
     scope = [
         t.jobs.c.state.in_(ENDED),
         t.jobs.c.completed_at < ended_before,
         t.jobs.c.id.in_(waiting.distinct()),
+        ~settled,
     ]
     if tenant_id is not None:
         scope.append(t.jobs.c.tenant_id == tenant_id)

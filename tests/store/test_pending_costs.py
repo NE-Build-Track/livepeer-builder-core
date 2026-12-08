@@ -2,7 +2,8 @@
 
 Pending is what cost classification says of an ended job: one of its manifests that may have charged
 (not ``unpaid``) waits for usage, ``unmatched`` or ``matched`` with no ``applied`` row yet. A running job
-is not counted (its cost is pending until it ends), nor one that ended after the cut-off.
+is not counted (its cost is pending until it ends), nor one that ended after the cut-off. Like
+classification, a stored projection that still stands for the job is read in place of its rows.
 """
 
 from collections.abc import AsyncIterator
@@ -12,7 +13,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import update
 
-from livepeer_builder.contracts import SyncCheckpoint, UsageRow
+from livepeer_builder.contracts import CostStatus, Fees, JobCost, SyncCheckpoint, UsageRow
 from livepeer_builder.store import SqlStore, schema
 from livepeer_builder.testing import FixedClock
 from tests.store.conftest import make_attempt, make_job
@@ -90,3 +91,35 @@ async def test_the_cut_off_the_scope_and_the_limit(sql: SqlStore, clock: FixedCl
     assert (await sql.pending_costs_ended_before(clock.now(), "default", "bob"))[1][0][0] == bobs
     assert (await sql.pending_costs_ended_before(clock.now(), "default", "alice"))[0] == 2
     assert (await sql.pending_costs_ended_before(clock.now(), "elsewhere"))[0] == 0
+
+
+async def project(sql: SqlStore, clock: FixedClock, job_id: UUID, status: CostStatus) -> None:
+    found = await sql.job_for_projection(job_id)
+    assert found is not None
+    cost = JobCost(
+        job_id=job_id, status=status, fees=Fees(fee_eth=Decimal(1), fee_usd=None, row_count=1), attempts=(),
+        first_observed_at=clock.now(), updated_at=clock.now(),
+    )  # fmt: skip
+    await sql.save_projection(cost, evidence_version=found[1])
+
+
+async def test_a_projection_that_stands_for_the_job_is_read_in_place_of_its_rows(
+    sql: SqlStore, clock: FixedClock
+) -> None:
+    """Usage retention deletes a matched session's rows and keeps the job (#231 review): its projection,
+    stored after it ended from its current evidence, still says what classification says."""
+    observed, pending, stale = [await ended(sql, clock, f"m-{n}") for n in range(3)]
+    for job_id in (observed, pending, stale):
+        await set_session(sql, job_id, match_status="matched", payment_session_id=f"s-{job_id}")
+    clock.advance(60)
+    await project(sql, clock, observed, "observed")
+    await project(sql, clock, pending, "pending")
+    await project(sql, clock, stale, "observed")
+    jobs = schema.jobs
+    async with sql.engine.begin() as conn:  # evidence changed since: the projection no longer stands
+        await conn.execute(
+            update(jobs).where(jobs.c.id == str(stale)).values(evidence_version=jobs.c.evidence_version + 1)
+        )
+
+    count, listed = await sql.pending_costs_ended_before(clock.now())
+    assert count == 2 and {job_id for job_id, _ in listed} == {pending, stale}

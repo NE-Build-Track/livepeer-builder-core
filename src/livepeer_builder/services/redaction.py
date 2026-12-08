@@ -14,7 +14,8 @@ restarts. Without one it is random per process, and a hash changes when the engi
 carries. A session ``JobFailed`` is rebuilt for every reader, an admin and an auditor included: the cause
 is a new ``RunnerCallError`` with the structured evidence and none of the transport exception, whose
 context can hold the session's stop address. Those credentials' job on that error stays the stored one,
-failure text included. The stored job is not a local of the frame that raises. The problem bodies that
+failure text included. Any other refusal carrying a session job a reader sees redacted is rebuilt too, so
+no frame on the traceback the caller catches holds the stored job. The problem bodies that
 show that job whole are ``job_failed``, ``operation_exists``, ``operation_in_progress``,
 ``job_not_finished``, ``job_not_queued`` and ``result_expired``; ``operation_conflict`` drops it
 (``problems.py``), though its exception keeps it, redacted too.
@@ -95,8 +96,7 @@ class ManifestRedaction:
             return error
         shown = self.job(reader, carried)
         if not isinstance(error, JobFailed):
-            error.job = shown  # type: ignore[attr-defined]
-            return error
+            return error if shown is carried else _refusal_with(error, shown)
         failed = JobFailed(shown)
         self.attach_runner_cause(failed, error.__cause__, redact_manifests=shown is not carried)
         return failed
@@ -128,6 +128,16 @@ class ManifestRedaction:
             timings=error.timings,
             reason=error.reason,
         )
+
+
+def _refusal_with(error: EngineError, job: Job) -> EngineError:
+    """A new refusal of ``error``'s type, message and fields, carrying ``job``. It has no traceback and no
+    chain: the original's traceback holds the service's frames, whose locals hold the stored job.
+    Built without ``__init__``, whose arguments differ by type (``JobNotQueued``, ``OperationInProgress``)."""
+    fresh = type(error).__new__(type(error), *error.args)
+    fresh.__dict__.update(error.__dict__)
+    fresh.job = job  # type: ignore[attr-defined]
+    return fresh
 
 
 class Redacts(Protocol):

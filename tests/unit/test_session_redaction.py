@@ -63,16 +63,6 @@ def _refused(control_url: str, raw: str) -> RunnerCallError:
         return error
 
 
-def _shown_locals(error: BaseException) -> dict[str, Any]:
-    """Locals of the redaction wrapper that raised ``error``. That frame must not hold the stored job."""
-    frame = error.__traceback__
-    while frame is not None:
-        if frame.tb_frame.f_code.co_name == "shown":
-            return dict(frame.tb_frame.f_locals)
-        frame = frame.tb_next
-    raise AssertionError("the redaction wrapper did not raise")
-
-
 def _jobs_in(locals_: dict[str, Any]) -> list[Job]:
     found: list[Job] = []
     for value in locals_.values():
@@ -82,6 +72,25 @@ def _jobs_in(locals_: dict[str, Any]) -> list[Job]:
         if isinstance(held, Job):
             found.append(held)
     return found
+
+
+def _traceback_hides(error: BaseException, secret: str, control_url: str | None = None) -> None:
+    """Every engine frame on the traceback the caller catches holds no job naming ``secret`` and no stop
+    address; the redaction wrapper is the innermost frame, so no service frame is there at all. The first
+    frame is the test's own, which caught it."""
+    assert error.__traceback__ is not None
+    frame = error.__traceback__.tb_next
+    names: list[str] = []
+    while frame is not None:
+        values = frame.tb_frame.f_locals
+        names.append(frame.tb_frame.f_code.co_name)
+        assert all(secret not in job.model_dump_json() for job in _jobs_in(values))
+        assert control_url is None or all(
+            getattr(value, "control_url", None) != control_url for value in values.values()
+        )
+        frame = frame.tb_next
+    assert names and names[-1] == "shown", names
+    assert error.__context__ is None
 
 
 async def opened(make_engine: EngineFactory, **settings: object) -> tuple[BuilderEngine, object]:
@@ -133,9 +142,11 @@ async def test_errors_that_carry_a_session_job_carry_it_redacted(make_engine: En
     for carried in (not_queued.value.job, not_finished.value.job, conflict.value.job):
         assert carried is not None and RAW not in carried.model_dump_json()
     for raised in (not_queued.value, not_finished.value, conflict.value):
-        shown = _shown_locals(raised)
-        assert "carried" not in shown and "exc" not in shown and shown.get("outgoing") is raised
-        assert all(RAW not in job.model_dump_json() for job in _jobs_in(shown))
+        _traceback_hides(raised, RAW)
+    assert (not_queued.value.args, not_finished.value.retry_after_s) == (
+        (f"job {job_id} is running: only a queued job can be cancelled",),
+        1,
+    )
     with pytest.raises(JobNotQueued) as admins:
         await engine.jobs.cancel(ADMIN, job_id)
     assert manifests(admins.value.job.attempts) == [RAW]
@@ -184,9 +195,7 @@ async def test_a_failed_reserve_exposes_only_structured_evidence_to_the_actor(
     assert (cause.status_code, cause.payment_sent, cause.body) == (400, True, None)
     assert raw not in str(cause)
     assert failed.value.__context__ is None and cause.__context__ is None and cause.__cause__ is None
-    shown = _shown_locals(failed.value)
-    assert shown.get("outgoing") is failed.value and "carried" not in shown and "exc" not in shown
-    assert all(raw not in job.model_dump_json() for job in _jobs_in(shown))
+    _traceback_hides(failed.value, raw)
 
     for reader in (ADMIN, AUDITOR):
         evidence = await engine.jobs.get(reader, job.id)
@@ -238,6 +247,4 @@ async def test_an_admin_open_keeps_the_failure_text_and_drops_the_stop_address(
     assert (cause.status_code, cause.payment_sent, cause.body) == (400, True, None)
     assert failed.value.__context__ is None and cause.__context__ is None and cause.__cause__ is None
     assert control not in job.model_dump_json() and control not in str(cause)
-    shown = _shown_locals(failed.value)
-    assert shown.get("outgoing") is failed.value and "carried" not in shown and "exc" not in shown
-    assert all(getattr(value, "control_url", None) != control for value in shown.values())
+    _traceback_hides(failed.value, "never-on-a-job", control)

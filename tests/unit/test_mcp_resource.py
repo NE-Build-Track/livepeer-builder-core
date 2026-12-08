@@ -6,12 +6,14 @@ others, so a token issued for one cannot be replayed at the other. With JWT on, 
 metadata for the endpoint, and a 401 from it names the document (``resource_metadata``).
 """
 
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import pytest
+from starlette.applications import Starlette
+from starlette.routing import Mount
 
-from livepeer_builder import EngineSettings
+from livepeer_builder import EngineSettings, EngineSupply
 from livepeer_builder.adapters.jwt import JwksCache, JwtBearerAuthenticator, JwtSettings
 from livepeer_builder.contracts import AuthRequest
 from livepeer_builder.errors import NotAuthenticated
@@ -35,8 +37,11 @@ def authenticator(idp: Provider, **given: Any) -> JwtBearerAuthenticator:
     )
 
 
-def request(token: str, path: str) -> AuthRequest:
-    return AuthRequest(method="POST", path=path, headers={"authorization": f"Bearer {token}"})
+def request(token: str, endpoint: Literal["rest", "mcp"] = "rest") -> AuthRequest:
+    path = "/mcp" if endpoint == "mcp" else "/v1/jobs"
+    return AuthRequest(
+        method="POST", path=path, headers={"authorization": f"Bearer {token}"}, endpoint=endpoint
+    )
 
 
 def settings(**given: object) -> EngineSettings:
@@ -50,20 +55,59 @@ async def test_each_audience_of_the_list_is_this_engines(idp: Provider) -> None:
     other = "https://api.example.com"
     engine = authenticator(idp, audience=(AUDIENCE, other))
     for audience in (AUDIENCE, other):
-        assert await engine.authenticate(request(idp.token(aud=audience), "/v1/jobs")) is not None
+        assert await engine.authenticate(request(idp.token(aud=audience))) is not None
     with pytest.raises(NotAuthenticated, match="audience"):
-        await engine.authenticate(request(idp.token(aud="https://elsewhere.example"), "/v1/jobs"))
+        await engine.authenticate(request(idp.token(aud="https://elsewhere.example")))
     assert settings(jwt_audience=f"{AUDIENCE},{other}").jwt_audience == (AUDIENCE, other)  # comma-separated
 
 
 async def test_the_mcp_endpoint_takes_only_its_own_audience_and_rest_the_others(idp: Provider) -> None:
-    engine = authenticator(idp, audience=(AUDIENCE,), mcp=("/mcp", MCP))
+    engine = authenticator(idp, audience=(AUDIENCE,), mcp_resource=MCP)
     for_mcp, for_rest = idp.token(aud=MCP), idp.token(aud=AUDIENCE)
-    assert await engine.authenticate(request(for_mcp, "/mcp")) is not None
-    assert await engine.authenticate(request(for_rest, "/v1/jobs")) is not None
-    for token, path in ((for_rest, "/mcp"), (for_mcp, "/v1/jobs")):  # neither is replayed at the other
+    assert await engine.authenticate(request(for_mcp, "mcp")) is not None
+    assert await engine.authenticate(request(for_rest, "rest")) is not None
+    for token, endpoint in ((for_rest, "mcp"), (for_mcp, "rest")):  # neither is replayed at the other
         with pytest.raises(NotAuthenticated, match="audience"):
-            await engine.authenticate(request(token, path))
+            await engine.authenticate(request(token, endpoint))  # type: ignore[arg-type]
+
+
+async def test_the_endpoint_is_the_one_the_engine_routed_to_never_read_from_the_path(
+    make_engine: EngineFactory, idp: Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate says the request is the MCP endpoint's: a path that only looks like ``LPB_MCP_PATH`` cannot
+    choose REST's audiences there. ``/mcp%0A`` is routed to the endpoint (a route pattern's ``$`` matches
+    before a final newline), and a mount under a prefix gives the whole path (#237 review)."""
+    jwt = authenticator(idp, audience=(AUDIENCE,), mcp_resource=MCP)
+    seen: list[AuthRequest] = []
+    chain = jwt.authenticate
+
+    async def records(auth: AuthRequest) -> Any:
+        seen.append(auth)
+        return await chain(auth)
+
+    monkeypatch.setattr(jwt, "authenticate", records)
+    engine = await make_engine(supply=EngineSupply(api_keys=None, authenticators=(jwt,)))
+    app = _app(engine, EngineSettings(mcp=True), None, "only", manage_lifecycle=False)
+    for_rest = {"Authorization": f"Bearer {idp.token(aud=AUDIENCE)}"}
+    tools = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    served = [
+        (app, ("/mcp", "/mcp%0A", "/mcp%0a")),
+        (Starlette(routes=[Mount("/engine", app=app)]), ("/engine/mcp",)),
+    ]
+    for asgi, paths in served:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=asgi), base_url="http://engine"
+        ) as client:
+            for path in paths:
+                refused = await client.post(path, json=tools, headers=for_rest)
+                assert (refused.status_code, refused.json()["code"]) == (401, "not_authenticated"), path
+    assert [auth.path for auth in seen] == ["/mcp", "/mcp\n", "/mcp\n", "/engine/mcp"]  # each given whole
+    assert {auth.endpoint for auth in seen} == {"mcp"}
+
+
+def test_an_embedders_settings_refuse_the_resource_as_a_rest_audience_too() -> None:
+    with pytest.raises(ValueError, match="mcp_resource is one of the REST audiences"):
+        JwtSettings(issuer=ISSUER, tenant_id=TENANT, audience=(AUDIENCE, MCP), mcp_resource=MCP)
 
 
 async def test_the_resource_is_no_rest_audience_too(idp: Provider) -> None:
@@ -72,10 +116,10 @@ async def test_the_resource_is_no_rest_audience_too(idp: Provider) -> None:
     taken on both."""
     with pytest.raises(ValueError, match="LPB_MCP_RESOURCE is in LPB_JWT_AUDIENCE"):
         settings(mcp=True, mcp_resource=MCP, jwt_audience=(AUDIENCE, MCP))
-    engine = authenticator(idp, audience=(AUDIENCE,), mcp=("/mcp", MCP))
+    engine = authenticator(idp, audience=(AUDIENCE,), mcp_resource=MCP)
     both = idp.token(aud=[AUDIENCE, MCP])
-    for path in ("/mcp", "/v1/jobs"):
-        assert await engine.authenticate(request(both, path)) is not None
+    for endpoint in ("mcp", "rest"):
+        assert await engine.authenticate(request(both, endpoint)) is not None  # type: ignore[arg-type]
 
 
 def test_the_metadata_document_is_served_with_jwt_and_the_resource_alone() -> None:

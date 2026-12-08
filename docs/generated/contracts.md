@@ -11,6 +11,7 @@ classDiagram
         +str path
         +map headers
         +str? client_address
+        +enum endpoint
     }
     class ActorContext {
         +str actor_id

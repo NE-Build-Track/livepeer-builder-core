@@ -17,7 +17,7 @@ from uuid import uuid4
 import pytest
 from mcp_types import AudioContent, EmbeddedResource, TextContent
 
-from livepeer_builder import cli
+from livepeer_builder import EngineSettings, cli
 from livepeer_builder.contracts import Job, JobResult
 from livepeer_builder.errors import NotAuthenticated, RunnerCallError
 from livepeer_builder.mcp_server import tools
@@ -191,7 +191,7 @@ def test_the_mount_and_lpb_serve_say_which_extra_is_missing(monkeypatch: pytest.
 
     monkeypatch.setitem(sys.modules, "livepeer_builder.mcp_server", None)  # as without the [mcp] extra
     with pytest.raises(RuntimeError, match=MCP_EXTRA_HINT.split(":")[0]):
-        mount_mcp(None, None)  # type: ignore[arg-type]
+        mount_mcp(None, None, EngineSettings())  # type: ignore[arg-type]
     monkeypatch.setenv("LPB_MCP", "true")
     monkeypatch.setattr(cli.importlib.util, "find_spec", lambda name: None)
     with pytest.raises(SystemExit) as stopped:

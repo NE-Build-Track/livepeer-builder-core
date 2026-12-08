@@ -77,9 +77,13 @@ class AuthRequest(Contract):
     """What an Authenticator sees: the whole request, so any scheme fits without core changes."""
 
     method: str
-    path: str
+    path: str  # whole, as the server gives it: a prefix the app is mounted under included
     headers: dict[str, str]  # lower-cased names
     client_address: str | None = None
+    # Which of the engine's endpoints the engine routed the request to. An authenticator that treats them
+    # apart (the JWT one's audiences, Q2) reads this, never the path: a path only looks like a route's
+    # (``/mcp%0A`` is routed to ``/mcp``), and a mount adds a prefix (#237 review).
+    endpoint: Literal["rest", "mcp"] = "rest"
 
     def header(self, name: str) -> str | None:
         return self.headers.get(name.lower())

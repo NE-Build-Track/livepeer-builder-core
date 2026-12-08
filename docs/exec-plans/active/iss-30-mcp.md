@@ -65,11 +65,26 @@ From ISS-30, as amended on 13 and 18 November 2026.
 
 ## Decision log
 
+- **8 December 2026, slice 3, which audience.** The JWT adapter chooses the MCP resource or REST's
+  audiences by the endpoint the engine routed the request to, which the MCP gate names on the
+  `AuthRequest` (`endpoint="mcp"`), not by comparing the path with `LPB_MCP_PATH`: `/mcp%0A` is routed to
+  the endpoint, and an app mounted under a prefix gives the whole path, and either took REST's audiences
+  there. `JwtSettings.mcp` (path, resource) becomes `mcp_resource`, refused when it is also a REST
+  audience, as `EngineSettings` refuses it. The resource's path stays `LPB_MCP_PATH`: the RFC 9728
+  document is served at the app's root. Source: review of #237, for Mike's review.
+
 - **2 December 2026, slice 3 (Q2).** The proposal is built: the MCP endpoint takes only a token for
   `LPB_MCP_RESOURCE`, and REST only one for `LPB_JWT_AUDIENCE`, so neither can be replayed at the other;
   the resource is not one of REST's audiences. The authenticator tells them apart by the request's path.
   `LPB_MCP_RESOURCE`'s path must be `LPB_MCP_PATH`, so the metadata's URL is the one the engine serves.
-  The metadata asks no credential. Source: this pull request, for Mike's review.
+  The metadata asks no credential. Source: this pull request, for Mike's review. **Changed 8 December
+  2026** (review of #237): by the endpoint the request was routed to, not its path (above).
+
+- **8 December 2026, slice 2, the embedder's mount.** `mount_mcp` takes the engine's settings with no
+  default, so an embedder's mount serves its `LPB_MCP_*` and not `/mcp` with no allowed origin, and it
+  refuses an app that already serves its path, so `extend` cannot mount a second session manager beside
+  `LPB_MCP=true`'s. An embedder passes `functools.partial(mount_mcp, settings=settings)` as `extend`.
+  `WorkApi` does not grow a `settings` property for it. Source: review of #236, for Mike's review.
 
 - **2 December 2026, slice 2.** The spike's error codes of its own (`not_provisioned`, `cancelled`) give
   way to REST's code table (D72, ISS-29): such a job is `job_failed`, with its `kind` and `reason`. A tool

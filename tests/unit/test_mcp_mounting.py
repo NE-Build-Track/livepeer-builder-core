@@ -15,6 +15,8 @@ listener's app with. A request is answered by the gate, before the SDK's session
 401 without a credential, 403 for one the listener does not take, and 405 for a ``GET`` it accepted.
 """
 
+import functools
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -26,6 +28,7 @@ from livepeer_builder import BuilderEngine, EngineSettings, EngineSupply
 from livepeer_builder.contracts import ActorContext, AuthRequest
 from livepeer_builder.http import create_app
 from livepeer_builder.http.listeners import ROUTE_GROUPS, ListenerName, serves_the_work_half
+from livepeer_builder.http.mcp import mount_mcp
 from livepeer_builder.http.query_names import EngineRoute
 from livepeer_builder.http.server import _app
 from livepeer_builder.http.work import mount_work_routes
@@ -98,6 +101,28 @@ async def test_mcp_is_mounted_where_the_work_routes_are_and_never_on_a_clearingh
     else:
         assert nobody.status_code == 401 and nobody.json()["code"] == "not_authenticated"
         assert admin.status_code in (ACCEPTED, 403)  # by the listener, below
+
+
+async def test_an_embedder_passes_its_settings_to_the_mount(make_engine: EngineFactory) -> None:
+    """``mount_mcp`` serves the settings it is given, here through ``Extend`` as ``serve`` and ``build_app``
+    call it. It has no default: one would serve ``/mcp`` with no allowed origin whatever ``LPB_MCP_*`` the
+    engine was started with (#236 review)."""
+    engine = await by_kind(make_engine, "work")
+    settings = EngineSettings(mcp_path="/agent")
+    extend = functools.partial(mount_mcp, settings=settings)
+    app = _app(engine, EngineSettings(), extend, "only", manage_lifecycle=False)
+    async with client_of(app) as client:
+        assert (await client.post("/agent", json={})).status_code == 401  # the gate: no credential
+        assert (await client.post("/mcp", json={})).status_code == 404
+
+
+async def test_an_app_serves_mcp_once(make_engine: EngineFactory) -> None:
+    """With ``LPB_MCP=true`` the app already serves it, so an ``extend`` that mounts it again is refused
+    when the app is built, not served by two session managers."""
+    engine = await by_kind(make_engine, "work")
+    extend = functools.partial(mount_mcp, settings=MCP_ON)
+    with pytest.raises(RuntimeError, match="already serves /mcp"):
+        _app(engine, MCP_ON, extend, "only", manage_lifecycle=False)
 
 
 def test_the_rule_follows_the_work_halfs_group_in_the_listener_table() -> None:

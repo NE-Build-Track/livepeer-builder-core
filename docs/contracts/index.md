@@ -25,8 +25,9 @@ public and its private listener's routes in one document, each tagged with its l
 | What | Before | Now |
 | --- | --- | --- |
 | `LPB_JWT_AUDIENCE` | One value | A comma-separated list; a token for any of them is taken. One value reads as before |
-| `JwtSettings.audience` (embedding the JWT adapter) | `str` | `tuple[str, ...]` (a `str` is still taken as one); `mcp` names the MCP path and resource |
+| `JwtSettings.audience` (embedding the JWT adapter) | `str` | `tuple[str, ...]` (a `str` is still taken as one); `mcp_resource` names the MCP endpoint's resource, and may not be one of `audience` |
 | `LPB_MCP_RESOURCE` | | The MCP endpoint's URL: with `jwt`, RFC 9728 metadata at `/.well-known/oauth-protected-resource{LPB_MCP_PATH}`, `resource_metadata` on MCP's 401, and a token for it is taken at MCP alone, and REST's at REST alone |
+| `AuthRequest` (a supplied authenticator) | | Also `endpoint`, `rest` or `mcp`: the endpoint the engine routed the request to. Defaults to `rest`; read it, not the path, to treat MCP apart |
 
 ## Upgrading to the MCP endpoint (ISS-30)
 

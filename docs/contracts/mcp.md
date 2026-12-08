@@ -20,9 +20,12 @@ LPB_MCP=true lpb serve                   # MCP at http://<host>:<port>/mcp besid
 ```
 
 It is off by default. `lpb serve` exits 2 with an install hint when `LPB_MCP=true` and the extra is
-missing. An embedder passes `extend=mount_mcp` (`livepeer_builder.http.mcp`) or mounts
-`create_mcp_endpoint(engine, settings)` itself and runs its `run()` inside the host app's lifespan, leaving
-it before the engine stops.
+missing. An embedder calls `mount_mcp(app, engine, settings)` (`livepeer_builder.http.mcp`) on its own
+app, or passes `extend=functools.partial(mount_mcp, settings=settings)` to `serve` or `build_app` with
+`LPB_MCP` off (with it on, they mount MCP themselves, and a second mount of the same path is refused), or
+mounts `create_mcp_endpoint(engine, settings)` itself and runs its `run()` inside the host app's lifespan,
+leaving it before the engine stops. The settings are the engine's: they say where MCP is served and to
+which origins.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -80,7 +83,11 @@ URL, whose path is `LPB_MCP_PATH`), the engine serves RFC 9728 metadata, with no
 `resource_metadata="…"` to the chain's `Bearer` challenge, so a client that only speaks OAuth finds the
 issuer and asks it for a token for the resource (RFC 8707). The endpoint then takes only a JWT whose `aud`
 holds `LPB_MCP_RESOURCE`, and REST only one whose `aud` holds one of `LPB_JWT_AUDIENCE`: a token issued
-for one is refused at the other. `LPB_MCP_RESOURCE` is published in the document and in every 401, so the
+for one is refused at the other. Which one a request is for is where the engine routed it (the
+`AuthRequest`'s `endpoint`), never a reading of its path. The document is served at the app's own
+`/.well-known/oauth-protected-resource{LPB_MCP_PATH}`, where RFC 9728 puts it only for an engine at its
+origin's root, which is why the resource's path must be `LPB_MCP_PATH`; an engine mounted under a prefix
+still splits the audiences, but serves no document a client finds. `LPB_MCP_RESOURCE` is published in the document and in every 401, so the
 engine refuses to start unless it is the endpoint's own absolute URL: https (http only with
 `LPB_JWT_ALLOW_HTTP`), a host, the path `LPB_MCP_PATH`, no user or password, no query or fragment (RFC
 8707), and nothing a header cannot carry (plain ASCII; no quote, backslash, space or control

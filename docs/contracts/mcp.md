@@ -20,9 +20,12 @@ LPB_MCP=true lpb serve                   # MCP at http://<host>:<port>/mcp besid
 ```
 
 It is off by default. `lpb serve` exits 2 with an install hint when `LPB_MCP=true` and the extra is
-missing. An embedder passes `extend=mount_mcp` (`livepeer_builder.http.mcp`) or mounts
-`create_mcp_endpoint(engine, settings)` itself and runs its `run()` inside the host app's lifespan, leaving
-it before the engine stops.
+missing. An embedder calls `mount_mcp(app, engine, settings)` (`livepeer_builder.http.mcp`) on its own
+app, or passes `extend=functools.partial(mount_mcp, settings=settings)` to `serve` or `build_app` with
+`LPB_MCP` off (with it on, they mount MCP themselves, and a second mount of the same path is refused), or
+mounts `create_mcp_endpoint(engine, settings)` itself and runs its `run()` inside the host app's lifespan,
+leaving it before the engine stops. The settings are the engine's: they say where MCP is served and to
+which origins.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

@@ -4,9 +4,12 @@ MCP belongs to the work half of the engine (D73 as amended on 18 November 2026),
 against ``WorkApi`` like ``http/work.py``. ``lpb serve`` calls ``mount_mcp`` when ``LPB_MCP=true``, on each
 listener's app that serves the work routes (``serves_the_work_half`` in ``http/listeners.py``): every app
 of an engine in its ``both`` or its ``work`` role, and none of an engine in its ``clearinghouse`` role.
-It is also an ``Extend``-shaped function, so an embedder's own entrypoint can pass ``extend=mount_mcp``;
-like ``mount_work_routes``, it does not ask the role, so that caller decides where it is served. The
-``[mcp]`` extra is imported here, on use, so the REST service keeps working without it.
+An embedder's own entrypoint calls it with its settings, or passes
+``extend=functools.partial(mount_mcp, settings=settings)`` with ``LPB_MCP`` off; like
+``mount_work_routes``, it does not ask the role, so that caller decides where it is served. The settings
+have no default: ``WorkApi`` does not carry them, and a default would serve ``/mcp`` with no allowed
+origin whatever the engine was started with (#236 review). The ``[mcp]`` extra is imported here, on use,
+so the REST service keeps working without it.
 
 The endpoint is one Starlette ``Route``, no ``APIRoute`` and no route of the REST contract: it is not in
 the published schema, it reads no query, and the rule that a route of the engine refuses a query name it
@@ -27,9 +30,11 @@ from livepeer_builder.config import EngineSettings
 MCP_EXTRA_HINT = "the MCP endpoint needs: pip install 'livepeer-builder[mcp]'"
 
 
-def mount_mcp(app: FastAPI, engine: WorkApi, settings: EngineSettings | None = None) -> None:
+def mount_mcp(app: FastAPI, engine: WorkApi, settings: EngineSettings) -> None:
     """Serve MCP at ``settings.mcp_path`` on ``app``, to the credentials the app's listener takes, and
-    run its session manager inside the app's lifespan.
+    run its session manager inside the app's lifespan. An app that already serves that path is refused:
+    with ``LPB_MCP=true`` the engine's own app serves it, and a second mount would run a second session
+    manager behind a route that is never reached.
 
     The lifespan is wrapped, not replaced: the engine starts first where this app starts it, and on the
     way out the MCP endpoint ends before the engine stops. Ending it cancels the tool calls still
@@ -41,7 +46,8 @@ def mount_mcp(app: FastAPI, engine: WorkApi, settings: EngineSettings | None = N
         from livepeer_builder.mcp_server.metadata import metadata_path, protected_resource
     except ImportError as exc:
         raise RuntimeError(MCP_EXTRA_HINT) from exc
-    settings = settings or EngineSettings()
+    if any(getattr(route, "path", None) == settings.mcp_path for route in app.router.routes):
+        raise RuntimeError(f"the app already serves {settings.mcp_path}: MCP is mounted once")
     # The listener says which credentials it takes (http/listeners.py, #167), as it does for a REST
     # route (http/auth.py). An app that is no listener's takes every credential.
     listener = getattr(app.state, "listener", None)

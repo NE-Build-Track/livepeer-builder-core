@@ -81,6 +81,7 @@ class McpGate:
             path=scope["path"],
             headers=headers,
             client_address=client[0] if client else None,
+            endpoint="mcp",
         )
         actor = await self._engine.authenticator.authenticate(request)
         if actor is None:

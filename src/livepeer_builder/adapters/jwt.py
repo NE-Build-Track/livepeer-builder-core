@@ -45,7 +45,7 @@ GRANTABLE = frozenset(
 class JwtSettings:
     issuer: str
     audience: tuple[str, ...]  # REST's: a token for any of them (D73 point 2)
-    mcp: tuple[str, str] | None = None  # (path, resource): MCP takes only its resource, REST the rest (Q2)
+    mcp_resource: str | None = None  # the MCP endpoint takes only this audience, REST the others (Q2)
     algorithms: tuple[str, ...] = ("RS256", "ES256")
     actor_claim: str = "sub"
     tenant_claim: str | None = None  # exactly one of these (#163 review): the claim naming the tenant,
@@ -65,6 +65,8 @@ class JwtSettings:
             raise ValueError("set exactly one of tenant_claim and tenant_id: where each token's tenant is")
         if self.tenant_id is not None and len(self.tenant_id) > 200:  # every record stores 200 (schema.ID)
             raise ValueError("the JWT tenant id is longer than 200 characters")
+        if self.mcp_resource is not None and self.mcp_resource in self.audience:  # as EngineSettings refuses
+            raise ValueError("mcp_resource is one of the REST audiences: REST would take MCP's tokens")
 
     def tenant(self, claims: dict[str, Any]) -> str:
         """The token's tenant: its claim's value, or the one tenant every token is in."""
@@ -327,8 +329,10 @@ class JwtBearerAuthenticator:
             header = jwt.get_unverified_header(token)
         except (jwt.PyJWTError, RecursionError) as exc:  # a nested header is unreadable too (#113, C22)
             raise NotAuthenticated(f"the token's header is invalid: {type(exc).__name__}") from exc
-        on_mcp = (mcp := self._settings.mcp) is not None and request.path.rstrip("/") == mcp[0]  # Q2
-        claims = await self._verified(token, header, [mcp[1]] if mcp and on_mcp else self._settings.audience)
+        resource = self._settings.mcp_resource  # Q2: by the endpoint the engine routed to, never the path
+        on_mcp = resource is not None and request.endpoint == "mcp"
+        audience = [resource] if resource is not None and on_mcp else self._settings.audience
+        claims = await self._verified(token, header, audience)
         return self._actor(claims)
 
     def challenge(self) -> str | None:
@@ -439,7 +443,7 @@ def jwt_authenticator(settings: EngineSettings, *, timeout_s: float = 3.0) -> Jw
     config = JwtSettings(
         issuer=settings.jwt_issuer,
         audience=settings.jwt_audience,
-        mcp=(settings.mcp_path, settings.mcp_resource) if settings.mcp_resource else None,
+        mcp_resource=settings.mcp_resource or None,
         algorithms=settings.jwt_algorithms,
         actor_claim=settings.jwt_actor_claim,
         tenant_claim=settings.jwt_tenant_claim,

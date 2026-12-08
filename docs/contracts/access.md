@@ -50,7 +50,10 @@ class AccessPolicy(Protocol):
 ```
 
 - An `AuthRequest` carries the method, path, lower-cased headers and client address. That is enough
-  for any scheme (bearer, cookies, Basic, mTLS) without changing core.
+  for any scheme (bearer, cookies, Basic, mTLS) without changing core. Its `endpoint` (`rest` or `mcp`)
+  says which endpoint the engine routed the request to; an authenticator that treats the MCP endpoint
+  apart reads it, not the path, which is given whole (a mount's prefix included) and may only look like
+  a route's (ISS-30, #237 review).
 - `authenticate` has three outcomes:
   - `None`: "not my credential"; the chain tries the next authenticator.
   - An `ActorContext`: a valid credential.

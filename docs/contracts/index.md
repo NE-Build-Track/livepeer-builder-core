@@ -20,6 +20,13 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to provider records read by one rule (A11, A12)
+
+| What | Before | Now |
+| --- | --- | --- |
+| A Batteries grant or allocation with a `currency` that is not `usd` or `eth`, missing or `""` included | Read in a currency the reader chose: a grant with `total_usd` and none was listed in ETH | A `ProviderError`, 502, from every read that reports one: the tenant list, the wallet report, a tenant's grant, the grant list and `GET /v1/allowance`. The page a resumed onboarding searches reads past it, as it reads past an odd name ([payments.md](payments.md#repeat-safe-commands)) |
+| `ActorByAllocation` (optional for a supplied store) | | `actor_by_allocation(tenant_id, allocation_id)`: an engine that uses a payment clearinghouse reads an allowance through that one actor row. Without it, the tenant's actors are listed, as before ([persistence.md](persistence.md)) |
+
 ## Upgrading to audiences and the MCP resource (ISS-30)
 
 | What | Before | Now |

@@ -252,6 +252,51 @@ async def test_an_allocation_no_actor_holds_now_cannot_be_read(ports: Ports) -> 
     assert unknown.value.status_code == 404 and len(ports.requests) == sent
 
 
+class ActorReads:
+    """The engine's actor records, counting the reads an allowance read makes of them. ``by_allocation``
+    has the store's optional lookup of the actor that holds one allocation; without it, the reader has
+    only the scan of the tenant's actors."""
+
+    def __init__(self, actors: Any, *, by_allocation: bool) -> None:
+        self.actors, self.reads = actors, list[str]()
+        if by_allocation:
+            self.actor_by_allocation = self._actor_by_allocation
+
+    async def get_actor(self, tenant_id: str, actor_id: str) -> ActorAllocation | None:
+        self.reads.append("get_actor")
+        return cast(ActorAllocation | None, await self.actors.get_actor(tenant_id, actor_id))
+
+    async def list_actors(self, tenant_id: str | None = None) -> list[ActorAllocation]:
+        self.reads.append("list_actors")
+        return cast(list[ActorAllocation], await self.actors.list_actors(tenant_id))
+
+    async def _actor_by_allocation(self, tenant_id: str, allocation_id: str) -> ActorAllocation | None:
+        self.reads.append("actor_by_allocation")
+        return cast(ActorAllocation | None, await self.actors.actor_by_allocation(tenant_id, allocation_id))
+
+
+@pytest.mark.parametrize(
+    ("by_allocation", "reads"), [(True, ["actor_by_allocation"]), (False, ["list_actors"])]
+)
+async def test_an_allowance_read_loads_the_one_actor_that_holds_the_allocation(
+    ports: Ports, by_allocation: bool, reads: list[str]
+) -> None:
+    """A12: the reader listed every actor of the tenant to find the one that holds the allocation. A
+    store that can look that actor up by its allocation is asked for that one row; a supplied store
+    that cannot is still scanned, as before."""
+    for actor_id in ("alice", "bob", "carol"):
+        await ports.engine.payments.allot(ports.admin, allot_request(ports, actor_id))
+    bob = await ports.engine.store.get_actor(ports.tenant_id, "bob")
+    assert ports.wire is not None and bob is not None
+    actors = ActorReads(ports.engine.store, by_allocation=by_allocation)
+    allowances = ClearinghousePorts.over(ports.wire, cast(ActorRepo, actors), MemorySecretStore()).allowances
+    allowance = await allowances.read_allowance(bob.allocation_id)
+    assert (allowance.allocation_id, actors.reads) == (bob.allocation_id, reads)
+    with pytest.raises(ProviderError) as unknown:
+        await allowances.read_allowance("alloc_earlier")
+    assert unknown.value.status_code == 404
+
+
 # -- the allocation the clearinghouse acted on --------------------------------------------------------------
 #
 # The routes name an actor and take no allocation id, so a command is applied to whichever allocation the

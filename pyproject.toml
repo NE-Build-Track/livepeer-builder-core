@@ -48,12 +48,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "mypy>=1.11",
     "ruff>=0.6",
-    "fastapi>=0.115",
-    "uvicorn>=0.30",
-    "websockets>=13",
-    "asyncpg>=0.29",
-    "mcp==2.3.0",
-    "mcp-types==2.3.0",
+    "livepeer-builder[server,postgres,mcp]",  # the extras, so tests import every part
     "pytest-xdist>=3.6",
 ]
 

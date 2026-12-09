@@ -168,6 +168,7 @@ BEHIND_THE_PORTS = {
     "SecretRepo",
     "ActorRepo",
     "ActorCommandRepo",
+    "ActorByAllocation",  # the actor that holds an allocation, for the clearinghouse allowance read (A12)
     "AllocationsByActor",
     "OneKeyPerAllocation",
     "ReadyBeforeCommands",

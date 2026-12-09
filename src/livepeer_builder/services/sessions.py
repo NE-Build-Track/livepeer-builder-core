@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import functools
 import logging
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -195,6 +196,24 @@ class SessionService:
     async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> ProxiedReply:
         """One request to the session's app, its answer streamed back. The idle timer does not run while
         an answer streams, and starts again when the last one ends."""
+        async with self._busy(actor, session_id) as live:
+            reply = await live.reservation.forward(request)
+        return StreamingReply(reply, functools.partial(self._quiet, live))
+
+    async def connect(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> SessionSocket:
+        """A WebSocket to the session's app. Each frame restarts the idle timer, and no idle ending comes
+        while the socket is open; the session's end closes it."""
+        async with self._busy(actor, session_id) as live:
+            socket = await live.reservation.connect(request)
+        on_frame = functools.partial(self.touch, live.session.id)
+        done = functools.partial(self._quiet, live)
+        return RelayedSocket(socket, done, on_frame, lambda: live.ended_as, live.session.relay)
+
+    @contextlib.asynccontextmanager
+    async def _busy(self, actor: ActorContext, session_id: UUID) -> AsyncIterator[LiveSession]:
+        """The caller's open session, busy from here: its idle timer stops while ``in_flight`` is above
+        zero. A failure inside ends that at once (``_quiet``); otherwise the reply or socket the caller
+        hands back ends it."""
         session = await self._owned(actor, Operation.JOBS_RUN, session_id)
         live = self._live.get(session.id)
         if live is None:  # opening, ended, or held by an engine that is gone
@@ -202,29 +221,10 @@ class SessionService:
         live.in_flight += 1
         self.touch(session.id)
         try:
-            reply = await live.reservation.forward(request)
+            yield live
         except BaseException:
             self._quiet(live)
             raise
-        return StreamingReply(reply, functools.partial(self._quiet, live))
-
-    async def connect(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> SessionSocket:
-        """A WebSocket to the session's app. Each frame restarts the idle timer, and no idle ending comes
-        while the socket is open; the session's end closes it."""
-        session = await self._owned(actor, Operation.JOBS_RUN, session_id)
-        live = self._live.get(session.id)
-        if live is None:
-            raise NotFound(f"session {session_id} is not open")
-        live.in_flight += 1
-        self.touch(session.id)
-        try:
-            socket = await live.reservation.connect(request)
-        except BaseException:
-            self._quiet(live)
-            raise
-        on_frame = functools.partial(self.touch, session.id)
-        done = functools.partial(self._quiet, live)
-        return RelayedSocket(socket, done, on_frame, lambda: live.ended_as, live.session.relay)
 
     def touch(self, session_id: UUID) -> None:
         """The caller's traffic through the proxy: the idle timer starts again. The engine's keepalive

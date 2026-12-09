@@ -5,7 +5,12 @@ Plain reads of the claims, kept apart from the verifier so that it stays within 
 
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
+from livepeer_builder.contracts.common import StoredText
 from livepeer_builder.errors import NotAuthenticated
+
+_STORED_TEXT = TypeAdapter(StoredText)
 
 
 def _text(claims: dict[str, Any], name: str) -> str:
@@ -16,11 +21,16 @@ def _text(claims: dict[str, Any], name: str) -> str:
 
 
 def identity(claims: dict[str, Any], name: str) -> str:
-    """An actor or tenant id, which every record stores in 200 characters (``store.schema.ID``).
-    A longer one is refused here, not cut: cutting could merge two people (John, #53 review)."""
+    """An actor or tenant id, which every record keeps as ``StoredText``: at most 200 characters and no
+    NUL. Any other is refused here, before anything is written, and never cut: cutting could merge two
+    people (John, #53 review)."""
     value = _text(claims, name)
-    if len(value) > 200:
-        raise NotAuthenticated(f"the token's {name} claim is longer than 200 characters")
+    try:
+        _STORED_TEXT.validate_python(value)
+    except ValidationError as exc:
+        raise NotAuthenticated(
+            f"the token's {name} claim is no id a record can keep: at most 200 characters, and no NUL"
+        ) from exc
     return value
 
 

@@ -22,6 +22,7 @@ from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import Money, SecretRef
 from livepeer_builder.errors import (
     CursorMismatch,
+    EngineError,
     InvalidRequest,
     NotFound,
     ProviderError,
@@ -269,8 +270,9 @@ async def test_secret_stores(store: SqlStore, clock: FixedClock) -> None:
     database = EncryptedDbSecretStore(store, key, clock)
     ref = await database.put("lpg/default/alice", "lpg_alice")
     assert await database.get(ref) == "lpg_alice"
-    with pytest.raises(InvalidRequest, match="decrypted"):
+    with pytest.raises(EngineError, match="decrypted") as wrong_key:  # the operator's, a 500 (A9)
         await EncryptedDbSecretStore(store, generate_secret_key(), clock).get(ref)
+    assert wrong_key.type is EngineError
 
     built_in = RoutingSecretStore(database)
     assert await built_in.get(ref) == "lpg_alice"

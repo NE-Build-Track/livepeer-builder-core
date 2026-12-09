@@ -845,6 +845,16 @@ embedding caller reaches there, are refused before the provider is called when i
 - **A supplied store** records custody with the key write: `ActorCommandRepo.set_actor_key` takes
   `credential_custody`, and a store without the conditional writes gets it as a field of the actor it
   saves ([persistence.md](persistence.md#store)).
+- **A stored key the engine cannot read is the operator's error.** The built-in store decrypts with
+  `LPB_SECRET_KEY`. When that key is not the one the secret was stored under, or is not set, the read
+  raises a plain `EngineError`, an error the engine does not name: over REST every job of that actor is a
+  500 `internal` with none of the error's words, and the REST service logs it at ERROR
+  (`http.engine_error`), naming `LPB_SECRET_KEY`. Over MCP the tool fails as any internal error does.
+  It was a 400 `invalid_request`, which told the caller to fix a request that had nothing wrong with it.
+  The fix is to restore the key the secrets were stored under
+  ([backup](persistence.md#backup-and-restore)). A reference the store does not hold is still
+  `NotFound`. Storing a new key without `LPB_SECRET_KEY` stays the 400 of
+  [allotment's per-request check](#allotment): an admin's command, refused before the provider is called.
 
 ## Repeat-safe commands
 

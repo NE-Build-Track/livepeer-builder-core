@@ -31,6 +31,7 @@ class FakeGitHub:
         self.patched: list[tuple[str, dict[str, Any]]] = []
         self.issues: list[dict[str, Any]] = []
         self.next_number = 1
+        self.gone: set[str] = set()
 
     def get(
         self,
@@ -48,6 +49,13 @@ class FakeGitHub:
             start = (int(params["page"]) - 1) * int(params["per_page"])
             return issues[start : start + int(params["per_page"])]
         ref = (params or {}).get("ref")
+        if ref in self.gone:
+            raise CHECK["GitHubError"](
+                "GET",
+                path,
+                404,
+                f'{{"message":"No commit found for the ref {ref}"}}',
+            )
         keyed = (path, ref)
         if keyed in self.missing or path in self.missing:
             raise CHECK["GitHubError"]("GET", path, 404, "Not Found")
@@ -518,10 +526,13 @@ def test_watched_branches_skip_a_ref_with_no_pin_files() -> None:
         github.gets[(f"/repos/{repo}/contents/pyproject.toml", ref)] = _file(pyproject)
         github.gets[(f"/repos/{repo}/contents/deploy/dev-stack/compose.yaml", ref)] = _file(compose)
     github.missing.add((f"/repos/{repo}/contents/pyproject.toml", "releases/empty"))
+    github.missing.add((f"/repos/{repo}/contents/deploy/dev-stack/compose.yaml", "releases/empty"))
     for key in ("sdk", "node", "batteries"):
         pin = _pin(key, {"sdk": "aaaaaaaa", "node": "bbbbbbb", "batteries": "ccccccc"}[key])
         _wired(github, pin.upstream.repo, pin.sha, head=pin.sha, ahead=0)
-    reports = CHECK["reports_for_watched_branches"](github, repo)
+    scan = CHECK["reports_for_watched_branches"](github, repo)
+    assert scan.errors == []
+    reports = scan.reports
     assert [report.ref for report in reports] == [
         "main",
         "main",
@@ -537,6 +548,129 @@ def test_watched_branches_skip_a_ref_with_no_pin_files() -> None:
     ] * 2
     assert not CHECK["is_watched_branch"]("tasks/m4/iss-28")
     assert CHECK["is_watched_branch"]("releases/final")
+
+
+def _pin_files(pyproject: str, compose: str) -> dict[str, str]:
+    return {
+        "pyproject.toml": pyproject,
+        "deploy/dev-stack/compose.yaml": compose,
+    }
+
+
+PYPROJECT = "livepeer-gateway @ git+https://github.com/livepeer/livepeer-python-gateway.git@aaaaaaaa"
+COMPOSE = (
+    "https://github.com/livepeer/node.git#bbbbbbb\n"
+    "https://github.com/livepeer/node.git#bbbbbbb\n"
+    "https://github.com/livepeer/clearinghouse-batteries.git#ccccccc\n"
+)
+
+
+def _put_pins(github: FakeGitHub, repo: str, ref: str, files: dict[str, str]) -> None:
+    for path, text in files.items():
+        github.gets[(f"/repos/{repo}/contents/{path}", ref)] = _file(text)
+
+
+def _wire_known_pins(github: FakeGitHub, extra: tuple[tuple[str, str], ...] = ()) -> None:
+    pins = (("sdk", "aaaaaaaa"), ("node", "bbbbbbb"), ("batteries", "ccccccc"), *extra)
+    for key, sha in pins:
+        pin = _pin(key, sha)
+        _wired(github, pin.upstream.repo, pin.sha, head="2222222", ahead=1)
+
+
+def _tracker(number: int, identity: str) -> dict[str, Any]:
+    return {
+        "number": number,
+        "user": {"login": CHECK["ACTIONS_BOT"]},
+        "labels": [CHECK["LABEL"]],
+        "state": "open",
+        "title": f"Upstream update: {identity}",
+        "body": f"<!-- upstream-update: {identity} -->\n",
+    }
+
+
+def test_one_bad_ref_does_not_drop_the_branches_around_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing file or a split SHA on one ref still notifies the refs that parsed."""
+    github = FakeGitHub()
+    repo = "owner/project"
+    github.gets[f"/repos/{repo}/branches"] = [
+        {"name": "main"},
+        {"name": "releases/final"},
+        {"name": "releases/m4"},
+    ]
+    for ref in ("main", "releases/m4"):
+        _put_pins(github, repo, ref, _pin_files(PYPROJECT, COMPOSE))
+    github.missing.add((f"/repos/{repo}/contents/pyproject.toml", "releases/final"))
+    split = (
+        "https://github.com/livepeer/node.git#bbbbbbb\n"
+        "https://github.com/livepeer/node.git#ddddddd\n"
+        "https://github.com/livepeer/clearinghouse-batteries.git#ccccccc\n"
+    )
+    _put_pins(github, repo, "releases/final", {"deploy/dev-stack/compose.yaml": split})
+    _wire_known_pins(github)
+    github.issues.extend(
+        [
+            _tracker(6, "livepeer/node"),
+            _tracker(7, "archive/old livepeer/node"),
+            _tracker(8, "releases/retired livepeer/node"),
+        ]
+    )
+    github.gets[(f"/repos/{repo}/contents/pyproject.toml", "archive/old")] = _file("still here")
+    github.gone.add("releases/retired")
+    github.next_number = 9
+    monkeypatch.setenv("GITHUB_TOKEN", "token")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert CHECK["main"](["--branches", "--notify", "--repository", repo], github=github) == 1
+    bodies = [issue["body"] for issue in github.issues]
+    assert any("upstream-update: main " in body for body in bodies)
+    assert any("upstream-update: releases/m4 " in body for body in bodies)
+    assert any("upstream-update: releases/final livepeer/clearinghouse-batteries" in body for body in bodies)
+    assert not any("upstream-update: releases/final livepeer/node" in body for body in bodies)
+    by_number = {issue["number"]: issue for issue in github.issues}
+    assert by_number[6]["state"] == "open"
+    assert by_number[7]["state"] == "open"
+    assert by_number[8]["state"] == "closed"
+    scan = CHECK["reports_for_watched_branches"](github, repo)
+    assert any("releases/final" in error and "more than one SHA" in error for error in scan.errors)
+    assert any("releases/final" in error and "pyproject.toml is missing" in error for error in scan.errors)
+    assert any(report.ref == "releases/m4" and report.repo == "livepeer/node" for report in scan.reports)
+    assert any(
+        report.ref == "releases/final" and report.repo == "livepeer/clearinghouse-batteries"
+        for report in scan.reports
+    )
+    assert not any(
+        report.ref == "releases/final" and report.repo == "livepeer/node" for report in scan.reports
+    )
+
+
+def test_an_upstream_failure_on_one_ref_keeps_the_next() -> None:
+    github = FakeGitHub()
+    repo = "owner/project"
+    github.gets[f"/repos/{repo}/branches"] = [
+        {"name": "main"},
+        {"name": "releases/final"},
+        {"name": "releases/m4"},
+    ]
+    for ref in ("main", "releases/m4"):
+        _put_pins(github, repo, ref, _pin_files(PYPROJECT, COMPOSE))
+    final = (
+        "https://github.com/livepeer/node.git#eeeeeee\n"
+        "https://github.com/livepeer/node.git#eeeeeee\n"
+        "https://github.com/livepeer/clearinghouse-batteries.git#ccccccc\n"
+    )
+    _put_pins(github, repo, "releases/final", _pin_files(PYPROJECT, final))
+    _wire_known_pins(github, extra=(("node", "eeeeeee"),))
+    github.missing.add("/repos/livepeer/node/compare/eeeeeee...2222222")
+    scan = CHECK["reports_for_watched_branches"](github, repo)
+    assert any("releases/final" in error and "livepeer/node" in error for error in scan.errors)
+    assert any(report.ref == "releases/m4" and report.repo == "livepeer/node" for report in scan.reports)
+    assert any(
+        report.ref == "releases/final" and report.repo == "livepeer/livepeer-python-gateway"
+        for report in scan.reports
+    )
+    assert not any(
+        report.ref == "releases/final" and report.repo == "livepeer/node" for report in scan.reports
+    )
 
 
 def test_main_keeps_upstream_reads_and_issue_writes_on_their_own_clients(

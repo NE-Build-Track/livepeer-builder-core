@@ -21,7 +21,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -51,6 +51,7 @@ class GitHubError(RuntimeError):
         self.method = method
         self.path = path
         self.status = status
+        self.body = body
         super().__init__(f"{method} {path} -> {status}: {body[:300]}")
 
 
@@ -224,26 +225,40 @@ class GitHub:
             ) from None
 
 
+def _pin_in_text(
+    upstream: Upstream,
+    text: str,
+    where: str,
+) -> tuple[Pin | None, str | None]:
+    found = re.findall(upstream.pin_pattern, text)
+    if not found:
+        return None, f"{where} has no {upstream.repo} git SHA: {upstream.pin_pattern}"
+    unique = set(found)
+    if len(unique) != 1:
+        return None, f"{where} pins {upstream.repo} to more than one SHA: {sorted(unique)}"
+    (sha,) = unique
+    return (
+        Pin(
+            upstream=upstream,
+            sha=sha,
+            occurrences=len(found),
+        ),
+        None,
+    )
+
+
 def pins_from_texts(texts: Mapping[str, str]) -> list[Pin]:
     pins: list[Pin] = []
     for upstream in UPSTREAMS:
-        text = texts[upstream.pin_file]
-        found = re.findall(upstream.pin_pattern, text)
-        if not found:
-            raise SystemExit(f"{upstream.pin_file} has no {upstream.repo} git SHA: {upstream.pin_pattern}")
-        unique = set(found)
-        if len(unique) != 1:
-            raise SystemExit(
-                f"{upstream.pin_file} pins {upstream.repo} to more than one SHA: {sorted(unique)}"
-            )
-        (sha,) = unique
-        pins.append(
-            Pin(
-                upstream=upstream,
-                sha=sha,
-                occurrences=len(found),
-            )
+        pin, error = _pin_in_text(
+            upstream,
+            texts[upstream.pin_file],
+            upstream.pin_file,
         )
+        if error:
+            raise SystemExit(error)
+        assert pin is not None
+        pins.append(pin)
     return pins
 
 
@@ -274,45 +289,115 @@ def watched_branches(github: GitHub, repository: str) -> list[str]:
     return sorted(names, key=lambda name: (name != "main", name))
 
 
-def pins_on_ref(github: GitHub, repository: str, ref: str) -> list[Pin] | None:
-    """Pins committed on ``ref``, or None when that ref does not carry the pin files."""
+def _pin_paths() -> list[str]:
+    return list(dict.fromkeys(upstream.pin_file for upstream in UPSTREAMS))
+
+
+def pins_on_ref(
+    github: GitHub,
+    repository: str,
+    ref: str,
+) -> tuple[list[Pin], list[str]] | None:
+    """Pins on ``ref``, plus errors for files that are present but unreadable.
+
+    None when every pin file is missing: the ref does not carry this checker. A 404 of one
+    file keeps the pins parsed from the files that did load.
+    """
     texts: dict[str, str] = {}
-    for path in dict.fromkeys(upstream.pin_file for upstream in UPSTREAMS):
+    missing: list[str] = []
+    errors: list[str] = []
+    for path in _pin_paths():
         try:
             payload = github.get(
                 f"/repos/{repository}/contents/{path}",
                 {"ref": ref},
             )
         except GitHubError as exc:
+            if exc.status == 404 and "No commit found for the ref" in exc.body:
+                raise
             if exc.status == 404:
-                return None
+                missing.append(path)
+                continue
             raise
         if not isinstance(payload, dict) or payload.get("encoding") != "base64":
-            raise SystemExit(f"{ref}:{path} is not a file the checker can read")
+            errors.append(f"{ref}: {path} is not a file the checker can read")
+            continue
         texts[path] = base64.b64decode(str(payload["content"])).decode()
-    return pins_from_texts(texts)
+    if not texts and not errors:
+        return None
+    for path in missing:
+        errors.append(f"{ref}: {path} is missing")
+    pins: list[Pin] = []
+    for upstream in UPSTREAMS:
+        text = texts.get(upstream.pin_file)
+        if text is None:
+            continue
+        pin, error = _pin_in_text(
+            upstream,
+            text,
+            f"{ref}: {upstream.pin_file}",
+        )
+        if error:
+            errors.append(error)
+            continue
+        assert pin is not None
+        pins.append(pin)
+    return pins, errors
+
+
+@dataclass(frozen=True)
+class BranchScan:
+    reports: list[Report]
+    errors: list[str]
+    watched: list[str]
+
+
+def _failure_text(exc: BaseException) -> str:
+    if isinstance(exc, SystemExit) and isinstance(exc.code, str):
+        return exc.code
+    return str(exc)
 
 
 def reports_for_watched_branches(
     github: GitHub,
     repository: str,
     probe_with: GitHub | None = None,
-) -> list[Report]:
-    """One report per pin on main and each releases/* ref. ``probe_with`` reads the upstreams."""
+) -> BranchScan:
+    """One report per pin that parsed on main and each releases/* ref.
+
+    A ref that fails to parse or to probe is named in ``errors`` and does not discard the
+    reports already built, or the refs that follow it. ``probe_with`` reads the upstreams.
+    """
     upstream = github if probe_with is None else probe_with
     reports: list[Report] = []
+    errors: list[str] = []
     skipped: list[str] = []
-    for name in watched_branches(github, repository):
-        pins = pins_on_ref(github, repository, name)
-        if pins is None:
+    names = watched_branches(github, repository)
+    for name in names:
+        try:
+            loaded = pins_on_ref(github, repository, name)
+        except GitHubError as exc:
+            errors.append(f"{name}: {_failure_text(exc)}")
+            continue
+        if loaded is None:
             skipped.append(name)
             continue
-        reports.extend(replace(probe(upstream, pin), ref=name) for pin in pins)
+        pins, pin_errors = loaded
+        errors.extend(pin_errors)
+        for pin in pins:
+            try:
+                reports.append(replace(probe(upstream, pin), ref=name))
+            except (GitHubError, SystemExit) as exc:
+                errors.append(f"{name}: {pin.upstream.repo}: {_failure_text(exc)}")
     if skipped:
         sys.stderr.write("check_upstream: no pin files on " + ", ".join(skipped) + "\n")
-    if not reports:
+    if not reports and not errors:
         raise SystemExit("check_upstream: no main or releases/* branch has the pin files")
-    return reports
+    return BranchScan(
+        reports=reports,
+        errors=errors,
+        watched=names,
+    )
 
 
 def _ref(
@@ -431,8 +516,45 @@ def issue_body(report: Report) -> str:
     )
 
 
+def _marker_identity(body: str) -> str | None:
+    first = body.partition("\n")[0].rstrip("\r")
+    prefix = "<!-- upstream-update: "
+    suffix = " -->"
+    if first.startswith(prefix) and first.endswith(suffix):
+        return first[len(prefix) : -len(suffix)]
+    return None
+
+
 def _marker_in(body: str, report: Report) -> bool:
-    return body.partition("\n")[0].rstrip("\r") == MARKER.format(identity=report.identity)
+    return _marker_identity(body) == report.identity
+
+
+def _branch_of(identity: str) -> str | None:
+    """The branch in ``releases/m4 livepeer/node``. A marker with no branch has no space."""
+    if " " not in identity:
+        return None
+    branch, repo = identity.rsplit(" ", 1)
+    if not branch or repo.count("/") != 1:
+        return None
+    return branch
+
+
+def _ref_is_gone(
+    github: GitHub,
+    repository: str,
+    ref: str,
+) -> bool:
+    """True when the contents API has no such ref. A missing file on a live ref is not gone."""
+    try:
+        github.get(
+            f"/repos/{repository}/contents/pyproject.toml",
+            {"ref": ref},
+        )
+    except GitHubError as exc:
+        if exc.status != 404:
+            raise
+        return "No commit found for the ref" in exc.body
+    return False
 
 
 def _fingerprint_in(body: str) -> str | None:
@@ -487,11 +609,75 @@ def _ensure_label(github: GitHub, repository: str) -> None:
             raise
 
 
+def _close_issue(
+    github: GitHub,
+    repository: str,
+    issue: dict[str, Any],
+    identity: str,
+    message: str,
+    fingerprint: str,
+) -> None:
+    number = int(issue["number"])
+    github.post(
+        f"/repos/{repository}/issues/{number}/comments",
+        {"body": message},
+    )
+    github.patch(
+        f"/repos/{repository}/issues/{number}",
+        {
+            "state": "closed",
+            "state_reason": "completed",
+            "body": "\n".join(
+                [
+                    MARKER.format(identity=identity),
+                    FINGERPRINT.format(value=fingerprint),
+                    "",
+                    message,
+                ]
+            ),
+        },
+    )
+
+
+def _close_gone_branches(
+    github: GitHub,
+    repository: str,
+    trackers: Sequence[dict[str, Any]],
+    watched: Collection[str],
+) -> list[str]:
+    """Close open trackers whose branch is not watched and no longer exists."""
+    watching = set(watched)
+    actions: list[str] = []
+    for issue in trackers:
+        if issue["state"] != "open":
+            continue
+        identity = _marker_identity(issue.get("body") or "")
+        if identity is None:
+            continue
+        branch = _branch_of(identity)
+        if branch is None or branch in watching:
+            continue
+        if not _ref_is_gone(github, repository, branch):
+            continue
+        message = f"`{branch}` is gone, so this tracker is closed."
+        _close_issue(
+            github,
+            repository,
+            issue,
+            identity,
+            message,
+            _fingerprint_in(issue.get("body") or "") or "none",
+        )
+        actions.append(f"closed #{issue['number']} for {identity} (branch gone)")
+    return actions
+
+
 def notify(
     github: GitHub,
     repository: str,
     reports: Sequence[Report],
     creator: str = ACTIONS_BOT,
+    watched: Collection[str] | None = None,
 ) -> list[str]:
     """Open, update or close one tracking issue per branch and dependency."""
     _ensure_label(github, repository)
@@ -510,24 +696,13 @@ def notify(
                 message = (
                     f"The pin in `{report.pin.upstream.pin_file}`{where} has caught up at `{report.pin.sha}`."
                 )
-                github.post(
-                    f"/repos/{repository}/issues/{number}/comments",
-                    {"body": message},
-                )
-                github.patch(
-                    f"/repos/{repository}/issues/{number}",
-                    {
-                        "state": "closed",
-                        "state_reason": "completed",
-                        "body": "\n".join(
-                            [
-                                MARKER.format(identity=report.identity),
-                                FINGERPRINT.format(value=report.fingerprint),
-                                "",
-                                message,
-                            ]
-                        ),
-                    },
+                _close_issue(
+                    github,
+                    repository,
+                    existing,
+                    report.identity,
+                    message,
+                    report.fingerprint,
                 )
                 actions.append(f"closed #{number} for {report.identity} (pin caught up)")
             else:
@@ -557,6 +732,15 @@ def notify(
         )
         action = "reopened" if reopened else "updated"
         actions.append(f"{action} #{number} for {report.identity}")
+    if watched is not None:
+        actions.extend(
+            _close_gone_branches(
+                github,
+                repository,
+                trackers,
+                watched,
+            )
+        )
     return actions
 
 
@@ -625,6 +809,8 @@ def token_from_env(env: Mapping[str, str] | None = None) -> str | None:
 
 def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int:
     args = parse_args(argv)
+    failures: list[str] = []
+    watched: list[str] | None = None
     if args.branches:
         if not args.repository:
             sys.stderr.write("check_upstream: --branches needs --repository or GITHUB_REPOSITORY\n")
@@ -633,7 +819,10 @@ def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int
         # token when one is set. A test that injects one client uses it for both.
         reader = github or GitHub(token=os.environ.get("GITHUB_TOKEN") or token_from_env())
         upstream = github or GitHub(token=token_from_env())
-        reports = reports_for_watched_branches(reader, args.repository, upstream)
+        scan = reports_for_watched_branches(reader, args.repository, upstream)
+        reports = scan.reports
+        failures = scan.errors
+        watched = scan.watched
     else:
         client = github or GitHub(token=token_from_env())
         reports = [probe(client, pin) for pin in load_pins()]
@@ -650,13 +839,23 @@ def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int
         creator = ACTIONS_BOT
         if os.environ.get("GITHUB_ACTIONS") != "true":
             creator = destination.get("/user")["login"]
-        actions = notify(destination, args.repository, reports, creator)
+        actions = notify(
+            destination,
+            args.repository,
+            reports,
+            creator,
+            watched=watched,
+        )
     text = render(reports, actions)
     sys.stdout.write(text)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with Path(summary).open("a", encoding="utf-8") as handle:
             handle.write(text)
+    if failures:
+        for failure in failures:
+            sys.stderr.write(f"check_upstream: {failure}\n")
+        return 1
     return 0
 
 

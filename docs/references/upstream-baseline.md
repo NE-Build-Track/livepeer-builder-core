@@ -73,7 +73,10 @@ SHAs. Two workflows share `scripts/check_upstream.py`:
    branch and dependency that has moved. The body names the branch, the current pin, the new
    SHA or tag, and a compare URL. A later run updates that issue instead of opening another.
    It closes the issue when the pin catches up and reopens a closed tracker when its
-   comparison changes. A branch with no pin files is skipped.
+   comparison changes. A branch with no pin files is skipped. A failure reading one
+   branch is named and does not stop the others: the run still updates the branches it
+   could read, then exits non-zero. An open tracker for a branch that no longer exists
+   is closed.
 
 GitHub registers `schedule` and `workflow_dispatch` from the default branch (`main`) only, so
 the workflow file has to be present on `main` for the cron to run. That run checks out `main`

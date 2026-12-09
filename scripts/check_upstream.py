@@ -85,10 +85,10 @@ UPSTREAMS: tuple[Upstream, ...] = (
     Upstream(
         key="node",
         repo="livepeer/node",
-        title="livepeer/node (signer and discovery)",
+        title="livepeer/node (signer)",
         pin_file="deploy/dev-stack/compose.yaml",
         pin_pattern=r"https://github.com/livepeer/node\.git#([0-9a-f]{7,40})",
-        why="Dev-stack signer and livepeer-discovery; not go-livepeer (D2)",
+        why="Dev-stack signer; the clearinghouse stack's signer and discovery; not go-livepeer (D2)",
     ),
     Upstream(
         key="batteries",

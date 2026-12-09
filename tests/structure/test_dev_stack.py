@@ -52,24 +52,39 @@ def _engine_url_port(text: str, setting: str, host: str) -> int:
     return int(match.group(1))
 
 
-def test_the_signer_and_discovery_listen_where_the_engine_calls_them() -> None:
+def test_the_signer_listens_where_the_engine_calls_it() -> None:
     """livepeer/node (boa v1.0.4 at f45d83f, v1.0.5 at eee09c4) refuses a non-loopback bind without
-    ``unsafe@`` and exits. The engine calls both over the compose network, so neither may listen on
-    loopback. Their metrics stay on loopback: those ports are not published."""
-    engine_calls = {
-        "signer": _engine_url_port((STACK / ".env.example").read_text(), "LPB_SIGNER_URL", "clearinghouse"),
-        "discovery": _engine_url_port((STACK / "compose.yaml").read_text(), "LPB_DISCOVERY_URL", "discovery"),
-    }
-    for name, port in engine_calls.items():
-        config = tomllib.loads((STACK / "config" / f"{name}.toml").read_text())
-        listen, metrics = config["Listen"], config["MetricsListen"]
-        assert listen.startswith("unsafe@"), f"{name}.toml Listen {listen!r} needs the unsafe@ prefix"
-        host, listen_port = _host_port(listen)
-        assert not host.is_loopback, f"{name}.toml Listen {listen!r} is loopback; the engine cannot reach it"
-        assert listen_port == port, f"{name}.toml listens on {listen_port}; the engine calls {port}"
-        assert _host_port(metrics)[0].is_loopback, (
-            f"{name}.toml MetricsListen {metrics!r} must stay on loopback"
-        )
+    ``unsafe@`` and exits. The engine calls the signer over the compose network, so it may not listen on
+    loopback. Its metrics stay on loopback: that port is not published."""
+    port = _engine_url_port((STACK / ".env.example").read_text(), "LPB_SIGNER_URL", "clearinghouse")
+    config = tomllib.loads((STACK / "config" / "signer.toml").read_text())
+    listen, metrics = config["Listen"], config["MetricsListen"]
+    assert listen.startswith("unsafe@"), f"signer.toml Listen {listen!r} needs the unsafe@ prefix"
+    host, listen_port = _host_port(listen)
+    assert not host.is_loopback, f"signer.toml Listen {listen!r} is loopback; the engine cannot reach it"
+    assert listen_port == port, f"signer.toml listens on {listen_port}; the engine calls {port}"
+    assert _host_port(metrics)[0].is_loopback, f"signer.toml MetricsListen {metrics!r} must stay on loopback"
+
+
+def test_a_service_that_reads_an_owner_only_secret_runs_as_root() -> None:
+    """``secrets/`` is owner-only on the host (init-secrets.py writes mode 0600), and the signer and
+    discovery images run as their own users, which could not read it."""
+    compose = (STACK / "compose.yaml").read_text()
+    for name in ("signer", "discovery"):
+        block = re.split(r"\n(?=  [\w-]+:)", compose.split(f"\n  {name}:", 1)[1], maxsplit=1)[0]
+        assert "/run/secrets" in block, f"{name} reads no secret; this check is stale"
+        assert 'user: "0:0"' in block, f"{name} cannot read its owner-only secret"
+
+
+def test_discovery_listens_where_the_engine_calls_it() -> None:
+    """livepeer-onchain-discovery binds what ``--listen`` names (default loopback), with no ``unsafe@``."""
+    compose = (STACK / "compose.yaml").read_text()
+    port = _engine_url_port(compose, "LPB_DISCOVERY_URL", "discovery")
+    listen = re.search(r"--listen=(\S+)", compose)
+    assert listen, "compose.yaml starts discovery without --listen; it would bind loopback"
+    host, listen_port = _host_port(listen.group(1))
+    assert not host.is_loopback, f"discovery listens on {listen.group(1)!r}; the engine cannot reach it"
+    assert listen_port == port, f"discovery listens on {listen_port}; the engine calls {port}"
 
 
 def _batteries_bind(bind: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int]:

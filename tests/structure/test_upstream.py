@@ -1,7 +1,7 @@
 """The upstream-pin checker reads the SHAs this repository actually installs and builds.
 
-A missed pattern would silently stop watching a dependency; a second SHA in compose.yaml would
-mean the signer and discovery are not the same node. Failure messages say which file to fix.
+A missed pattern would silently stop watching a dependency; a second node SHA in the dev stack's
+compose.yaml would mean a build the signer's pin does not cover. Failure messages say which file to fix.
 """
 
 from __future__ import annotations
@@ -174,7 +174,7 @@ def test_the_checker_reads_the_sdk_node_and_batteries_pins() -> None:
     assert pins["sdk"].sha in pyproject
     assert "livepeer/livepeer-python-gateway" in pins["sdk"].upstream.repo
     assert pins["node"].sha in compose
-    assert pins["node"].occurrences == 2  # signer and discovery share the image
+    assert pins["node"].occurrences == 1  # the signer; discovery is livepeer-onchain-discovery
     assert pins["node"].upstream.repo == "livepeer/node"
     assert "go-livepeer" not in pins["node"].upstream.repo
     assert pins["batteries"].sha in compose

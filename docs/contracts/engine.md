@@ -227,7 +227,7 @@ before this, or from a transport that doesn't measure. Each call also logs them 
      advertises zero to it (#158): a capacity figure is a hint that can lag behind the runner, so a
      runner that advertises zero is tried last and is not ruled out while others have room. Its
      attempt goes out with the job's payment key and is signed for when the runner asks for payment
-     and the signer accepts the price, so a job whose other runners failed can reach it and pay for
+     and the signer returns a ticket, so a job whose other runners failed can reach it and pay for
      its refusal
      ([discovery.md](discovery.md#advertised-capacity) says when a full runner asks). "Last" is last of the free runners and
      the runners the job pays: a free runner with room is tried before it, with nothing signed. A

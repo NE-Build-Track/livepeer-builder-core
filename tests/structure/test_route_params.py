@@ -136,6 +136,6 @@ async def test_no_route_declares_an_unbounded_time_as_a_path_or_query_parameter(
     assert checked >= 3  # before, start and end today; fewer means the walk missed some
     assert not unbounded, (
         "These parameters take a time that UTC cannot hold, so it reaches the store and overflows there "
-        "(a 500) instead of a 422. Declare each as QueryTime or QueryInstant from "
+        "(a 500) instead of a 422. Declare each as QueryInstant from "
         "livepeer_builder/http/params.py:\n" + "\n".join(unbounded)
     )

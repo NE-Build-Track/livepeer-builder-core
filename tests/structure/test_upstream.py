@@ -1,7 +1,7 @@
 """The upstream-pin checker reads the SHAs this repository actually installs and builds.
 
-A missed pattern would silently stop watching a dependency; a second SHA in compose.yaml would
-mean the signer and discovery are not the same node. Failure messages say which file to fix.
+A missed pattern would silently stop watching a dependency; a second node SHA in the dev stack's
+compose.yaml would mean a build the signer's pin does not cover. Failure messages say which file to fix.
 """
 
 from __future__ import annotations

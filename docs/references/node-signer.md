@@ -32,9 +32,19 @@ Baseline livepeer/node `889d0fa` (v1.0.10; was `eee09c4` / v1.0.7, `f45d83f`, 10
   Arbitrum block; the first payment to an orchestrator added 2 foreground requests
   (`livepeer_rpc_work_total{work="foreground",kind="transport"}` on the metrics port). An operator's RPC
   plan must allow for the idle traffic. When the signer has no usable observation (the RPC provider is
-  down or lags by 30 seconds, L1 progress stalls for 60 seconds on Arbitrum, or four first reads of a new payer and orchestrator pair are already running), signing fails
+  down or lags by 30 seconds, or L1 progress stalls for 60 seconds on Arbitrum), signing fails
   400 `payer funds unavailable`, as it did before when a direct read failed, and `/readyz` on the
   metrics port answers 503.
+- **Readiness under payment load (#170):** the observer reads at most four payer and orchestrator pairs
+  it has not cached at once (`payerReadLimit` in `eth/senderwatcher.go`). A payment for a fifth such
+  pair fails the same 400 `payer funds unavailable`, but `/readyz` can stay 200 while it does. The
+  probe asks for the signer's own address with no orchestrator, and `senderInfo` answers a pair it
+  holds from the cache before it checks the read limit. Once that pair is cached, the probe keeps it:
+  an entry is dropped after 10 minutes unused (`payerIdle`) or when a block changes it. Only a probe
+  whose own pair is not cached meets the limit and answers 503. So a green `/readyz` does not rule out
+  payment failures while many new payers or orchestrators arrive together: watch for 400
+  `payer funds unavailable` from `/generate-live-payment`. The engine stores that attempt's session
+  `unpaid`, as for any signer 400 ([payments.md](../contracts/payments.md)).
 - **At a clearinghouse (#166):** the signer is published, and each enterprise's engine calls it itself,
   with an allocation's own key as the bearer. The clearinghouse's engine is not in that path, so the
   authorization webhook is the only check at signing and stays configured (D85 point 1, as amended on 19

@@ -22,6 +22,7 @@ conversations. It ran from its branch `tasks/plan-09-network-voice` at
 | `chatlpt-allocation-rows.json` | Every Batteries row of the demo allocation, against its spent amount |
 | `rest-renewal.json`, `rest-socket-closed.json` | [The two sessions over REST](#over-rest-on-releasesm4); the second with the engine's log lines at its end |
 | `rest-ledger.json` | The REST sessions' payment references and Batteries rows after the cost sync, Q7, and the open refused while the runner was full |
+| `rest-sse.json`, `rest-keepalive-pair.json`, `rest-keepalive-limit.json` | [SSE and the keepalive over REST](#sse-and-the-keepalive-over-rest) |
 
 Four sessions run earlier the same day, between 00:38 and 01:04 UTC, are kept as
 [secondary evidence](#secondary-four-sessions-through-the-rest-routes-on-pymthouses-fork). They ran on
@@ -148,6 +149,39 @@ stops the paid reservation when its caller hangs up, and the engine ends the ses
 (D70 point 8). Here too the capture holds the resulting state, not the keepalive's own answer: the session
 ended one keepalive interval after its open, with the node no longer holding it.
 
+## SSE and the keepalive over REST
+
+Four more sessions through the same `lpb serve`, between 17:35 and 17:40 UTC, on ai1's `media/ffmpeg-live`
+(persistent, capacity 1, priced per second), which serves `GET /sse` and `GET /health`. The script watched
+the orchestrator's own `/discovery` for the app's `capacity_used` beside the engine's session.
+
+| | SSE | No keepalive path | Keepalive `/health` | Keepalive, no caller traffic |
+| --- | --- | --- | --- | --- |
+| Session | `a45bc159` | `32864a11` | `e33d37d6` | `f5255a1e` |
+| Opened with | no keepalive path, `idle_timeout_s` 30 | `idle_timeout_s` 120 | `idle_timeout_s` 120 | `idle_timeout_s` 30, `max_duration_s` 90 |
+| Caller's traffic | `GET {proxy_path}/sse`: 200 `text/event-stream` in 0.18 s, held open 45 s | one `GET /health`, then nothing for 45 s | the same | one `GET /health`, then nothing |
+| At the orchestrator | the slot used throughout | seen released 30.7 s into the quiet (`capacity_used` 0, read about once a second) | the slot used throughout | the slot used throughout |
+| The engine, meanwhile | `open` at 40 s, past both idle limits | still `open` at 45 s | `open` | `open` |
+| Then | the owner's close: `closed` at 45.8 s | `GET /health` 404, passed on from the node; the owner's close: `closed`, its stop answered 404 (`sessions.stop_released`) | `GET /health` 200; the owner's close: `closed` at 48.6 s | `max_duration` at 90.2 s; the 30 s idle limit did not run |
+| Batteries | 2 rows | 2 rows | 2 rows | 2 rows |
+
+- **SSE through the proxy holds a session.** The stream's headers came back at once and the response stayed
+  open for 45 seconds, past the engine's 30-second idle limit and the node's 30-second rule, with no
+  keepalive. The runner sent no event in that time (its SSE carries audio-swarm events only), so events
+  arriving chunk by chunk are still shown only by `tests/unit/test_session_proxy_adapter.py`.
+- **The keepalive is needed only when nothing is open through the proxy.** With nothing open and no
+  keepalive, the node released the session about 30 seconds after the last request, as its rule says.
+  With the keepalive, the same quiet left it held. This is the case of WebRTC media and Trickle channels,
+  which reach the runner without passing through the session's proxy.
+- **The engine does not see that release.** With no keepalive, nothing told the engine: the session read
+  `open`, the caller's next request was answered by the node's 404, and the owner's close recorded
+  `closed`. The keepalive's 404 ends a session; a forwarded request's 404 does not. That is for a later
+  issue.
+- **A session the keepalive holds ends only at `max_duration_s`.** As D70 point 9 has it, the idle limit
+  does not run while the keepalive holds a session. With no caller traffic at all, the session ran its
+  full 90 seconds; at the default of 3,600 seconds it would run an hour. Whether that bound is right is a
+  question for D70, not a defect in ISS-27.
+
 ## Q7: one Batteries payment session for each manifest
 
 Each session's payment reference names one manifest and one Batteries payment session. Every session had
@@ -205,10 +239,9 @@ built. The two REST sessions agree, with two `applied` rows each, summing to $3.
   the engine cannot see (a hang-up, a dropped browser, its own quota) and closes the session, so the
   engine records `closed`. The application keeps its own reason. This matches the contract: only a
   session's owner closes it, and the engine records that it was closed.
-- **The keepalive holding a session alone (D70 point 9) was not seen live.** A socket was open through
-  every call, and this runner stops a session when its caller hangs up. It is covered by
-  `tests/unit/test_sessions.py::test_idle_does_not_run_while_the_keepalive_holds_a_session`. A live check
-  needs a runner that keeps a session after a hang-up.
+- **The keepalive holding a session alone (D70 point 9) was seen over REST**, on a runner that keeps a
+  session after its caller goes quiet ([above](#sse-and-the-keepalive-over-rest)). A socket was open
+  through every ChatLPT call.
 
 ## Secondary: four sessions through the REST routes on PymtHouse's fork
 
@@ -286,7 +319,8 @@ no longer read.
 ## Limits
 
 - The REST run is two sessions from a script, one spoken turn each, not a client application.
-- HTTP through the proxy was used for one `POST` per session. SSE through the proxy is shown by
+- HTTP through the proxy was used for a few requests per session. SSE through the proxy was held open live,
+  but the runner sent no event, so events arriving chunk by chunk are shown only by
   `tests/unit/test_session_proxy_adapter.py`.
 - The runner is a GPU voice agent served as `live/voice-agent`, not an app named `realtime-transcription`
   or the CPU-only fallback (D70 point 4).

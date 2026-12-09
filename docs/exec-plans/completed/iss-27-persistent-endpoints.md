@@ -132,8 +132,9 @@ From ISS-27, as amended on 13 November 2026.
   so the fallback of D70 point 7 is not built. Found, to be raised upstream: each session was billed
   about 14 seconds whatever its length, and (in ChatLPT's run of the evening before) a transient signer
   refusal (400 `payer funds unavailable`) ends a paid session `funding_stopped`. Found for a later issue:
-  a closed session's slot is offered again only when discovery refreshes. The keepalive holding a session
-  alone was not seen live. Recorded in
+  a closed session's slot is offered again only when discovery refreshes, and the engine does not see the
+  node release a session that has no keepalive. Over REST, SSE through the proxy held a session, and the
+  keepalive held one with nothing open, which then ended only at `max_duration_s`. Recorded in
   [the evidence](../../references/evidence/2026-12-09-iss-27-live-sessions.md).
 - [x] **Merged, 2 to 8 December 2026.** [#216](https://github.com/NE-Build-Track/livepeer-builder-core/pull/216) on 2 December,
   [#224](https://github.com/NE-Build-Track/livepeer-builder-core/pull/224) and [#225](https://github.com/NE-Build-Track/livepeer-builder-core/pull/225) on 7 December,

@@ -1,0 +1,65 @@
+{
+  "about": "ISS-27 over REST on releases/m4, 9 December 17:38 UTC, on ai1's media/ffmpeg-live: keepalive_path /health, idle_timeout_s 30, max_duration_s 90, one GET /health, then no caller traffic at all until the session ended (quiet: changes only)",
+  "mode": "limit",
+  "app": "media/ffmpeg-live",
+  "request": {
+    "app": "media/ffmpeg-live",
+    "max_duration_s": 90,
+    "idle_timeout_s": 30,
+    "keepalive_path": "/health"
+  },
+  "open": {
+    "status": 201,
+    "at": "17:38:24.962",
+    "session": {
+      "id": "f5255a1e-1900-4e55-afda-d18ac07800e7",
+      "state": "open",
+      "max_duration_s": 90,
+      "idle_timeout_s": 30,
+      "keepalive_path": "/health",
+      "opened_at": "2026-12-09T17:38:24.959260Z"
+    }
+  },
+  "orchestrator_used_after_open": 1,
+  "first_health": {
+    "status": 200,
+    "s_after_open": 0.58
+  },
+  "quiet": [
+    {
+      "s": 0.0,
+      "orchestrator_used": 1,
+      "state": "open",
+      "ending": null,
+      "closed_at": null
+    },
+    {
+      "s": 90.6,
+      "orchestrator_used": 0,
+      "state": "closed",
+      "ending": "max_duration",
+      "closed_at": "2026-12-09T17:39:55.144160Z"
+    }
+  ],
+  "close": {
+    "not_needed": true
+  },
+  "final": {
+    "state": "closed",
+    "ending": "max_duration",
+    "closed_at": "2026-12-09T17:39:55.144160Z",
+    "seconds_open": 90.2
+  },
+  "orchestrator_used_at_end": 0,
+  "session_id": "f5255a1e-1900-4e55-afda-d18ac07800e7",
+  "cost": {
+    "cost_status": "observed",
+    "fees": {
+      "fee_eth": "2.569602E-12",
+      "fee_usd": "3.853773865E-9",
+      "row_count": 2
+    },
+    "job_state": "succeeded",
+    "payments": []
+  }
+}

@@ -206,9 +206,7 @@ def test_the_reader_and_node_v1_0_7_agree(body: str, kept: bool) -> None:
     assert len(read_inventory(body)) == 1 if kept else _skips_its_only_record(body)
 
 
-@pytest.mark.parametrize(
-    "body", _KEPT_THOUGH_NODE_REJECTS.values(), ids=_KEPT_THOUGH_NODE_REJECTS.keys()
-)
+@pytest.mark.parametrize("body", _KEPT_THOUGH_NODE_REJECTS.values(), ids=_KEPT_THOUGH_NODE_REJECTS.keys())
 def test_a_record_node_v1_0_7_drops_for_a_field_the_reader_ignores_is_kept(body: str) -> None:
     (runner,) = read_inventory(body)
     assert (runner.url, runner.app) == ("https://orch.example/app", "example")

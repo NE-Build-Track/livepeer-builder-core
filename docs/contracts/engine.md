@@ -218,16 +218,18 @@ before this, or from a transport that doesn't measure. Each call also logs them 
      pay (and free ones) and within the rest, since those are moved ahead of the rest: a priced
      zero-capacity runner is tried before a runner with room and no payable price. When every runner for the app advertises zero, the engine tries only
      the runners an attempt signs no payment for, which on an unpaid job is all of them. An attempt
-     on a full priced runner can cost a ticket: livepeer/node before v1.0.7 asks for payment before it
-     checks capacity, and from v1.0.7 a slot can still be taken between the challenge and the paid
-     request. That
-     cost is accepted when any runner for the app advertises room or an unknown capacity: every
+     on a full priced runner can cost a ticket when the signer returns one: a livepeer/node without
+     the capacity check (node #67) asks for payment before it looks at capacity, and with the check
+     a slot can still be taken between the challenge and the paid request. A price above the ceiling
+     is refused (481) with nothing signed. That cost is accepted when any runner for the app advertises room or an unknown capacity: every
      runner then stays a candidate, a priced runner that advertises zero among them. Mike decided on
      26 November 2026 to keep this rule, and not to extend the rule for an app whose every runner
      advertises zero to it (#158): a capacity figure is a hint that can lag behind the runner, so a
      runner that advertises zero is tried last and is not ruled out while others have room. Its
-     attempt goes out with the job's payment key and is signed for like any other, so a job whose
-     other runners failed can reach it and pay for its refusal. "Last" is last of the free runners and
+     attempt goes out with the job's payment key and is signed for when the runner asks for payment
+     and the signer returns a ticket, so a job whose other runners failed can reach it and pay for
+     its refusal
+     ([discovery.md](discovery.md#advertised-capacity) says when a full runner asks). "Last" is last of the free runners and
      the runners the job pays: a free runner with room is tried before it, with nothing signed. A
      runner with room whose price the signer does not take (no rate, or a currency or unit it
      refuses) is behind it, as above, so when every runner with room is of that kind the priced
@@ -415,7 +417,7 @@ the last kind alone.
 | `Failure.kind` | `reason` | Payment possible? | REST status | What it means · what to do |
 | --- | --- | --- | --- | --- |
 | `no_offering` | | no | 404 + `Retry-After` | No runner serves the app, or only persistent runners do: a job is never sent to a persistent runner, whose address reserves a paid session, so a job for such an app is not served yet: use a [session](#persistent-sessions) (ISS-27). Check the name against `GET /v1/offerings`; nothing ran, so retry after the header and the same `operation_ref` runs again. A queued async job is not failed because no runner that takes jobs is listed when a worker reaches it: it waits ([running](#running)) |
-| `no_capacity` | | no | 503 + `Retry-After` | Every runner for the app advertises zero capacity, and the job would pay each of them. Nothing was tried and nothing was signed: an attempt on a full priced runner can cost a ticket, because livepeer/node before v1.0.7 asks for payment before it checks capacity (#114, C17; [discovery.md](discovery.md#advertised-capacity)). Retry after the header, with the same `operation_ref`. An unpaid job tries such runners anyway, since advertised capacity can lag, and fails `refused` if they all refuse. The engine's own admission limits are not this kind: a full engine or app raises `NoCapacity`, 503 + `Retry-After`, before any job is written. A queued async job is not failed for this either: it waits, and `no_capacity` is how it ends when it was not dispatched within `LPB_ASYNC_QUEUE_TTL_S`, whatever it waited for ([running](#running)) |
+| `no_capacity` | | no | 503 + `Retry-After` | Every runner for the app advertises zero capacity, and the job would pay each of them. Nothing was tried and nothing was signed: an attempt on a full priced runner can cost a ticket when the signer returns one, because a livepeer/node without the capacity check (node #67) asks for payment before it looks at capacity, and with the check a slot can be taken between the challenge and the paid request (#114, C17; [discovery.md](discovery.md#advertised-capacity)). Retry after the header, with the same `operation_ref`. An unpaid job tries such runners anyway, since advertised capacity can lag, and fails `refused` if they all refuse. The engine's own admission limits are not this kind: a full engine or app raises `NoCapacity`, 503 + `Retry-After`, before any job is written. A queued async job is not failed for this either: it waits, and `no_capacity` is how it ends when it was not dispatched within `LPB_ASYNC_QUEUE_TTL_S`, whatever it waited for ([running](#running)) |
 | `not_provisioned` | | no | 402 | The actor has no allocation. An operator allots one; retrying alone does not help. Then the same `operation_ref` runs again |
 | `unreachable` (no runner could be connected to) | `not_connected` | no | 503 + `Retry-After` | Every attempt failed to connect: a name that did not resolve, a refused connection, a failed TLS handshake or a stream's connect timeout (D71 Q2). Nothing was sent, so nothing ran, and the same `operation_ref` dispatches again. The attempts' outcome is `not_connected`. When any attempt may have sent its request (`unreachable`, `timeout`), the job has no reason and reads as the next row. Jobs from before ISS-28 read `unreachable` with no reason |
 | `refused` (nothing paid, every attempt refused before the app ran) | | no | 503 + `Retry-After` | Every runner tried refused before the app ran. Nothing ran. Retry after the header: the same `operation_ref` runs again, because the job never reached a runner ([the closed list](#idempotency)) |

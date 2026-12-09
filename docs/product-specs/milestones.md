@@ -77,7 +77,7 @@ The release is the merge of `releases/m3` into `releases/final`
 | Ticket | Milestone | Prepared here |
 | --- | --- | --- |
 | ISS-26 Async jobs and durable recovery handles | M4 | **Built**, merged on 25 November 2026 and closed: `jobs.submit`, a worker, stored results, the cancel of a queued job ([engine.md](../contracts/engine.md#async-jobs)) |
-| ISS-27 Persistent application endpoints | M4 | **Built**, merged on 8 December 2026, with live evidence on 9 December through ChatLPT on `releases/m4`: paid sessions on a persistent runner, the HTTP, SSE and WebSocket proxy, and their recovery ([engine.md](../contracts/engine.md#persistent-sessions), [the evidence](../references/evidence/2026-12-09-iss-27-live-sessions.md)) |
+| ISS-27 Persistent application endpoints | M4 | **Built**, merged on 8 December 2026, with live evidence on 9 December on `releases/m4`, through ChatLPT and the REST routes: paid sessions on a persistent runner, the HTTP and WebSocket proxy (SSE by unit test only), and their recovery ([engine.md](../contracts/engine.md#persistent-sessions), [the evidence](../references/evidence/2026-12-09-iss-27-live-sessions.md)) |
 | ISS-28 Failure classification and recovery across modes | M4 | Failure taxonomy and recovery for immediate jobs (implemented) |
 | ISS-29 REST across all execution modes | M4 | Reserved routes return 501 |
 | ISS-30 The same journey through MCP | M4 | Not started; MCP auth defined in [access.md](../contracts/access.md#modes) |

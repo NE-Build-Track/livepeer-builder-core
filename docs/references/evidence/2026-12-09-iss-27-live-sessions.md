@@ -133,18 +133,18 @@ Two sessions through the engine's own REST routes, from a script, between 16:49 
 | WebSocket upgrade, `GET {proxy_path}/realtime` | 101, subprotocol `realtime`, 0.11 s after the mint | 101, 0.11 s after the mint |
 | Frames | `start`, the runner's events, `end` with reason `closed` | `start`, the runner's events; the client closed first |
 | The spoken turn | heard as "What is the capital of France?", answered "Paris is the capital of France." | heard and answered |
-| What happened next | a second open, while this one held the runner, was 503 `job_failed`: its job is `no_capacity`, with no attempt and nothing paid. Held quiet 55 seconds, read `open`; another actor's close was 404; the owner's close was 200, `closed`, in 0.19 s; the socket closed 1000 `closed` | the client closed its socket 3 seconds after the turn and left the session open (`idle_timeout_s` 85) |
-| Ending | `closed` | `interrupted`, 2.0 seconds after the client left: the runner had already released the reservation (the engine logged `sessions.stop_released`) |
+| What happened next | a second open, while this one held the runner, was 503 `job_failed`: its job is `no_capacity`, with no attempt and nothing paid. Held quiet 55 seconds, read `open`; another actor's close was 404; the owner's close was 200, `closed`, in 0.19 s; the socket closed 1000 `closed` | the client closed its socket after the turn and left the session open (`idle_timeout_s` 85, keepalive path `/healthz`) |
+| Ending | `closed` | `interrupted`, 2.0 seconds after the client left and 10.3 seconds after the open: one keepalive interval, so the engine's keepalive found the session gone at the node (404 `session not found`), which ends a session `interrupted` |
 | Owner: session, job | 200, 200 | 200, 200 |
 | Another actor: session, job, proxy | 404, 404, 404; its `GET /v1/sessions` does not list it | 404, 404 |
 | Job | `session`, `succeeded`, one attempt, payment sent | the same |
-| Payment reference, the owner's read | the manifest as its keyed hash (`hmac-sha256:`), `matched`, `paid` | the same once the cost sync had run; `unmatched` when read 2 seconds after the end, before it |
+| Payment reference, the owner's read | the manifest as its keyed hash (`hmac-sha256:`), `matched`, `paid` | `unmatched` when read as the session ended; the cost sync observed it at 16:51:42, 11 seconds after the end, and the later read is `matched`, `paid` (`rest-ledger.json`) |
 | Cost, `GET /v1/jobs/{id}/cost` | `observed`, 2 rows, $3.884779485E-9 | the same |
 
 The runner ending a session matches the secondary run 4 [below](#a-session-its-runner-ended): ComfyStream
 stops the paid reservation when its caller hangs up, and the engine ends the session `interrupted`
-(D70 point 8). Here the client's close reached the runner directly, and the engine found the reservation
-already released.
+(D70 point 8). Here too the capture holds the resulting state, not the keepalive's own answer: the session
+ended one keepalive interval after its open, with the node no longer holding it.
 
 ## Q7: one Batteries payment session for each manifest
 
@@ -157,9 +157,8 @@ built. The two REST sessions agree, with two `applied` rows each, summing to $3.
 
 ## What the run found
 
-- **Each session was billed about 14 seconds, whatever its length.** The demo allocation's spend,
-  $0.119451364, is the sum of its Batteries rows: six fixed-price image jobs ($0.1194513) and 41 rows of
-  sessions ($8.01E-8). Nothing else was charged.
+- **Each session was billed about 14 seconds, whatever its length.** The seven sessions' ledgers are in
+  `chatlpt-engine-record.json`.
   - Sessions of 53.7, 108.9 and 3.4 seconds each have two Batteries rows, at the open and 3 seconds later,
     and cost the same: $2.743850149E-9 (about 10 seconds at the runner's price) and $1.09754006E-9 (about
     4 seconds).
@@ -188,9 +187,11 @@ built. The two REST sessions agree, with two `applied` rows each, summing to $3.
 - **A closed session's slot is offered again only when discovery says so.** The engine skips a runner
   whose advertised capacity is full, before any payment (`services/job_runners.py`). It does not count a
   slot it has just closed as free. With builder-core's default refresh (15 seconds) behind
-  `livepeer-discovery`'s 30 seconds in ChatLPT's stack, a user's next call could be refused `busy` for up
-  to 45 seconds after a hang-up; one went live 35 seconds after. With both at 5 seconds, a call went live
-  6.8 seconds after a hang-up. An engine that
+  `livepeer-discovery`'s 30 seconds, as ChatLPT's stack had them before `992774b`, a user's next call could
+  be refused `busy` for up to 45 seconds after a hang-up: for the call hung up at 16:24, the orchestrator
+  showed the slot free in the same second and `livepeer-discovery` 18 seconds later
+  (`chatlpt-slot-release.json`). With both at 5 seconds (`992774b`), a call went live 6.8 seconds after a
+  hang-up (`chatlpt-conversation.json`). An engine that
   counted its own closes until the next observation would remove the wait; that is a design question for
   a later issue, not a defect in ISS-27.
 - **The engine and the application end a session for different reasons.** ChatLPT ends a call for reasons

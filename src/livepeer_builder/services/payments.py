@@ -12,6 +12,7 @@ Every provider write that moves money carries an idempotency key derived from
 (engine_id, operation, step), so a retried command never applies twice.
 """
 
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Any
 
@@ -101,21 +102,19 @@ class PaymentsService:
     # a plaintext key and nothing on this service is swapped for the call.
 
     async def allot_for_delivery(self, admin: ActorContext, request: AllotRequest) -> DeliveredAllocation:
-        secrets = DeliverySecrets()
-        try:
-            keys = PaymentKeys(self._secrets, self._writes, delivery=secrets)
-            allocation = await self._allot_with(admin, request, keys)
-            return await delivered(self._store, allocation, secrets)
-        finally:
-            secrets.clear()
+        return await self._deliver(lambda keys: self._allot_with(admin, request, keys))
 
     async def rotate_for_delivery(
         self, admin: ActorContext, tenant_id: str, actor_id: str, operation_ref: str
     ) -> DeliveredAllocation:
-        secrets = DeliverySecrets()
+        return await self._deliver(
+            lambda keys: self._rotate_with(admin, tenant_id, actor_id, operation_ref, keys)
+        )
+
+    async def _deliver(self, run: Callable[[PaymentKeys], Awaitable[ActorAllocation]]) -> DeliveredAllocation:
+        secrets = DeliverySecrets()  # this call's own buffer, cleared however the command ends
         try:
-            keys = PaymentKeys(self._secrets, self._writes, delivery=secrets)
-            allocation = await self._rotate_with(admin, tenant_id, actor_id, operation_ref, keys)
+            allocation = await run(PaymentKeys(self._secrets, self._writes, delivery=secrets))
             return await delivered(self._store, allocation, secrets)
         finally:
             secrets.clear()

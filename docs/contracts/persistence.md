@@ -231,12 +231,16 @@ like a source checkout. Version table: `lpb_alembic_version`.
 - **0022, a metered stream the orchestrator released (ISS-28, T17):** no table and no column. The failure
   reason `released` is written from now on, on a streamed job that ended `uncertain` / `abandoned` after a
   release. The upgrade changes no row; a downgrade to 0021 sets that reason to `null`.
+- **0023, the usage key index (A4):** no table, no column, no row. It adds `lpb_usage_rows_key` on
+  `lpb_usage_rows` (`allocation_id`, `manifest_id`), the key cost sync looks up for each unmatched and
+  ambiguous session-log entry on every sync. The upgrade builds it over the rows already stored, and
+  writes to the table wait while it does. A downgrade drops it.
 
 ## Retention
 
 | Setting | Effect | Default |
 | --- | --- | --- |
-| `LPB_RETENTION_JOBS_DAYS` | Deletes `succeeded`/`failed` jobs (attempts, payment sessions, projections, and an async job's stored result and any request left beside it) completed before the cutoff. **`uncertain` jobs are kept** until resolved, and `queued` and `running` ones are never taken | keep forever |
+| `LPB_RETENTION_JOBS_DAYS` | Deletes `succeeded`/`failed` jobs (attempts, payment sessions, projections, a session job's `lpb_sessions` row, and an async job's stored result and any request left beside it) completed before the cutoff. **`uncertain` jobs are kept** until resolved, and `queued` and `running` ones are never taken | keep forever |
 | `LPB_RETENTION_USAGE_DAYS` | Deletes cached Batteries usage rows older than the cutoff | keep forever |
 | `LPB_RETENTION_RESULTS_DAYS` | Gives an async job's stored result an `expires_at` that many days after the job ended (ISS-26). The purge deletes the bytes once it has passed, and the result route answers 410 from that moment, purged or not. The job and its `ResultRef` stay until `LPB_RETENTION_JOBS_DAYS` takes the job. In code, `retention_results_days=None` keeps a result as long as its job | 7 days (D69 (6)) |
 
@@ -254,7 +258,10 @@ the results whose time has passed: a result stored while `LPB_RETENTION_RESULTS_
 its `expires_at` after the setting is turned off, and is deleted when that time comes. Every purge deletes the results whose time has passed: a result keeps the
 `expires_at` it was given when its job ended, whatever the setting is now, and `lpb purge` deletes
 them whatever the settings. It runs through the store's `maintenance`
-capability, which `SqlStore` provides; a store without one purges nothing. Batteries stays the
+capability, which `SqlStore` provides; a store without one purges nothing. `SqlStore` commits the purge a step
+at a time: the expired results, then the jobs, then the usage rows, each in chunks of 500 and each chunk
+in its own transaction, so a write waits for one chunk at most (A3). A purge cut off part way has deleted whole jobs
+only, each with its own rows, and the next purge goes on from there. Batteries stays the
 authority for network accounting. Purging the engine cache never changes provider balances.
 
 ## Backup and restore

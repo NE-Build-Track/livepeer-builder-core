@@ -20,7 +20,7 @@ async def test_the_downgrade_clears_the_released_reason(database_url: str, clock
     engine = create_engine(database_url)
     try:
         await upgrade(engine)
-        assert await current_revision(engine) == head_revision() == "0022"
+        assert await current_revision(engine) == head_revision() == "0023"
         store = SqlStore(engine)
         job = make_job(clock, state="running")
         await store.create_job(job, None)

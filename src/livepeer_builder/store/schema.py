@@ -202,6 +202,7 @@ usage_rows = Table(
 )
 Index("lpb_usage_rows_allocation", usage_rows.c.allocation_id)
 Index("lpb_usage_rows_session", usage_rows.c.payment_session_id)
+Index("lpb_usage_rows_key", usage_rows.c.allocation_id, usage_rows.c.manifest_id)  # 0023: _match_key
 
 cost_cursor = Table(
     "lpb_cost_cursor",

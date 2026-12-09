@@ -1209,9 +1209,10 @@ Three different things, often all called "funding":
 
 `Money(amount: Decimal, currency: "USD" | "ETH")` everywhere. **USD grants are the default**
 (`LPB_DEFAULT_CURRENCY`). An allocation inherits its grant's currency. Reported cost carries
-`fee_eth` (always present, because signer events require it) and `fee_usd` (when every row is
-priced). Batteries amounts are exact decimal strings; the engine stores them as strings and sums
-them as `Decimal`.
+`fee_eth` (always present: an applied row that states no ETH fee, `null`, `""` or `"[error]"`,
+counts as 0 ETH) and `fee_usd` (when every row is priced; an unpriced row leaves it `null`).
+Batteries amounts are exact decimal strings; the engine stores them as strings and sums them as
+`Decimal`.
 
 ## Wholesale and retail
 
@@ -1511,7 +1512,7 @@ Units, on every field:
 
 | Field | Unit |
 | --- | --- |
-| `fee_eth` | ETH, an exact `Decimal` (a JSON string). Always present: signer events carry it |
+| `fee_eth` | ETH, an exact `Decimal` (a JSON string). Always present. An applied row that states no ETH fee (`null`, `""`, `"[error]"`) counts as 0 ETH, and the job's cost can still end `observed` (decided 8 December 2026, A1) |
 | `fee_usd` | USD, an exact `Decimal`. `null` when an applied row lacks a USD price; `0` when there are no rows |
 | `row_count` | Applied Batteries usage rows counted in the fees |
 | `MeasuredUsage.quantities` | The app's own units (`tokens`, `seconds`, ...), integers, per job; never summed across apps |

@@ -51,6 +51,52 @@ signer state. `tests/unit/test_sdk_contract.py` holds the copy to the pinned SDK
   commit (T1).
 - Exit condition: tech debt T1 (re-pin to a release that includes #81).
 
+## Watching for updates
+
+The pins above are git SHAs, not versioned packages: the SDK is a `git+https` direct reference in
+`pyproject.toml`, and the dev stack builds [livepeer/node](https://github.com/livepeer/node) and
+[livepeer/clearinghouse-batteries](https://github.com/livepeer/clearinghouse-batteries) from
+`deploy/dev-stack/compose.yaml` `build.context` URLs. That is **livepeer/node**, not
+[go-livepeer](https://github.com/livepeer/go-livepeer) (D2). Dependabot does not follow those git
+SHAs. Two workflows share `scripts/check_upstream.py`:
+
+1. Read each SHA from those files (the same source the tests use). When
+   `deploy/clearinghouse/compose.yaml` is in the tree, it builds the same node and Batteries
+   SHAs; a structure test fails when it drifts from the dev stack, including the `node:` and
+   `batteries:` image tags.
+2. Compare each SHA with the upstream default-branch HEAD and, when one exists, the latest GitHub
+   release. A release that is *behind* the pin (the SDK's `v1.0.0`) is not an update. The issue
+   text says how many commits that release is behind, and the comparison fingerprint omits it, so
+   a newer tag that is still not ahead of the pin does not reopen a dismissed tracker.
+3. `.github/workflows/upstream-notify.yml` runs on the daily cron, or a default-branch
+   `workflow_dispatch` with **Open or update tracking issues**. It reads `main` and every
+   `releases/*` branch and opens or refreshes **one** issue labelled `upstream-update` per
+   branch and dependency that has moved. The body names the branch, the current pin, the new
+   SHA or tag, and a compare URL. A later run updates that issue instead of opening another.
+   It closes the issue when the pin catches up and reopens a closed tracker when its
+   comparison changes. A branch with no pin files is skipped. A failure reading one
+   branch is named and does not stop the others: the run still updates the branches it
+   could read, then exits non-zero. An open tracker for a branch that no longer exists
+   is closed.
+
+GitHub registers `schedule` and `workflow_dispatch` from the default branch (`main`) only, so
+the workflow file has to be present on `main` for the cron to run. That run checks out `main`
+and reads the other branches through the GitHub API; it does not check out a single pin ref.
+`issues: write` and the optional `UPSTREAM_GITHUB_TOKEN` secret are on that workflow only.
+Branch contents are read with `GITHUB_TOKEN`.
+
+Pull requests and pushes to `main` and `releases/*` run `.github/workflows/upstream.yml` against
+the branch itself. That job has `contents: read`, passes only `GITHUB_TOKEN`, writes a table to
+the job summary, and does not open issues. All three upstream repositories are public, so `GITHUB_TOKEN` is enough to read them.
+If one of them is made private, add a repository secret named `UPSTREAM_GITHUB_TOKEN` (a PAT that
+can read that upstream). The notifier uses that secret for upstream reads and `GITHUB_TOKEN` for
+tracking issues.
+
+Run it locally with `python scripts/check_upstream.py` to compare the checkout. Add `--branches`
+to read `main` and every `releases/*` branch. Add `--notify` only when `GITHUB_TOKEN` and
+`GITHUB_REPOSITORY` are set. A local run with a personal token manages trackers owned by that
+account. Use the default-branch workflow dispatch to update the scheduled bot's trackers.
+
 ## Licenses
 
 | Repository | License | Use |

@@ -53,7 +53,7 @@ def _engine_url_port(text: str, setting: str, host: str) -> int:
 
 
 def test_the_signer_and_discovery_listen_where_the_engine_calls_them() -> None:
-    """livepeer/node (boa v1.0.4 at f45d83f, v1.0.5 at v1.0.7) refuses a non-loopback bind without
+    """livepeer/node (boa v1.0.4 at f45d83f, v1.0.5 at eee09c4) refuses a non-loopback bind without
     ``unsafe@`` and exits. The engine calls both over the compose network, so neither may listen on
     loopback. Their metrics stay on loopback: those ports are not published."""
     engine_calls = {

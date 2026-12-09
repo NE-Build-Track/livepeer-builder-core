@@ -4,6 +4,7 @@ with the same status and code. Driven end to end with the SDK's own Streamable H
 Where it is mounted, by role and by listener, is in tests/unit/test_mcp_mounting.py."""
 
 import asyncio
+import base64
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -77,11 +78,11 @@ async def serving(engine: BuilderEngine) -> AsyncIterator[Stack]:
     asgi = httpx2.ASGITransport(app=app)
 
     @asynccontextmanager
-    async def connect(token: str) -> AsyncIterator[Client]:
+    async def connect(token: str, **options: Any) -> AsyncIterator[Client]:
         headers = {"Authorization": f"Bearer {token}"}
         async with (
             httpx2.AsyncClient(transport=asgi, base_url="http://engine", headers=headers) as http,
-            Client(streamable_http_client("http://engine/mcp", http_client=http)) as client,
+            Client(streamable_http_client("http://engine/mcp", http_client=http), **options) as client,
         ):
             yield client
 
@@ -142,6 +143,8 @@ async def test_a_foreign_origin_is_403_and_an_allowed_one_passes(stack: Stack) -
         "/mcp", json=call, headers={**headers, "Origin": "http://allowed.example"}
     )
     assert allowed.status_code != 403
+    unsent = await stack.rest.post("/mcp", json=call, headers=headers)  # a host that is no browser sends none
+    assert unsent.status_code != 403
 
 
 async def test_get_is_405_not_an_idle_stream(stack: Stack) -> None:
@@ -280,6 +283,10 @@ async def test_run_job_round_trip_then_job_and_cost(stack: Stack, transport: Scr
     rest_headers = {"Authorization": f"Bearer {token}"}
     assert job.structured_content == (await stack.rest.get(f"/v1/jobs/{job_id}", headers=rest_headers)).json()
     assert cost.structured_content is not None and cost.structured_content["status"] == "pending"
+    assert (
+        cost.structured_content
+        == (await stack.rest.get(f"/v1/jobs/{job_id}/cost", headers=rest_headers)).json()
+    )
 
 
 async def test_run_job_image_result_is_image_content(stack: Stack, transport: ScriptedTransport) -> None:
@@ -300,6 +307,7 @@ async def test_run_job_image_result_is_image_content(stack: Stack, transport: Sc
         ran = await client.call_tool("run_job", {"app": "example/echo"})
     images = [block for block in ran.content if isinstance(block, ImageContent)]
     assert len(images) == 1 and images[0].mime_type == "image/png"
+    assert base64.b64decode(images[0].data) == png  # the runner's bytes, unchanged
     assert ran.structured_content is not None and ran.structured_content["size_bytes"] == len(png)
 
 
@@ -419,6 +427,32 @@ async def test_errors_have_rests_status_and_code(stack: Stack, transport: Script
             assert answered == {**rest.json(), "status": status, "code": code}, tool
         else:
             assert answered.keys() == {*rest.json(), "status", "code"}, tool
+
+
+async def test_a_repeated_operation_ref_is_rests_409_and_never_runs_again(
+    stack: Stack, transport: ScriptedTransport
+) -> None:
+    """ISS-14 over MCP: an immediate job's ``operation_ref`` used again, with the same request or a changed
+    one, is refused with REST's status, code and words, naming the job it made; nothing runs or pays again."""
+    token = await key(stack.engine, "alice")
+    await provision(stack.engine, "alice")
+    first = {"app": "example/echo", "payload": {"n": 1}, "operation_ref": "op-1"}
+    transport.steps = [ScriptedTransport.ok(b'{"n": 1}')]
+    ran = await _call(stack, token, "run_job", first)
+    assert ran.structured_content is not None and not ran.is_error, ran.content
+    made = ran.structured_content["job"]["id"]
+    codes = set()
+    for repeat in (first, {**first, "payload": {"n": 2}}):
+        refused = await _call(stack, token, "run_job", repeat)
+        rest = await stack.rest.post("/v1/jobs", json=repeat, headers={"Authorization": f"Bearer {token}"})
+        answered = body(refused)
+        assert refused.is_error and (rest.status_code, answered["status"]) == (409, 409), repeat
+        assert answered == {**rest.json(), "status": 409, "code": answered["code"]}
+        assert rest.json().get("code", answered["code"]) == answered["code"]
+        assert made in json.dumps(answered), "the refusal names the job the reference made"
+        codes.add(answered["code"])
+    assert len(codes) == 2, "a repeat and a changed request are told apart"
+    assert len(transport.calls) == 1, "neither ran nor paid again"
 
 
 async def test_run_job_runs_an_immediate_job_only(stack: Stack, transport: ScriptedTransport) -> None:

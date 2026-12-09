@@ -12,6 +12,9 @@ part of CI, and this repository does not deploy.
 The last two prove the payment clearinghouse on one host (ISS-31, D82, D87). They are an arrangement to
 copy from, not a service: see [Limits](#limits).
 
+The dev stack takes an optional identity provider: [dev-stack/keycloak/](dev-stack/keycloak/README.md)
+adds Keycloak and turns on the MCP endpoint with OAuth (ISS-30).
+
 ## Two names that are not the same
 
 - **The payment clearinghouse** is the hosted service an enterprise's engine pays with: an engine in

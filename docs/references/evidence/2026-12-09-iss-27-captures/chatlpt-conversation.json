@@ -1,0 +1,214 @@
+{
+  "timings_s": {
+    "connect_to_live": 0.482,
+    "turn1_first_audio_after_speech": 3.267,
+    "turn2_image_after_speech": 27.556,
+    "turn3_first_audio_after_speech": 9.31,
+    "truncate_to_interrupted_bubble": 0.098,
+    "hangup_to_ended": 0.2,
+    "live_to_hangup": 108.541
+  },
+  "availability": {
+    "enabled": true,
+    "available": true,
+    "reason": null,
+    "voice": "serena",
+    "max_duration_s": 150,
+    "seconds_left_today": 408,
+    "price": {
+      "currency": "USD",
+      "per_minute": "0.06",
+      "effective_date": "2026-12-08",
+      "source": "ChatLPT's own list price for a voice call, per second of the call's live time (plan 09 step 4). A placeholder the owner must confirm before rollout; the network's cost is read from the engine (D29)."
+    }
+  },
+  "repeat_start_same_call": true,
+  "cross_origin": "refused: InvalidStatus 403",
+  "live": {
+    "id": "4c7f859f-1a38-45e6-b277-f1ba420491d3",
+    "state": "live",
+    "session_id": "b4c5d894-6822-4dc8-a7d7-f92d08521a13",
+    "max_duration_s": 150,
+    "voice": "serena"
+  },
+  "image": {
+    "id": "bba55a91-33a8-4673-907e-cdfdd89a1c7d",
+    "width": 512,
+    "height": 512,
+    "content_type": "image/png",
+    "size_bytes": 394721,
+    "job_id": "2818d860-f7d1-43de-b143-6f0871b3f088"
+  },
+  "tool_messages": [
+    {
+      "state": "streaming",
+      "error": ""
+    },
+    {
+      "state": "complete",
+      "error": ""
+    }
+  ],
+  "interrupted": {
+    "chars_kept": 22,
+    "item_audio_bytes_received": 360960
+  },
+  "ended": {
+    "ending": "hangup",
+    "session_id": "b4c5d894-6822-4dc8-a7d7-f92d08521a13",
+    "live_at": "2026-12-09T16:33:24.921845Z",
+    "ended_at": "2026-12-09T16:35:13.663793Z",
+    "first_audio_ms": 2923,
+    "retail": {
+      "amount": "0.109000",
+      "currency": "USD"
+    }
+  },
+  "ended_route": "hangup",
+  "socket_close": [
+    1000,
+    "hangup"
+  ],
+  "browser_event_counts": {
+    "chatlpt.live": 1,
+    "input_audio_buffer.speech_started": 3,
+    "input_audio_buffer.speech_stopped": 3,
+    "input_audio_buffer.committed": 3,
+    "conversation.item.created": 9,
+    "chatlpt.message": 9,
+    "conversation.item.input_audio_transcription.completed": 3,
+    "response.created": 4,
+    "response.output_item.added": 5,
+    "response.content_part.added": 4,
+    "response.audio_transcript.delta": 266,
+    "response.audio.delta": 133,
+    "response.audio.done": 3,
+    "response.audio_transcript.done": 3,
+    "response.content_part.done": 3,
+    "response.output_item.done": 4,
+    "response.done": 4,
+    "response.function_call_arguments.done": 1,
+    "chatlpt.image": 1,
+    "conversation.item.truncated": 1,
+    "conversation.item.retrieved": 1,
+    "chatlpt.ended": 1
+  },
+  "bubbles": [
+    {
+      "role": "user",
+      "kind": "text",
+      "chars": 30,
+      "finish": null,
+      "voice_call": true,
+      "images": 0
+    },
+    {
+      "role": "assistant",
+      "kind": "text",
+      "chars": 111,
+      "finish": null,
+      "voice_call": true,
+      "images": 0
+    },
+    {
+      "role": "user",
+      "kind": "text",
+      "chars": 55,
+      "finish": null,
+      "voice_call": true,
+      "images": 0
+    },
+    {
+      "role": "assistant",
+      "kind": "text",
+      "chars": 19,
+      "finish": null,
+      "voice_call": true,
+      "images": 0
+    },
+    {
+      "role": "assistant",
+      "kind": "tool_call",
+      "chars": 0,
+      "finish": null,
+      "voice_call": true,
+      "images": 1
+    },
+    {
+      "role": "assistant",
+      "kind": "text",
+      "chars": 129,
+      "finish": null,
+      "voice_call": true,
+      "images": 0
+    },
+    {
+      "role": "user",
+      "kind": "text",
+      "chars": 59,
+      "finish": null,
+      "voice_call": true,
+      "images": 0
+    },
+    {
+      "role": "assistant",
+      "kind": "text",
+      "chars": 22,
+      "finish": "interrupted",
+      "voice_call": true,
+      "images": 0
+    }
+  ],
+  "totals": {
+    "voice_calls": 1,
+    "images": 1,
+    "retail": {
+      "amount": "0.114000",
+      "currency": "USD"
+    }
+  },
+  "transcripts": [
+    "What is the capital of France?",
+    "The capital of France is Paris. It sits along the River Seine and is known for the Eiffel Tower and the Louvre.",
+    "Please draw a picture of a red fox sitting in the snow.",
+    "I'll draw that now.",
+    "Here it is. A red fox sitting in deep snow with its tail curled around its paws, in a quiet winter forest with soft falling snow.",
+    "Tell me a long story about a lighthouse keeper and the sea.",
+    "There was a lighthouse"
+  ],
+  "reload_same_bubbles": true,
+  "abrupt_attempts": [
+    [
+      0.2,
+      "busy",
+      "8ff0a5cd-1156-4580-984a-3f0f30025f93"
+    ],
+    [
+      2.3,
+      "busy",
+      "7eb83089-18a9-4356-95c0-4085cfec3dfa"
+    ],
+    [
+      4.3,
+      "busy",
+      "bbf904c1-959c-4b15-a471-d25098bc6968"
+    ],
+    [
+      6.8,
+      "chatlpt.live",
+      "a9460f2d-94a5-4366-829d-b755fc5e247d"
+    ]
+  ],
+  "abrupt": {
+    "id": "a9460f2d-94a5-4366-829d-b755fc5e247d",
+    "ending": "disconnected",
+    "session_id": "5aba5b2e-2d48-4e4f-a8eb-71d420ac272d",
+    "retail": {
+      "amount": "0.003000",
+      "currency": "USD"
+    }
+  },
+  "conversation_id": "850d1e6c-99ac-49e0-a480-91d8f65360d5",
+  "availability_after": 296,
+  "about": "ISS-27 through ChatLPT: a client acting as the browser (session cookie, same Origin) makes a three-turn call, hangs up, then starts calls every 2 s until one is live and drops its socket"
+}

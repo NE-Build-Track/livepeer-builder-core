@@ -1,0 +1,951 @@
+{
+  "sessions": [
+    {
+      "operation_ref": "plan09-smoke-40f2b903-ccdf-4f9c-a77b-9af01637e1d6",
+      "session": {
+        "id": "1749ab73-9b92-4477-aa4d-bae3fe0197fd",
+        "job_id": "1749ab73-9b92-4477-aa4d-bae3fe0197fd",
+        "tenant_id": "<chatlpt-grant>",
+        "actor_id": "<demo-user>",
+        "app": "live/voice-agent",
+        "state": "closed",
+        "created_at": "2026-12-09T16:31:33.071477Z",
+        "opened_at": "2026-12-09T16:31:33.424867Z",
+        "closed_at": "2026-12-09T16:32:27.166742Z",
+        "max_duration_s": 180,
+        "idle_timeout_s": 30,
+        "keepalive_path": "/healthz",
+        "relay": "verbatim",
+        "ending": "closed"
+      },
+      "job": {
+        "id": "1749ab73-9b92-4477-aa4d-bae3fe0197fd",
+        "mode": "session",
+        "state": "succeeded",
+        "app": "live/voice-agent",
+        "tenant_is_chatlpt_grant": true,
+        "actor_is_user": true,
+        "attempts": [
+          {
+            "number": 1,
+            "outcome": "succeeded",
+            "payment_sent": true,
+            "allocation_id": "AaJYcq\u2026",
+            "payments": [
+              {
+                "manifest_id": "hmac-sha256:c560c7575c351a99ebb90976ea3196c6",
+                "payment_session_id": "AaJbpVvzf7eIYfF2OOxAag",
+                "match": "matched",
+                "payment_state": "paid"
+              }
+            ]
+          }
+        ]
+      },
+      "other_actor": {
+        "session": "NotFound",
+        "job": "NotFound"
+      },
+      "repeat_same_request": {
+        "same_session": true,
+        "state": "closed",
+        "ending": "closed"
+      },
+      "repeat_other_request": "OperationConflict",
+      "cost": {
+        "job_id": "1749ab73-9b92-4477-aa4d-bae3fe0197fd",
+        "status": "observed",
+        "fees": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        },
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "cost_class": "delivered",
+            "fees": {
+              "fee_eth": "2.540902E-12",
+              "fee_usd": "3.841390209E-9",
+              "row_count": 2
+            }
+          }
+        ],
+        "first_observed_at": "2026-12-09T16:32:33.142934Z",
+        "updated_at": "2026-12-09T16:32:33.142936Z",
+        "billable": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        }
+      },
+      "ledger": {
+        "payment_sessions": [
+          {
+            "attempt_number": 1,
+            "seq": 0,
+            "manifest_id": "<manifest-1>",
+            "payment_session_id": "AaJbpVvzf7eIYfF2OOxAag",
+            "match_status": "matched",
+            "payment_state": "paid"
+          }
+        ],
+        "rows": [
+          {
+            "manifest_id": "<manifest-1>",
+            "payment_session_id": "AaJbpVvzf7eIYfF2OOxAag",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "2.743850149E-9",
+            "created_at": "2026-12-09 16:31:33.483000"
+          },
+          {
+            "manifest_id": "<manifest-1>",
+            "payment_session_id": "AaJbpVvzf7eIYfF2OOxAag",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "1.09754006E-9",
+            "created_at": "2026-12-09 16:31:36.490000"
+          }
+        ]
+      },
+      "q7": {
+        "manifests": 1,
+        "payment_sessions_per_manifest": [
+          1
+        ],
+        "rows_applied": true,
+        "rows_sum_usd": "3.841390209E-9",
+        "engine_fee_usd": "3.841390209E-9",
+        "equal": true
+      }
+    },
+    {
+      "operation_ref": "chatlpt-voice-4c7f859f-1a38-45e6-b277-f1ba420491d3",
+      "session": {
+        "id": "b4c5d894-6822-4dc8-a7d7-f92d08521a13",
+        "job_id": "b4c5d894-6822-4dc8-a7d7-f92d08521a13",
+        "tenant_id": "<chatlpt-grant>",
+        "actor_id": "<demo-user>",
+        "app": "live/voice-agent",
+        "state": "closed",
+        "created_at": "2026-12-09T16:33:24.453630Z",
+        "opened_at": "2026-12-09T16:33:24.722195Z",
+        "closed_at": "2026-12-09T16:35:13.659406Z",
+        "max_duration_s": 180,
+        "idle_timeout_s": 30,
+        "keepalive_path": "/healthz",
+        "relay": "verbatim",
+        "ending": "closed"
+      },
+      "job": {
+        "id": "b4c5d894-6822-4dc8-a7d7-f92d08521a13",
+        "mode": "session",
+        "state": "succeeded",
+        "app": "live/voice-agent",
+        "tenant_is_chatlpt_grant": true,
+        "actor_is_user": true,
+        "attempts": [
+          {
+            "number": 1,
+            "outcome": "succeeded",
+            "payment_sent": true,
+            "allocation_id": "AaJYcq\u2026",
+            "payments": [
+              {
+                "manifest_id": "hmac-sha256:1ce1a90da98b55682b8d78030d7aa3ef",
+                "payment_session_id": "AaJbpw6yfvmTl93wcXNkmA",
+                "match": "matched",
+                "payment_state": "paid"
+              }
+            ]
+          }
+        ]
+      },
+      "other_actor": {
+        "session": "NotFound",
+        "job": "NotFound"
+      },
+      "repeat_same_request": {
+        "same_session": true,
+        "state": "closed",
+        "ending": "closed"
+      },
+      "repeat_other_request": "OperationConflict",
+      "cost": {
+        "job_id": "b4c5d894-6822-4dc8-a7d7-f92d08521a13",
+        "status": "observed",
+        "fees": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        },
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "cost_class": "delivered",
+            "fees": {
+              "fee_eth": "2.540902E-12",
+              "fee_usd": "3.841390209E-9",
+              "row_count": 2
+            }
+          }
+        ],
+        "first_observed_at": "2026-12-09T16:35:17.999316Z",
+        "updated_at": "2026-12-09T16:35:17.999318Z",
+        "billable": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        }
+      },
+      "ledger": {
+        "payment_sessions": [
+          {
+            "attempt_number": 1,
+            "seq": 0,
+            "manifest_id": "<manifest-2>",
+            "payment_session_id": "AaJbpw6yfvmTl93wcXNkmA",
+            "match_status": "matched",
+            "payment_state": "paid"
+          }
+        ],
+        "rows": [
+          {
+            "manifest_id": "<manifest-2>",
+            "payment_session_id": "AaJbpw6yfvmTl93wcXNkmA",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "2.743850149E-9",
+            "created_at": "2026-12-09 16:33:25.573000"
+          },
+          {
+            "manifest_id": "<manifest-2>",
+            "payment_session_id": "AaJbpw6yfvmTl93wcXNkmA",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "1.09754006E-9",
+            "created_at": "2026-12-09 16:33:28.580000"
+          }
+        ]
+      },
+      "q7": {
+        "manifests": 1,
+        "payment_sessions_per_manifest": [
+          1
+        ],
+        "rows_applied": true,
+        "rows_sum_usd": "3.841390209E-9",
+        "engine_fee_usd": "3.841390209E-9",
+        "equal": true
+      }
+    },
+    {
+      "operation_ref": "chatlpt-voice-a9460f2d-94a5-4366-829d-b755fc5e247d",
+      "session": {
+        "id": "5aba5b2e-2d48-4e4f-a8eb-71d420ac272d",
+        "job_id": "5aba5b2e-2d48-4e4f-a8eb-71d420ac272d",
+        "tenant_id": "<chatlpt-grant>",
+        "actor_id": "<demo-user>",
+        "app": "live/voice-agent",
+        "state": "closed",
+        "created_at": "2026-12-09T16:35:19.782168Z",
+        "opened_at": "2026-12-09T16:35:20.010866Z",
+        "closed_at": "2026-12-09T16:35:23.384470Z",
+        "max_duration_s": 180,
+        "idle_timeout_s": 30,
+        "keepalive_path": "/healthz",
+        "relay": "verbatim",
+        "ending": "closed"
+      },
+      "job": {
+        "id": "5aba5b2e-2d48-4e4f-a8eb-71d420ac272d",
+        "mode": "session",
+        "state": "succeeded",
+        "app": "live/voice-agent",
+        "tenant_is_chatlpt_grant": true,
+        "actor_is_user": true,
+        "attempts": [
+          {
+            "number": 1,
+            "outcome": "succeeded",
+            "payment_sent": true,
+            "allocation_id": "AaJYcq\u2026",
+            "payments": [
+              {
+                "manifest_id": "hmac-sha256:f1d562dd33b059a9c41cb79aa8b66529",
+                "payment_session_id": "AaJbqNEQePyEDhvme7Jxww",
+                "match": "matched",
+                "payment_state": "paid"
+              }
+            ]
+          }
+        ]
+      },
+      "other_actor": {
+        "session": "NotFound",
+        "job": "NotFound"
+      },
+      "repeat_same_request": {
+        "same_session": true,
+        "state": "closed",
+        "ending": "closed"
+      },
+      "repeat_other_request": "OperationConflict",
+      "cost": {
+        "job_id": "5aba5b2e-2d48-4e4f-a8eb-71d420ac272d",
+        "status": "observed",
+        "fees": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        },
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "cost_class": "delivered",
+            "fees": {
+              "fee_eth": "2.540902E-12",
+              "fee_usd": "3.841390209E-9",
+              "row_count": 2
+            }
+          }
+        ],
+        "first_observed_at": "2026-12-09T16:35:36.832176Z",
+        "updated_at": "2026-12-09T16:35:36.832177Z",
+        "billable": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        }
+      },
+      "ledger": {
+        "payment_sessions": [
+          {
+            "attempt_number": 1,
+            "seq": 0,
+            "manifest_id": "<manifest-3>",
+            "payment_session_id": "AaJbqNEQePyEDhvme7Jxww",
+            "match_status": "matched",
+            "payment_state": "paid"
+          }
+        ],
+        "rows": [
+          {
+            "manifest_id": "<manifest-3>",
+            "payment_session_id": "AaJbqNEQePyEDhvme7Jxww",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "2.743850149E-9",
+            "created_at": "2026-12-09 16:35:20.721000"
+          },
+          {
+            "manifest_id": "<manifest-3>",
+            "payment_session_id": "AaJbqNEQePyEDhvme7Jxww",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "1.09754006E-9",
+            "created_at": "2026-12-09 16:35:23.727000"
+          }
+        ]
+      },
+      "q7": {
+        "manifests": 1,
+        "payment_sessions_per_manifest": [
+          1
+        ],
+        "rows_applied": true,
+        "rows_sum_usd": "3.841390209E-9",
+        "engine_fee_usd": "3.841390209E-9",
+        "equal": true
+      }
+    },
+    {
+      "operation_ref": "chatlpt-voice-cd3e8d20-543c-4305-9339-7b40e607909c",
+      "session": {
+        "id": "65565a97-7c46-49f7-afaa-d5216d48a949",
+        "job_id": "65565a97-7c46-49f7-afaa-d5216d48a949",
+        "tenant_id": "<chatlpt-grant>",
+        "actor_id": "<demo-user>",
+        "app": "live/voice-agent",
+        "state": "closed",
+        "created_at": "2026-12-09T16:35:37.307255Z",
+        "opened_at": "2026-12-09T16:35:37.548404Z",
+        "closed_at": "2026-12-09T16:35:46.008276Z",
+        "max_duration_s": 180,
+        "idle_timeout_s": 30,
+        "keepalive_path": "/healthz",
+        "relay": "verbatim",
+        "ending": "closed"
+      },
+      "job": {
+        "id": "65565a97-7c46-49f7-afaa-d5216d48a949",
+        "mode": "session",
+        "state": "succeeded",
+        "app": "live/voice-agent",
+        "tenant_is_chatlpt_grant": true,
+        "actor_is_user": true,
+        "attempts": [
+          {
+            "number": 1,
+            "outcome": "succeeded",
+            "payment_sent": true,
+            "allocation_id": "AaJYcq\u2026",
+            "payments": [
+              {
+                "manifest_id": "hmac-sha256:e871085789b49724e3b8437a0c3444e7",
+                "payment_session_id": "AaJbqRWNcxKvv2yBH_bKGQ",
+                "match": "matched",
+                "payment_state": "paid"
+              }
+            ]
+          }
+        ]
+      },
+      "other_actor": {
+        "session": "NotFound",
+        "job": "NotFound"
+      },
+      "repeat_same_request": {
+        "same_session": true,
+        "state": "closed",
+        "ending": "closed"
+      },
+      "repeat_other_request": "OperationConflict",
+      "cost": {
+        "job_id": "65565a97-7c46-49f7-afaa-d5216d48a949",
+        "status": "observed",
+        "fees": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        },
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "cost_class": "delivered",
+            "fees": {
+              "fee_eth": "2.540902E-12",
+              "fee_usd": "3.841390209E-9",
+              "row_count": 2
+            }
+          }
+        ],
+        "first_observed_at": "2026-12-09T16:35:47.890268Z",
+        "updated_at": "2026-12-09T16:35:47.890269Z",
+        "billable": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        }
+      },
+      "ledger": {
+        "payment_sessions": [
+          {
+            "attempt_number": 1,
+            "seq": 0,
+            "manifest_id": "<manifest-4>",
+            "payment_session_id": "AaJbqRWNcxKvv2yBH_bKGQ",
+            "match_status": "matched",
+            "payment_state": "paid"
+          }
+        ],
+        "rows": [
+          {
+            "manifest_id": "<manifest-4>",
+            "payment_session_id": "AaJbqRWNcxKvv2yBH_bKGQ",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "2.743850149E-9",
+            "created_at": "2026-12-09 16:35:37.686000"
+          },
+          {
+            "manifest_id": "<manifest-4>",
+            "payment_session_id": "AaJbqRWNcxKvv2yBH_bKGQ",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "1.09754006E-9",
+            "created_at": "2026-12-09 16:35:40.697000"
+          }
+        ]
+      },
+      "q7": {
+        "manifests": 1,
+        "payment_sessions_per_manifest": [
+          1
+        ],
+        "rows_applied": true,
+        "rows_sum_usd": "3.841390209E-9",
+        "engine_fee_usd": "3.841390209E-9",
+        "equal": true
+      }
+    },
+    {
+      "operation_ref": "chatlpt-voice-2db39110-8f08-4621-a2fa-219495f707c2",
+      "session": {
+        "id": "483feabe-fe5f-4075-8cc7-e8966a0c24e1",
+        "job_id": "483feabe-fe5f-4075-8cc7-e8966a0c24e1",
+        "tenant_id": "<chatlpt-grant>",
+        "actor_id": "<demo-user>",
+        "app": "live/voice-agent",
+        "state": "closed",
+        "created_at": "2026-12-09T16:35:48.365523Z",
+        "opened_at": "2026-12-09T16:35:48.584385Z",
+        "closed_at": "2026-12-09T16:35:58.622251Z",
+        "max_duration_s": 180,
+        "idle_timeout_s": 30,
+        "keepalive_path": "/healthz",
+        "relay": "verbatim",
+        "ending": "interrupted"
+      },
+      "job": {
+        "id": "483feabe-fe5f-4075-8cc7-e8966a0c24e1",
+        "mode": "session",
+        "state": "uncertain",
+        "app": "live/voice-agent",
+        "tenant_is_chatlpt_grant": true,
+        "actor_is_user": true,
+        "attempts": [
+          {
+            "number": 1,
+            "outcome": "in_flight",
+            "payment_sent": true,
+            "allocation_id": "AaJYcq\u2026",
+            "payments": [
+              {
+                "manifest_id": "hmac-sha256:712faa987aaf7c36b0df8e2696c9d505",
+                "payment_session_id": "AaJbqUCwcDSniIdwK25koA",
+                "match": "matched",
+                "payment_state": "paid"
+              }
+            ]
+          }
+        ]
+      },
+      "other_actor": {
+        "session": "NotFound",
+        "job": "NotFound"
+      },
+      "repeat_same_request": {
+        "same_session": true,
+        "state": "closed",
+        "ending": "interrupted"
+      },
+      "repeat_other_request": "OperationConflict",
+      "cost": {
+        "job_id": "483feabe-fe5f-4075-8cc7-e8966a0c24e1",
+        "status": "observed",
+        "fees": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        },
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "cost_class": "uncertain",
+            "fees": {
+              "fee_eth": "2.540902E-12",
+              "fee_usd": "3.841390209E-9",
+              "row_count": 2
+            }
+          }
+        ],
+        "first_observed_at": "2026-12-09T16:35:58.677119Z",
+        "updated_at": "2026-12-09T16:35:58.677122Z",
+        "billable": {
+          "fee_eth": "0",
+          "fee_usd": "0",
+          "row_count": 0
+        }
+      },
+      "ledger": {
+        "payment_sessions": [
+          {
+            "attempt_number": 1,
+            "seq": 0,
+            "manifest_id": "<manifest-5>",
+            "payment_session_id": "AaJbqUCwcDSniIdwK25koA",
+            "match_status": "matched",
+            "payment_state": "paid"
+          }
+        ],
+        "rows": [
+          {
+            "manifest_id": "<manifest-5>",
+            "payment_session_id": "AaJbqUCwcDSniIdwK25koA",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "2.743850149E-9",
+            "created_at": "2026-12-09 16:35:48.717000"
+          },
+          {
+            "manifest_id": "<manifest-5>",
+            "payment_session_id": "AaJbqUCwcDSniIdwK25koA",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "1.09754006E-9",
+            "created_at": "2026-12-09 16:35:51.733000"
+          }
+        ]
+      },
+      "q7": {
+        "manifests": 1,
+        "payment_sessions_per_manifest": [
+          1
+        ],
+        "rows_applied": true,
+        "rows_sum_usd": "3.841390209E-9",
+        "engine_fee_usd": "3.841390209E-9",
+        "equal": true
+      }
+    },
+    {
+      "operation_ref": "chatlpt-voice-cb94c7f6-6715-4d8b-b253-b31e96724f05",
+      "session": {
+        "id": "675fbec9-7d20-4518-8845-5963b6be1663",
+        "job_id": "675fbec9-7d20-4518-8845-5963b6be1663",
+        "tenant_id": "<chatlpt-grant>",
+        "actor_id": "<demo-user>",
+        "app": "live/voice-agent",
+        "state": "closed",
+        "created_at": "2026-12-09T16:36:27.491748Z",
+        "opened_at": "2026-12-09T16:36:27.724585Z",
+        "closed_at": "2026-12-09T16:36:37.807182Z",
+        "max_duration_s": 180,
+        "idle_timeout_s": 30,
+        "keepalive_path": "/healthz",
+        "relay": "verbatim",
+        "ending": "interrupted"
+      },
+      "job": {
+        "id": "675fbec9-7d20-4518-8845-5963b6be1663",
+        "mode": "session",
+        "state": "uncertain",
+        "app": "live/voice-agent",
+        "tenant_is_chatlpt_grant": true,
+        "actor_is_user": true,
+        "attempts": [
+          {
+            "number": 1,
+            "outcome": "in_flight",
+            "payment_sent": true,
+            "allocation_id": "AaJYcq\u2026",
+            "payments": [
+              {
+                "manifest_id": "hmac-sha256:9160b5ae17d923fd5548b5d4e14e424b",
+                "payment_session_id": "AaJbqdmRdvCe-DIRvy3O1g",
+                "match": "matched",
+                "payment_state": "paid"
+              }
+            ]
+          }
+        ]
+      },
+      "other_actor": {
+        "session": "NotFound",
+        "job": "NotFound"
+      },
+      "repeat_same_request": {
+        "same_session": true,
+        "state": "closed",
+        "ending": "interrupted"
+      },
+      "repeat_other_request": "OperationConflict",
+      "cost": {
+        "job_id": "675fbec9-7d20-4518-8845-5963b6be1663",
+        "status": "observed",
+        "fees": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        },
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "cost_class": "uncertain",
+            "fees": {
+              "fee_eth": "2.540902E-12",
+              "fee_usd": "3.841390209E-9",
+              "row_count": 2
+            }
+          }
+        ],
+        "first_observed_at": "2026-12-09T16:36:37.847365Z",
+        "updated_at": "2026-12-09T16:36:37.847367Z",
+        "billable": {
+          "fee_eth": "0",
+          "fee_usd": "0",
+          "row_count": 0
+        }
+      },
+      "ledger": {
+        "payment_sessions": [
+          {
+            "attempt_number": 1,
+            "seq": 0,
+            "manifest_id": "<manifest-6>",
+            "payment_session_id": "AaJbqdmRdvCe-DIRvy3O1g",
+            "match_status": "matched",
+            "payment_state": "paid"
+          }
+        ],
+        "rows": [
+          {
+            "manifest_id": "<manifest-6>",
+            "payment_session_id": "AaJbqdmRdvCe-DIRvy3O1g",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "2.743850149E-9",
+            "created_at": "2026-12-09 16:36:27.783000"
+          },
+          {
+            "manifest_id": "<manifest-6>",
+            "payment_session_id": "AaJbqdmRdvCe-DIRvy3O1g",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "1.09754006E-9",
+            "created_at": "2026-12-09 16:36:30.787000"
+          }
+        ]
+      },
+      "q7": {
+        "manifests": 1,
+        "payment_sessions_per_manifest": [
+          1
+        ],
+        "rows_applied": true,
+        "rows_sum_usd": "3.841390209E-9",
+        "engine_fee_usd": "3.841390209E-9",
+        "equal": true
+      }
+    },
+    {
+      "operation_ref": "chatlpt-voice-3852da6b-4d95-4f62-ba66-4a102e955f5e",
+      "session": {
+        "id": "4a2f1cf2-589e-4469-a366-5db1073ca588",
+        "job_id": "4a2f1cf2-589e-4469-a366-5db1073ca588",
+        "tenant_id": "<chatlpt-grant>",
+        "actor_id": "<demo-user>",
+        "app": "live/voice-agent",
+        "state": "closed",
+        "created_at": "2026-12-09T16:36:38.105196Z",
+        "opened_at": "2026-12-09T16:36:38.339083Z",
+        "closed_at": "2026-12-09T16:36:41.708749Z",
+        "max_duration_s": 180,
+        "idle_timeout_s": 30,
+        "keepalive_path": "/healthz",
+        "relay": "verbatim",
+        "ending": "closed"
+      },
+      "job": {
+        "id": "4a2f1cf2-589e-4469-a366-5db1073ca588",
+        "mode": "session",
+        "state": "succeeded",
+        "app": "live/voice-agent",
+        "tenant_is_chatlpt_grant": true,
+        "actor_is_user": true,
+        "attempts": [
+          {
+            "number": 1,
+            "outcome": "succeeded",
+            "payment_sent": true,
+            "allocation_id": "AaJYcq\u2026",
+            "payments": [
+              {
+                "manifest_id": "hmac-sha256:cf214478aaabddbe1d93b26f1e7cbd63",
+                "payment_session_id": "AaJbqgMCdjWtpg-x059r0A",
+                "match": "matched",
+                "payment_state": "paid"
+              }
+            ]
+          }
+        ]
+      },
+      "other_actor": {
+        "session": "NotFound",
+        "job": "NotFound"
+      },
+      "repeat_same_request": {
+        "same_session": true,
+        "state": "closed",
+        "ending": "closed"
+      },
+      "repeat_other_request": "OperationConflict",
+      "cost": {
+        "job_id": "4a2f1cf2-589e-4469-a366-5db1073ca588",
+        "status": "observed",
+        "fees": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        },
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "cost_class": "delivered",
+            "fees": {
+              "fee_eth": "2.540902E-12",
+              "fee_usd": "3.841390209E-9",
+              "row_count": 2
+            }
+          }
+        ],
+        "first_observed_at": "2026-12-09T16:37:00.811334Z",
+        "updated_at": "2026-12-09T16:37:00.811336Z",
+        "billable": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        }
+      },
+      "ledger": {
+        "payment_sessions": [
+          {
+            "attempt_number": 1,
+            "seq": 0,
+            "manifest_id": "<manifest-7>",
+            "payment_session_id": "AaJbqgMCdjWtpg-x059r0A",
+            "match_status": "matched",
+            "payment_state": "paid"
+          }
+        ],
+        "rows": [
+          {
+            "manifest_id": "<manifest-7>",
+            "payment_session_id": "AaJbqgMCdjWtpg-x059r0A",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "2.743850149E-9",
+            "created_at": "2026-12-09 16:36:38.803000"
+          },
+          {
+            "manifest_id": "<manifest-7>",
+            "payment_session_id": "AaJbqgMCdjWtpg-x059r0A",
+            "allocation_id": "AaJYcq\u2026",
+            "status": "applied",
+            "computed_fee_usd": "1.09754006E-9",
+            "created_at": "2026-12-09 16:36:41.819000"
+          }
+        ]
+      },
+      "q7": {
+        "manifests": 1,
+        "payment_sessions_per_manifest": [
+          1
+        ],
+        "rows_applied": true,
+        "rows_sum_usd": "3.841390209E-9",
+        "engine_fee_usd": "3.841390209E-9",
+        "equal": true
+      }
+    }
+  ],
+  "allowance": {
+    "allocation_id": "AaJYcq\u2026",
+    "status": "active",
+    "granted": {
+      "amount": "0.25",
+      "currency": "USD"
+    },
+    "spent": {
+      "amount": "0.119451364095126786",
+      "currency": "USD"
+    },
+    "available": {
+      "amount": "0.130548635904873214",
+      "currency": "USD"
+    }
+  },
+  "refused_before_any_attempt": [
+    {
+      "job": "0451444a-b7fb-4dcd-918a-6cf9eb3191b2",
+      "created_at": "2026-12-09 16:35:13.697808",
+      "app": "live/voice-agent",
+      "mode": "session",
+      "state": "failed",
+      "failure_kind": "no_capacity",
+      "failure_status": null,
+      "failure_message": "every runner for 'live/voice-agent' is busy",
+      "payment_sent": false,
+      "attempts": []
+    },
+    {
+      "job": "a415a744-11c7-40e4-a643-d3f32a077e29",
+      "created_at": "2026-12-09 16:35:15.727210",
+      "app": "live/voice-agent",
+      "mode": "session",
+      "state": "failed",
+      "failure_kind": "no_capacity",
+      "failure_status": null,
+      "failure_message": "every runner for 'live/voice-agent' is busy",
+      "payment_sent": false,
+      "attempts": []
+    },
+    {
+      "job": "9bcbb247-c6c4-4516-a027-16200c91ffa3",
+      "created_at": "2026-12-09 16:35:17.752977",
+      "app": "live/voice-agent",
+      "mode": "session",
+      "state": "failed",
+      "failure_kind": "no_capacity",
+      "failure_status": null,
+      "failure_message": "every runner for 'live/voice-agent' is busy",
+      "payment_sent": false,
+      "attempts": []
+    },
+    {
+      "job": "4dcee99a-64d1-4131-a948-ee3b700c6379",
+      "created_at": "2026-12-09 16:35:58.936364",
+      "app": "live/voice-agent",
+      "mode": "session",
+      "state": "failed",
+      "failure_kind": "no_capacity",
+      "failure_status": null,
+      "failure_message": "every runner for 'live/voice-agent' is busy",
+      "payment_sent": false,
+      "attempts": []
+    }
+  ],
+  "image_jobs_of_the_drawing_turn": [
+    {
+      "job": "d0fb8ebf-502d-48a7-8c15-dc7a3d3b149b",
+      "created_at": "2026-12-09 16:33:40.829557",
+      "app": "text-to-image",
+      "mode": "immediate",
+      "state": "failed",
+      "failure_kind": "runner_rejected",
+      "failure_status": 400,
+      "failure_message": "HTTP 400 from <orchestrator>",
+      "payment_sent": true,
+      "attempts": [
+        {
+          "number": 1,
+          "outcome": "http",
+          "status_code": 400,
+          "payment_sent": 1
+        }
+      ]
+    },
+    {
+      "job": "2818d860-f7d1-43de-b143-6f0871b3f088",
+      "created_at": "2026-12-09 16:33:42.089664",
+      "app": "text-to-image",
+      "mode": "immediate",
+      "state": "succeeded",
+      "failure_kind": null,
+      "failure_status": null,
+      "failure_message": "",
+      "payment_sent": null,
+      "attempts": [
+        {
+          "number": 1,
+          "outcome": "succeeded",
+          "status_code": 200,
+          "payment_sent": 1
+        }
+      ]
+    }
+  ],
+  "about": "ISS-27: the engine's record of the run's seven sessions, read with ChatLPT stopped after one cost-sync cycle: owner's reads, another actor's, the open repeated, payment references, the Batteries rows the engine synced, Q7; then the session jobs refused before any attempt, and the image jobs"
+}

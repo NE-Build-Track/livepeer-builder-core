@@ -7,9 +7,13 @@
 >
 > **Amended on 18 November 2026** by the payment clearinghouse (D82 to D86). See [Amended on 18
 > November 2026](#amended-on-18-november-2026).
+>
+> **Built and merged** into `releases/m4` (#216, #224 to #227, #229, 2 to 8 December 2026), and run live on
+> 9 December 2026 ([the evidence](../../references/evidence/2026-12-09-iss-27-live-sessions.md)). The work
+> is recorded in [the exec plan](../../exec-plans/completed/iss-27-persistent-endpoints.md).
 
-**Status:** proposal for discussion, 29 October 2026. Nothing here is decided until it is locked; locked
-rules become decisions, numbered when they are locked.\
+**Status:** locked (D70), built, merged and run live. The proposal below, from "Decision proposed" on, is
+kept as it was locked: where a locked answer, the amendment or a later decision differs, that one wins.\
 **Tracker:** ISS-27 ([Network-Engineering-SPE#41](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/41)).
 Design input: John's [builder-core#73](https://github.com/NE-Build-Track/livepeer-builder-core/issues/73)
 (media outputs and realtime sessions), and the media work plan

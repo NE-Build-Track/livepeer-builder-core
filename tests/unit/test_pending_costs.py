@@ -8,10 +8,11 @@ cost class. Usage that arrives and matches takes a job off the list.
 """
 
 import logging
+from uuid import UUID
 
 import pytest
 
-from livepeer_builder import EngineSupply
+from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext, JobRequest
 from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import FixedClock, ScriptedStreamTransport
@@ -120,3 +121,62 @@ async def test_a_count_the_sync_could_not_take_is_unknown_and_logged(
     health = engine.health()
     assert (health.costs_pending_too_long, health.oldest_pending_cost_s) == (None, None)
     assert [r for r in caplog.records if getattr(r, "event", "") == "costs.pending_count_failed"]
+
+
+async def pending_with_one_session_matched(
+    engine: BuilderEngine, transport: ScriptedStreamTransport, page: list[dict[str, object]]
+) -> tuple[UUID, str]:
+    """A job that paid two sessions and ended, synced once: m-1's usage arrived and m-2's has not, so
+    its stored cost is ``pending``. Returns the job and the allocation that paid."""
+    await allot(engine, ALICE)
+    transport.steps = [transport.ok(manifest_ids=("m-1", "m-2"))]
+    done = (await engine.jobs.run(ALICE, JobRequest(app="example/echo"))).job
+    paid_by = (await engine.jobs.get(OPERATOR, done.id)).attempts[0].allocation_id
+    assert paid_by is not None
+    page.append(item("u-1", manifest_id="m-1", payment_session_id="s-1", allocation_id=paid_by))
+    await engine.costs.sync_once()
+    return done.id, paid_by
+
+
+async def evidence(store: SqlStore, job_id: UUID) -> tuple[int, str | None]:
+    """The job's evidence version and the status of its stored projection."""
+    found, stored = await store.job_for_projection(job_id), await store.get_projection(job_id)
+    assert found is not None
+    return found[1], None if stored is None else stored.status
+
+
+async def test_a_pending_job_is_projected_again_when_its_evidence_changes(
+    make_engine: EngineFactory, transport: ScriptedStreamTransport, store: SqlStore
+) -> None:
+    """A10: a new applied row on a matched session, and a match, each bump the job's evidence version,
+    and that is what puts the pending job back in the sync's projection."""
+    page: list[dict[str, object]] = []
+    engine = await make_engine(supply=EngineSupply(usage_source=batteries(page)))
+    job_id, paid_by = await pending_with_one_session_matched(engine, transport, page)
+    version, status = await evidence(store, job_id)
+    assert status == "pending"
+
+    page.append(item("u-2", manifest_id="m-1", payment_session_id="s-1", allocation_id=paid_by))  # a new row
+    assert (await engine.costs.sync_once()).jobs_updated == 1
+    moved, status = await evidence(store, job_id)
+    assert moved > version and status == "pending"  # m-2 is still waiting
+    assert (await engine.costs.for_job(ALICE, job_id)).fees.fee_eth == 1  # both of m-1's rows
+
+    page.append(item("u-3", manifest_id="m-2", payment_session_id="s-2", allocation_id=paid_by))  # a match
+    assert (await engine.costs.sync_once()).jobs_updated == 1
+    matched, status = await evidence(store, job_id)
+    assert matched > moved and status == "observed"
+
+
+async def test_a_sync_with_no_new_evidence_projects_no_pending_job_again(
+    make_engine: EngineFactory, transport: ScriptedStreamTransport, store: SqlStore
+) -> None:
+    """A10: a pending projection computed from the job's current evidence stands, like any other."""
+    page: list[dict[str, object]] = []
+    engine = await make_engine(supply=EngineSupply(usage_source=batteries(page)))
+    job_id, _ = await pending_with_one_session_matched(engine, transport, page)
+    before = await evidence(store, job_id)
+    assert before[1] == "pending"
+
+    assert (await engine.costs.sync_once()).jobs_updated == 0
+    assert await evidence(store, job_id) == before

@@ -125,15 +125,29 @@ async def test_the_first_and_the_last_time_utc_holds_are_still_read(
         assert (page.status_code, page.json()) == (200, [])
 
 
+@pytest.mark.parametrize("name", ["start", "end"])
+async def test_a_summary_bound_with_no_offset_is_422(
+    api: tuple[httpx.AsyncClient, dict[str, str]], name: str
+) -> None:
+    """T25: a client's local time without its zone would read as another instant, so the summary refuses
+    it, as ``before`` on ``GET /v1/jobs`` does (D59)."""
+    client, admin = api
+    answer = await client.get("/v1/costs/summary", params={name: "2026-01-01T00:00:00"}, headers=admin)
+    assert answer.status_code == 422, answer.text
+    assert answer.json()["code"] == "validation_failed"
+    (error,) = answer.json()["errors"]
+    assert (error["loc"], error["type"]) == (["query", name], "timezone_aware")
+
+
 @pytest.mark.parametrize(
     "written",
-    ["2026-01-01T02:00:00+02:00", "2026-01-01T00:00:00", "2026-01-01T00:00:00Z"],
-    ids=["+02:00", "no offset", "Z"],
+    ["2026-01-01T02:00:00+02:00", "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00Z"],
+    ids=["+02:00", "+00:00", "Z"],
 )
 async def test_a_summary_s_window_is_answered_in_utc_however_it_was_written(
     api: tuple[httpx.AsyncClient, dict[str, str]], written: str
 ) -> None:
-    """A time with no offset is read as UTC, as before; the answer now says so."""
+    """Every offset names one instant, and the answer says it in UTC."""
     client, admin = api
     window = {"start": written, "end": "2026-02-01T00:00:00+00:00"}
     summary = await client.get("/v1/costs/summary", params=window, headers=admin)

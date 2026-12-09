@@ -155,12 +155,12 @@ Four more sessions through the same `lpb serve`, between 17:35 and 17:40 UTC, on
 (persistent, capacity 1, priced per second), which serves `GET /sse` and `GET /health`. The script watched
 the orchestrator's own `/discovery` for the app's `capacity_used` beside the engine's session.
 
-| | SSE | No keepalive path | Keepalive `/health` | Keepalive, no caller traffic |
+| | SSE | No keepalive path | Keepalive `/health` | Keepalive, one request, then quiet |
 | --- | --- | --- | --- | --- |
 | Session | `a45bc159` | `32864a11` | `e33d37d6` | `f5255a1e` |
 | Opened with | no keepalive path, `idle_timeout_s` 30 | `idle_timeout_s` 120 | `idle_timeout_s` 120 | `idle_timeout_s` 30, `max_duration_s` 90 |
 | Caller's traffic | `GET {proxy_path}/sse`: 200 `text/event-stream` in 0.18 s, held open 45 s | one `GET /health`, then nothing for 45 s | the same | one `GET /health`, then nothing |
-| At the orchestrator | the slot used throughout | seen released 30.7 s into the quiet (`capacity_used` 0, read about once a second) | the slot used throughout | the slot used throughout |
+| At the orchestrator | the slot used throughout | seen released 30.7 s into the quiet (`capacity_used` 0) | the slot used throughout | the slot used throughout |
 | The engine, meanwhile | `open` at 40 s, past both idle limits | still `open` at 45 s | `open` | `open` |
 | Then | the owner's close: `closed` at 45.8 s | `GET /health` 404, passed on from the node; the owner's close: `closed`, its stop answered 404 (`sessions.stop_released`) | `GET /health` 200; the owner's close: `closed` at 48.6 s | `max_duration` at 90.2 s; the 30 s idle limit did not run |
 | Batteries | 2 rows | 2 rows | 2 rows | 2 rows |
@@ -178,9 +178,10 @@ the orchestrator's own `/discovery` for the app's `capacity_used` beside the eng
   `closed`. The keepalive's 404 ends a session; a forwarded request's 404 does not. That is for a later
   issue.
 - **A session the keepalive holds ends only at `max_duration_s`.** As D70 point 9 has it, the idle limit
-  does not run while the keepalive holds a session. With no caller traffic at all, the session ran its
-  full 90 seconds; at the default of 3,600 seconds it would run an hour. Whether that bound is right is a
-  question for D70, not a defect in ISS-27.
+  does not run while the keepalive holds a session. After one `GET /health` and no caller traffic since,
+  the session ran its full 90 seconds, and the 30-second idle limit did not run. At the default of 3,600
+  seconds it would run an hour. Whether that bound is right is a question for D70, not a defect in
+  ISS-27.
 
 ## Q7: one Batteries payment session for each manifest
 
@@ -318,7 +319,8 @@ no longer read.
 
 ## Limits
 
-- The REST run is two sessions from a script, one spoken turn each, not a client application.
+- The REST runs are scripts, not a client application: two sessions on `live/voice-agent` with one spoken
+  turn each, and four on `media/ffmpeg-live` for SSE and the keepalive (17:35 to 17:40 UTC).
 - HTTP through the proxy was used for a few requests per session. SSE through the proxy was held open live,
   but the runner sent no event, so events arriving chunk by chunk are shown only by
   `tests/unit/test_session_proxy_adapter.py`.

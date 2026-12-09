@@ -6,6 +6,7 @@ mean the signer and discovery are not the same node. Failure messages say which 
 
 from __future__ import annotations
 
+import re
 import runpy
 from dataclasses import replace
 from pathlib import Path
@@ -104,11 +105,16 @@ def _wired(
     release_tag: str | None = None,
     release_sha: str | None = None,
     release_ahead: int = 0,
+    behind: int = 0,
+    release_behind: int = 0,
 ) -> None:
     github.gets[f"/repos/{repo}"] = {"default_branch": branch}
     github.gets[f"/repos/{repo}/commits/{pin}"] = {"sha": pin}
     github.gets[f"/repos/{repo}/commits/{branch}"] = {"sha": head}
-    github.gets[f"/repos/{repo}/compare/{pin}...{head}"] = {"ahead_by": ahead}
+    github.gets[f"/repos/{repo}/compare/{pin}...{head}"] = {
+        "ahead_by": ahead,
+        "behind_by": behind,
+    }
     if release_tag is None:
         github.missing.add(f"/repos/{repo}/releases/latest")
         return
@@ -118,16 +124,31 @@ def _wired(
     }
     tag_sha = release_sha or head
     github.gets[f"/repos/{repo}/commits/{release_tag}"] = {"sha": tag_sha}
-    github.gets[f"/repos/{repo}/compare/{pin}...{tag_sha}"] = {"ahead_by": release_ahead}
+    github.gets[f"/repos/{repo}/compare/{pin}...{tag_sha}"] = {
+        "ahead_by": release_ahead,
+        "behind_by": release_behind,
+    }
 
 
 def test_the_workflow_compares_pins_daily_and_on_demand() -> None:
-    text = (ROOT / ".github" / "workflows" / "upstream.yml").read_text()
+    """Pull requests only report. The notifier checks out the pin ref and is not a pull_request job."""
+    report = (ROOT / ".github" / "workflows" / "upstream.yml").read_text()
+    notify = (ROOT / ".github" / "workflows" / "upstream-notify.yml").read_text()
     docs = (ROOT / "docs" / "references" / "upstream-baseline.md").read_text()
-    assert "cron:" in text
-    assert "workflow_dispatch:" in text
-    assert "scripts/check_upstream.py" in text
-    assert "UPSTREAM_GITHUB_TOKEN" in text
+    assert "pull_request:" in report
+    assert "schedule:" not in report
+    assert "workflow_dispatch:" not in report
+    assert "issues: write" not in report
+    assert "secrets.UPSTREAM_GITHUB_TOKEN" not in report
+    assert "permissions:\n  contents: read\n" in report
+    assert "scripts/check_upstream.py" in report
+    assert "cron:" in notify
+    assert "workflow_dispatch:" in notify
+    assert "pull_request:" not in notify
+    assert "issues: write" in notify
+    assert "secrets.UPSTREAM_GITHUB_TOKEN" in notify
+    assert "vars.UPSTREAM_PIN_REF || 'releases/m4'" in notify
+    assert "scripts/check_upstream.py" in notify
     assert CHECK["LABEL"] in docs
 
 
@@ -143,6 +164,36 @@ def test_the_checker_reads_the_sdk_node_and_batteries_pins() -> None:
     assert "go-livepeer" not in pins["node"].upstream.repo
     assert pins["batteries"].sha in compose
     assert pins["batteries"].upstream.repo == "livepeer/clearinghouse-batteries"
+
+
+def test_the_clearinghouse_stack_builds_the_watched_pins() -> None:
+    """A clearinghouse-only SHA or image-tag bump must fail here, not only in the dev stack."""
+    pins = {pin.upstream.key: pin for pin in CHECK["load_pins"](ROOT)}
+    house = (ROOT / "deploy" / "clearinghouse" / "compose.yaml").read_text()
+    node = pins["node"].sha
+    batteries = pins["batteries"].sha
+    node_shas = set(re.findall(r"https://github.com/livepeer/node\.git#([0-9a-f]{7,40})", house))
+    battery_shas = set(
+        re.findall(
+            r"https://github.com/livepeer/clearinghouse-batteries\.git#([0-9a-f]{7,40})",
+            house,
+        )
+    )
+    assert node_shas == {node}, (
+        "deploy/clearinghouse/compose.yaml node build.context SHAs must match "
+        f"deploy/dev-stack/compose.yaml ({node}), found {sorted(node_shas)}"
+    )
+    assert battery_shas == {batteries}, (
+        "deploy/clearinghouse/compose.yaml Batteries build.context SHAs must match "
+        f"deploy/dev-stack/compose.yaml ({batteries}), found {sorted(battery_shas)}"
+    )
+    assert f"node:{node[:7]}" in house, (
+        f"deploy/clearinghouse/compose.yaml node: image tag must be the dev-stack pin prefix node:{node[:7]}"
+    )
+    assert f"batteries:{batteries[:7]}" in house, (
+        "deploy/clearinghouse/compose.yaml batteries: image tag must be the dev-stack pin prefix "
+        f"batteries:{batteries[:7]}"
+    )
 
 
 def test_compose_image_tags_are_the_git_sha_prefix() -> None:
@@ -206,11 +257,17 @@ def test_an_older_release_is_not_an_update() -> None:
         release_tag="v1.0.0",
         release_sha="44df06157fcdb864e37d971e8caba86b2a7dc92e",
         release_ahead=0,
+        release_behind=12,
     )
     report = CHECK["probe"](github, pin)
     assert not report.has_update
     assert report.release is not None
     assert report.release.ahead == 0
+    assert report.release.behind == 12
+    assert "release=none" in report.fingerprint
+    body = CHECK["issue_body"](report)
+    assert "12 commit(s) behind the pin" in body
+    assert "0 commit(s) ahead" not in body
 
 
 def test_issue_body_names_the_pin_the_new_sha_and_the_compare_url() -> None:
@@ -351,6 +408,42 @@ def test_partial_pin_bump_and_release_retag_refresh_the_same_tracker() -> None:
     assert notify(github, repo, [retagged]) == ["reopened #1 for livepeer/node"]
     assert github.issues[0]["state"] == "open"
     assert "[v2]" in github.issues[0]["body"]
+
+
+def test_a_new_tag_behind_the_pin_does_not_reopen_a_dismissed_tracker() -> None:
+    github = FakeGitHub()
+    pin = _pin("sdk", "7dc2a072e618fc526741ad22642e6034836edcc9")
+    head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    _wired(
+        github,
+        pin.upstream.repo,
+        pin.sha,
+        head=head,
+        ahead=2,
+        release_tag="v1.0.0",
+        release_sha="44df06157fcdb864e37d971e8caba86b2a7dc92e",
+        release_ahead=0,
+        release_behind=12,
+    )
+    report = CHECK["probe"](github, pin)
+    assert report.has_update
+    assert "44df061" not in report.fingerprint
+    repo = "owner/project"
+    assert CHECK["notify"](github, repo, [report]) == ["opened #1 for livepeer/livepeer-python-gateway"]
+    github.issues[0]["state"] = "closed"
+    retagged = replace(
+        report,
+        release=replace(
+            report.release,
+            sha="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            label="v1.0.1",
+            ahead=0,
+            behind=20,
+        ),
+    )
+    assert retagged.fingerprint == report.fingerprint
+    assert CHECK["notify"](github, repo, [retagged]) == ["unchanged #1 for livepeer/livepeer-python-gateway"]
+    assert github.issues[0]["state"] == "closed"
 
 
 def test_release_only_notification_links_to_its_commits() -> None:

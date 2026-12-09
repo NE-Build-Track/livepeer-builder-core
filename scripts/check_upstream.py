@@ -108,6 +108,7 @@ class Ref:
     ahead: int
     label: str
     url: str
+    behind: int = 0
 
 
 @dataclass(frozen=True)
@@ -129,7 +130,11 @@ class Report:
 
     @property
     def fingerprint(self) -> str:
-        release = f"{self.release.sha}@{self.release.label}" if self.release else "none"
+        # A release that is not ahead of the pin is not part of the comparison. A new tag
+        # that is still behind the pin must not reopen a dismissed tracker.
+        release = "none"
+        if self.release is not None and self.release.ahead > 0:
+            release = f"{self.release.sha}@{self.release.label}"
         return f"pin={self.pin.sha}|head={self.head.sha}|release={release}"
 
 
@@ -245,9 +250,22 @@ def _ref(
     return Ref(
         sha=target_sha,
         ahead=int(compare["ahead_by"]),
+        behind=int(compare["behind_by"]),
         label=label,
         url=url,
     )
+
+
+def _distance(ref: Ref) -> str:
+    """How a ref sits relative to the pin. A ref behind the pin is not "0 commits ahead"."""
+    parts: list[str] = []
+    if ref.ahead > 0:
+        parts.append(f"{ref.ahead} commit(s) ahead")
+    if ref.behind > 0:
+        parts.append(f"{ref.behind} commit(s) behind")
+    if not parts:
+        return "the same commit as the pin"
+    return " and ".join(parts) + " the pin"
 
 
 def probe(github: GitHub, pin: Pin) -> Report:
@@ -307,7 +325,7 @@ def issue_body(report: Report) -> str:
     release_row = "_none_"
     if report.release is not None:
         rel = report.release
-        release_row = f"[{rel.label}]({rel.url}) `{rel.sha}` ({rel.ahead} commit(s) ahead of the pin)"
+        release_row = f"[{rel.label}]({rel.url}) `{rel.sha}` ({_distance(rel)})"
     return "\n".join(
         [
             MARKER.format(repo=report.repo),
@@ -319,7 +337,7 @@ def issue_body(report: Report) -> str:
             f"- **Why it is pinned this way:** {pin.upstream.why}",
             f"- **Current pin:** `{pin.sha}`",
             f"- **Default branch (`{report.default_branch}`):** [`{report.head.sha}`]({report.head.url})"
-            f" ({report.head.ahead} commit(s) ahead)",
+            f" ({_distance(report.head)})",
             f"- **Latest release:** {release_row}",
             f"- **Compare:** {compare_url(report)}",
             "",
@@ -463,9 +481,13 @@ def render(reports: Sequence[Report], actions: Sequence[str] | None = None) -> s
         "| --- | --- | --- | ---: | --- | --- |",
     ]
     for report in reports:
-        release = report.release.label if report.release else "—"
-        if report.release is not None and report.release.ahead > 0:
-            release += f" (+{report.release.ahead})"
+        release = "—"
+        if report.release is not None:
+            release = report.release.label
+            if report.release.ahead > 0:
+                release += f" (+{report.release.ahead})"
+            elif report.release.behind > 0:
+                release += f" ({report.release.behind} behind)"
         lines.append(
             "| "
             + " | ".join(

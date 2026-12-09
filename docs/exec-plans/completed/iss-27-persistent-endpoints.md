@@ -208,7 +208,10 @@ From ISS-27, as amended on 13 November 2026.
   revisions cannot share a number. The chain is 0020, 0021 (`relay`), 0022 (`released`); ISS-28's head
   pins and its downgrade target (0021) follow it.
 - **9 December 2026, Q7's fallback is not built (the live evidence).** D70 point 7 kept a matching fallback
-  in reserve, for a manifest that Batteries splits across payment sessions. No live run split one: each
-  manifest had one payment session, and the engine's figure equals Batteries' rows once the sync has read
-  them. The fallback stays unbuilt until a run shows a split. Source: [the
+  in reserve, for a manifest that Batteries splits across payment sessions. No run whose mapping was read
+  split one: each of those manifests had one payment session (the seven ChatLPT sessions, the two REST
+  voice sessions, and secondary runs 1 and 3, whose ledgers are in the record), and the engine's figure
+  equals Batteries' rows once the sync has read them. The four SSE and keepalive sessions recorded only
+  their row counts, so they show no mapping. The fallback stays unbuilt until a run shows a split.
+  Source: [the
   evidence](../../references/evidence/2026-12-09-iss-27-live-sessions.md#q7-one-batteries-payment-session-for-each-manifest).

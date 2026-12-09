@@ -2,8 +2,8 @@
 
 ## Status
 
-- **Owners:** John builds and answered Q1 and Q2 on 8 December 2026. Mike reviews. Josh reviews engine
-  code.
+- **Owners:** John builds and answered Q1 and Q2 on 8 December 2026. The reviewer is not decided yet
+  (probably Mike).
 - **Ticket:** none yet. The findings come from a read-only analysis of the full repository at
   `releases/m4` (`012a5e64`): five readers, each on one area (the HTTP and auth boundary, money, the
   store, job execution, and code that could go). A second reviewer re-checked A1 to A20 and reproduced

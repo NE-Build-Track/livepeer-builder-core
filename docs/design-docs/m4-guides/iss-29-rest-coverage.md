@@ -192,7 +192,9 @@ Error model
 [x] an unmapped EngineError is 500 code=internal with a generic message, no exception text
 [x] JobFailed carries code=job_failed and kind; not_provisioned stays 402
 [x] a passed-through Batteries 409 says code=provider_rejected
-[x] the OpenAPI spec declares ErrorBody on every operation
+[=] the OpenAPI spec declares ProblemBody, not ErrorBody (D72), for every operation's 4XX and 5XX;
+    GET /readyz's 503 and a streamed POST /v1/jobs's runner body are the exceptions engine.md names
+    (test_the_published_schema_declares_the_problem_on_every_operation)
 Coverage and shared behavior
 [x] every OpenAPI operation has a rest.md row and every facade member a row or a reason
 [x] the facade contract cases pass on the REST side (journey, failures, streams read to their end, repeats)

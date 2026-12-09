@@ -1,6 +1,6 @@
 # livepeer/node signer (as relied on by the engine)
 
-Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4` / v1.0.7, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). Since `f970be6` the signer takes the orchestrator's identity from `TicketParams.Recipient` and ignores `OrchestratorInfo.Address`; payment state and the `orch_address` in events are the recipient. Source: `signer/service.go`, `signer/events.go`, `docs/http-api.md`,
+Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4`, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). Since `f970be6` the signer takes the orchestrator's identity from `TicketParams.Recipient` and ignores `OrchestratorInfo.Address`; payment state and the `orch_address` in events are the recipient. Source: `signer/service.go`, `signer/events.go`, `docs/http-api.md`,
 `docs/signer.md`.
 
 - **Authorization webhook:** before signing, the signer POSTs `{headers, state}` to the configured
@@ -15,7 +15,7 @@ Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4` / 
 - **ManifestID:** an empty `ManifestID` defaults to `OrchestratorInfo.Auth.SessionID`; any other value must
   equal it, or the signer answers 400 `manifest ID does not match payment params` (`service.go:371`).
   The caller supplies both, and the signer doesn't verify them against the orchestrator (D20, T13).
-- **Chain observer (since v1.0.7, node #38 to #43):** the signer keeps the chain state a payment needs
+- **Chain observer (node #38 to #43):** the signer keeps the chain state a payment needs
   in memory: the block, the round and its block hash, the ticket validity period, and each known
   payer's deposit and reserve. A background task refreshes it every 5 seconds and treats it as expired
   after 30 seconds without a refresh; both are fixed in `eth/payment_observer.go`, and no flag or config
@@ -38,9 +38,24 @@ Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4` / 
   requests (about 480,000 a day), most of them one `eth_getBlockByNumber` per Arbitrum block; the
   first payment to an orchestrator added 2 foreground requests
   (`livepeer_rpc_work_total{work="foreground",kind="transport"}` on the metrics port). When the signer has no usable observation (the RPC provider is
-  down or lags by 30 seconds, L1 progress stalls for 60 seconds on Arbitrum, or four first reads of a new payer and orchestrator pair are already running), signing fails
+  down or lags by 30 seconds, or L1 progress stalls for 60 seconds on Arbitrum), signing fails
   400 `payer funds unavailable`, as it did before when a direct read failed, and `/readyz` on the
   metrics port answers 503.
+- **Readiness under payment load (#170):** a green `/readyz` does not rule out payment failures. The
+  observer reads the chain for at most four payer and orchestrator pairs at once that have no valid
+  cached answer (`payerReadLimit` in `eth/senderwatcher.go`), so when many new orchestrators are paid
+  together a fifth such pair fails 400 `payer funds unavailable`. The probe asks only about the
+  signer's own pair, and a valid cached answer is returned before the limit is checked, so saturation
+  turns `/readyz` 503 only when that pair itself needs a read while four are running. A 503 can also
+  mean no usable observation (the bullet above), so it is not by itself evidence that the limit was
+  hit. The probe keeps its pair cached when it runs more often than every 10 minutes (`payerIdle`); how
+  a refresh invalidates or prunes cached answers is in `senderInfo`, `payerChanges` and `prunePayers`
+  at the pin. Watch for 400 `payer funds unavailable` from `/generate-live-payment` in the signer's
+  log. The engine stores that attempt's session `unpaid` ([payments.md](../contracts/payments.md)) and
+  today counts it as an unpaid `payment_refused`, so it tries the next runner in selection order
+  ([engine.md](../contracts/engine.md#behavior-the-contract-fixes)), including later runners of that
+  orchestrator. Those are the same pair that just missed. A different orchestrator is a new pair, and
+  during a burst it is usually uncached too. Each attempt counts against `max_attempts` (#263).
 - **At a clearinghouse (#166):** the signer is published, and each enterprise's engine calls it itself,
   with an allocation's own key as the bearer. The clearinghouse's engine is not in that path, so the
   authorization webhook is the only check at signing and stays configured (D85 point 1, as amended on 19

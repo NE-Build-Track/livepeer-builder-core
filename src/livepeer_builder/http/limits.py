@@ -30,6 +30,16 @@ def refusal(exc: RequestTooLarge) -> JSONResponse:
     return JSONResponse(refused.body, status_code=413, media_type=PROBLEM_CONTENT_TYPE)
 
 
+def _route_path(scope: Scope) -> str:
+    """The path below a mount: a ``Mount`` leaves its prefix on ``path`` and puts it in ``root_path``.
+    The rule of Starlette's private ``get_route_path``, kept here so a Starlette upgrade cannot move it."""
+    path: str = scope["path"]
+    root: str = scope.get("root_path", "")
+    if root and (path == root or path.startswith(f"{root}/")):
+        return path[len(root) :]
+    return path
+
+
 class RequestSizeLimit:
     def __init__(self, app: ASGIApp, *, max_bytes: int, prefix: str = "/v1/") -> None:
         self.app = app
@@ -37,7 +47,7 @@ class RequestSizeLimit:
         self.prefix = prefix
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope["path"].startswith(self.prefix):
+        if scope["type"] != "http" or not _route_path(scope).startswith(self.prefix):
             await self.app(scope, receive, send)
             return
         declared = dict(scope["headers"]).get(b"content-length")

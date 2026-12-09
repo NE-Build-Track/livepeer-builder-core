@@ -5,13 +5,13 @@ part of CI. Its engine is in the `both` role, the default: self-hosted payments,
 one listener. A payment clearinghouse and an enterprise that uses it are the two projects beside this
 one ([../README.md](../README.md)); there the upstream program this stack calls `clearinghouse` is the
 service `batteries`, and "payment clearinghouse" means the engine in its `clearinghouse` role. **Orchestrators and runners are assumed to exist on the network**, so the stack runs the
-payment side, node's discovery and the engine:
+payment side, discovery and the engine:
 
 | Service | What it is |
 | --- | --- |
 | `clearinghouse` | Clearinghouse Batteries `3ce0471` (v0.0.3 and three commits: Go 1.27.4 and a klauspost/compress fix): authorization webhook, management API, embedded Kafka, accounting |
 | `signer` | livepeer/node `cafa3ce` remote signer (v1.0.11). It only signs payments |
-| `discovery` | livepeer/node's `livepeer-discovery` from that same commit, static mode, on `127.0.0.1:8939`. The list is `config/discovery.toml`. The engine still only reads `GET /discovery` ([contract](../../docs/contracts/discovery.md)) |
+| `discovery` | [livepeer-onchain-discovery](https://github.com/NE-Build-Track/livepeer-onchain-discovery), on `127.0.0.1:8939`: the active orchestrators registered in the AI Service Registry on Arbitrum, and `controlcenter-api.livepeer.live`'s aggregate as an addendum. An address a chain source published is served from the chain; the aggregate fills in the rest. It serves livepeer/node's `GET /discovery`, which is all the engine reads ([contract](../../docs/contracts/discovery.md)) |
 | `engine` | This repository, built from the checkout and served with `lpb serve` on `127.0.0.1:8080`. It reads runners from discovery (`LPB_DISCOVERY_URL`) |
 
 Upstream sources are built from the pinned commits
@@ -23,13 +23,13 @@ SDK, and opens one `upstream-update` issue per branch and dependency that has mo
 ## Prerequisites
 
 - A **payer keystore** whose account has a funded TicketBroker deposit and reserve on Arbitrum One.
-- An **Arbitrum One RPC URL**. It may contain an API key; it lives only in `secrets/rpc-url`.
-- The orchestrators to use, listed in `config/discovery.toml`. Discovery collects each listed URL:
-  it GETs `<base>/discovery` at startup and every `RefreshInterval`, and it verifies TLS with the
-  system trust store. A runner without `observed_at`, or one stamped more than 30 seconds ahead, is
-  dropped, and a TLS failure never enters the catalog. `/readyz` on the metrics port is ready when
-  the process listens; it does not report an empty inventory. The engine still refuses an untrusted
-  certificate when it calls a runner.
+- An **Arbitrum One RPC URL**. It may contain an API key; it lives only in `secrets/rpc-url`. The
+  signer and discovery both read it.
+- No orchestrator list. Discovery reads the chain's registrations hourly and GETs each source's
+  `/discovery` every 30 seconds, through livepeer/node's collector: TLS is verified with the system
+  trust store, and a runner without `observed_at`, or one stamped more than 30 seconds ahead, is
+  dropped. The combined document is about 1.5 MB (9 December), under node's 3 MiB limit. The engine
+  still refuses an untrusted certificate when it calls a runner.
 
 ## Start
 
@@ -47,8 +47,9 @@ docker compose up -d discovery
 ```
 
 Check the signer: `docker compose exec clearinghouse curl -s http://127.0.0.1:8938/readyz` (it checks
-chain funds and price policy). Check discovery: `curl -s http://127.0.0.1:8939/discovery` (the runners
-the engine sees). Readiness is on the metrics port, `127.0.0.1:8940/readyz`, which is not published.
+chain funds and price policy). Check discovery: `curl -s http://127.0.0.1:8939/readyz` (503 until the
+chain is read and every source probed once; `orchestrators` and `serving` count them) and
+`curl -s http://127.0.0.1:8939/discovery` (the runners the engine sees).
 
 ## Use
 

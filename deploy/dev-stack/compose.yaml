@@ -1,8 +1,8 @@
 # livepeer-builder dev stack. Optional; not part of CI. See README.md.
 #
 # Batteries (embedded Kafka) + livepeer/node remote signer + the discovery service + the engine.
-# Orchestrators are assumed to exist on the network: discovery is livepeer/node's
-# livepeer-discovery in static mode (config/discovery.toml), and the signer only signs payments.
+# Orchestrators are assumed to exist on the network: discovery is livepeer-onchain-discovery, the
+# orchestrators registered on Arbitrum plus controlcenter's aggregate, and the signer only signs payments.
 # Upstream sources are pinned to the commits in docs/references/upstream-baseline.md.
 name: livepeer-builder-dev
 
@@ -39,15 +39,20 @@ services:
       clearinghouse:
         condition: service_healthy
 
-  discovery:  # livepeer/node's stock discovery, static mode. Same image as the signer.
-    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/node:cafa3ce
+  # The chain's orchestrators, and controlcenter's aggregate as an addendum: it lists orchestrators whose
+  # own /discovery does not answer, and an address a chain source published is served from the chain.
+  discovery:
+    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/onchain-discovery:9f2b579
     build:
-      context: https://github.com/livepeer/node.git#cafa3cee13d98e183ffeae27e10c2f31a75547cf
-      dockerfile: docker/Dockerfile
-    entrypoint: ["/usr/local/bin/livepeer-discovery"]
-    command: [--config, /etc/livepeer/discovery.toml]
+      context: https://github.com/NE-Build-Track/livepeer-onchain-discovery.git#9f2b57965053c56ec04eecacce6edc528f90fc60
+    user: "0:0"  # dev only: reads the bind-mounted, owner-only secrets/rpc-url
+    command:
+      - --listen=0.0.0.0:8939
+      - --rpc-url-file=/run/secrets/rpc-url
+      - --refresh-interval=30s  # a runner's stamp ages here before the engine reads it
+      - --addendum=https://controlcenter-api.livepeer.live
     volumes:
-      - ./config/discovery.toml:/etc/livepeer/discovery.toml:ro
+      - ./secrets/rpc-url:/run/secrets/rpc-url:ro
     ports: ["127.0.0.1:8939:8939"]
 
   engine:

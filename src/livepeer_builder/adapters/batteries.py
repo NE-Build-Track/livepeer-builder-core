@@ -2,8 +2,8 @@
 
 With ``batteries_records.py``, which reads one grant, allocation or new key, ``batteries_usage_rows.py``,
 which reads one usage item, and ``batteries_escrow.py``, which reads the escrow report, the only modules
-that know the Batteries wire format. Baseline: livepeer/clearinghouse-batteries
-v0.0.3, ``03bc9fb`` (docs/references/upstream-baseline.md). Every route needs the least-privilege
+that know the Batteries wire format. Baseline: livepeer/clearinghouse-batteries ``3ce0471``, v0.0.3
+and three commits (docs/references/upstream-baseline.md). Every route needs the least-privilege
 management credential in ``Livepeer-Clearinghouse-Token``. It may ``grants.fund`` any grant the engine
 names. It has no ``grants.*``: creating, reading and pausing a grant use the grants credential
 (``LPB_BATTERIES_GRANTS_TOKEN``). Batteries' ``grant_id`` is the engine's ``tenant_id`` (D83).

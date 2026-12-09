@@ -9,8 +9,8 @@ payment side, node's discovery and the engine:
 
 | Service | What it is |
 | --- | --- |
-| `clearinghouse` | Clearinghouse Batteries v0.0.3 (`03bc9fb`): authorization webhook, management API, embedded Kafka, accounting |
-| `signer` | livepeer/node `889d0fa` remote signer (v1.0.10). It only signs payments |
+| `clearinghouse` | Clearinghouse Batteries `3ce0471` (v0.0.3 and three commits: Go 1.27.4 and a klauspost/compress fix): authorization webhook, management API, embedded Kafka, accounting |
+| `signer` | livepeer/node `cafa3ce` remote signer (v1.0.11). It only signs payments |
 | `discovery` | livepeer/node's `livepeer-discovery` from that same commit, static mode, on `127.0.0.1:8939`. The list is `config/discovery.toml`. The engine still only reads `GET /discovery` ([contract](../../docs/contracts/discovery.md)) |
 | `engine` | This repository, built from the checkout and served with `lpb serve` on `127.0.0.1:8080`. It reads runners from discovery (`LPB_DISCOVERY_URL`) |
 

@@ -51,6 +51,8 @@ def test_each_kind_of_content_is_its_own_block() -> None:
 def test_a_json_answer_that_does_not_parse_has_no_data() -> None:
     broken = job_result(result(b"{not json", "application/problem+json"), 1024, kept=False)
     assert broken.structured_content is not None and broken.structured_content["data"] is None
+    nested = job_result(result(b"[" * 20_000 + b"]" * 20_000, "application/json"), 1 << 20, kept=False)
+    assert nested.structured_content is not None and nested.structured_content["data"] is None
     parsed = job_result(result(b'{"n": 1}', "application/json"), 1024, kept=False)
     assert parsed.structured_content is not None and parsed.structured_content["data"] == {"n": 1}
 

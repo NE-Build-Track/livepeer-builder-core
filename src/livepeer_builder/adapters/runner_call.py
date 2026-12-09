@@ -323,7 +323,7 @@ class PaidRequest:
         if not whole:  # only its start was read: it is not parsed, and nothing is signed
             message = f"payment challenge from {self.url} is over {CHALLENGE_LIMIT} bytes"
             raise self._events.error("http", message, status_code=402)
-        with contextlib.suppress(json.JSONDecodeError):
+        with contextlib.suppress(json.JSONDecodeError, RecursionError):  # nested past what the decoder reads
             data = json.loads(body)
             if isinstance(data, dict):
                 fields = {key: data.get(key) for key in ("payment_params", "manifest_id", "payment_url")}

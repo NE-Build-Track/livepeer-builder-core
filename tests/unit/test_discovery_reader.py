@@ -2,9 +2,10 @@
 
 The reader takes the fields the engine stores; it does not validate node's schema. These tests anchor it
 to the node commit ``docs/references/upstream-baseline.md`` records: ``node_discovery_eee09c4.json`` is
-what ``eee09c4`` (v1.0.7) served at ``/discovery`` for ai1 and xodeapp on 18 November. The pin is now
-``889d0fa`` (v1.0.10), whose ``discovery/`` and ``go.mod`` are unchanged from ``eee09c4``, so the file still
-stands. When a pin changes ``discovery/``, capture that file again and keep these tests green.
+what ``eee09c4`` (v1.0.7) served at ``/discovery`` for ai1 and xodeapp on 18 November, and
+``node_discovery_cafa3ce.json`` what the pin, ``cafa3ce`` (v1.0.11), served for the same list on 9 December.
+xodeapp did not answer that day, so the older file keeps its runners in the test. When a pin changes
+``discovery/``, capture that file again and keep these tests green.
 """
 
 import json
@@ -19,7 +20,10 @@ from livepeer_builder.adapters.runner_call import PaidRequest
 from livepeer_builder.contracts import Runner
 from livepeer_builder.errors import RunnerCallError
 
-_NODE_DOCUMENT = Path(__file__).with_name("node_discovery_eee09c4.json").read_text()
+_NODE_DOCUMENTS = {
+    name: (Path(__file__).with_name(f"node_discovery_{name}.json").read_text(), count)
+    for name, count in (("eee09c4", 26), ("cafa3ce", 21))
+}
 _RUNNER = '{"url":"https://orch.example/app","app":"example","observed_at":"2026-10-22T18:05:00.123+01:00"}'
 _METADATA = '[{"nodes":[{"url":"https://orch.example","queried_at":"2026-10-22T18:05:00Z"}]}]'
 
@@ -36,13 +40,14 @@ def _skips_its_only_record(body: str) -> bool:
     return True
 
 
-def test_every_runner_node_serves_is_read_with_its_exact_price() -> None:
-    document = json.loads(_NODE_DOCUMENT, parse_float=Decimal, parse_int=Decimal)
+@pytest.mark.parametrize(("text", "count"), _NODE_DOCUMENTS.values(), ids=_NODE_DOCUMENTS.keys())
+def test_every_runner_node_serves_is_read_with_its_exact_price(text: str, count: int) -> None:
+    document = json.loads(text, parse_float=Decimal, parse_int=Decimal)
     served = [
         (entry["address"], runner) for entry in document if "address" in entry for runner in entry["runners"]
     ]
-    read = read_inventory(_NODE_DOCUMENT)
-    assert len(read) == len(served) == 26
+    read = read_inventory(text)
+    assert len(read) == len(served) == count
     for runner, (address, raw) in zip(read, served, strict=True):
         # The dump uses the same host for address and every runner URL, so the address is kept.
         assert (runner.url, runner.app, runner.orchestrator_url) == (raw["url"], raw["app"], address)
@@ -222,6 +227,58 @@ def test_what_the_reader_makes_of_the_wrong_fields_it_keeps_a_runner_with() -> N
     assert read("optional field case (v)").mode is None
     price = read("null price").price_info
     assert price is not None and price.price is None
+
+
+def _claimed_by(orchestrator: str) -> str:
+    return _envelope(_RUNNER).replace('","runners"', '","orchestrator":' + orchestrator + ',"runners"', 1)
+
+
+def _with_openapi(link: str) -> str:
+    return _with('"openapi_url":' + json.dumps(link))
+
+
+# Cases livepeer/node added by v1.0.11 (cafa3ce), by its own names, as above. An entry may name its
+# orchestrator's Ethereum address (node #123) and a runner its OpenAPI document (node #128). The reader
+# reads neither. Node keeps the entry when the address is malformed and drops only that field, so the two
+# agree there; node drops a runner whose openapi_url is not a URL it can call, and the reader keeps it.
+_V1011_SAME = {
+    "Ethereum address": _claimed_by('"0x111111111111111111111111111111111111AbCd"'),
+    "short Ethereum address": _claimed_by('"0x1111"'),
+    "non-string Ethereum address": _claimed_by("1234"),
+    "OpenAPI URL": _with_openapi("https://docs.example/openapi.json?version=2"),
+    "missing OpenAPI URL": _with('"openapi_url":null'),
+    "empty OpenAPI URL": _with('"openapi_url":""'),
+}
+_V1011_KEPT_THOUGH_NODE_REJECTS = {
+    "relative OpenAPI URL": _with_openapi("/openapi.json"),
+    "OpenAPI URL with space in host": _with_openapi("https://docs example/openapi.json"),
+    "OpenAPI URL with invalid escape": _with_openapi("https://docs.example/%zz"),
+    "OpenAPI URL with invalid port": _with_openapi("https://docs.example:bad/openapi.json"),
+    "OpenAPI URL case (v)": _with('"OpenAPI_URL":"https://docs.example/openapi.json"'),
+    "OpenAPI URL number (v)": _with('"openapi_url":1'),
+    "OpenAPI URL scheme (v)": _with_openapi("file:///openapi.json"),
+}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [*_V1011_SAME.values(), *_V1011_KEPT_THOUGH_NODE_REJECTS.values()],
+    ids=[*_V1011_SAME.keys(), *_V1011_KEPT_THOUGH_NODE_REJECTS.keys()],
+)
+def test_node_v1_0_11_fields_the_reader_does_not_read_keep_the_runner(body: str) -> None:
+    (runner,) = read_inventory(body)
+    assert (runner.url, runner.app, runner.orchestrator_url) == (
+        "https://orch.example/app",
+        "example",
+        "https://orch.example/deployment",
+    )
+
+
+def test_an_address_with_an_empty_fragment_is_skipped_though_node_v1_0_11_keeps_it() -> None:
+    """Node's "empty address fragment" case: its decoder trims the ``#`` (node #122), so behind its
+    livepeer-discovery the engine reads the address without it. Read from a source that keeps the ``#``,
+    the entry is skipped."""
+    assert _skips_its_only_record(_envelope(_RUNNER, "https://orch.example/deployment%23#"))
 
 
 @pytest.mark.parametrize("body", ["[]", _METADATA, '[{"nodes":[],"runners":[]}]'])

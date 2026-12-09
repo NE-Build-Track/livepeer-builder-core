@@ -16,7 +16,10 @@
   stack, after ISS-27's P1, so that ISS-28 and ISS-29 change the error mapping in one place. The MCP
   server itself (slices 2 and 3) comes after ISS-29. The spike of 4 and 18 November
   (`tasks/mz/iss-30-mcp-spike`) is the source of each slice.
-- **Progress:** slice 1 of 3 (the shared error description) is built.
+- **Progress:** **done.** Slices 1 to 4 are merged into `releases/m4`. The interoperability evidence is
+  [the 9 December page](../../references/evidence/2026-12-09-iss-30-mcp-claude-code.md): Claude Code with
+  an `lpk_` key and through the dev stack's Keycloak, each running `text-to-image` and reading its cost.
+  The Keycloak overlay is [#265](https://github.com/NE-Build-Track/livepeer-builder-core/pull/265).
 
 ## Goal
 
@@ -29,9 +32,9 @@ same status and code on both adapters.
 
 From ISS-30, as amended on 13 and 18 November 2026.
 
-- [ ] Provide discovery, rates, invocation, status and results, and usage and cost tools, using the
+- [x] Provide discovery, rates, invocation, status and results, and usage and cost tools, using the
   configured authentication adapter and the same core authorization and semantics as REST.
-- [ ] Verify interoperability with the pinned client and access configuration (D73 point 7: the SDK's
+- [x] Verify interoperability with the pinned client and access configuration (D73 point 7: the SDK's
   client in CI, Claude Code for the evidence). No universal OAuth or API-key path is imposed on
   enterprises, and MCP progress is not inference streaming.
 
@@ -56,14 +59,25 @@ From ISS-30, as amended on 13 and 18 November 2026.
   `/.well-known/oauth-protected-resource{LPB_MCP_PATH}` (`mcp_server/metadata.py`), MCP's 401 adds
   `resource_metadata`, and the JWT authenticator takes a token for that resource on the MCP path alone and
   REST's audiences elsewhere (Q2's proposal). Shown by `tests/unit/test_mcp_resource.py`.
-- [ ] The interoperability evidence with the pinned host (Claude Code, D73 point 7): it needs a dev stack
-  with an identity provider.
+- [x] **9 December 2026, the interoperability evidence.** Claude Code 2.1.340, an `lpk_` key session and
+  an OAuth session through the dev stack's Keycloak. `blueclaw/chat/qwen3.8-27b` was not advertised, and
+  the chat app that was bills per token, which the engine refuses before it signs. Each session ran
+  `text-to-image` (fixed $0.02) and `get_job_cost` returned `observed`. The runner's first paid request
+  is HTTP 400 and is charged, then the same request is drawn
+  ([the page](../../references/evidence/2026-12-09-iss-30-mcp-claude-code.md)).
 - [x] **2 December 2026, slice 4: the tools D73 adds.** `whoami` and `cancel_job` (D73 point 1, from
   ISS-29 and ISS-26); `list_offerings` answers short rows, filtered by a part of the app's name or a mode,
   with the count of matches, and `describe_offering(app)` gives one app's offerings in full, as REST lists
   them. Shown by `tests/unit/test_mcp.py`.
 
 ## Decision log
+
+- **9 December 2026, the issuer on the dev stack.** Claude Code sends a token request over http only to
+  `localhost`, `127.0.0.1` or `::1`, so the overlay's issuer is `http://localhost:8190/realms/livepeer`
+  and `LPB_JWT_JWKS_URL` points at the `keycloak.localhost` alias. The tool scopes are optional, because
+  Keycloak rejects an authorization request that names a default scope, and alice and bob hold
+  `offline_access` so the host can refresh. The paid evidence used `text-to-image`, because the
+  representative chat app was not in the catalog. Source: the evidence run, for Mike's review.
 
 - **8 December 2026, slice 3, which audience.** The JWT adapter chooses the MCP resource or REST's
   audiences by the endpoint the engine routed the request to, which the MCP gate names on the

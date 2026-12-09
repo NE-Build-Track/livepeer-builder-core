@@ -41,31 +41,18 @@ Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4` / 
   down or lags by 30 seconds, or L1 progress stalls for 60 seconds on Arbitrum), signing fails
   400 `payer funds unavailable`, as it did before when a direct read failed, and `/readyz` on the
   metrics port answers 503.
-- **Readiness under payment load (#170):** the observer reads the chain for at most four payer and
-  orchestrator pairs at once (`payerReadLimit` in `eth/senderwatcher.go`): pairs with no valid cached
-  answer, either never read or invalidated since. A payment for a fifth such pair fails the same 400
-  `payer funds unavailable`, but `/readyz` can stay 200 while it does. The probe asks for the signer's
-  own address with no orchestrator, and `senderInfo` returns a valid cached answer before it checks
-  the read limit. A refresh invalidates an answer without removing it (`refresh` in
-  `eth/payment_observer.go`): for one payer when a block logs a `TicketBroker` deposit, reserve,
-  claim, withdrawal, winning ticket, unlock or cancelled unlock event for it, and for every payer on a
-  reset (among others: the block the last refresh kept is no longer canonical or a parent link to the
-  new head breaks, more than 128 blocks since the last refresh, a new round, a contract or parameter
-  change, an orchestrator activated or deactivated, or a log read that failed; `payerChanges` in
-  `eth/senderwatcher.go`). A refresh that finds new blocks linked to the one it kept, as most do,
-  reads their logs (in one range query from v1.0.11, node #120) and invalidates only the payers they name. An entry with no read running and unused for 10 minutes
-  (`payerIdle`) has no timer of its own. It is deleted (`prunePayers`) when a pair that has no entry is
-  looked up, and, on Arbitrum One, on every refresh that finds the head 1 to 128 blocks on
-  (`optimized && (gap || continuous)` in `eth/payment_observer.go`), which is most refreshes. So the
-  probe's own pair, if nothing asked for it in 10 minutes, is dropped by such a refresh and the next
-  `/readyz` is a cold read; a probe that runs more often than every 10 minutes keeps it, because a
-  cached answer updates its last use. Saturation turns
-  the probe 503 only when the probe itself needs a read and no read slot is free: its own pair has no
-  valid answer (never read, deleted, or invalidated by one of those changes) while four reads are
-  running. With a valid cached answer the probe makes no read and stays 200. So a green `/readyz` does not rule out
-  payment failures while many new payers or orchestrators arrive together: watch for 400
-  `payer funds unavailable` from `/generate-live-payment`. The engine stores that attempt's session
-  `unpaid`, as for any signer 400 ([payments.md](../contracts/payments.md)).
+- **Readiness under payment load (#170):** a green `/readyz` does not rule out payment failures. The
+  observer reads the chain for at most four payer and orchestrator pairs at once that have no valid
+  cached answer (`payerReadLimit` in `eth/senderwatcher.go`), so when many new orchestrators are paid
+  together a fifth such pair fails 400 `payer funds unavailable`. The probe asks only about the
+  signer's own pair, and a valid cached answer is returned before the limit is checked, so `/readyz`
+  stays 200 unless that pair itself needs a read while four are running. The probe keeps its pair
+  cached when it runs more often than every 10 minutes (`payerIdle`); how a refresh invalidates or
+  prunes cached answers is in `senderInfo`, `payerChanges` and `prunePayers` at the pin. Watch for
+  400 `payer funds unavailable` from `/generate-live-payment` in the signer's log. The engine stores
+  that attempt's session `unpaid` ([payments.md](../contracts/payments.md)) and today counts it as
+  `payment_refused` and fails over to another orchestrator, which during a burst is usually another
+  uncached pair (#263).
 - **At a clearinghouse (#166):** the signer is published, and each enterprise's engine calls it itself,
   with an allocation's own key as the bearer. The clearinghouse's engine is not in that path, so the
   authorization webhook is the only check at signing and stays configured (D85 point 1, as amended on 19

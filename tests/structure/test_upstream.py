@@ -250,16 +250,16 @@ def test_a_newer_default_branch_is_an_update() -> None:
         github,
         pin.upstream.repo,
         pin.sha,
-        head="eee09c41f46d64a34bfd9ed3c9cb649536490f13",
+        head="cafa3cee13d98e183ffeae27e10c2f31a75547cf",
         ahead=12,
-        release_tag="v1.0.7",
-        release_sha="eee09c41f46d64a34bfd9ed3c9cb649536490f13",
+        release_tag="v1.0.11",
+        release_sha="cafa3cee13d98e183ffeae27e10c2f31a75547cf",
         release_ahead=12,
     )
     report = CHECK["probe"](github, pin)
     assert report.has_update
     assert report.head.ahead == 12
-    assert report.release.label == "v1.0.7"
+    assert report.release.label == "v1.0.11"
 
 
 def test_an_older_release_is_not_an_update() -> None:

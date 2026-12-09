@@ -53,7 +53,7 @@ def _engine_url_port(text: str, setting: str, host: str) -> int:
 
 
 def test_the_signer_listens_where_the_engine_calls_it() -> None:
-    """livepeer/node (boa v1.0.4 at f45d83f, v1.0.5 at v1.0.7) refuses a non-loopback bind without
+    """livepeer/node (boa v1.0.4 at f45d83f, v1.0.5 at eee09c4) refuses a non-loopback bind without
     ``unsafe@`` and exits. The engine calls the signer over the compose network, so it may not listen on
     loopback. Its metrics stay on loopback: that port is not published."""
     port = _engine_url_port((STACK / ".env.example").read_text(), "LPB_SIGNER_URL", "clearinghouse")

@@ -2,9 +2,10 @@
 session job's ``lpb_sessions`` row itself.
 
 One transaction for every expired job held the lock longer than ``busy_timeout`` (5 s), so a job's final
-save could fail. Each chunk is now its own transaction, and so are the expired-results delete and each
-chunk of the usage delete. The tests hook the purge's statements, so they rest on no timing: at the start
-of the second chunk, another connection writes, or the purge is cut off.
+save could fail. Each chunk is now its own transaction, and so is each chunk of the expired-results and
+usage deletes, which the database picks so the process never holds the whole set of ids. The tests
+hook the purge's statements, so they rest on no timing: at the start of the second chunk, another
+connection writes, or the purge is cut off.
 
 The chunk tests are SQLite only: the write lock is SQLite's. PostgreSQL locks the rows a transaction deletes, not the database.
 """
@@ -27,6 +28,7 @@ from tests.store.test_sessions_migration import session_of
 
 JOBS = 1200
 CHILDREN = (t.attempts, t.payment_sessions)
+USAGE_READS_AND_DELETES = ("DELETE FROM lpb_usage_rows", "SELECT lpb_usage_rows.id")
 
 
 async def seeded(path: Path, clock: FixedClock) -> SqlStore:
@@ -131,12 +133,12 @@ async def test_the_usage_purge_deletes_in_chunks(tmp_path: Path, clock: FixedClo
             {"id": f"u{n}", "status": "applied", "allocation_id": "a", "created_at": old, "synced_at": old}
             for n in range(JOBS)
         ])  # fmt: skip
-    deletes: list[str] = []
+    statements: list[str] = []
     event.listen(
         store.engine.sync_engine,
         "before_cursor_execute",
         lambda _c, _k, statement, *_: (
-            deletes.append(statement) if statement.startswith("DELETE FROM lpb_usage_rows") else None
+            statements.append(statement) if statement.startswith(USAGE_READS_AND_DELETES) else None
         ),
     )
     try:
@@ -144,7 +146,35 @@ async def test_the_usage_purge_deletes_in_chunks(tmp_path: Path, clock: FixedClo
         assert report.usage_rows_deleted == JOBS and await count(store, t.usage_rows) == 0
     finally:
         await store.close()
-    assert len(deletes) == 3  # 500, 500 and 200
+    assert len(statements) == 3  # 500, 500 and 200
+    assert all(
+        statement.startswith("DELETE FROM lpb_usage_rows") for statement in statements
+    )  # no id list read
+
+
+async def test_the_expired_results_are_deleted_in_chunks(tmp_path: Path, clock: FixedClock) -> None:
+    store = await seeded(tmp_path / "engine.db", clock)
+    async with store.engine.begin() as conn:
+        job_ids = list((await conn.execute(select(t.jobs.c.id))).scalars())
+        await conn.execute(insert(t.job_results), [
+            {"job_id": job_id, "content": b"x", "content_type": "text/plain", "size_bytes": 1,
+             "sha256": "0" * 64, "expires_at": clock.now()}
+            for job_id in job_ids
+        ])  # fmt: skip
+    deletes: list[str] = []
+    event.listen(
+        store.engine.sync_engine,
+        "before_cursor_execute",
+        lambda _c, _k, statement, *_: (
+            deletes.append(statement) if statement.startswith("DELETE FROM lpb_job_results") else None
+        ),
+    )
+    try:
+        report = await purge(store.engine, clock.now(), jobs_days=None, usage_days=None)
+        assert report.results_deleted == JOBS and await count(store, t.job_results) == 0
+    finally:
+        await store.close()
+    assert len(deletes) == 3  # 500, 500 and 200, each its own transaction
 
 
 async def test_purging_a_session_job_leaves_no_session_row(database_url: str, clock: FixedClock) -> None:

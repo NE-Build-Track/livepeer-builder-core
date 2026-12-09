@@ -16,13 +16,14 @@ Both default to keeping everything.
 """
 
 from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import Column, Table, delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from livepeer_builder.contracts import PurgeReport
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.rows import chunks
+from livepeer_builder.store.rows import CHUNK, chunks
 
 # A job's own rows, deleted by table before the job: on SQLite, ON DELETE CASCADE needs a pragma (A16).
 _JOB_ROWS = (t.payment_sessions, t.attempts, t.cost_projections, t.job_results, t.job_requests, t.sessions)
@@ -31,12 +32,11 @@ _JOB_ROWS = (t.payment_sessions, t.attempts, t.cost_projections, t.job_results, 
 async def purge(
     engine: AsyncEngine, now: datetime, jobs_days: int | None, usage_days: int | None
 ) -> PurgeReport:
-    """Each step commits on its own, and the job and usage deletes once per chunk of 500 (A3): on SQLite
-    a writer waits for one chunk at most, never for the whole purge. A purge cut off part way leaves
-    every job it did not reach whole, and the next purge goes on from there."""
+    """Every step deletes in chunks of 500, each chunk its own transaction (A3): on SQLite a writer waits
+    for one chunk at most, never for the whole purge. A purge cut off part way leaves every job it did not
+    reach whole, and the next purge goes on from there."""
     past_due = t.job_results.c.expires_at.is_not(None) & (t.job_results.c.expires_at <= now)
-    async with engine.begin() as conn:
-        results_deleted = (await conn.execute(delete(t.job_results).where(past_due))).rowcount
+    results_deleted = await _delete_in_chunks(engine, t.job_results, t.job_results.c.job_id, past_due)
     jobs_deleted = usage_deleted = 0
     if jobs_days is not None:
         jobs_deleted = await _purge_jobs(engine, now - timedelta(days=jobs_days))
@@ -62,15 +62,21 @@ async def _purge_jobs(engine: AsyncEngine, cutoff: datetime) -> int:
     return deleted
 
 
-async def _purge_usage(engine: AsyncEngine, cutoff: datetime) -> int:
-    async with engine.connect() as conn:
-        ids = list(
-            (
-                await conn.execute(select(t.usage_rows.c.id).where(t.usage_rows.c.created_at < cutoff))
-            ).scalars()
-        )
+async def _delete_in_chunks(engine: AsyncEngine, table: Table, key: Column[Any], where: Any) -> int:
+    """Delete the rows of ``table`` that match ``where``, 500 to a transaction. The database picks each
+    chunk (``key IN (SELECT key ... LIMIT 500)``), so the process never holds the whole set of keys: the
+    usage cache can be millions of rows."""
+    batch = select(key).where(where).limit(CHUNK)
     deleted = 0
-    for chunk in chunks(ids):
+    while True:
         async with engine.begin() as conn:
-            deleted += (await conn.execute(delete(t.usage_rows).where(t.usage_rows.c.id.in_(chunk)))).rowcount
-    return deleted
+            count = (await conn.execute(delete(table).where(key.in_(batch)))).rowcount
+        deleted += count
+        if count < CHUNK:
+            return deleted
+
+
+async def _purge_usage(engine: AsyncEngine, cutoff: datetime) -> int:
+    return await _delete_in_chunks(
+        engine, t.usage_rows, t.usage_rows.c.id, t.usage_rows.c.created_at < cutoff
+    )

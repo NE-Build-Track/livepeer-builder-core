@@ -25,7 +25,7 @@ public and its private listener's routes in one document, each tagged with its l
 | What | Before | Now |
 | --- | --- | --- |
 | Schema | Revision 0022 | 0023: the index `lpb_usage_rows_key` on `lpb_usage_rows` (`allocation_id`, `manifest_id`), the key cost sync matches usage on. No table, column or row changes ([persistence.md](persistence.md#migrations)) |
-| The upgrade | | Builds the index over the usage rows already stored. Writes to `lpb_usage_rows` (cost sync) wait while it is built, so a database with many cached rows takes longer to migrate. A downgrade to 0022 drops it |
+| The upgrade | | Builds the index over the usage rows already stored, so a database with many cached rows takes longer to migrate. On PostgreSQL, writes to `lpb_usage_rows` (cost sync) wait while it is built. On SQLite the build holds the write lock on the whole file, and any other writer, a job's save too, gives up after `busy_timeout` (5 seconds): run `lpb migrate` while no engine is writing. A downgrade to 0022 drops it |
 
 ## Upgrading to audiences and the MCP resource (ISS-30)
 

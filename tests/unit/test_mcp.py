@@ -16,12 +16,14 @@ import httpx2
 import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.mcpserver import Context, MCPServer
 from mcp_types import CallToolResult, ImageContent, TextContent
 
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import ActorContext, PriceInfo, Runner, RunnerReply
 from livepeer_builder.http import create_app
 from livepeer_builder.http.mcp import mount_mcp
+from livepeer_builder.mcp_server import actor_of
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.testing import ScriptedTransport, runner
 from tests.conftest import EngineFactory, allot
@@ -71,10 +73,17 @@ class Stack:
 
 
 @asynccontextmanager
-async def serving(engine: BuilderEngine) -> AsyncIterator[Stack]:
-    """REST and MCP over one engine, in this task."""
+async def serving(
+    engine: BuilderEngine, tools: Callable[[MCPServer[Any]], None] | None = None
+) -> AsyncIterator[Stack]:
+    """REST and MCP over one engine, in this task. ``tools`` adds an embedder's tools on the same sign-in."""
     app = create_app(engine, manage_lifecycle=False)
-    mount_mcp(app, engine, EngineSettings(mcp=True, mcp_allowed_origins=("http://allowed.example",)))
+    mount_mcp(
+        app,
+        engine,
+        EngineSettings(mcp=True, mcp_allowed_origins=("http://allowed.example",)),
+        tools=tools,
+    )
     asgi = httpx2.ASGITransport(app=app)
 
     @asynccontextmanager
@@ -164,6 +173,32 @@ async def test_a_revoked_key_is_401(stack: Stack) -> None:
     call = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
     assert (await stack.rest.post("/mcp", json=call, headers=headers)).status_code == 401
+
+
+def _signed_in_tool(server: MCPServer[Any]) -> None:
+    """A host tool. It bills nothing itself: the signed-in actor is whoever the gate authenticated."""
+
+    @server.tool(title="Who is signed in")
+    async def signed_in(ctx: Context[Any, Any]) -> str:
+        """The actor the client signed in as."""
+        return actor_of(ctx.request_context.request.scope).actor_id  # type: ignore[union-attr]
+
+
+async def test_an_embedder_tool_runs_as_the_signed_in_actor(make_engine: EngineFactory) -> None:
+    async with serving(await make_engine(), tools=_signed_in_tool) as stack:
+        token = await key(stack.engine, "alice")
+        refused = await stack.rest.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={"Accept": "application/json, text/event-stream"},
+        )
+        assert refused.status_code == 401  # the host tool is behind the same gate
+        async with stack.connect(token) as client:
+            names = {tool.name for tool in (await client.list_tools()).tools}
+            assert "signed_in" in names and "run_job" in names
+            answered = await client.call_tool("signed_in", {})
+        text = answered.content[0]
+        assert isinstance(text, TextContent) and text.text == "alice"
 
 
 async def test_tools_list_is_the_m4_table_with_schemas(stack: Stack) -> None:

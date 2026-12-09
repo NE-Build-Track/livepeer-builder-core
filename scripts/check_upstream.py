@@ -35,6 +35,9 @@ LABEL_DESCRIPTION = "An upstream pin (SDK, node, or Batteries) has a newer commi
 USER_AGENT = "livepeer-builder-upstream-check"
 MARKER = "<!-- upstream-update: {identity} -->"
 FINGERPRINT = "<!-- upstream-fingerprint: {value} -->"
+# A closed tracker for a deleted branch must not keep the live comparison. Restoring the
+# branch with the same pin would otherwise match _same_comparison and stay closed.
+GONE_FINGERPRINT = "branch-gone"
 TITLE = "Upstream update: {repo}"
 
 RequestFn = Callable[[str, str, dict[str, str] | None, Any | None], Any]
@@ -322,7 +325,11 @@ def pins_on_ref(
         if not isinstance(payload, dict) or payload.get("encoding") != "base64":
             errors.append(f"{ref}: {path} is not a file the checker can read")
             continue
-        texts[path] = base64.b64decode(str(payload["content"])).decode()
+        try:
+            texts[path] = base64.b64decode(str(payload["content"])).decode()
+        except (UnicodeDecodeError, ValueError) as exc:
+            errors.append(f"{ref}: {path} is not UTF-8 text ({exc.__class__.__name__})")
+            continue
     if not texts and not errors:
         return None
     for path in missing:
@@ -666,7 +673,7 @@ def _close_gone_branches(
             issue,
             identity,
             message,
-            _fingerprint_in(issue.get("body") or "") or "none",
+            GONE_FINGERPRINT,
         )
         actions.append(f"closed #{issue['number']} for {identity} (branch gone)")
     return actions

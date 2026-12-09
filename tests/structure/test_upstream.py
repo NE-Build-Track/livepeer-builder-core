@@ -643,6 +643,59 @@ def test_one_bad_ref_does_not_drop_the_branches_around_it(monkeypatch: pytest.Mo
     )
 
 
+def test_restoring_a_deleted_branch_reopens_the_tracker() -> None:
+    """The closed body must not keep the live fingerprint, or the restore looks unchanged."""
+    github = FakeGitHub()
+    repo = "owner/project"
+    pin = _pin("node", "bbbbbbb")
+    _wired(github, pin.upstream.repo, pin.sha, head="2222222", ahead=1)
+    report = replace(CHECK["probe"](github, pin), ref="releases/m4")
+    github.issues.append(
+        {
+            "number": 4,
+            "user": {"login": CHECK["ACTIONS_BOT"]},
+            "labels": [CHECK["LABEL"]],
+            "state": "open",
+            "title": CHECK["issue_title"](report),
+            "body": CHECK["issue_body"](report),
+        }
+    )
+    github.gone.add("releases/m4")
+    github.next_number = 5
+    closed = CHECK["notify"](github, repo, [], watched=["main"])
+    assert closed == ["closed #4 for releases/m4 livepeer/node (branch gone)"]
+    assert f"upstream-fingerprint: {CHECK['GONE_FINGERPRINT']}" in github.issues[0]["body"]
+    assert report.fingerprint not in github.issues[0]["body"]
+    assert github.issues[0]["state"] == "closed"
+    github.gone.remove("releases/m4")
+    reopened = CHECK["notify"](github, repo, [report], watched=["main", "releases/m4"])
+    assert reopened == ["reopened #4 for releases/m4 livepeer/node"]
+    assert github.issues[0]["state"] == "open"
+    assert "is gone" not in github.issues[0]["body"]
+    assert report.fingerprint in github.issues[0]["body"]
+
+
+def test_a_pin_file_that_is_not_utf8_does_not_stop_the_other_branches() -> None:
+    github = FakeGitHub()
+    repo = "owner/project"
+    github.gets[f"/repos/{repo}/branches"] = [{"name": "releases/bad"}, {"name": "releases/m4"}]
+    _put_pins(github, repo, "releases/m4", _pin_files(PYPROJECT, COMPOSE))
+    github.gets[(f"/repos/{repo}/contents/pyproject.toml", "releases/bad")] = {
+        "encoding": "base64",
+        "content": base64.b64encode(b"\xff\xfe").decode(),
+        "type": "file",
+    }
+    _put_pins(github, repo, "releases/bad", {"deploy/dev-stack/compose.yaml": COMPOSE})
+    _wire_known_pins(github)
+    scan = CHECK["reports_for_watched_branches"](github, repo)
+    assert any("releases/bad" in error and "UTF-8" in error for error in scan.errors)
+    assert any(report.ref == "releases/m4" and report.repo == "livepeer/node" for report in scan.reports)
+    assert any(
+        report.ref == "releases/bad" and report.repo == "livepeer/clearinghouse-batteries"
+        for report in scan.reports
+    )
+
+
 def test_an_upstream_failure_on_one_ref_keeps_the_next() -> None:
     github = FakeGitHub()
     repo = "owner/project"

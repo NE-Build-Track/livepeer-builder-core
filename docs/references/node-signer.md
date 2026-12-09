@@ -42,10 +42,12 @@ Baseline livepeer/node `889d0fa` (v1.0.10; was `eee09c4` / v1.0.7, `f45d83f`, 10
   own address with no orchestrator, and `senderInfo` returns a valid cached answer before it checks
   the read limit. A refresh invalidates an answer without removing it (`refresh` in
   `eth/payment_observer.go`): for one payer when a block logs a `TicketBroker` deposit, reserve,
-  claim, withdrawal, winning ticket or unlock event for it, and for every payer on a reset (among
-  others: a gap or break in the block history, more than 128 blocks since the last refresh, a new
-  round, a contract or parameter change, an orchestrator activated or deactivated, or a log read that
-  failed; `payerChanges` in `eth/senderwatcher.go`). An entry unused for 10 minutes (`payerIdle`) is
+  claim, withdrawal, winning ticket, unlock or cancelled unlock event for it, and for every payer on a
+  reset (among others: the block the last refresh kept is no longer canonical or a parent link to the
+  new head breaks, more than 128 blocks since the last refresh, a new round, a contract or parameter
+  change, an orchestrator activated or deactivated, or a log read that failed; `payerChanges` in
+  `eth/senderwatcher.go`). A refresh that finds new blocks linked to the one it kept, as most do,
+  walks them and invalidates only the payers their logs name. An entry unused for 10 minutes (`payerIdle`) is
   not dropped on a timer: it is deleted when a pair that has no entry is looked up. A probe meets the
   limit, and answers 503, when its own pair has no valid answer: never read, deleted, or invalidated
   by one of those changes. So a green `/readyz` does not rule out

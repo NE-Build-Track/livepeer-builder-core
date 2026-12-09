@@ -7,8 +7,8 @@ goes on a `releases/m2` branch in each. The SDK, node and Batteries forks matche
 | Component | Repository | Baseline commit | Used by |
 | --- | --- | --- | --- |
 | Python gateway SDK | [livepeer/livepeer-python-gateway](https://github.com/livepeer/livepeer-python-gateway) | `44df06157fcdb864e37d971e8caba86b2a7dc92e` (12 October baseline); pinned now to `7dc2a07` on `main` (6 November: [#90](https://github.com/livepeer/livepeer-python-gateway/pull/90) on top of `2017a80`, 26 October: [#76](https://github.com/livepeer/livepeer-python-gateway/pull/76), [#80](https://github.com/livepeer/livepeer-python-gateway/pull/80), [#81](https://github.com/livepeer/livepeer-python-gateway/pull/81), [#83](https://github.com/livepeer/livepeer-python-gateway/pull/83); was `2017a80`, `76a1a1c`, and `3238731` on the NE fork before that) | `adapters/sdk.py` |
-| Signer and orchestrator | [livepeer/node](https://github.com/livepeer/node) | `889d0fa4a5c35808032e42d0983f5d6f03ced7ff`, the v1.0.10 release (pinned 2 December; was `eee09c4` / v1.0.7, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). The dev stack and the clearinghouse stack build the signer and `livepeer-discovery` from this commit; orchestrators are external. v1.0.7 to v1.0.10 leaves `signer/`, `discovery/` and `go.mod` unchanged. The signer's chain observer allows 60 seconds for Arbitrum L1 progress (node #97), and the orchestrator's readiness check logs why a view is rejected (#92; the signer's `/readyz` and refresh log give no reason). The orchestrator expires a persistent session `SessionIdleTimeout` (default 30 s) after it is admitted or after the last proxy request it forwarded finishes, whichever is later (#94, from v1.0.9). Admission is the reserve for a free session, and for one with an agreed price its activation (`activateSession`), not the pending reserve before it, which is on no clock. A session that never forwards a request expires 30 s after admission, and an open WebSocket or SSE request keeps it. `tests/unit/node_discovery_eee09c4.json` is the `livepeer-discovery` output of `eee09c4`, which the discovery reader is tested against; `discovery/` is identical at this pin, so it stands. Refresh it when a pin changes `discovery/` | dev stack; `HttpDiscoverySource`; [node-signer.md](node-signer.md) |
-| Clearinghouse Batteries | [livepeer/clearinghouse-batteries](https://github.com/livepeer/clearinghouse-batteries) | `03bc9fb5e15b073e68986ec0261e68d7ecd9598b`, the v0.0.3 release (12 November, [#94](https://github.com/NE-Build-Track/livepeer-builder-core/issues/94); was `ca09e47`). Built from upstream since 28 October: the NE-Build-Track fork has no commits of its own on any branch. See [the Batteries pin](#the-batteries-pin) | `adapters/batteries.py`; [batteries-api.md](batteries-api.md) |
+| Signer and orchestrator | [livepeer/node](https://github.com/livepeer/node) | `cafa3cee13d98e183ffeae27e10c2f31a75547cf`, the v1.0.11 release (pinned 9 December; was `889d0fa` / v1.0.10, `eee09c4` / v1.0.7, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). The dev stack and the clearinghouse stack build the signer and `livepeer-discovery` from this commit; orchestrators are external. v1.0.7 to v1.0.10 leaves `signer/`, `discovery/` and `go.mod` unchanged. The signer's chain observer allows 60 seconds for Arbitrum L1 progress (node #97), and the orchestrator's readiness check logs why a view is rejected (#92; the signer's `/readyz` and refresh log give no reason). The orchestrator expires a persistent session `SessionIdleTimeout` (default 30 s) after it is admitted or after the last proxy request it forwarded finishes, whichever is later (#94, from v1.0.9). Admission is the reserve for a free session, and for one with an agreed price its activation (`activateSession`), not the pending reserve before it, which is on no clock. A session that never forwards a request expires 30 s after admission, and an open WebSocket or SSE request keeps it. v1.0.11 changes `discovery/`: a response may be 3 MiB (was 1 MiB, #121), an entry may name its orchestrator's Ethereum address (`orchestrator`, #123), a runner its OpenAPI document (`openapi_url`, #128), a discovery URL with a query is polled as written (#124), and an address's empty fragment is trimmed (#122). The engine's reader reads neither new field; node's new cases are in `tests/unit/test_discovery_reader.py`. The signer refuses with 400, before it authorizes or signs, a positive fee that rounds to zero in wei or in USD (#129); the engine makes a 400 `unpaid`, which holds, since nothing was charged. Its `GET /discover-orchestrators` takes `?orchestrator=` (#125), which the stacks do not call. Orchestrators size tickets per job (#114) and authenticate the ticket terms they issued (#129); they are external. The discovery reader is tested against `livepeer-discovery`'s own output: `tests/unit/node_discovery_cafa3ce.json` from this pin (ai1, 21 runners, 9 December; xodeapp did not answer) and `node_discovery_eee09c4.json` from `eee09c4` (ai1 and xodeapp, 18 November), kept for xodeapp's runners. Capture again when a pin changes `discovery/` | dev stack; `HttpDiscoverySource`; [node-signer.md](node-signer.md) |
+| Clearinghouse Batteries | [livepeer/clearinghouse-batteries](https://github.com/livepeer/clearinghouse-batteries) | `3ce0471c638571129558f1a4a645a395c32093d2`, `main` on 21 November: the v0.0.3 release and three commits (9 December; was `03bc9fb` / v0.0.3 from 12 November, [#94](https://github.com/NE-Build-Track/livepeer-builder-core/issues/94), and `ca09e47`). Built from upstream since 28 October: the NE-Build-Track fork has no commits of its own on any branch. See [the Batteries pin](#the-batteries-pin) | `adapters/batteries.py`; [batteries-api.md](batteries-api.md) |
 | Prototype (reference only) | [eliteprox/livepeer-core](https://github.com/eliteprox/livepeer-core) | `bbe1253d9bb84d33914cdb19864aba1e32eb8202` | Starting point for this repository (D4) |
 
 ## The SDK pin
@@ -64,9 +64,10 @@ signer state. `tests/unit/test_sdk_contract.py` holds the copy to the pinned SDK
 
 ## The Batteries pin
 
-The dev stack builds Batteries from
-[v0.0.3](https://github.com/livepeer/clearinghouse-batteries/releases/tag/v0.0.3) (`03bc9fb`). It
-moved there from `ca09e47` for
+The dev and clearinghouse stacks build Batteries from `3ce0471`,
+[v0.0.3](https://github.com/livepeer/clearinghouse-batteries/releases/tag/v0.0.3) (`03bc9fb`) and three
+commits: Go 1.27.4 (`fb76150`), the GO-2026-6865 fix in klauspost/compress (`2d9b7a9`), and a README
+note (clearinghouse-batteries#55). They change no `internal/` file. v0.0.3 moved from `ca09e47` for
 [clearinghouse-batteries#44](https://github.com/livepeer/clearinghouse-batteries/pull/44) (`5f765aa`),
 which replaces Batteries' own bind parser with boa v1.0.4's `HTTPBind`, as livepeer/node `f45d83f`
 already uses. `UnsafeHTTPBind` and `--unsafe-http-bind` are gone, and a leftover `UnsafeHTTPBind`
@@ -88,6 +89,52 @@ verified at `ca09e47` ([payments.md](../contracts/payments.md#who-answers-what);
   (`insufficient allocation balance`).
 - `KafkaAdvertisedAddr`, an opt-in `EnableMetrics` listener, and migrations `003` and `004`, which
   `serve` applies on start.
+
+## Watching for updates
+
+The pins above are git SHAs, not versioned packages: the SDK is a `git+https` direct reference in
+`pyproject.toml`, and the dev stack builds [livepeer/node](https://github.com/livepeer/node) and
+[livepeer/clearinghouse-batteries](https://github.com/livepeer/clearinghouse-batteries) from
+`deploy/dev-stack/compose.yaml` `build.context` URLs. That is **livepeer/node**, not
+[go-livepeer](https://github.com/livepeer/go-livepeer) (D2). Dependabot does not follow those git
+SHAs. Two workflows share `scripts/check_upstream.py`:
+
+1. Read each SHA from those files (the same source the tests use). When
+   `deploy/clearinghouse/compose.yaml` is in the tree, it builds the same node and Batteries
+   SHAs; a structure test fails when it drifts from the dev stack, including the `node:` and
+   `batteries:` image tags.
+2. Compare each SHA with the upstream default-branch HEAD and, when one exists, the latest GitHub
+   release. A release that is *behind* the pin (the SDK's `v1.0.0`) is not an update. The issue
+   text says how many commits that release is behind, and the comparison fingerprint omits it, so
+   a newer tag that is still not ahead of the pin does not reopen a dismissed tracker.
+3. `.github/workflows/upstream-notify.yml` runs on the daily cron, or a default-branch
+   `workflow_dispatch` with **Open or update tracking issues**. It reads `main` and every
+   `releases/*` branch and opens or refreshes **one** issue labelled `upstream-update` per
+   branch and dependency that has moved. The body names the branch, the current pin, the new
+   SHA or tag, and a compare URL. A later run updates that issue instead of opening another.
+   It closes the issue when the pin catches up and reopens a closed tracker when its
+   comparison changes. A branch with no pin files is skipped. A failure reading one
+   branch is named and does not stop the others: the run still updates the branches it
+   could read, then exits non-zero. An open tracker for a branch that no longer exists
+   is closed.
+
+GitHub registers `schedule` and `workflow_dispatch` from the default branch (`main`) only, so
+the workflow file has to be present on `main` for the cron to run. That run checks out `main`
+and reads the other branches through the GitHub API; it does not check out a single pin ref.
+`issues: write` and the optional `UPSTREAM_GITHUB_TOKEN` secret are on that workflow only.
+Branch contents are read with `GITHUB_TOKEN`.
+
+Pull requests and pushes to `main` and `releases/*` run `.github/workflows/upstream.yml` against
+the branch itself. That job has `contents: read`, passes only `GITHUB_TOKEN`, writes a table to
+the job summary, and does not open issues. All three upstream repositories are public, so `GITHUB_TOKEN` is enough to read them.
+If one of them is made private, add a repository secret named `UPSTREAM_GITHUB_TOKEN` (a PAT that
+can read that upstream). The notifier uses that secret for upstream reads and `GITHUB_TOKEN` for
+tracking issues.
+
+Run it locally with `python scripts/check_upstream.py` to compare the checkout. Add `--branches`
+to read `main` and every `releases/*` branch. Add `--notify` only when `GITHUB_TOKEN` and
+`GITHUB_REPOSITORY` are set. A local run with a personal token manages trackers owned by that
+account. Use the default-branch workflow dispatch to update the scheduled bot's trackers.
 
 ## Licenses
 

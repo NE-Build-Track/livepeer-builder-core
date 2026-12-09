@@ -190,7 +190,9 @@ two rows on that payment session, both `applied`, and their sum is the engine's 
 `observed`, $3.841390209E-9). The capture's `q7` entry checks this for each of the seven sessions. No
 manifest was split across Batteries payment sessions, so the matching fallback of D70 point 7 is not
 built. The two REST sessions agree, with two `applied` rows each, summing to $3.884779485E-9
-(`rest-ledger.json`), and so do the secondary runs ([below](#the-secondary-runs-ledger)).
+(`rest-ledger.json`), and so do the secondary runs ([below](#the-secondary-runs-ledger)). The four SSE and
+keepalive sessions [over REST](#sse-and-the-keepalive-over-rest) recorded two rows each but not which
+payment session each row is on, so they are not evidence for Q7.
 
 ## What the run found
 

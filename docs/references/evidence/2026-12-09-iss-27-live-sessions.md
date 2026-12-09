@@ -35,7 +35,7 @@ what they showed: the REST routes, the `frames` relay, the owner's reads and a s
 | How ChatLPT builds it | `BuilderEngine.create` from `LPB_*` settings, with one part replaced: the discovery source, wrapped in a filter to approved orchestrators and apps. The transport, the store, the reservation adapter and the payment loop are the engine's own |
 | How ChatLPT calls it | Only `sessions.open`, `sessions.forward`, `sessions.connect` and `sessions.close` (ChatLPT's `adapters/engine_voice.py`, with a test that fails on any other use of the engine). The relay is `verbatim` and the keepalive path `/healthz`. `idle_timeout_s` is 30 and `max_duration_s` 180: ChatLPT's 150-second call cap plus 30 seconds of grace. That path is unchanged since ChatLPT's `fdb490c` |
 | SDK | livepeer-gateway `7dc2a07`, the engine's pin |
-| Signer and discovery | The dev stack's node remote signer and `livepeer-discovery`, at livepeer/node `eee09c4` (v1.0.7). `signer/` and `discovery/` are unchanged from v1.0.7 to v1.0.10, the version `upstream-baseline.md` pins. Discovery refreshes every 5 seconds, and so does the engine (`LPB_DISCOVERY_INTERVAL_S`, ChatLPT's `992774b`) |
+| Signer and discovery | The dev stack's node remote signer and `livepeer-discovery`, at livepeer/node `eee09c4` (v1.0.7). `signer/` and `discovery/` are unchanged from v1.0.7 to v1.0.10, the pin on `012a5e6` when this run was made. Discovery refreshes every 5 seconds, and so does the engine (`LPB_DISCOVERY_INTERVAL_S`, ChatLPT's `992774b`) |
 | Runner | ComfyStream's voice agent on a GPU, served as the app `live/voice-agent`: `persistent`, capacity 1, 181,493 wei per second. It transcribes speech (large-v3-turbo), answers with Qwen4-35B-A3B and speaks the answer (Qwen3-TTS, voice `serena`) |
 | Payment | The dev stack's Batteries. Each ChatLPT user is an actor of ChatLPT's tenant, paid from their own allocation, which is allotted from ChatLPT's grant (D82, D83). The demo user had $0.25 |
 | Client | ChatLPT's server, driven by a Python client acting as a browser (the session cookie and ChatLPT's `Origin`). The speech is WAV files the same runner spoke on 8 December, with its earlier voice, sent as 100 ms frames in real time |
@@ -326,7 +326,7 @@ no longer read.
   `tests/unit/test_session_proxy_adapter.py`.
 - The runner is a GPU voice agent served as `live/voice-agent`, not an app named `realtime-transcription`
   or the CPU-only fallback (D70 point 4).
-- The run used the dev stack's signer at v1.0.7, not the pinned v1.0.10 (`signer/` is unchanged between
-  them), and a local ChatLPT, not a deployment.
+- The run used the dev stack's signer at v1.0.7. v1.0.10 was the pin on `012a5e6`, and `signer/` is
+  unchanged between them. The run used a local ChatLPT, not a deployment.
 - ChatLPT's `cb47bde` and `992774b`, after `fdb490c`, change its image request and its discovery
   intervals, not its sessions.

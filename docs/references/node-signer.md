@@ -35,13 +35,20 @@ Baseline livepeer/node `889d0fa` (v1.0.10; was `eee09c4` / v1.0.7, `f45d83f`, 10
   down or lags by 30 seconds, or L1 progress stalls for 60 seconds on Arbitrum), signing fails
   400 `payer funds unavailable`, as it did before when a direct read failed, and `/readyz` on the
   metrics port answers 503.
-- **Readiness under payment load (#170):** the observer reads at most four payer and orchestrator pairs
-  it has not cached at once (`payerReadLimit` in `eth/senderwatcher.go`). A payment for a fifth such
-  pair fails the same 400 `payer funds unavailable`, but `/readyz` can stay 200 while it does. The
-  probe asks for the signer's own address with no orchestrator, and `senderInfo` answers a pair it
-  holds from the cache before it checks the read limit. Once that pair is cached, the probe keeps it:
-  an entry is dropped after 10 minutes unused (`payerIdle`) or when a block changes it. Only a probe
-  whose own pair is not cached meets the limit and answers 503. So a green `/readyz` does not rule out
+- **Readiness under payment load (#170):** the observer reads the chain for at most four payer and
+  orchestrator pairs at once (`payerReadLimit` in `eth/senderwatcher.go`): pairs with no valid cached
+  answer, either never read or invalidated since. A payment for a fifth such pair fails the same 400
+  `payer funds unavailable`, but `/readyz` can stay 200 while it does. The probe asks for the signer's
+  own address with no orchestrator, and `senderInfo` returns a valid cached answer before it checks
+  the read limit. A refresh invalidates an answer without removing it (`refresh` in
+  `eth/payment_observer.go`): for one payer when a block logs a `TicketBroker` deposit, reserve,
+  claim, withdrawal, winning ticket or unlock event for it, and for every payer on a reset (among
+  others: a gap or break in the block history, more than 128 blocks since the last refresh, a new
+  round, a contract or parameter change, an orchestrator activated or deactivated, or a log read that
+  failed; `payerChanges` in `eth/senderwatcher.go`). An entry unused for 10 minutes (`payerIdle`) is
+  not dropped on a timer: it is deleted when a pair that has no entry is looked up. A probe meets the
+  limit, and answers 503, when its own pair has no valid answer: never read, deleted, or invalidated
+  by one of those changes. So a green `/readyz` does not rule out
   payment failures while many new payers or orchestrators arrive together: watch for 400
   `payer funds unavailable` from `/generate-live-payment`. The engine stores that attempt's session
   `unpaid`, as for any signer 400 ([payments.md](../contracts/payments.md)).

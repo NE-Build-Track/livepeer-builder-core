@@ -13,8 +13,11 @@
   each based on the one before it. Slice 1, the error model (`tasks/m4/iss-29-problem-details`), follows
   ISS-28's connect-phase split; the contract and coverage test, then paging and `GET /v1/me`, follow it;
   the mode routes come with ISS-27's sessions.
-- **Progress:** slices 1 (the error model), 2 (the contract and its checks) and 3 (paging and
-  `GET /v1/me`) of 6 are built.
+- **Progress:** **done.** All six slices are merged into `releases/m4`: the error model
+  ([#221](https://github.com/NE-Build-Track/livepeer-builder-core/pull/221)), the contract and its checks ([#222](https://github.com/NE-Build-Track/livepeer-builder-core/pull/222)) and paging and `GET /v1/me` ([#223](https://github.com/NE-Build-Track/livepeer-builder-core/pull/223)) on 3 December
+  2026; the compatibility check ([#232](https://github.com/NE-Build-Track/livepeer-builder-core/pull/232)), the REST side of the facade contract ([#235](https://github.com/NE-Build-Track/livepeer-builder-core/pull/235)) and the
+  session routes ([#227](https://github.com/NE-Build-Track/livepeer-builder-core/pull/227), with ISS-27) on 8 December 2026. The async routes came with ISS-26
+  ([#184](https://github.com/NE-Build-Track/livepeer-builder-core/pull/184)). The events feed stays held for ISS-46 (D60), which Q1 of D72 does not wait for.
 
 ## Goal
 
@@ -26,10 +29,21 @@ and the routes of every execution mode. Contract checks prove it, and the M3 jou
 
 From ISS-29.
 
-- [ ] Extend and verify the initial REST contract for all required modes, durable status and results,
-  shared errors and ownership rules.
-- [ ] Contract checks show that every REST operation uses shared behavior and that the initial journey
-  stays compatible. Closes the remaining I1 scope after ISS-20.
+- [x] Extend and verify the initial REST contract for all required modes, durable status and results,
+  shared errors and ownership rules. `docs/contracts/rest.md` lists every operation with its facade
+  call, permission, listener, success answer and problem codes, for immediate, streamed, async and
+  persistent jobs; every error answer is an RFC 9457 problem with a stable `code`; lists page with an
+  opaque cursor. Shown by `tests/structure/test_rest_coverage.py` (the contract equals both published
+  specs and every facade member), `tests/unit/test_access_sweep.py` (401, 403 and another actor's 404
+  on every operation), `tests/unit/test_error_description.py`, `tests/unit/test_paging.py`,
+  `tests/unit/test_async_http.py`, `tests/unit/test_session_routes.py` and
+  `tests/unit/test_session_socket.py`.
+- [x] Contract checks show that every REST operation uses shared behavior and that the initial journey
+  stays compatible. Closes the remaining I1 scope after ISS-20. The facade contract runs on the real
+  engine over REST beside the engine and the FakeEngine (`tests/unit/test_fake_engine_contract.py`,
+  `tests/unit/test_rest_side.py`); `tests/unit/test_rest_journey.py` pins the seven outcomes of the M3
+  journey; and `scripts/check_api_compat.py` fails CI on a break since the newest release that
+  `rest.md` does not list with its decision (`tests/unit/test_api_compat.py`).
 
 ## Progress
 
@@ -77,6 +91,9 @@ From ISS-29.
 - [x] **2 December 2026, slice 6: the mode routes.** Async jobs (ISS-26: `test_async_http.py`) and
   sessions (ISS-27: `test_session_routes.py`, `test_session_socket.py`) are served and pinned; the
   events feed stays held for ISS-46 (D60).
+- [x] **8 December 2026, merged.** Slices 1 to 3 merged into `releases/m4` on 3 December 2026
+  ([#221](https://github.com/NE-Build-Track/livepeer-builder-core/pull/221), [#222](https://github.com/NE-Build-Track/livepeer-builder-core/pull/222), [#223](https://github.com/NE-Build-Track/livepeer-builder-core/pull/223)), and slices 4 to 6 on 8 December 2026 ([#235](https://github.com/NE-Build-Track/livepeer-builder-core/pull/235), [#232](https://github.com/NE-Build-Track/livepeer-builder-core/pull/232), and the
+  session routes in [#227](https://github.com/NE-Build-Track/livepeer-builder-core/pull/227)).
 
 ## Decision log
 

@@ -7,9 +7,16 @@
 >
 > **Amended on 18 November 2026** by the payment clearinghouse (D82 to D86). See [Amended on 18
 > November 2026](#amended-on-18-november-2026).
+>
+> **Built and merged** into `releases/m4`: the error model (#221), the contract and its checks (#222) and
+> paging and `GET /v1/me` (#223) on 3 December 2026, and the compatibility check (#232), the REST side of
+> the facade contract (#235) and the session routes (#227) on 8 December 2026. The contract is
+> [rest.md](../../contracts/rest.md), and the work is recorded in
+> [the exec plan](../../exec-plans/completed/iss-29-rest-coverage.md).
 
-**Status:** proposal for discussion, 29 October 2026. Nothing here is decided until it is locked; locked
-rules become decisions (numbered then).\
+**Status:** locked (D72, amended by D83), built and merged (#221, #222, #223, #232, #235). The proposal
+below, from "Decision proposed" on, is kept as it was locked: where a locked answer, the amendment or a
+later decision differs, that one wins.\
 **Tracker:** ISS-29 ([Network-Engineering-SPE#43](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/43)).\
 **Owner:** John (engine). **Reviewers:** Mike, John.\
 **Verified against:** builder-core `releases/m3` at `d3df806`; builder console `main` at `938db3e`.

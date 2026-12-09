@@ -7,9 +7,15 @@
 >
 > **Amended on 18 November 2026** by the payment clearinghouse (D82 to D86). See [Amended on 18
 > November 2026](#amended-on-18-november-2026).
+>
+> **Built and merged** into `releases/m4`: the classification (#218) and the connect-phase split (#219)
+> on 3 December 2026, and T17 with the session rows (#230) and the costs pending too long (#231) on
+> 8 December 2026. The [test plan](#test-plan-test-driven) is marked, and the work is recorded in
+> [the exec plan](../../exec-plans/completed/iss-28-failure-recovery.md).
 
-**Status:** proposal for discussion, 29 October 2026. Nothing here is decided until it is locked; locked
-rules become a decision in the M4 decision record.\
+**Status:** locked (D71), built and merged (#218, #219, #230, #231). The proposal below, from "Decision
+proposed" on, is kept as it was locked: where a locked answer, the amendment or a later decision
+differs, that one wins.\
 **Tracker:** ISS-28 ([Network-Engineering-SPE#42](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/42)).\
 **Owner:** John (engine). **Reviewers:** Mike, John.\
 **Verified against:** builder-core `releases/m3` at `d3df806`; livepeer/node `406b248`;

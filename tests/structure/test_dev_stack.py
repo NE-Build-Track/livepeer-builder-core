@@ -66,6 +66,16 @@ def test_the_signer_listens_where_the_engine_calls_it() -> None:
     assert _host_port(metrics)[0].is_loopback, f"signer.toml MetricsListen {metrics!r} must stay on loopback"
 
 
+def test_a_service_that_reads_an_owner_only_secret_runs_as_root() -> None:
+    """``secrets/`` is owner-only on the host (init-secrets.py writes mode 0600), and the signer and
+    discovery images run as their own users, which could not read it."""
+    compose = (STACK / "compose.yaml").read_text()
+    for name in ("signer", "discovery"):
+        block = re.split(r"\n(?=  [\w-]+:)", compose.split(f"\n  {name}:", 1)[1], maxsplit=1)[0]
+        assert "/run/secrets" in block, f"{name} reads no secret; this check is stale"
+        assert 'user: "0:0"' in block, f"{name} cannot read its owner-only secret"
+
+
 def test_discovery_listens_where_the_engine_calls_it() -> None:
     """livepeer-onchain-discovery binds what ``--listen`` names (default loopback), with no ``unsafe@``."""
     compose = (STACK / "compose.yaml").read_text()

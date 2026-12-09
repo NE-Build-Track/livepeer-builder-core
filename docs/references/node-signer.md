@@ -38,7 +38,7 @@ Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4` / 
   requests (about 480,000 a day), most of them one `eth_getBlockByNumber` per Arbitrum block; the
   first payment to an orchestrator added 2 foreground requests
   (`livepeer_rpc_work_total{work="foreground",kind="transport"}` on the metrics port). When the signer has no usable observation (the RPC provider is
-  down or lags by 30 seconds, L1 progress stalls for 60 seconds on Arbitrum, or four first reads of a new payer and orchestrator pair are already running), signing fails
+  down or lags by 30 seconds, or L1 progress stalls for 60 seconds on Arbitrum), signing fails
   400 `payer funds unavailable`, as it did before when a direct read failed, and `/readyz` on the
   metrics port answers 503.
 - **Readiness under payment load (#170):** the observer reads the chain for at most four payer and
@@ -54,9 +54,10 @@ Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4` / 
   change, an orchestrator activated or deactivated, or a log read that failed; `payerChanges` in
   `eth/senderwatcher.go`). A refresh that finds new blocks linked to the one it kept, as most do,
   reads their logs (in one range query from v1.0.11, node #120) and invalidates only the payers they name. An entry unused for 10 minutes (`payerIdle`) is
-  not dropped on a timer: it is deleted when a pair that has no entry is looked up. A probe meets the
-  limit, and answers 503, when its own pair has no valid answer: never read, deleted, or invalidated
-  by one of those changes. So a green `/readyz` does not rule out
+  not dropped on a timer: it is deleted when a pair that has no entry is looked up. Saturation turns
+  the probe 503 only when the probe itself needs a read and no read slot is free: its own pair has no
+  valid answer (never read, deleted, or invalidated by one of those changes) while four reads are
+  running. With a valid cached answer the probe makes no read and stays 200. So a green `/readyz` does not rule out
   payment failures while many new payers or orchestrators arrive together: watch for 400
   `payer funds unavailable` from `/generate-live-payment`. The engine stores that attempt's session
   `unpaid`, as for any signer 400 ([payments.md](../contracts/payments.md)).

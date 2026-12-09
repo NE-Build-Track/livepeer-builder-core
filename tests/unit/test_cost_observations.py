@@ -13,11 +13,12 @@ from typing import Any
 
 import pytest
 
-from livepeer_builder import BuilderEngine
+from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext, AllotRequest, Job, JobRequest, Money
 from livepeer_builder.testing import FakeAllocationManager, FakeUsageSource, FixedClock, ScriptedTransport
 from tests.conftest import EngineFactory
 from tests.unit.test_costs import row
+from tests.unit.test_usage_set_aside import batteries, item
 
 APP = "example/echo"
 
@@ -121,3 +122,21 @@ async def test_a_late_row_for_a_job_retention_purged_stays_unattributed(
     assert all(fees.row_count == 0 for fees in reconciled.by_class.values())
     assert [cost.job_id for cost in await engine.costs.recent(alice)] == []
     assert job.id not in {cost.job_id for cost in await engine.costs.recent(admin)}
+
+
+async def test_an_applied_row_that_states_no_eth_fee_counts_as_zero_eth(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedTransport
+) -> None:
+    """A1, decided (Q1): Batteries serves ``"[error]"`` for a fee it could not convert. The parser stores the
+    applied row with no ETH fee, and it adds 0 ETH: the job's cost ends ``observed``, with the row's USD fee
+    (docs/contracts/payments.md#units)."""
+    page: list[dict[str, object]] = []
+    supply = EngineSupply(usage_source=batteries(page))
+    engine, job, allocation = await paid_job(make_engine, admin, alice, transport, supply=supply)
+    page.append(item("u-1", manifest_id="m-1", allocation_id=allocation, computed_fee_eth="[error]",
+                     computed_fee_usd="0.25"))  # fmt: skip
+    await engine.costs.sync_once()
+    cost = await engine.costs.for_job(alice, job.id)
+    assert (cost.status, cost.fees.fee_eth, cost.fees.fee_usd, cost.fees.row_count) == (
+        "observed", Decimal(0), Decimal("0.25"), 1,
+    )  # fmt: skip

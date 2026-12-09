@@ -43,8 +43,8 @@ From ISS-27, as amended on 13 November 2026.
   `tests/unit/test_session_socket.py` and `tests/unit/test_session_proxy_adapter.py`.
 - [x] Demonstrate a representative endpoint (`realtime-transcription`, or the agreed CPU-only WebSocket
   runner, D70 point 4), and distinguish it from queued completion (ISS-26) and continuous streaming
-  (stretch scope). ComfyStream's GPU voice agent, served as `live/voice-agent` (for the reviewer to accept
-  as the runner of D70 point 4): speech transcribed, answered and spoken back, turn after turn, in one
+  (stretch scope). ComfyStream's GPU voice agent, served as `live/voice-agent` (accepted as the runner of D70
+  point 4 on 9 December 2026): speech transcribed, answered and spoken back, turn after turn, in one
   session of mode `session`, held and paid until its owner closes it.
 
 ## Progress

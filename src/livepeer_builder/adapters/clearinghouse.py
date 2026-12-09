@@ -60,7 +60,7 @@ from livepeer_builder.errors import (
     ProviderError,
     ProviderUnavailable,
 )
-from livepeer_builder.protocols import ActorRepo, AllocationManager, SecretStore
+from livepeer_builder.protocols import ActorByAllocation, ActorRepo, AllocationManager, SecretStore
 
 _LISTS_EVERY_TENANT = "lists every tenant"  # what three members of the port would do, and may not
 
@@ -404,12 +404,19 @@ class ClearinghouseAllowances:
 
     async def read_allowance(self, allocation_id: str) -> Allowance:
         """The clearinghouse reads an actor's allocation, so the actor is found first, among the
-        tenant's actors this engine has allotted."""
+        tenant's actors this engine has allotted: by the allocation where the store can look it up
+        (``ActorByAllocation``), and among every actor of the tenant where it cannot."""
         tenant_id = self._wire.tenant_id
-        for actor in await self._actors.list_actors(tenant_id):
-            if actor.allocation_id == allocation_id:
-                return await read_allowance(self._wire, tenant_id, actor.actor_id, allocation_id)
-        raise ProviderError(404, f"no actor of tenant {tenant_id!r} holds allocation {allocation_id!r} now")
+        if isinstance(self._actors, ActorByAllocation):
+            holder = await self._actors.actor_by_allocation(tenant_id, allocation_id)
+        else:
+            listed = await self._actors.list_actors(tenant_id)
+            holder = next((actor for actor in listed if actor.allocation_id == allocation_id), None)
+        if holder is None:
+            raise ProviderError(
+                404, f"no actor of tenant {tenant_id!r} holds allocation {allocation_id!r} now"
+            )
+        return await read_allowance(self._wire, tenant_id, holder.actor_id, allocation_id)
 
 
 class ClearinghouseUsage:

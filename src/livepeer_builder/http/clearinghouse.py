@@ -234,9 +234,11 @@ def mount_tenant_routes(app: FastAPI, engine: ClearinghouseApi, *, deliver_alloc
                 "tenant admin or auditor credential"
             )
         # The tenant id goes into records and requests a handler builds (an allotment, a key), which hold
-        # it as stored text. An engine key never carries one longer or with a NUL; a JWT's tenant claim
-        # may hold a NUL, and a supplied authenticator may carry either. It is refused here, before any
-        # handler builds from it (#195).
+        # it as stored text. Issuing a key on these routes refuses such an id before the key is stored.
+        # A key already stored with one (SQLite accepted the row before this check) is copied into the
+        # credential unchanged and refused here too, as is a JWT tenant claim that holds a NUL and
+        # anything a supplied authenticator carries. It is refused before any handler builds from it
+        # (#195).
         try:
             _STORED_TEXT.validate_python(actor.tenant_id)
         except ValidationError:

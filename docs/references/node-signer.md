@@ -52,10 +52,10 @@ Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4` / 
   a refresh invalidates or prunes cached answers is in `senderInfo`, `payerChanges` and `prunePayers`
   at the pin. Watch for 400 `payer funds unavailable` from `/generate-live-payment` in the signer's
   log. The engine stores that attempt's session `unpaid` ([payments.md](../contracts/payments.md)) and
-  today counts it as an unpaid `payment_refused`, so it tries the next runner
-  ([engine.md](../contracts/engine.md#behavior-the-contract-fixes)): first that orchestrator's other
-  runners, the same pair that just missed, and another orchestrator, a new pair that during a burst is
-  usually uncached too, only once those are used up. Each attempt counts against `max_attempts` (#263).
+  today counts it as an unpaid `payment_refused`, so it tries the next runner in selection order
+  ([engine.md](../contracts/engine.md#behavior-the-contract-fixes)), including later runners of that
+  orchestrator. Those are the same pair that just missed. A different orchestrator is a new pair, and
+  during a burst it is usually uncached too. Each attempt counts against `max_attempts` (#263).
 - **At a clearinghouse (#166):** the signer is published, and each enterprise's engine calls it itself,
   with an allocation's own key as the bearer. The clearinghouse's engine is not in that path, so the
   authorization webhook is the only check at signing and stays configured (D85 point 1, as amended on 19

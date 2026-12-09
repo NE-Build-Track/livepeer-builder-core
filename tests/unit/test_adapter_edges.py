@@ -26,7 +26,7 @@ from livepeer_builder.adapters.signer_failures import network_kind
 from livepeer_builder.contracts import Money, SecretRef
 from livepeer_builder.contracts.payments import payable_rate
 from livepeer_builder.errors import (
-    InvalidRequest,
+    EngineError,
     NotFound,
     ProviderError,
     ProviderUnavailable,
@@ -429,8 +429,9 @@ async def test_secret_store_edges(store: SqlStore, clock: FixedClock) -> None:
         await database.get(SecretRef(ref="db:nope"))
 
     no_key = RoutingSecretStore(None)
-    with pytest.raises(InvalidRequest, match="LPB_SECRET_KEY"):
+    with pytest.raises(EngineError, match="LPB_SECRET_KEY") as unread:  # the operator's, a 500 (A9)
         await no_key.get(SecretRef(ref="db:x"))
+    assert unread.type is EngineError
     await no_key.delete(SecretRef(ref="db:x"))  # nothing to delete without a database store
 
     built_in = RoutingSecretStore(database)

@@ -61,7 +61,7 @@ Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITE
 | `GET /v1/jobs/{job_id}/result` | `jobs.result` | `jobs.read`, the job's own actor only | 200, the stored bytes and content type | `not_found`, `job_not_finished`, `job_failed`, `result_expired` |
 | `POST /v1/jobs/{job_id}/usage` | `jobs.report_usage` | `jobs.run` | 200 `Job` | `not_found`, `invalid_request` |
 | `GET /v1/jobs/{job_id}/cost` | `costs.for_job` | `costs.read` | 200 `JobCost` | `not_found` |
-| `GET /v1/costs/summary` | `costs.summary` | `costs.read` | 200 `CostSummary` | `invalid_request` |
+| `GET /v1/costs/summary` | `costs.summary` | `costs.read` | 200 `CostSummary`; `start` and `end` each need an offset (`Z` or `+00:00` is UTC), as `before` on `GET /v1/jobs` does | `invalid_request` |
 | `GET /v1/costs/projections` | `costs.recent` | `costs.read` | 200 `JobCost[]`, newest first; *paged* | `invalid_cursor` |
 | `GET /v1/costs/reconciliation` | `costs.reconcile` | `admin.read` | 200 `Reconciliation`. An unreachable spent read is still 200, with `provider_spent` null | `not_found`, `provider_unavailable`, `provider_error`, `provider_rejected` |
 | `POST /v1/costs/sync` | `costs.sync_now` | `admin.costs` | 200 `SyncReport` | `provider_unavailable`, `provider_error`, `cursor_mismatch` |
@@ -149,6 +149,7 @@ Each breaking change to `/v1`, with its decision. The consumers re-pin with the 
 | Change | Decision | Where |
 | --- | --- | --- |
 | Persistent sessions (`POST /v1/sessions`): `idle_timeout_s` defaults to 30 s, not 300, and counts the caller's traffic only (paused while the engine's keepalive holds the session); the relayed WebSocket is `verbatim` by default, with no engine `start` and `end` frames (ask for `relay: "frames"` to keep them), and each ending closes it with its own code; a renewal or keepalive 404 nobody asked for ends a session `interrupted`, not `released` | D70 points 2, 8 and 9 as amended (ISS-27, Mike and John, 2 and 3 December 2026) | [persistent sessions](engine.md#persistent-sessions) |
+| `GET /v1/costs/summary` refuses a `start` or `end` with no offset (422 `validation_failed`); it read one as UTC. The published schema is unchanged (both are `date-time`), so the compatibility check does not report it | T25, D59 (ISS-29) | [work routes](#work-routes) |
 | Error answers are RFC 9457 problems: `error` is `detail`, the content type is `application/problem+json`, a 422 lists its fields under `errors`, and a failed job's `Retry-After` follows its `recovery` | D72 point 2 (ISS-29) | [upgrade notes](index.md#upgrading-to-rfc-9457-problems-iss-29) |
 | A query name a route does not declare is a 422 on every route | #158, #205 | [upgrade notes](index.md#upgrading-to-query-names-that-are-refused-158) |
 | Tenants at the clearinghouse; a tenant's routes take the tenant from the credential | D83, D87 (ISS-31, #165, #185) | [upgrade notes](index.md#upgrading-to-a-tenants-routes-that-name-no-tenant) |

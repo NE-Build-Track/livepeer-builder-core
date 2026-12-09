@@ -1,9 +1,10 @@
 """#195: a tenant's own routes take the tenant from the credential (#165, #185), and the tenant id is
 held to the stored-text rule before any route uses it.
 
-The engine's own authenticators never supply such an id: an engine key's tenant is stored text from
-issuance, and a JWT's tenant claim is refused past 200 characters. A supplied ``Authenticator`` (or an
-importing app's ``ActorContext``) can, and the allotment handler then built an ``AllotRequest`` whose
+An engine key never supplies such an id: its tenant is stored text from issuance. A JWT's tenant claim
+is refused past 200 characters but may hold a NUL (traced in ``adapters/jwt_claims.py``, not exercised
+here). A supplied ``Authenticator`` (or an importing app's ``ActorContext``) can carry either, and the
+allotment handler then built an ``AllotRequest`` whose
 ``tenant_id`` refused it: a ``ValidationError`` inside the handler, so HTTP 500. The credential is now
 refused (403) where the tenant is resolved, before any handler builds a request from it.
 """

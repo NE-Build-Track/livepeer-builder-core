@@ -344,7 +344,7 @@ async def test_a_window_whose_tzinfo_names_no_offset_is_utc_on_a_host_in_another
     side: Side, monkeypatch: pytest.MonkeyPatch, given: str
 ) -> None:
     """A datetime whose ``tzinfo`` names no offset is naive to Python, and a time with no offset is UTC
-    here (T25). Told apart by ``tzinfo is None``, such a bound was read in the host's own zone: five hours
+    to the facade. Told apart by ``tzinfo is None``, such a bound was read in the host's own zone: five hours
     behind UTC, a window meant to end an hour before a job reached four hours past it, and the job's cost
     was in the summary (John, #187 review). Both bounds are checked, by a job on each side of each."""
     monkeypatch.setenv("TZ", "EST5")  # five hours behind UTC, all year
@@ -402,8 +402,8 @@ async def test_the_summary_counts_the_jobs_run_by_class_and_by_app(side: Side) -
 
 
 async def test_the_summary_reads_a_window_with_no_offset_as_utc(side: Side) -> None:
-    """``GET /v1/costs/summary`` still takes a ``start`` or ``end`` with no offset (T25), and the store
-    reads it as UTC. The fake must not answer that query with a ``TypeError``."""
+    """The facade takes a ``start`` or ``end`` with no offset, and the store reads it as UTC. The fake must
+    not answer that query with a ``TypeError``. REST refuses such a time (T25), so its side sends UTC's."""
     async with side() as engine:
         await engine.jobs.run(ALICE, JobRequest(app=APP))
         summary = await engine.costs.summary(ALICE, datetime(2000, 1, 1), datetime(2100, 1, 1))

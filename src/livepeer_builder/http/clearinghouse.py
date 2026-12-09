@@ -47,6 +47,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import TypeAdapter, ValidationError
 
 from livepeer_builder.api import ClearinghouseApi
 from livepeer_builder.contracts import (
@@ -66,7 +67,7 @@ from livepeer_builder.contracts import (
     UsagePage,
     WalletReport,
 )
-from livepeer_builder.contracts.common import names_a_grant
+from livepeer_builder.contracts.common import StoredText, names_a_grant
 from livepeer_builder.contracts.paging import actor_cursor
 from livepeer_builder.errors import AccessDenied
 from livepeer_builder.http.auth import actor_dependency
@@ -99,6 +100,7 @@ ALLOCATION = ACTORS + "/{actor_id}/allocation"
 KEYS = "/keys"
 KEY = KEYS + "/{key_id}"
 TENANT_KINDS: frozenset[CredentialKind] = frozenset({"tenant_admin", "auditor"})
+_STORED_TEXT = TypeAdapter(StoredText)
 
 
 @dataclass(frozen=True)
@@ -230,6 +232,19 @@ def mount_tenant_routes(app: FastAPI, engine: ClearinghouseApi, *, deliver_alloc
                 f"a {actor.credential_kind} credential acts for no tenant: a tenant's own routes take a "
                 "tenant admin or auditor credential"
             )
+        # The tenant id goes into records and requests a handler builds (an allotment, a key), which hold
+        # it as stored text. Issuing a key on these routes refuses such an id before the key is stored.
+        # A key already stored with one (SQLite accepted the row before this check) is copied into the
+        # credential unchanged and refused here too, as is a JWT tenant claim that holds a NUL and
+        # anything a supplied authenticator carries. It is refused before any handler builds from it
+        # (#195).
+        try:
+            _STORED_TEXT.validate_python(actor.tenant_id)
+        except ValidationError:
+            raise AccessDenied(
+                "this credential's tenant id cannot be stored: a tenant id is at most 200 characters, "
+                "with no NUL"
+            ) from None
         return TenantScope(actor, actor.tenant_id)
 
     # A tenant whose grant the route reads: its id goes into the payment provider's URL path. A path that

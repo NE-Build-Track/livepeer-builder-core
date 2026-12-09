@@ -20,7 +20,12 @@ reached is `provider_unavailable`.
 
 **Permissions** are the access policy's operations ([access.md](access.md)). A route of a tenant's own
 (no tenant in its path) takes the tenant from the credential and refuses a clearinghouse admin; a route
-that names a tenant is the clearinghouse admin's and refuses a tenant credential (D87 point 3).
+that names a tenant is the clearinghouse admin's and refuses a tenant credential (D87 point 3). A
+credential whose tenant id a record cannot keep (over 200 characters, or with a NUL) is refused (403)
+on a tenant's own routes before the route runs, as a path that names one is a 422 (#195). Issuing a key
+on those routes refuses that credential before a key is stored. A key already stored with such an id
+(SQLite accepted the row before this check) is refused the same way when it is presented. A JWT's tenant
+claim is refused past 200 characters but may hold a NUL. A supplied `Authenticator` may carry either.
 
 **Paging.** A list answers an array. A page that holds `limit` items has a `Link: <...>; rel="next"`
 header whose opaque `cursor` continues after its last item; a page with fewer is the last

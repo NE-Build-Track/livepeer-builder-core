@@ -412,6 +412,7 @@ Indexes:
 Indexes:
 
 - `lpb_usage_rows_allocation` (allocation_id)
+- `lpb_usage_rows_key` (allocation_id, manifest_id)
 - `lpb_usage_rows_session` (payment_session_id)
 
 ## `lpb_usage_set_aside`

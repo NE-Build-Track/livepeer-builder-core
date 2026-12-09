@@ -231,6 +231,10 @@ like a source checkout. Version table: `lpb_alembic_version`.
 - **0022, a metered stream the orchestrator released (ISS-28, T17):** no table and no column. The failure
   reason `released` is written from now on, on a streamed job that ended `uncertain` / `abandoned` after a
   release. The upgrade changes no row; a downgrade to 0021 sets that reason to `null`.
+- **0023, the usage key index (A4):** no table, no column, no row. It adds `lpb_usage_rows_key` on
+  `lpb_usage_rows` (`allocation_id`, `manifest_id`), the key cost sync looks up for each unmatched and
+  ambiguous session-log entry on every sync. The upgrade builds it over the rows already stored, and
+  writes to the table wait while it does. A downgrade drops it.
 
 ## Retention
 

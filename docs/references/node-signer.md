@@ -53,8 +53,13 @@ Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4` / 
   new head breaks, more than 128 blocks since the last refresh, a new round, a contract or parameter
   change, an orchestrator activated or deactivated, or a log read that failed; `payerChanges` in
   `eth/senderwatcher.go`). A refresh that finds new blocks linked to the one it kept, as most do,
-  reads their logs (in one range query from v1.0.11, node #120) and invalidates only the payers they name. An entry unused for 10 minutes (`payerIdle`) is
-  not dropped on a timer: it is deleted when a pair that has no entry is looked up. Saturation turns
+  reads their logs (in one range query from v1.0.11, node #120) and invalidates only the payers they name. An entry with no read running and unused for 10 minutes
+  (`payerIdle`) has no timer of its own. It is deleted (`prunePayers`) when a pair that has no entry is
+  looked up, and, on Arbitrum One, on every refresh that finds the head 1 to 128 blocks on
+  (`optimized && (gap || continuous)` in `eth/payment_observer.go`), which is most refreshes. So the
+  probe's own pair, if nothing asked for it in 10 minutes, is dropped by such a refresh and the next
+  `/readyz` is a cold read; a probe that runs more often than every 10 minutes keeps it, because a
+  cached answer updates its last use. Saturation turns
   the probe 503 only when the probe itself needs a read and no read slot is free: its own pair has no
   valid answer (never read, deleted, or invalidated by one of those changes) while four reads are
   running. With a valid cached answer the probe makes no read and stays 200. So a green `/readyz` does not rule out

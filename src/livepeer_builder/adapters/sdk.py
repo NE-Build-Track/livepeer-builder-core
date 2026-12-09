@@ -19,7 +19,6 @@ from pydantic import SecretStr
 from livepeer_builder.adapters.clean_errors import bare, raised
 from livepeer_builder.adapters.discovery_inventory import read_inventory
 from livepeer_builder.adapters.payment_events import PaymentEvents
-from livepeer_builder.adapters.reply_body import json_object
 from livepeer_builder.adapters.reservation import SdkReservation, post_stop, reserve
 from livepeer_builder.adapters.runner_address import runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, SdkRunnerStream
@@ -28,6 +27,7 @@ from livepeer_builder.contracts import JobRequest, Runner, RunnerReply, SignerNo
 from livepeer_builder.contracts.payments import payable_rate
 from livepeer_builder.errors import InvalidRequest
 from livepeer_builder.protocols import OnSigned
+from livepeer_builder.utils import json_body
 
 _LOG = logging.getLogger(__name__)
 _JSON = "application/json"  # what the discovery reader asks for, and a runner's default content type
@@ -294,7 +294,7 @@ class SdkRunnerTransport:
             content=body.content,
             content_type=content_type or _JSON,
             # a kept reply is parsed when its owner reads it back, never here for nobody (jobs.result)
-            data=json_object(body.content, content_type) if max_bytes is None else None,
+            data=json_body(body.content, content_type) if max_bytes is None else None,
             manifest_ids=events.ids,
             payment_sent=events.signed,
             timings=events.timer.timings,

@@ -22,6 +22,8 @@ from livepeer_builder.errors import RunnerCallError
 from tests.unit.livepeer_net import Net, Reply, start
 
 APP = "example/echo"
+# JSON nested past the depth the decoder reads (about 10,000); 40 KB, under CHALLENGE_LIMIT
+NESTED = b"[" * 20_000 + b"]" * 20_000
 
 
 @pytest.fixture
@@ -239,6 +241,7 @@ async def test_a_runner_refusal_after_signing_keeps_the_payment(
         (b'{"ok": 1}', "application/vnd.api+json", {"ok": 1}),
         (b"[1, 2]", "application/json", None),  # valid JSON, not an object: still the result
         (b"not json", "application/json", None),
+        (NESTED, "application/json", None),  # past the decoder's depth: the paid result is still kept
     ],
 )
 async def test_a_delivered_reply_keeps_its_bytes_whatever_its_shape(
@@ -344,7 +347,7 @@ OTHER_HOST = b'{"payment_params": "p", "manifest_id": "m-1", "payment_url": "htt
 
 
 @pytest.mark.parametrize(
-    "body", [b"not json", b"[]", b'{"manifest_id": "m-1"}', b'{"payment_params": ""}', OTHER_HOST]
+    "body", [b"not json", b"[]", b'{"manifest_id": "m-1"}', b'{"payment_params": ""}', OTHER_HOST, NESTED]
 )
 async def test_an_invalid_payment_challenge_is_refused_before_signing(net: Net, body: bytes) -> None:
     net.challenge_body = body

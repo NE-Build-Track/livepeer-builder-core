@@ -119,13 +119,15 @@ class _Arguments(BaseModel):
     cursor: CursorText | None = None
 
 
-def _checked(field: str, value: str) -> Any:
-    """``value`` as ``_Arguments`` reads its ``field`` (an app, a job id or a cursor), or the tool's
-    answer that the argument is invalid (a ``CallToolResult``)."""
+def _checked[T](field: str, value: str, kind: type[T]) -> T | CallToolResult:
+    """``value`` as ``_Arguments`` reads its ``field`` (an app, a job id or a cursor), of type ``kind``,
+    or the tool's answer that the argument is invalid."""
     try:
-        return getattr(_Arguments.model_validate({field: value}), field)
+        checked = getattr(_Arguments.model_validate({field: value}), field)
     except ValidationError as exc:
         return invalid_arguments(exc)
+    assert isinstance(checked, kind)
+    return checked
 
 
 def register_tools(
@@ -163,7 +165,7 @@ def register_tools(
     async def describe_offering(app: AppName) -> Annotated[CallToolResult, Offerings]:
         """One app's offerings in full, as GET /v1/offerings?app= lists them: each currency and unit with its
         rate range, its age and its readiness. Names no runner address and spends nothing."""
-        named = _checked("app", app)
+        named = _checked("app", app, str)
         if isinstance(named, CallToolResult):
             return named
         return answer(Offerings(offerings=engine.discovery.offerings(app=named)))
@@ -182,7 +184,7 @@ def register_tools(
     async def cancel_job(job_id: JobId, ctx: Ctx) -> Annotated[CallToolResult, JobOutput]:
         """Cancel one of your async jobs that is still queued: nothing is dispatched or paid. A job a worker
         took, or one that ended, is job_not_queued; cancelling a cancelled job answers it again."""
-        job = _checked("job_id", job_id)
+        job = _checked("job_id", job_id, UUID)
         if isinstance(job, CallToolResult):
             return job
         return await _call(ctx, lambda actor: _model(engine.jobs.cancel(actor, job)))
@@ -190,7 +192,7 @@ def register_tools(
     @server.tool(title="Get rates", annotations=READ)
     async def get_rates(app: AppName, ctx: Ctx) -> Annotated[CallToolResult, Runners]:
         """Each runner's advertised rate for one app (unit, currency, source and age), before you pay."""
-        named = _checked("app", app)
+        named = _checked("app", app, str)
         if isinstance(named, CallToolResult):
             return named
         return await _call(ctx, lambda actor: _sync(Runners(runners=engine.discovery.runners(actor, named))))
@@ -255,7 +257,7 @@ def register_tools(
     @server.tool(title="Get a job", annotations=READ)
     async def get_job(job_id: JobId, ctx: Ctx) -> Annotated[CallToolResult, JobOutput]:
         """One of your jobs: state, attempts, failure (kind and reason) and result shape."""
-        job = _checked("job_id", job_id)
+        job = _checked("job_id", job_id, UUID)
         if isinstance(job, CallToolResult):
             return job
         return await _call(ctx, lambda actor: _model(engine.jobs.get(actor, job)))
@@ -270,7 +272,7 @@ def register_tools(
         """Your jobs, newest first. A full page has a next_cursor: pass it as cursor for the next page. It
         continues after the page's last job, as REST's Link does: jobs created in one instant are all listed
         (Cursor, #236)."""
-        after = None if cursor is None else _checked("cursor", cursor)
+        after = None if cursor is None else _checked("cursor", cursor, str)
         if isinstance(after, CallToolResult):
             return after
 
@@ -287,7 +289,7 @@ def register_tools(
         job_not_finished while it is queued or running; 410 result_expired once it is gone, and for an
         immediate job, whose result run_job returned once and the engine did not keep."""
 
-        job = _checked("job_id", job_id)
+        job = _checked("job_id", job_id, UUID)
         if isinstance(job, CallToolResult):
             return job
 
@@ -299,7 +301,7 @@ def register_tools(
     @server.tool(title="Get a job's cost", annotations=READ)
     async def get_job_cost(job_id: JobId, ctx: Ctx) -> Annotated[CallToolResult, JobCost]:
         """The network cost of one job: pending until the payment provider reports it, then observed."""
-        job = _checked("job_id", job_id)
+        job = _checked("job_id", job_id, UUID)
         if isinstance(job, CallToolResult):
             return job
         return await _call(ctx, lambda actor: _model(engine.costs.for_job(actor, job)))

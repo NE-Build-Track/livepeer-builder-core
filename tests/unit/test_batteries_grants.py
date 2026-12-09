@@ -30,6 +30,13 @@ from tests.conftest import EngineFactory
 BASE = "https://batteries.test"
 
 
+NO_CURRENCY_CASES: list[dict[str, Any]] = [
+    {},
+    {"currency": ""},
+    {"currency": "eur"},
+]  # missing, empty, unknown
+
+
 def grant(grant_id: str, total: str, status: str = "active", currency: str = "usd") -> dict[str, Any]:
     return {
         "id": grant_id, "name": f"name of {grant_id}", "sponsor": "s", f"total_{currency}": total,
@@ -282,6 +289,17 @@ async def test_a_grant_with_such_a_name_is_still_on_a_page_that_is_searched_for_
     assert [found.id for found in page.grants] == ["g1", "g2"]
 
 
+@pytest.mark.parametrize("currency", [*NO_CURRENCY_CASES, {"currency": NOT_TEXT}])
+async def test_a_grant_with_no_usable_currency_is_still_on_a_page_that_is_searched_for_a_tag(
+    currency: dict[str, Any],
+) -> None:
+    """The search reads a grant's tag and no more (#201): one grant's currency, of any tenant, does not
+    fail every resumed onboarding. Every read that reports a grant refuses that currency (A11)."""
+    odd = {key: value for key, value in grant("g1", "5").items() if key != "currency"} | currency
+    page = await Batteries([odd, grant("g2", "5")], []).client().grant_page(None)
+    assert [found.id for found in page.grants] == ["g1", "g2"]
+
+
 async def test_the_rest_service_answers_a_tenant_list_with_such_a_grant_with_502(
     make_engine: EngineFactory,
 ) -> None:
@@ -353,7 +371,6 @@ async def test_a_grant_or_allocation_with_no_usable_currency_is_an_answer_the_en
         "the grant": lambda: grants.read_grant("g1"),
         "the tenant list": grants.grant_balances,
         "the grant list": grants.list_grants,
-        "a page searched for a tag": lambda: grants.grant_page(None),
         "the grant's allocations": lambda: allocations.read_grant("g1"),
         "an allocation": lambda: allocations.read_allocation("a1"),
     }

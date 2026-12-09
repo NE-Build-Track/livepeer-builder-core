@@ -40,15 +40,18 @@ def grant_from_item(item: dict[str, Any], *, on_a_page: bool = False) -> GrantRe
     an id with a lone surrogate is served as it is: refused, one such grant, of anyone's, failed its
     page for every search, and the tagged grant on that page was never found. The engine checks the id
     of the grant it takes (``services.grants.tenant_id_of``) before a record or a path names it. A name
-    or a status with one is served there the same way: the search reads a grant's tag and no more. Its
-    currency is not: a grant there with no ``usd`` or ``eth`` fails its page, as everywhere (A11)."""
-    currency = _currency(item)
+    or a status with one is served there the same way, and so is a currency that is no ``usd`` or ``eth``
+    (A11): the search reads a grant's tag and no more, so one grant's currency, of anyone's, does not fail
+    every resumed onboarding. Every other read takes the currency by ``_currency``."""
+    currency = _optional(item, "currency").upper() if on_a_page else _currency(item)
     return GrantRecord(
         id=required(item, "id", text=not on_a_page),
         name=_optional(item, "name", text=not on_a_page),
         status=_optional(item, "status", text=not on_a_page),
         currency=currency,
-        total=_optional(item, f"total_{currency.lower()}", text=not on_a_page),
+        total=_optional(item, f"total_{currency.lower()}", text=not on_a_page)
+        if currency in ("USD", "ETH")
+        else "",
         metadata=_metadata(_optional(item, "metadata")),
     )
 

@@ -94,7 +94,7 @@ From ISS-29.
 - [x] **8 December 2026, merged.** Slices 1 to 3 merged into `releases/m4` on 3 December 2026
   ([#221](https://github.com/NE-Build-Track/livepeer-builder-core/pull/221), [#222](https://github.com/NE-Build-Track/livepeer-builder-core/pull/222), [#223](https://github.com/NE-Build-Track/livepeer-builder-core/pull/223)), and slices 4 to 6 on 8 December 2026 ([#235](https://github.com/NE-Build-Track/livepeer-builder-core/pull/235), [#232](https://github.com/NE-Build-Track/livepeer-builder-core/pull/232), and the
   session routes in [#227](https://github.com/NE-Build-Track/livepeer-builder-core/pull/227)).
-- [x] **9 December 2026, T25.** `GET /v1/costs/summary` refuses a `start` or `end` with no offset (422
+- [x] **9 December 2026, T25 ([#264](https://github.com/NE-Build-Track/livepeer-builder-core/pull/264)).** `GET /v1/costs/summary` refuses a `start` or `end` with no offset (422
   `validation_failed`), as `before` on `GET /v1/jobs` does (D59); the paging work was where the tracker
   placed it. The published schema is unchanged, so `check_api_compat.py` does not report it; `rest.md`
   lists it under its breaking changes. The facade still reads a time with no offset as UTC, and the REST

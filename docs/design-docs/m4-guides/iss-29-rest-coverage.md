@@ -11,11 +11,11 @@
 > **Built and merged** into `releases/m4`: the error model (#221), the contract and its checks (#222) and
 > paging and `GET /v1/me` (#223) on 3 December 2026, and the compatibility check (#232), the REST side of
 > the facade contract (#235) and the session routes (#227) on 8 December 2026. The cost summary's window
-> needs an offset since 9 December 2026 (T25, #259). The [test plan](#test-plan-test-driven) is marked,
+> needs an offset since 9 December 2026 (T25, #264). The [test plan](#test-plan-test-driven) is marked,
 > the contract is [rest.md](../../contracts/rest.md), and the work is recorded in
 > [the exec plan](../../exec-plans/completed/iss-29-rest-coverage.md).
 
-**Status:** locked (D72, amended by D83), built and merged (#221, #222, #223, #227, #232, #235, #259). The
+**Status:** locked (D72, amended by D83), built and merged (#221, #222, #223, #227, #232, #235, #264). The
 proposal below, from "Decision proposed" on, is kept as it was locked: where a locked answer, the
 amendment or a later decision differs, that one wins.\
 **Tracker:** ISS-29 ([Network-Engineering-SPE#43](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/43)).\

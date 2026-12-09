@@ -1,0 +1,347 @@
+{
+  "about": "Every Batteries row the engine synced for the demo allocation (AaJYcq…), read from ChatLPT's engine database after the run, against the allowance's spent amount in chatlpt-engine-record.json. Payment sessions of the seven sessions keep their <manifest-N> label; the others, the earlier sessions and every image job, are <other-N>",
+  "allocation_id": "AaJYcq…",
+  "spent": "0.119451364095126786",
+  "sum_of_rows": "0.119451364095126786",
+  "by_pipeline": {
+    "live": {
+      "rows": 41,
+      "fee_usd": "8.0121426304E-8"
+    },
+    "fixed": {
+      "rows": 6,
+      "fee_usd": "0.119451283973700482"
+    }
+  },
+  "rows": [
+    {
+      "created_at": "2026-12-09 01:40:05.956000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.762830653E-9",
+      "payment_session": "<other-1>"
+    },
+    {
+      "created_at": "2026-12-09 01:40:08.972000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.105132261E-9",
+      "payment_session": "<other-1>"
+    },
+    {
+      "created_at": "2026-12-09 02:01:13.788000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.775703331E-9",
+      "payment_session": "<other-2>"
+    },
+    {
+      "created_at": "2026-12-09 02:02:25.869000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.775703331E-9",
+      "payment_session": "<other-3>"
+    },
+    {
+      "created_at": "2026-12-09 02:02:28.873000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.110281332E-9",
+      "payment_session": "<other-3>"
+    },
+    {
+      "created_at": "2026-12-09 02:04:18.955000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.775703331E-9",
+      "payment_session": "<other-4>"
+    },
+    {
+      "created_at": "2026-12-09 02:04:21.970000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.110281332E-9",
+      "payment_session": "<other-4>"
+    },
+    {
+      "created_at": "2026-12-09 02:04:26.987000",
+      "pipeline": "fixed",
+      "status": "applied",
+      "computed_fee_usd": "0.019984962582412671",
+      "payment_session": "<other-5>"
+    },
+    {
+      "created_at": "2026-12-09 02:04:30.003000",
+      "pipeline": "fixed",
+      "status": "applied",
+      "computed_fee_usd": "0.019984962582412671",
+      "payment_session": "<other-6>"
+    },
+    {
+      "created_at": "2026-12-09 02:06:35.103000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.775703331E-9",
+      "payment_session": "<other-7>"
+    },
+    {
+      "created_at": "2026-12-09 02:06:38.118000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.110281332E-9",
+      "payment_session": "<other-7>"
+    },
+    {
+      "created_at": "2026-12-09 02:06:43.137000",
+      "pipeline": "fixed",
+      "status": "applied",
+      "computed_fee_usd": "0.019984962582412671",
+      "payment_session": "<other-8>"
+    },
+    {
+      "created_at": "2026-12-09 02:09:18.264000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.775703331E-9",
+      "payment_session": "<other-9>"
+    },
+    {
+      "created_at": "2026-12-09 02:09:21.270000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.110281332E-9",
+      "payment_session": "<other-9>"
+    },
+    {
+      "created_at": "2026-12-09 02:09:26.288000",
+      "pipeline": "fixed",
+      "status": "applied",
+      "computed_fee_usd": "0.019984962582412671",
+      "payment_session": "<other-10>"
+    },
+    {
+      "created_at": "2026-12-09 02:11:05.430000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.775703331E-9",
+      "payment_session": "<other-11>"
+    },
+    {
+      "created_at": "2026-12-09 02:11:08.432000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.110281332E-9",
+      "payment_session": "<other-11>"
+    },
+    {
+      "created_at": "2026-12-09 02:22:13.899000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.775703331E-9",
+      "payment_session": "<other-12>"
+    },
+    {
+      "created_at": "2026-12-09 02:22:16.900000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.110281332E-9",
+      "payment_session": "<other-12>"
+    },
+    {
+      "created_at": "2026-12-09 02:23:26.904000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.775703331E-9",
+      "payment_session": "<other-13>"
+    },
+    {
+      "created_at": "2026-12-09 02:23:29.919000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.110281332E-9",
+      "payment_session": "<other-13>"
+    },
+    {
+      "created_at": "2026-12-09 02:31:40.245000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.769447994E-9",
+      "payment_session": "<other-14>"
+    },
+    {
+      "created_at": "2026-12-09 02:31:43.261000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.107779197E-9",
+      "payment_session": "<other-14>"
+    },
+    {
+      "created_at": "2026-12-09 02:33:03.325000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.769447994E-9",
+      "payment_session": "<other-15>"
+    },
+    {
+      "created_at": "2026-12-09 02:33:06.341000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.107779197E-9",
+      "payment_session": "<other-15>"
+    },
+    {
+      "created_at": "2026-12-09 02:33:17.358000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.769447994E-9",
+      "payment_session": "<other-16>"
+    },
+    {
+      "created_at": "2026-12-09 02:33:20.373000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.107779197E-9",
+      "payment_session": "<other-16>"
+    },
+    {
+      "created_at": "2026-12-09 02:33:28.392000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.769447994E-9",
+      "payment_session": "<other-17>"
+    },
+    {
+      "created_at": "2026-12-09 02:33:31.406000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.107779197E-9",
+      "payment_session": "<other-17>"
+    },
+    {
+      "created_at": "2026-12-09 02:34:55.504000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.769447994E-9",
+      "payment_session": "<other-18>"
+    },
+    {
+      "created_at": "2026-12-09 02:34:58.505000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.107779197E-9",
+      "payment_session": "<other-18>"
+    },
+    {
+      "created_at": "2026-12-09 16:31:33.483000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.743850149E-9",
+      "payment_session": "<manifest-1>"
+    },
+    {
+      "created_at": "2026-12-09 16:31:36.490000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.09754006E-9",
+      "payment_session": "<manifest-1>"
+    },
+    {
+      "created_at": "2026-12-09 16:33:25.573000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.743850149E-9",
+      "payment_session": "<manifest-2>"
+    },
+    {
+      "created_at": "2026-12-09 16:33:28.580000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.09754006E-9",
+      "payment_session": "<manifest-2>"
+    },
+    {
+      "created_at": "2026-12-09 16:33:41.542000",
+      "pipeline": "fixed",
+      "status": "applied",
+      "computed_fee_usd": "0.019755716822024899",
+      "payment_session": "<other-19>"
+    },
+    {
+      "created_at": "2026-12-09 16:33:42.604000",
+      "pipeline": "fixed",
+      "status": "applied",
+      "computed_fee_usd": "0.019755716822024899",
+      "payment_session": "<other-20>"
+    },
+    {
+      "created_at": "2026-12-09 16:35:20.721000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.743850149E-9",
+      "payment_session": "<manifest-3>"
+    },
+    {
+      "created_at": "2026-12-09 16:35:23.727000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.09754006E-9",
+      "payment_session": "<manifest-3>"
+    },
+    {
+      "created_at": "2026-12-09 16:35:37.686000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.743850149E-9",
+      "payment_session": "<manifest-4>"
+    },
+    {
+      "created_at": "2026-12-09 16:35:40.697000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.09754006E-9",
+      "payment_session": "<manifest-4>"
+    },
+    {
+      "created_at": "2026-12-09 16:35:48.717000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.743850149E-9",
+      "payment_session": "<manifest-5>"
+    },
+    {
+      "created_at": "2026-12-09 16:35:51.733000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.09754006E-9",
+      "payment_session": "<manifest-5>"
+    },
+    {
+      "created_at": "2026-12-09 16:36:27.783000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.743850149E-9",
+      "payment_session": "<manifest-6>"
+    },
+    {
+      "created_at": "2026-12-09 16:36:30.787000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.09754006E-9",
+      "payment_session": "<manifest-6>"
+    },
+    {
+      "created_at": "2026-12-09 16:36:38.803000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "2.743850149E-9",
+      "payment_session": "<manifest-7>"
+    },
+    {
+      "created_at": "2026-12-09 16:36:41.819000",
+      "pipeline": "live",
+      "status": "applied",
+      "computed_fee_usd": "1.09754006E-9",
+      "payment_session": "<manifest-7>"
+    }
+  ]
+}

@@ -197,5 +197,18 @@
     }
   },
   "session_id": "1a038ecb-04ea-4fa0-a221-db4827531b0f",
-  "operation_ref": "iss27-rest-socket-closed-01dbb9eb-884f-48c2-981a-7110f8be9a89"
+  "operation_ref": "iss27-rest-socket-closed-01dbb9eb-884f-48c2-981a-7110f8be9a89",
+  "engine_log": [
+    {
+      "at": "16:51:31.240",
+      "event": "sessions.stop_released",
+      "message": "a session was already released"
+    },
+    {
+      "at": "16:51:31.245",
+      "event": "sessions.ended",
+      "message": "session ended",
+      "session_id": "1a038ecb-04ea-4fa0-a221-db4827531b0f"
+    }
+  ]
 }

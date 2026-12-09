@@ -18,7 +18,9 @@ conversations. It ran from its branch `tasks/plan-09-network-voice` at
 | `chatlpt-server-stopped.json`, `chatlpt-server-killed.json` | A call when ChatLPT's server is stopped, and when it is killed and started again |
 | `chatlpt-engine-record.json` | The engine's own record of all seven sessions, read afterwards: the owner's reads, another actor's, repeated opens, payment references, the Batteries rows and Q7, then the refused opens and the image jobs |
 | `chatlpt-slot-release.json` | When a hung-up session's slot showed free at the orchestrator and at `livepeer-discovery`, for a call hung up at 16:24 the same day, before the run |
-| `rest-renewal.json`, `rest-socket-closed.json` | [The two sessions over REST](#over-rest-on-releasesm4) |
+| `chatlpt-busy-after-hangup.json` | ChatLPT's log of the calls after a hang-up at 16:21 the same day, before the run: those refused `busy`, the engine's discovery reads, and the call that went live |
+| `chatlpt-allocation-rows.json` | Every Batteries row of the demo allocation, against its spent amount |
+| `rest-renewal.json`, `rest-socket-closed.json` | [The two sessions over REST](#over-rest-on-releasesm4); the second with the engine's log lines at its end |
 | `rest-ledger.json` | The REST sessions' payment references and Batteries rows after the cost sync, Q7, and the open refused while the runner was full |
 
 Four sessions run earlier the same day, between 00:38 and 01:04 UTC, are kept as
@@ -134,7 +136,7 @@ Two sessions through the engine's own REST routes, from a script, between 16:49 
 | Frames | `start`, the runner's events, `end` with reason `closed` | `start`, the runner's events; the client closed first |
 | The spoken turn | heard as "What is the capital of France?", answered "Paris is the capital of France." | heard and answered |
 | What happened next | a second open, while this one held the runner, was 503 `job_failed`: its job is `no_capacity`, with no attempt and nothing paid. Held quiet 55 seconds, read `open`; another actor's close was 404; the owner's close was 200, `closed`, in 0.19 s; the socket closed 1000 `closed` | the client closed its socket after the turn and left the session open (`idle_timeout_s` 85, keepalive path `/healthz`) |
-| Ending | `closed` | `interrupted`, 2.0 seconds after the client left and 10.3 seconds after the open: one keepalive interval, so the engine's keepalive found the session gone at the node (404 `session not found`), which ends a session `interrupted` |
+| Ending | `closed` | `interrupted`, 2.0 seconds after the client left and 10.3 seconds after the open: the time of the keepalive's first probe, which ends a session `interrupted` when the node answers 404 `session not found`. The engine's stop that followed was answered 404 too (`sessions.stop_released` at 16:51:31.240, before `sessions.ended`; `engine_log`) |
 | Owner: session, job | 200, 200 | 200, 200 |
 | Another actor: session, job, proxy | 404, 404, 404; its `GET /v1/sessions` does not list it | 404, 404 |
 | Job | `session`, `succeeded`, one attempt, payment sent | the same |
@@ -158,7 +160,9 @@ built. The two REST sessions agree, with two `applied` rows each, summing to $3.
 ## What the run found
 
 - **Each session was billed about 14 seconds, whatever its length.** The seven sessions' ledgers are in
-  `chatlpt-engine-record.json`.
+  `chatlpt-engine-record.json`. The demo allocation's spend, $0.119451364095126786, is exactly the sum of
+  its 47 Batteries rows (`chatlpt-allocation-rows.json`): six fixed-price image rows and 41 session rows,
+  from ChatLPT's runs earlier that day (01:40 to 02:35 UTC) and this one. Nothing else was charged to it.
   - Sessions of 53.7, 108.9 and 3.4 seconds each have two Batteries rows, at the open and 3 seconds later,
     and cost the same: $2.743850149E-9 (about 10 seconds at the runner's price) and $1.09754006E-9 (about
     4 seconds).
@@ -190,7 +194,10 @@ built. The two REST sessions agree, with two `applied` rows each, summing to $3.
   `livepeer-discovery`'s 30 seconds, as ChatLPT's stack had them before `992774b`, a user's next call could
   be refused `busy` for up to 45 seconds after a hang-up: for the call hung up at 16:24, the orchestrator
   showed the slot free in the same second and `livepeer-discovery` 18 seconds later
-  (`chatlpt-slot-release.json`). With both at 5 seconds (`992774b`), a call went live 6.8 seconds after a
+  (`chatlpt-slot-release.json`). After a hang-up at 16:21, eleven calls between 8 and 14 seconds after it
+  were refused `busy`, and the next, 35 seconds after it, went live, 0.3 seconds after an engine discovery
+  read (`chatlpt-busy-after-hangup.json`). No call was tried in between, so the slot was offered somewhere
+  between 14 and 35 seconds. With both at 5 seconds (`992774b`), a call went live 6.8 seconds after a
   hang-up (`chatlpt-conversation.json`). An engine that
   counted its own closes until the next observation would remove the wait; that is a design question for
   a later issue, not a defect in ISS-27.

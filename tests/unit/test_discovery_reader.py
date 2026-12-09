@@ -2,7 +2,7 @@
 
 The reader takes the fields the engine stores; it does not validate node's schema. These tests anchor it
 to the node commit ``docs/references/upstream-baseline.md`` records: ``node_discovery_eee09c4.json`` is
-what ``eee09c4`` (v1.0.7) served at ``/discovery`` for ai1 and xodeapp on 18 November, and
+what ``eee09c4`` served at ``/discovery`` for ai1 and xodeapp on 18 November, and
 ``node_discovery_cafa3ce.json`` what the pin, ``cafa3ce`` (v1.0.11), served for the same list on 9 December.
 xodeapp did not answer that day, so the older file keeps its runners in the test. When a pin changes
 ``discovery/``, capture that file again and keep these tests green.
@@ -154,13 +154,13 @@ def _with(fields: str) -> str:
     return _envelope(_RUNNER.removesuffix("}") + "," + fields + "}")
 
 
-# Cases livepeer/node added by v1.0.7 (eee09c4), by its own names: schema_test.go and, marked (v), its
-# TestDiscoveryRunnerValidation. From that version node's decoder drops a runner with an optional field
+# Cases livepeer/node added at eee09c4, by its own names: schema_test.go and, marked (v), its
+# TestDiscoveryRunnerValidation. From that commit node's decoder drops a runner with an optional field
 # of the wrong type, a repeated key or a key in the wrong letter case (node #82), so behind its
 # livepeer-discovery such a record never reaches the engine. The reader is not node's validator: it reads
 # the fields the engine stores and treats a wrong one as absent (docs/contracts/discovery.md). Where the
-# two agree the case is in _V107_SAME; where node rejects and the reader keeps, on purpose, it is below.
-_V107_SAME = {
+# two agree the case is in _NODE_SAME; where node rejects and the reader keeps, on purpose, it is below.
+_NODE_SAME = {
     "unknown properties": (
         _with('"gpu.name":null,"vers\u0131on":null,"extension":{"count":9007199254740993}'),
         True,
@@ -180,7 +180,7 @@ _V107_SAME = {
     "comma observation fraction": (_envelope(_RUNNER.replace("00.123", "00,123")), False),
     "invalid observation offset": (_envelope(_RUNNER.replace("+01:00", "+24:00")), False),
 }
-_V107_KEPT_THOUGH_NODE_REJECTS = {
+_KEPT_THOUGH_NODE_REJECTS = {
     "capacity string": _with('"capacity":"4"'),
     "fractional capacity": _with('"capacity_available":1.5'),
     "version number": _with('"version":1'),
@@ -201,13 +201,13 @@ _V107_KEPT_THOUGH_NODE_REJECTS = {
 }
 
 
-@pytest.mark.parametrize(("body", "kept"), _V107_SAME.values(), ids=_V107_SAME.keys())
+@pytest.mark.parametrize(("body", "kept"), _NODE_SAME.values(), ids=_NODE_SAME.keys())
 def test_the_reader_and_node_v1_0_7_agree(body: str, kept: bool) -> None:
     assert len(read_inventory(body)) == 1 if kept else _skips_its_only_record(body)
 
 
 @pytest.mark.parametrize(
-    "body", _V107_KEPT_THOUGH_NODE_REJECTS.values(), ids=_V107_KEPT_THOUGH_NODE_REJECTS.keys()
+    "body", _KEPT_THOUGH_NODE_REJECTS.values(), ids=_KEPT_THOUGH_NODE_REJECTS.keys()
 )
 def test_a_record_node_v1_0_7_drops_for_a_field_the_reader_ignores_is_kept(body: str) -> None:
     (runner,) = read_inventory(body)
@@ -216,7 +216,7 @@ def test_a_record_node_v1_0_7_drops_for_a_field_the_reader_ignores_is_kept(body:
 
 def test_what_the_reader_makes_of_the_wrong_fields_it_keeps_a_runner_with() -> None:
     def read(name: str) -> Runner:
-        (runner,) = read_inventory(_V107_KEPT_THOUGH_NODE_REJECTS[name])
+        (runner,) = read_inventory(_KEPT_THOUGH_NODE_REJECTS[name])
         return runner
 
     assert read("capacity string").capacity is None  # absent

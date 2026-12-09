@@ -15,7 +15,7 @@ into `releases/m4`, and ISS-31 closed on 29 November 2026: the work is recorded 
 source task P4, amended on 18 November. Its work is eight builder-core issues, #162 to #169 (P1 to P8).\
 **Owner:** John (engine). **Reviewers:** Mike, John.\
 **Verified against:** builder-core `releases/m4` at `719378f`; Clearinghouse Batteries `fb76150`;
-livepeer/node `eee09c4` (v1.0.7); the gateway SDK at `7dc2a07`; console `main` at `274a361`.
+livepeer/node `eee09c4`; the gateway SDK at `7dc2a07`; console `main` at `274a361`.
 
 ## Words used here
 

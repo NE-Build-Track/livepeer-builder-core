@@ -918,14 +918,15 @@ left unfinished; a replay of a finished command is not a resume.
   time its page is read. A longer cycle is found after at most a few turns of it and not always at its
   first repeat, because the engine keeps one earlier cursor to compare with, not every cursor; pages
   read twice meanwhile store no usage row twice. A grant, in a list or read alone,
-  must have a non-empty string `id`, and its `name`, `status`, `currency`, total and `metadata` must be
-  strings where present: an object that is not that (`{}`, an error object, `metadata` as `null` or as a
+  must have a non-empty string `id` and a `currency` of `usd` or `eth`, and its `name`, `status`, total
+  and `metadata` must be strings where present: an object that is not that (`{}`, an error object, `metadata` as `null` or as a
   JSON object) is the same `ProviderError`, never a grant with no tag, and nothing is turned into text
   (`null` was read as the name `"None"`). `metadata` that is free text, or `""`, is a grant the engine did
   not create, and so is `metadata` whose JSON is nested deeper than the decoder reads (#158): a resumed onboarding's
   search of the grants reads past it. The same holds for every value a command's result is built from: the `id` a grant create
   answers with, the `id`, `allocation_id` and `api_key` of a new key, and an allocation's `id` must each
-  be a non-empty string, and an allocation's `status` and `currency` strings where present. Before, a
+  be a non-empty string, an allocation's `currency` `usd` or `eth`, and its `status` a string where
+  present. Before, a
   `null` there was recorded as the text `"None"` in a finished command (allotment answered 201 with
   `allocation_id: "None"`), and an answer that lacked the key answered 500. Each of those values must
   also be Unicode text: one with a lone surrogate is the same `ProviderError` (#158), so no such id is
@@ -946,7 +947,11 @@ left unfinished; a replay of a finished command is not a resume.
   and so are the `chain_id`, `contract_address` and `sender` of an escrow account on the wallet report.
   A grant's or an allocation's `currency` is read as text before it names the amount the engine
   reads (`total_usd`, `allocated_usd`): the error for an amount it cannot read names that key, and a
-  currency with a lone surrogate was in an error no JSON answer could hold.
+  currency with a lone surrogate was in an error no JSON answer could hold. A currency that is not
+  `usd` or `eth` in any case, a missing or empty one included, is the same `ProviderError` (502) on
+  every read of a grant or an allocation: the tenant list, the wallet report, a tenant's own grant, the
+  grant list, a page a resumed onboarding searches, and `GET /v1/allowance`. Before, each reader chose
+  its own currency for such a grant, so one served with `total_usd` and no currency was listed in ETH.
   **An id the engine keeps** has to fit its records as well: a new key's `allocation_id` and `id`, and
   the `id` of a tenant's grant, are each at most 200 characters, with no NUL. A key or a grant with any
   other id is the same `ProviderError` ("an allocation id the engine cannot store"), whoever answered it:

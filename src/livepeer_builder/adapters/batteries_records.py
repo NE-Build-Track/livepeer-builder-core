@@ -30,8 +30,9 @@ NOTHING_HELD: Held = (Decimal(0), Decimal(0), Decimal(0))  # a grant with no all
 
 
 def grant_from_item(item: dict[str, Any], *, on_a_page: bool = False) -> GrantRecord:
-    """A grant as Batteries serves it, in a list or alone: ``id`` a non-empty string, and ``name``,
-    ``status``, ``currency``, the total and ``metadata`` strings where present. Any other object is an
+    """A grant as Batteries serves it, in a list or alone: ``id`` a non-empty string, ``currency``
+    ``usd`` or ``eth`` (``_currency``), and ``name``, ``status``, the total and ``metadata`` strings
+    where present. Any other object is an
     answer the engine cannot read (#114, C21), never a grant with no tag: a resumed create would read
     "no such grant" and create a second one.
 
@@ -39,15 +40,15 @@ def grant_from_item(item: dict[str, Any], *, on_a_page: bool = False) -> GrantRe
     an id with a lone surrogate is served as it is: refused, one such grant, of anyone's, failed its
     page for every search, and the tagged grant on that page was never found. The engine checks the id
     of the grant it takes (``services.grants.tenant_id_of``) before a record or a path names it. A name
-    or a status with one is served there the same way: the search reads a grant's tag and no more."""
-    currency = _optional(item, "currency", text=not on_a_page).lower()
-    total_key = "total_usd" if currency == "usd" else "total_eth"
+    or a status with one is served there the same way: the search reads a grant's tag and no more. Its
+    currency is not: a grant there with no ``usd`` or ``eth`` fails its page, as everywhere (A11)."""
+    currency = _currency(item)
     return GrantRecord(
         id=required(item, "id", text=not on_a_page),
         name=_optional(item, "name", text=not on_a_page),
         status=_optional(item, "status", text=not on_a_page),
-        currency=currency.upper() or "USD",
-        total=_optional(item, total_key, text=not on_a_page),
+        currency=currency,
+        total=_optional(item, f"total_{currency.lower()}", text=not on_a_page),
         metadata=_metadata(_optional(item, "metadata")),
     )
 
@@ -65,7 +66,7 @@ def tenant_grant(item: dict[str, Any], held: Held) -> TenantGrant:
     each allocation, a revoked one too. The third is ``allocated_unspent`` (#167). A revoked allocation
     adds nothing to it: the revoke that returned its unspent funds to the grant lowered its ``allocated``
     to what it had spent, so those funds are in the unallocated balance and counted there only."""
-    currency: Currency = "USD" if _optional(item, "currency", text=True).lower() == "usd" else "ETH"
+    currency = _currency(item)
     total = amount_of(item, "total")
     allotted, spent, unspent = held
     return TenantGrant(
@@ -79,11 +80,22 @@ def tenant_grant(item: dict[str, Any], held: Held) -> TenantGrant:
     )
 
 
+def _currency(item: dict[str, Any]) -> Currency:
+    """A grant's or an allocation's currency: Batteries serves each with ``usd`` or ``eth``. Any other,
+    none or ``""`` included, is an answer the engine cannot read (#114, C21), never a currency the engine
+    picks (A11: four readers picked three, and a USD grant with none was reported in ETH). It is read as
+    text first: it names the amount read (``total_usd``), and one with a lone surrogate would be in an
+    error no JSON answer holds (#158)."""
+    currency = _optional(item, "currency", text=True).upper()
+    if currency not in ("USD", "ETH"):
+        raise ProviderError(200, "Batteries answered with no usable currency")
+    return "USD" if currency == "USD" else "ETH"
+
+
 def amount_of(item: dict[str, Any], name: str) -> Decimal:
-    """``<name>_usd`` or ``<name>_eth``, by the item's currency: a decimal string, or an answer the
-    engine cannot read (#114, C21), never a zero. The currency is in the key the error names, so it is
-    read as text first: one with a lone surrogate would be in an error no JSON answer holds (#158)."""
-    key = f"{name}_{_optional(item, 'currency', text=True).lower() or 'usd'}"
+    """``<name>_usd`` or ``<name>_eth``, by the item's currency (``_currency``): a decimal string, or
+    an answer the engine cannot read (#114, C21), never a zero."""
+    key = f"{name}_{_currency(item).lower()}"
     value = item.get(key)
     amount = _decimal(value) if isinstance(value, str) else None
     if amount is None or not _addable(amount):
@@ -141,7 +153,7 @@ def _metadata(raw: str) -> dict[str, str]:
 
 def allowance_from_body(body: dict[str, Any]) -> Allowance:
     """Allocation reads carry allocated_/available_/spent_ suffixed by the allocation's currency."""
-    currency: Currency = "USD" if _optional(body, "currency").lower() == "usd" else "ETH"
+    currency = _currency(body)
     suffix = currency.lower()
     return Allowance(
         allocation_id=required(body, "id"),

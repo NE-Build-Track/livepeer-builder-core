@@ -154,8 +154,8 @@ async def test_a_grant_carries_the_engines_tag_as_batteries_metadata() -> None:
         if request.method == "POST":
             sent.append(json.loads(request.content))
             return httpx.Response(201, json={"id": "grant_9"})
-        tagged = {"id": "grant_9", "name": "ops", "metadata": '{"lpb_operation": "abc"}'}
-        free_text = {"id": "grant_1", "name": "legacy", "metadata": "set up by hand"}
+        tagged = {"id": "grant_9", "name": "ops", "currency": "usd", "metadata": '{"lpb_operation": "abc"}'}
+        free_text = {"id": "grant_1", "name": "legacy", "currency": "usd", "metadata": "set up by hand"}
         if request.url.path != "/v1/grants":  # the read-back of the one grant
             return httpx.Response(200, json=tagged)
         return httpx.Response(200, json={"items": [free_text, tagged], "next_cursor": ""})
@@ -174,8 +174,10 @@ async def test_the_grant_list_reads_every_page() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append(dict(request.url.params))
         if "cursor" not in request.url.params:
-            return httpx.Response(200, json={"items": [{"id": "grant_1"}], "next_cursor": "c1"})
-        return httpx.Response(200, json={"items": [{"id": "grant_2"}], "next_cursor": ""})
+            return httpx.Response(
+                200, json={"items": [{"id": "grant_1", "currency": "usd"}], "next_cursor": "c1"}
+            )
+        return httpx.Response(200, json={"items": [{"id": "grant_2", "currency": "usd"}], "next_cursor": ""})
 
     client = BatteriesClient("https://batteries.test", "t", client=mock_client(httpx.MockTransport(handle)))
     assert [grant.id for grant in await client.list_grants()] == ["grant_1", "grant_2"]

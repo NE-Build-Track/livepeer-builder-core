@@ -71,9 +71,12 @@ alice's actor, and `whoami` shows her `sub`.
 A REST token is refused at the MCP endpoint, and an MCP token at REST:
 
 ```sh
-REST=$(curl -s -d grant_type=client_credentials -d client_id=rest-builder \
+# Compose reads keycloak/.env into the Keycloak container. This shell does not, until it is sourced.
+# Run from deploy/dev-stack. jq -e fails when the token request returns no access_token.
+set -a && . ./keycloak/.env && set +a
+REST=$(curl -sf -d grant_type=client_credentials -d client_id=rest-builder \
   -d client_secret="$REST_BUILDER_CLIENT_SECRET" \
-  http://localhost:8190/realms/livepeer/protocol/openid-connect/token | jq -r .access_token)
+  http://localhost:8190/realms/livepeer/protocol/openid-connect/token | jq -er .access_token)
 curl -s -i -H "Authorization: Bearer $REST" http://127.0.0.1:8080/v1/me     # 200: REST's audience
 curl -s -i -X POST -H "Authorization: Bearer $REST" -H 'Accept: application/json, text/event-stream' \
   -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \

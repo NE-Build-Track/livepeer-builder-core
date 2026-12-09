@@ -6,6 +6,7 @@ others, so a token issued for one cannot be replayed at the other. With JWT on, 
 metadata for the endpoint, and a 401 from it names the document (``resource_metadata``).
 """
 
+import time
 from typing import Any, Literal
 
 import httpx
@@ -21,6 +22,7 @@ from livepeer_builder.http.server import _app
 from livepeer_builder.mcp_server.metadata import metadata_path, metadata_url, protected_resource
 from tests.conftest import EngineFactory
 from tests.unit.test_jwt import AUDIENCE, ISSUER, TENANT, Provider
+from tests.unit.test_mcp import lifespan
 
 MCP = "https://engine.example.com/mcp"
 
@@ -103,6 +105,32 @@ async def test_the_endpoint_is_the_one_the_engine_routed_to_never_read_from_the_
                 assert (refused.status_code, refused.json()["code"]) == (401, "not_authenticated"), path
     assert [auth.path for auth in seen] == ["/mcp", "/mcp\n", "/mcp\n", "/engine/mcp"]  # each given whole
     assert {auth.endpoint for auth in seen} == {"mcp"}
+
+
+async def test_an_expired_token_for_the_endpoint_is_401_before_any_json_rpc(
+    make_engine: EngineFactory, idp: Provider
+) -> None:
+    jwt = authenticator(idp, audience=(AUDIENCE,), mcp_resource=MCP)
+    engine = await make_engine(supply=EngineSupply(api_keys=None, authenticators=(jwt,)))
+    app = _app(engine, EngineSettings(mcp=True), None, "only", manage_lifecycle=False)
+    now = int(time.time())
+    live, expired = (
+        idp.token(aud=MCP),
+        idp.token(aud=MCP, iat=now - 600, exp=now - 60),
+    )  # past the 30 s leeway
+    tools = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    accept = {"Accept": "application/json, text/event-stream"}
+    async with (
+        lifespan(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client,
+    ):
+        taken = await client.post("/mcp", json=tools, headers={**accept, "Authorization": f"Bearer {live}"})
+        refused = await client.post(
+            "/mcp", json=tools, headers={**accept, "Authorization": f"Bearer {expired}"}
+        )
+    assert taken.status_code != 401
+    assert (refused.status_code, refused.json()["code"]) == (401, "not_authenticated")
+    assert "jsonrpc" not in refused.json()
 
 
 def test_an_embedders_settings_refuse_the_resource_as_a_rest_audience_too() -> None:

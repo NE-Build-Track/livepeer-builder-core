@@ -77,6 +77,10 @@ tenant in the path ([payments.md](../../docs/contracts/payments.md#tenants)). On
 tenant's first admin key too, shown once: the tenant's own admin allots with it, for that tenant only, at
 `/v1/clearinghouse/actors/alice/allocation`, which names no tenant: the tenant is the key's. The path
 that names the tenant is the clearinghouse admin's, and refuses the tenant's key.
+
+For MCP and sign-in through an identity provider, add the Keycloak overlay:
+[keycloak/README.md](keycloak/README.md). It runs the engine with `LPB_AUTH=jwt,api_keys` and
+`LPB_MCP=true`.
 `GET /v1/clearinghouse/tenants` lists the tenants with each grant's balance. A grant created with the
 Batteries CLI (`grant create`) is a tenant as well: its id is the tenant's id.
 

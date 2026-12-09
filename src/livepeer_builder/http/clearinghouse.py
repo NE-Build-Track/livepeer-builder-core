@@ -67,7 +67,7 @@ from livepeer_builder.contracts import (
     UsagePage,
     WalletReport,
 )
-from livepeer_builder.contracts.common import GrantId
+from livepeer_builder.contracts.common import GrantId, StoredText
 from livepeer_builder.contracts.paging import actor_cursor
 from livepeer_builder.errors import AccessDenied
 from livepeer_builder.http.auth import actor_dependency
@@ -101,6 +101,7 @@ KEYS = "/keys"
 KEY = KEYS + "/{key_id}"
 TENANT_KINDS: frozenset[CredentialKind] = frozenset({"tenant_admin", "auditor"})
 _GRANT_ID = TypeAdapter(GrantId)
+_STORED_TEXT = TypeAdapter(StoredText)
 
 
 @dataclass(frozen=True)
@@ -232,6 +233,16 @@ def mount_tenant_routes(app: FastAPI, engine: ClearinghouseApi, *, deliver_alloc
                 f"a {actor.credential_kind} credential acts for no tenant: a tenant's own routes take a "
                 "tenant admin or auditor credential"
             )
+        # The tenant id goes into records and requests a handler builds (an allotment, a key), which hold
+        # it as stored text. The engine's own authenticators never supply one longer or with a NUL; a
+        # supplied one can, and is refused here, before any handler builds from it (#195).
+        try:
+            _STORED_TEXT.validate_python(actor.tenant_id)
+        except ValidationError:
+            raise AccessDenied(
+                "this credential's tenant id cannot be stored: a tenant id is at most 200 characters, "
+                "with no NUL"
+            ) from None
         return TenantScope(actor, actor.tenant_id)
 
     # A tenant whose grant the route reads: its id goes into the payment provider's URL path. A path that

@@ -20,7 +20,10 @@ reached is `provider_unavailable`.
 
 **Permissions** are the access policy's operations ([access.md](access.md)). A route of a tenant's own
 (no tenant in its path) takes the tenant from the credential and refuses a clearinghouse admin; a route
-that names a tenant is the clearinghouse admin's and refuses a tenant credential (D87 point 3).
+that names a tenant is the clearinghouse admin's and refuses a tenant credential (D87 point 3). A
+credential whose tenant id a record cannot keep (over 200 characters, or with a NUL) is refused (403)
+on a tenant's own routes before the route runs, as a path that names one is a 422 (#195). The engine's
+own keys and JWTs never carry such an id; a supplied `Authenticator` can.
 
 **Paging.** A list answers an array. A page that holds `limit` items has a `Link: <...>; rel="next"`
 header whose opaque `cursor` continues after its last item; a page with fewer is the last

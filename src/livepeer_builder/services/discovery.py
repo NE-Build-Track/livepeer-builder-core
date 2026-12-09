@@ -69,14 +69,15 @@ def capped_first(runners: tuple[Runner, ...]) -> tuple[Runner, ...]:
 
 def paid_candidates(runners: Sequence[Runner]) -> list[Runner]:
     """The runners a job that pays may try (#114, C17): all of them, unless every one advertises zero
-    capacity. livepeer/node before v1.0.7 asks for payment before it looks at capacity, so a full runner's
-    refusal comes after the signer signed and the ticket is charged. From v1.0.7 it looks first, but it
-    reserves no slot, and the engine cannot tell the versions apart. Then only the runners an attempt
+    capacity. The node looks at capacity before it asks for payment, but it reserves no slot, so a
+    full runner's refusal can still come after the signer signed, and only then is the ticket charged.
+    Then only the runners an attempt
     signs nothing for are left, and none left is the job's ``no_capacity``.
 
     With any runner that has room, a full one the job would pay stays, on purpose: the hint can lag, and
-    it is the last resort when the others failed. Failover can then reach it and pay for its refusal,
-    and ``capped_first`` can put it ahead of a runner with room whose price the signer does not take."""
+    it is the last resort when the others failed. Failover can then reach it and pay for its refusal
+    when the signer signs, and ``capped_first`` can put it ahead of a runner with room whose price the
+    signer does not take."""
     if any(_is_ready(runner) for runner in runners):
         return list(runners)
     return [runner for runner in runners if not _signs_for(runner)]

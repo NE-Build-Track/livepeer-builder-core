@@ -1,6 +1,6 @@
 # livepeer/node signer (as relied on by the engine)
 
-Baseline livepeer/node `889d0fa` (v1.0.10; was `eee09c4` / v1.0.7, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). Since `f970be6` the signer takes the orchestrator's identity from `TicketParams.Recipient` and ignores `OrchestratorInfo.Address`; payment state and the `orch_address` in events are the recipient. Source: `signer/service.go`, `signer/events.go`, `docs/http-api.md`,
+Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4` / v1.0.7, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). Since `f970be6` the signer takes the orchestrator's identity from `TicketParams.Recipient` and ignores `OrchestratorInfo.Address`; payment state and the `orch_address` in events are the recipient. Source: `signer/service.go`, `signer/events.go`, `docs/http-api.md`,
 `docs/signer.md`.
 
 - **Authorization webhook:** before signing, the signer POSTs `{headers, state}` to the configured
@@ -21,7 +21,9 @@ Baseline livepeer/node `889d0fa` (v1.0.10; was `eee09c4` / v1.0.7, `f45d83f`, 10
   after 30 seconds without a refresh; both are fixed in `eth/payment_observer.go`, and no flag or config
   option changes them. From v1.0.10 (node #97), an observer that started on a chain reporting L1 block
   numbers (Arbitrum) allows 60 seconds without L1 progress, because Arbitrum's L1 height can stay flat
-  across many L2 blocks; the view and head ages keep the 30-second limit. From v1.0.8 (node #92), the
+  across many L2 blocks; the view and head ages keep the 30-second limit. From v1.0.11 (node #120), on
+  Arbitrum One a refresh reads a snapshot in two RPCs and a hash-pinned Multicall, plus a log range query
+  for payer history, so the RPC provider must return complete logs for the chain it serves. From v1.0.8 (node #92), the
   observer names the reason a view is rejected (`chain_view_stale`, `chain_l1_progress_stale`,
   `recipient_inactive`, and so on), but only the orchestrator's readiness check logs it (`payment
   readiness rejected`, `orchestrator/metrics.go`). The signer's `/readyz` still answers `ready` or 503
@@ -40,7 +42,9 @@ Baseline livepeer/node `889d0fa` (v1.0.10; was `eee09c4` / v1.0.7, `f45d83f`, 10
   authorization webhook is the only check at signing and stays configured (D85 point 1, as amended on 19
   November 2026). What was read at the pin for it: `POST /sign-orchestrator-info` reads no body and asks
   nobody: it signs the signer's own address (`service.go`, `signInfo`). `POST /generate-live-payment`
-  reads at most 1 MiB and answers 400 for more. The authorization webhook gets every header of the
+  reads at most 1 MiB and answers 400 for more. From v1.0.11 (node #129) it also answers 400, `payment fee
+  is below accounting precision`, when a positive fee rounds to zero in wei or in its USD conversion: before
+  the webhook is asked, a ticket is signed or an event is sent, so the engine's `unpaid` is right. The authorization webhook gets every header of the
   request (`auth.go`: `{headers, state}`), and `docs/signer.md` asks a proxy in front of the signer to
   overwrite `Signer-` headers. A webhook decision of 400 to 599 is the signer's status, which is how an
   empty allocation is its 402 and a paused one its 403.

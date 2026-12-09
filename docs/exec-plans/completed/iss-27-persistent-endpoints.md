@@ -37,9 +37,9 @@ From ISS-27, as amended on 13 November 2026.
   keep owned job, result and payment references. ChatLPT, embedding `releases/m4` at `012a5e6`
   unmodified, held paid voice calls through `sessions.open`, `forward`, `connect` and `close`. Each
   session was read back as a job of mode `session` under the user's actor, with its payment reference
-  matched and paid; another actor reads neither. Four earlier sessions through the REST routes, on
-  PymtHouse's fork, add the `frames` relay and the owner's reads (200 for the owner, 404 for another
-  actor) ([the evidence](../../references/evidence/2026-12-09-iss-27-live-sessions.md)). Shown in tests by `tests/unit/test_sessions.py`, `tests/unit/test_session_routes.py`,
+  matched and paid; another actor reads neither. Two sessions through the REST routes of `lpb serve`, on
+  the same commit, add the `frames` relay and the owner's reads (200 for the owner, 404 for another
+  actor), as four earlier sessions on PymtHouse's fork did ([the evidence](../../references/evidence/2026-12-09-iss-27-live-sessions.md)). Shown in tests by `tests/unit/test_sessions.py`, `tests/unit/test_session_routes.py`,
   `tests/unit/test_session_socket.py` and `tests/unit/test_session_proxy_adapter.py`.
 - [x] Demonstrate a representative endpoint (`realtime-transcription`, or the agreed CPU-only WebSocket
   runner, D70 point 4), and distinguish it from queued completion (ISS-26) and continuous streaming
@@ -124,9 +124,11 @@ From ISS-27, as amended on 13 November 2026.
   `releases/m4` at `012a5e6` unmodified, held seven paid sessions on ComfyStream's GPU voice agent through
   the engine's sessions, with redacted captures: the engine alone, a conversation with a spoken image
   request and an interruption, a dropped socket, a clean stop, two crashes the engine recovered as
-  `interrupted`, and the next call after one. Refused opens while the runner was full were `no_capacity`
-  and unpaid. Four earlier sessions through the REST routes, on PymtHouse's fork, are kept as secondary
-  evidence. Q7: each manifest had one Batteries payment session, whose rows sum to the engine's figure,
+  `interrupted`, and the next call after one. Two more sessions went through `lpb serve`'s REST routes on
+  the same commit, with the `frames` relay: one held through renewals and closed over REST, and one its
+  runner ended `interrupted` after the client left. Refused opens while the runner was full were
+  `no_capacity` and unpaid. Four earlier sessions through the REST routes, on PymtHouse's fork, are kept
+  as secondary evidence. Q7: each manifest had one Batteries payment session, whose rows sum to the engine's figure,
   so the fallback of D70 point 7 is not built. Found, to be raised upstream: each session was billed
   about 14 seconds whatever its length, and (in ChatLPT's run of the evening before) a transient signer
   refusal (400 `payer funds unavailable`) ends a paid session `funding_stopped`. Found for a later issue:

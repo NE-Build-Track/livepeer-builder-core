@@ -2,7 +2,8 @@
 
 ISS-27's slice 5b ([the plan](../../exec-plans/completed/iss-27-persistent-endpoints.md)): paid persistent
 sessions opened, used and closed through the engine against a real orchestrator, with the Batteries check
-of D70 point 7 (Q7). The sessions ran between 16:31 and 16:37 UTC on 9 December 2026.
+of D70 point 7 (Q7). The sessions ran between 16:31 and 16:52 UTC on 9 December 2026: seven embedded in
+ChatLPT, then two [over the REST routes](#over-rest-on-releasesm4), both on `releases/m4` at `012a5e6`.
 
 The client was ChatLPT, the sample enterprise app, which calls the engine it embeds to hold spoken
 conversations. It ran from its branch `tasks/plan-09-network-voice` at
@@ -17,11 +18,13 @@ conversations. It ran from its branch `tasks/plan-09-network-voice` at
 | `chatlpt-server-stopped.json`, `chatlpt-server-killed.json` | A call when ChatLPT's server is stopped, and when it is killed and started again |
 | `chatlpt-engine-record.json` | The engine's own record of all seven sessions, read afterwards: the owner's reads, another actor's, repeated opens, payment references, the Batteries rows and Q7, then the refused opens and the image jobs |
 | `chatlpt-slot-release.json` | When a hung-up session's slot showed free at the orchestrator and at `livepeer-discovery`, for a call hung up at 16:24 the same day, before the run |
+| `rest-renewal.json`, `rest-socket-closed.json` | [The two sessions over REST](#over-rest-on-releasesm4) |
+| `rest-ledger.json` | The REST sessions' payment references and Batteries rows after the cost sync, Q7, and the open refused while the runner was full |
 
 Four sessions run earlier the same day, between 00:38 and 01:04 UTC, are kept as
 [secondary evidence](#secondary-four-sessions-through-the-rest-routes-on-pymthouses-fork). They ran on
-PymtHouse's fork of the engine rather than on `releases/m4` itself, and show what ChatLPT's embedded run
-does not: the REST routes, the `frames` relay, the owner's reads and a session its runner ended.
+PymtHouse's fork of the engine rather than on `releases/m4` itself. The REST run on `releases/m4` repeats
+what they showed: the REST routes, the `frames` relay, the owner's reads and a session its runner ended.
 
 | Component | Identity |
 | --- | --- |
@@ -42,7 +45,7 @@ No address, credential, tenant id or raw manifest is recorded here or in the cap
 
 | Acceptance item | Shown by |
 | --- | --- |
-| Invoke supported discovered persistent endpoints with the agreed inputs and results contract, and keep owned job, result and payment references | [The sessions](#the-sessions). Each was opened on the discovered app with `sessions.open`. Its runner was set up through the HTTP proxy (`POST /session`) and used over the WebSocket relay (`GET /realtime`). Each was read back as a job of mode `session` under the user's actor, with its payment reference matched and paid. Another actor reads neither the session nor its job (`NotFound`). The secondary runs do the same through `POST /v1/sessions` and the REST proxy, where the owner reads the session and its job (200) and another actor neither (404) |
+| Invoke supported discovered persistent endpoints with the agreed inputs and results contract, and keep owned job, result and payment references | [The sessions](#the-sessions). Each was opened on the discovered app with `sessions.open`. Its runner was set up through the HTTP proxy (`POST /session`) and used over the WebSocket relay (`GET /realtime`). Each was read back as a job of mode `session` under the user's actor, with its payment reference matched and paid. Another actor reads neither the session nor its job (`NotFound`). [Over REST](#over-rest-on-releasesm4) the same through `POST /v1/sessions`, the HTTP proxy and the relay with the engine's `start` and `end` frames, where the owner reads the session and its job (200) and another actor neither, nor its proxy, nor its close (404) |
 | Demonstrate a representative endpoint, and distinguish it from queued completion and continuous streaming | A realtime voice runner. Speech was transcribed, answered and spoken back, turn after turn, in one session held and paid for until its owner closed it. The job's mode is `session`, beside `async` (ISS-26) and a streamed job. Whether this runner stands for `realtime-transcription` is the reviewer's call (D70 point 4) |
 | Slice 5b's Batteries check (Q7) | [Q7](#q7-one-batteries-payment-session-for-each-manifest): each manifest had one Batteries payment session, so the fallback of D70 point 7 stays unbuilt |
 
@@ -110,14 +113,47 @@ from discovery's advertised capacity, so the wait is set by the two discovery re
   After the first, a call 0.3 seconds after the restart was refused `busy`, unpaid: discovery had not yet
   seen the killed session's slot freed.
 
+## Over REST on releases/m4
+
+Two sessions through the engine's own REST routes, from a script, between 16:49 and 16:52 UTC.
+
+| Component | Identity |
+| --- | --- |
+| Engine | `lpb serve` from the same locked install, `releases/m4` at `012a5e6` unmodified, with its own SQLite database and engine id. Its first admin key came from `lpb bootstrap-admin`; it issued two actor keys under ChatLPT's tenant and allotted the first $0.05 from ChatLPT's grant (`POST /v1/clearinghouse/tenants/{tenant}/actors/{actor}/allocation`). The second actor has no allocation and only reads |
+| Stack, runner | ChatLPT's, as above: the same signer, `livepeer-discovery` at 5 seconds, Batteries, and `live/voice-agent` |
+| Client | `httpx` and `websockets` with each actor's bearer key. The relay is `frames`. One spoken turn per session, the same WAV as above |
+
+| | 1. Renewal, closed over REST | 2. The client leaves its socket |
+| --- | --- | --- |
+| Session and job | `b7e37d1e` | `1a038ecb` |
+| `POST /v1/sessions` | 201 in 0.28 s, `Location` the session, `Livepeer-Job-Id` the job | 201 in 0.24 s, the same |
+| The same `operation_ref` and request | 200, `Idempotent-Replayed: true`, the same id | the same |
+| The same `operation_ref`, another request | 409 `operation_conflict` | the same |
+| HTTP proxy | `GET {proxy_path}/status` 200, then `POST {proxy_path}/session` 200, the runner's secret minted | `POST {proxy_path}/session` 200 |
+| WebSocket upgrade, `GET {proxy_path}/realtime` | 101, subprotocol `realtime`, 0.11 s after the mint | 101, 0.11 s after the mint |
+| Frames | `start`, the runner's events, `end` with reason `closed` | `start`, the runner's events; the client closed first |
+| The spoken turn | heard as "What is the capital of France?", answered "Paris is the capital of France." | heard and answered |
+| What happened next | a second open, while this one held the runner, was 503 `job_failed`: its job is `no_capacity`, with no attempt and nothing paid. Held quiet 55 seconds, read `open`; another actor's close was 404; the owner's close was 200, `closed`, in 0.19 s; the socket closed 1000 `closed` | the client closed its socket 3 seconds after the turn and left the session open (`idle_timeout_s` 85) |
+| Ending | `closed` | `interrupted`, 2.0 seconds after the client left: the runner had already released the reservation (the engine logged `sessions.stop_released`) |
+| Owner: session, job | 200, 200 | 200, 200 |
+| Another actor: session, job, proxy | 404, 404, 404; its `GET /v1/sessions` does not list it | 404, 404 |
+| Job | `session`, `succeeded`, one attempt, payment sent | the same |
+| Payment reference, the owner's read | the manifest as its keyed hash (`hmac-sha256:`), `matched`, `paid` | the same once the cost sync had run; `unmatched` when read 2 seconds after the end, before it |
+| Cost, `GET /v1/jobs/{id}/cost` | `observed`, 2 rows, $3.884779485E-9 | the same |
+
+The runner ending a session matches the secondary run 4 [below](#a-session-its-runner-ended): ComfyStream
+stops the paid reservation when its caller hangs up, and the engine ends the session `interrupted`
+(D70 point 8). Here the client's close reached the runner directly, and the engine found the reservation
+already released.
+
 ## Q7: one Batteries payment session for each manifest
 
 Each session's payment reference names one manifest and one Batteries payment session. Every session had
 two rows on that payment session, both `applied`, and their sum is the engine's figure (`costs.for_job`:
 `observed`, $3.841390209E-9). The capture's `q7` entry checks this for each of the seven sessions. No
 manifest was split across Batteries payment sessions, so the matching fallback of D70 point 7 is not
-built. The secondary runs agree: each had two `applied` rows on one payment session
-([below](#the-secondary-runs-ledger)).
+built. The two REST sessions agree, with two `applied` rows each, summing to $3.884779485E-9
+(`rest-ledger.json`), and so do the secondary runs ([below](#the-secondary-runs-ledger)).
 
 ## What the run found
 
@@ -241,10 +277,7 @@ no longer read.
 
 ## Limits
 
-- ChatLPT's engine was embedded and its relay `verbatim`. The REST routes, the `frames` relay and the
-  owner's keyed-hash read (D70 points 2 and 6) were seen live only in the secondary runs, on the fork, at
-  `b14e713` and `012a5e6`. They are also shown by `tests/unit/test_session_routes.py`,
-  `tests/unit/test_session_socket.py` and `tests/unit/test_sessions.py`.
+- The REST run is two sessions from a script, one spoken turn each, not a client application.
 - HTTP through the proxy was used for one `POST` per session. SSE through the proxy is shown by
   `tests/unit/test_session_proxy_adapter.py`.
 - The runner is a GPU voice agent served as `live/voice-agent`, not an app named `realtime-transcription`

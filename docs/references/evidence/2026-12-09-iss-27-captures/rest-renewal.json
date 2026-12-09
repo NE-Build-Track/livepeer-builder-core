@@ -1,0 +1,220 @@
+{
+  "about": "ISS-27 over REST on releases/m4 (lpb serve at 012a5e6, its own database): POST /v1/sessions with the frames relay, its repeat and a conflicting request, GET /status and POST /session through the HTTP proxy, the WebSocket relay with one spoken turn, a second open while the runner was full, a 55 s quiet hold, the close over REST, the owner's and another actor's reads, the cost after one sync",
+  "mode": "renewal",
+  "timings_s": {
+    "open": 0.284,
+    "mint_to_socket": 0.111,
+    "close": 0.189
+  },
+  "open": {
+    "status": 201,
+    "location_is_session": true,
+    "job_id_header": "b7e37d1e-33e4-4333-8586-1902710a72d2",
+    "session": {
+      "id": "b7e37d1e-33e4-4333-8586-1902710a72d2",
+      "job_id": "b7e37d1e-33e4-4333-8586-1902710a72d2",
+      "app": "live/voice-agent",
+      "state": "open",
+      "max_duration_s": 180,
+      "idle_timeout_s": 30,
+      "keepalive_path": "/healthz",
+      "relay": "frames",
+      "opened_at": "2026-12-09T16:49:31.243919Z"
+    }
+  },
+  "repeat": {
+    "status": 200,
+    "replayed": "true",
+    "same_id": true
+  },
+  "repeat_other_request": {
+    "status": 409,
+    "code": "operation_conflict",
+    "title": "Operation reference used for another request"
+  },
+  "proxy_get_status": {
+    "status": 200,
+    "voices": [
+      "alloy",
+      "serena"
+    ],
+    "capacity": 1,
+    "engines": {
+      "stt": "large-v3-turbo",
+      "llm": "Qwen4-35B-A3B",
+      "tts": "Qwen3-TTS-12Hz-1.7B-CustomVoice"
+    }
+  },
+  "other_actor_proxy": {
+    "status": 404,
+    "code": "not_found",
+    "title": "Not found"
+  },
+  "proxy_post_session": {
+    "status": 200
+  },
+  "upgrade": {
+    "status": 101,
+    "subprotocol": "realtime",
+    "job_id_header": null,
+    "session_id_header": null
+  },
+  "second_open_while_full": {
+    "status": 503,
+    "code": "job_failed",
+    "title": "Job failed"
+  },
+  "held_s": 55.0,
+  "state_after_hold": "open",
+  "other_actor_close": {
+    "status": 404,
+    "code": "not_found",
+    "title": "Not found"
+  },
+  "socket_close": {
+    "code": 1000,
+    "reason": "closed"
+  },
+  "close": {
+    "status": 200,
+    "state": "closed",
+    "ending": "closed"
+  },
+  "frames": [
+    {
+      "type": "start",
+      "t": 0.0,
+      "job_id": "b7e37d1e-33e4-4333-8586-1902710a72d2",
+      "session_id": "b7e37d1e-33e4-4333-8586-1902710a72d2",
+      "reason": null
+    },
+    {
+      "type": "session.created",
+      "t": 0.0
+    },
+    {
+      "type": "input_audio_buffer.speech_started",
+      "t": 0.16
+    },
+    {
+      "type": "input_audio_buffer.speech_stopped",
+      "t": 1.97
+    },
+    {
+      "type": "input_audio_buffer.committed",
+      "t": 1.97
+    },
+    {
+      "type": "conversation.item.created",
+      "t": 1.97
+    },
+    {
+      "type": "conversation.item.input_audio_transcription.completed",
+      "t": 2.09,
+      "transcript": "What is the capital of France?"
+    },
+    {
+      "type": "response.created",
+      "t": 2.09
+    },
+    {
+      "type": "response.output_item.added",
+      "t": 2.2
+    },
+    {
+      "type": "conversation.item.created",
+      "t": 2.2
+    },
+    {
+      "type": "response.content_part.added",
+      "t": 2.2
+    },
+    {
+      "type": "response.audio.done",
+      "t": 4.98
+    },
+    {
+      "type": "response.audio_transcript.done",
+      "t": 4.98,
+      "transcript": "Paris is the capital of France."
+    },
+    {
+      "type": "response.content_part.done",
+      "t": 4.98
+    },
+    {
+      "type": "response.output_item.done",
+      "t": 4.98
+    },
+    {
+      "type": "response.done",
+      "t": 4.98
+    },
+    {
+      "type": "end",
+      "t": 60.01,
+      "job_id": "b7e37d1e-33e4-4333-8586-1902710a72d2",
+      "session_id": null,
+      "reason": "closed"
+    }
+  ],
+  "reads": {
+    "owner": {
+      "session": 200,
+      "job": 200
+    },
+    "other_actor": {
+      "session": 404,
+      "job": 404
+    }
+  },
+  "other_actor_list_has_it": false,
+  "job": {
+    "mode": "session",
+    "state": "succeeded",
+    "attempts": [
+      {
+        "number": 1,
+        "outcome": "succeeded",
+        "payment_sent": true,
+        "payments": [
+          {
+            "manifest_id": "hmac-sha256:00b6b4cd61eb5d2ae9704e2be8f67194",
+            "payment_session_id": "AaJbtc4wcQ-nAgJiQxRbHw",
+            "match": "matched",
+            "payment_state": "paid"
+          }
+        ]
+      }
+    ]
+  },
+  "cost": {
+    "job_id": "b7e37d1e-33e4-4333-8586-1902710a72d2",
+    "status": "observed",
+    "fees": {
+      "fee_eth": "2.569602E-12",
+      "fee_usd": "3.884779485E-9",
+      "row_count": 2
+    },
+    "attempts": [
+      {
+        "attempt_number": 1,
+        "cost_class": "delivered",
+        "fees": {
+          "fee_eth": "2.569602E-12",
+          "fee_usd": "3.884779485E-9",
+          "row_count": 2
+        }
+      }
+    ],
+    "first_observed_at": "2026-12-09T16:50:42.533846Z",
+    "updated_at": "2026-12-09T16:50:42.533848Z",
+    "billable": {
+      "fee_eth": "2.569602E-12",
+      "fee_usd": "3.884779485E-9",
+      "row_count": 2
+    }
+  },
+  "session_id": "b7e37d1e-33e4-4333-8586-1902710a72d2",
+  "operation_ref": "iss27-rest-renewal-d9dbda69-5529-43e7-b108-33ac91373ce3"
+}

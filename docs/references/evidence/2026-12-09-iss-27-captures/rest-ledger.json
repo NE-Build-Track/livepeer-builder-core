@@ -1,0 +1,115 @@
+{
+  "about": "ISS-27 over REST: each session's payment references and Batteries rows as the REST engine stored them after its cost sync, Q7 for each, and the open refused while the runner was full",
+  "sessions": [
+    {
+      "run": "renewal",
+      "session_id": "b7e37d1e-33e4-4333-8586-1902710a72d2",
+      "job_payments": [
+        [
+          {
+            "manifest_id": "hmac-sha256:00b6b4cd61eb5d2ae9704e2be8f67194",
+            "payment_session_id": "AaJbtc4wcQ-nAgJiQxRbHw",
+            "match": "matched",
+            "payment_state": "paid"
+          }
+        ]
+      ],
+      "ledger": {
+        "payment_sessions": [
+          {
+            "attempt_number": 1,
+            "seq": 0,
+            "manifest_id": "<manifest-1>",
+            "payment_session_id": "AaJbtc4wcQ-nAgJiQxRbHw",
+            "match_status": "matched",
+            "payment_state": "paid"
+          }
+        ],
+        "rows": [
+          {
+            "manifest_id": "<manifest-1>",
+            "payment_session_id": "AaJbtc4wcQ-nAgJiQxRbHw",
+            "status": "applied",
+            "computed_fee_usd": "2.774842489E-9",
+            "created_at": "2026-12-09 16:49:31.437000"
+          },
+          {
+            "manifest_id": "<manifest-1>",
+            "payment_session_id": "AaJbtc4wcQ-nAgJiQxRbHw",
+            "status": "applied",
+            "computed_fee_usd": "1.109936996E-9",
+            "created_at": "2026-12-09 16:49:34.444000"
+          }
+        ]
+      },
+      "q7": {
+        "manifests": 1,
+        "payment_sessions": 1,
+        "rows_applied": true,
+        "rows_sum_usd": "3.884779485E-9",
+        "engine_fee_usd": "3.884779485E-9",
+        "equal": true
+      }
+    },
+    {
+      "run": "socket-closed",
+      "session_id": "1a038ecb-04ea-4fa0-a221-db4827531b0f",
+      "job_payments": [
+        [
+          {
+            "manifest_id": "hmac-sha256:65b6813cc3189c753ad2ce68f4027021",
+            "payment_session_id": "AaJbt3qufZerOD-X7akV6g",
+            "match": "matched",
+            "payment_state": "paid"
+          }
+        ]
+      ],
+      "ledger": {
+        "payment_sessions": [
+          {
+            "attempt_number": 1,
+            "seq": 0,
+            "manifest_id": "<manifest-2>",
+            "payment_session_id": "AaJbt3qufZerOD-X7akV6g",
+            "match_status": "matched",
+            "payment_state": "paid"
+          }
+        ],
+        "rows": [
+          {
+            "manifest_id": "<manifest-2>",
+            "payment_session_id": "AaJbt3qufZerOD-X7akV6g",
+            "status": "applied",
+            "computed_fee_usd": "2.774842489E-9",
+            "created_at": "2026-12-09 16:51:21.433000"
+          },
+          {
+            "manifest_id": "<manifest-2>",
+            "payment_session_id": "AaJbt3qufZerOD-X7akV6g",
+            "status": "applied",
+            "computed_fee_usd": "1.109936996E-9",
+            "created_at": "2026-12-09 16:51:24.447000"
+          }
+        ]
+      },
+      "q7": {
+        "manifests": 1,
+        "payment_sessions": 1,
+        "rows_applied": true,
+        "rows_sum_usd": "3.884779485E-9",
+        "engine_fee_usd": "3.884779485E-9",
+        "equal": true
+      }
+    }
+  ],
+  "refused_opens": [
+    {
+      "job": "3360114d-b03e-436e-9670-bd61f7fd5b0f",
+      "created_at": "2026-12-09 16:49:36.511790",
+      "mode": "session",
+      "kind": "no_capacity",
+      "payment_sent": false,
+      "attempts": 0
+    }
+  ]
+}

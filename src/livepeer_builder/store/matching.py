@@ -15,9 +15,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from livepeer_builder.contracts import UsageRow
 from livepeer_builder.store import schema as t
-
-_CHUNK = 500
-
+from livepeer_builder.store.rows import chunks
 
 ENDED = ("succeeded", "failed", "uncertain")  # a job in one of these states can no longer pay
 
@@ -44,7 +42,7 @@ async def bump_evidence(conn: AsyncConnection, job_ids: Iterable[str]) -> None:
     Called in the transaction that changes the evidence. A version, not a flag: a sync that classified
     the job earlier stores the version it read, which is already behind, so no save can hide the change.
     Reads compute an out-of-date job live; the next sync stores it again."""
-    for chunk in _chunks(sorted(set(job_ids))):
+    for chunk in chunks(sorted(set(job_ids))):
         await conn.execute(
             update(t.jobs)
             .where(t.jobs.c.id.in_(chunk))
@@ -57,7 +55,7 @@ async def bump_evidence_on_new_rows(conn: AsyncConnection, rows: Sequence[UsageR
     sessions = sorted(
         {row.payment_session_id for row in rows if row.status == "applied" and row.payment_session_id}
     )
-    for chunk in _chunks(sessions):
+    for chunk in chunks(sessions):
         found = await conn.execute(
             select(t.payment_sessions.c.job_id).where(
                 t.payment_sessions.c.match_status == "matched",
@@ -131,7 +129,7 @@ async def match_payment_sessions(conn: AsyncConnection, rows: Sequence[UsageRow]
     for allocation_id, manifest_id in sorted(keys):  # one lock order for every sync
         changed.update(await _match_key(conn, allocation_id, manifest_id))
     touched = [row.payment_session_id for row in rows if row.status == "applied" and row.payment_session_id]
-    for chunk in _chunks(touched):
+    for chunk in chunks(touched):
         found = await conn.execute(
             select(t.payment_sessions.c.job_id).where(
                 t.payment_sessions.c.match_status == "matched",
@@ -221,8 +219,3 @@ async def _match_key(conn: AsyncConnection, allocation_id: str, manifest_id: str
             await conn.execute(update(t.attempts).where(attempt).values(payment_sent=True))
         changed.add(UUID(entry["job_id"]))
     return changed
-
-
-def _chunks(values: list[str]) -> Iterable[list[str]]:
-    for start in range(0, len(values), _CHUNK):
-        yield values[start : start + _CHUNK]

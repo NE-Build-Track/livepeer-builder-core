@@ -1,8 +1,9 @@
 """Configurable retention (docs/contracts/persistence.md#retention).
 
 - Completed jobs (``succeeded``/``failed``) older than ``retention_jobs_days`` are deleted with their
-  attempts, payment sessions and cost projections. ``uncertain`` jobs are kept until an operator resolves
-  them, because they may hold charges that still need reconciling.
+  attempts, payment sessions, cost projections and, for a session job, its ``lpb_sessions`` row.
+  ``uncertain`` jobs are kept until an operator resolves them, because they may hold charges that still
+  need reconciling.
 - Cached usage rows older than ``retention_usage_days`` are deleted. Batteries remains the
   authoritative ledger; the engine copy is a cache for attribution.
 Both default to keeping everything.
@@ -23,8 +24,8 @@ from livepeer_builder.contracts import PurgeReport
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.rows import chunks
 
-# A job's own rows, deleted by table before the job.
-_JOB_ROWS = (t.payment_sessions, t.attempts, t.cost_projections, t.job_results, t.job_requests)
+# A job's own rows, deleted by table before the job: on SQLite, ON DELETE CASCADE needs a pragma (A16).
+_JOB_ROWS = (t.payment_sessions, t.attempts, t.cost_projections, t.job_results, t.job_requests, t.sessions)
 
 
 async def purge(

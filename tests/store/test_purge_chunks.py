@@ -1,11 +1,12 @@
-"""A3: the retention purge holds SQLite's write lock for one chunk of 500 jobs at a time.
+"""A3: the retention purge holds SQLite's write lock for one chunk of 500 jobs at a time. A16: it deletes a
+session job's ``lpb_sessions`` row itself.
 
 One transaction for every expired job held the lock longer than ``busy_timeout`` (5 s), so a job's final
 save could fail. Each chunk is now its own transaction, and so are the expired-results delete and each
 chunk of the usage delete. The tests hook the purge's statements, so they rest on no timing: at the start
 of the second chunk, another connection writes, or the purge is cut off.
 
-SQLite only: the write lock is SQLite's. PostgreSQL locks the rows a transaction deletes, not the database.
+The chunk tests are SQLite only: the write lock is SQLite's. PostgreSQL locks the rows a transaction deletes, not the database.
 """
 
 import sqlite3
@@ -16,11 +17,13 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import event, func, insert, select
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from livepeer_builder.store import SqlStore, purge
 from livepeer_builder.store import schema as t
 from livepeer_builder.testing import FixedClock
+from tests.store.conftest import make_job
+from tests.store.test_sessions_migration import session_of
 
 JOBS = 1200
 CHILDREN = (t.attempts, t.payment_sessions)
@@ -142,3 +145,22 @@ async def test_the_usage_purge_deletes_in_chunks(tmp_path: Path, clock: FixedClo
     finally:
         await store.close()
     assert len(deletes) == 3  # 500, 500 and 200
+
+
+async def test_purging_a_session_job_leaves_no_session_row(database_url: str, clock: FixedClock) -> None:
+    """A16: the purge deletes ``lpb_sessions`` by table, as it does a job's other rows. ``ON DELETE CASCADE``
+    on SQLite depends on the ``foreign_keys`` pragma, which an engine made without ``create_engine`` lacks."""
+    store = await SqlStore.connect(database_url)
+    job = make_job(clock).model_copy(update={"mode": "session"})
+    await store.create_job(job, None)
+    await store.create_session(session_of(job.id, clock, state="closed"))
+    await store.close()
+
+    plain = create_async_engine(database_url)  # no pragmas: on SQLite, foreign keys are not enforced
+    try:
+        report = await purge(plain, clock.now() + timedelta(days=31), jobs_days=30, usage_days=None)
+        async with plain.connect() as conn:
+            left = (await conn.execute(select(func.count()).select_from(t.sessions))).scalar_one()
+    finally:
+        await plain.dispose()
+    assert (report.jobs_deleted, left) == (1, 0)

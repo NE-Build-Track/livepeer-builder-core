@@ -39,6 +39,11 @@ PUBLIC_MODULES = (
 APPLICATIONS = (
     ROOT / "src" / "livepeer_builder" / "cli.py",
     ROOT / "src" / "livepeer_builder" / "http" / "server.py",
+    ROOT / "examples" / "embedded" / "embedded_example" / "extensions.py",
+    ROOT / "examples" / "service" / "service_example" / "app.py",
+    ROOT / "examples" / "commerce" / "commerce_example" / "app.py",
+    ROOT / "examples" / "commerce" / "commerce_example" / "changes.py",
+    ROOT / "examples" / "commerce" / "commerce_example" / "ledger.py",
 )
 # (application, private module) -> why the application may import it
 PRIVATE_ALLOWED = {

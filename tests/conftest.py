@@ -14,7 +14,7 @@ import aiosqlite
 import pytest
 from livepeer_gateway.remote_signer import get_signer_info
 
-from livepeer_builder import BuilderEngine, EngineSupply
+from livepeer_builder import BuilderEngine, EngineSettings, EngineSupply
 from livepeer_builder.contracts import ActorContext, AllotRequest, Money, Runner
 from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import (
@@ -28,6 +28,18 @@ from livepeer_builder.testing import make_engine as make_shared_engine
 from livepeer_builder.testing.engine import overlay
 
 MEMORY_URL = "sqlite+aiosqlite:///:memory:"
+
+
+def settings(**values: object) -> EngineSettings:
+    """An engine that can start in a test: a memory database and a discovery address nothing reads."""
+    return EngineSettings.model_validate(
+        {
+            "database_url": MEMORY_URL,
+            "log_json": False,
+            "discovery_url": "http://127.0.0.1:9/discovery",
+            **values,
+        }
+    )
 
 
 @pytest.fixture(autouse=True)

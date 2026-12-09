@@ -28,7 +28,7 @@ from livepeer_builder.http.server import serve
 from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import FakeAllocationManager, FakeUsageSource, runner
 from livepeer_builder.testing import serve as serve_discovery
-from tests.conftest import allot
+from tests.conftest import allot, settings
 from tests.store.test_async_restart import PaysThenWaits, until
 from tests.unit.test_listener_serving import (  # noqa: F401 - the two fixtures are used by name
     both_listen,
@@ -38,7 +38,6 @@ from tests.unit.test_listener_serving import (  # noqa: F401 - the two fixtures 
     signals,
     the_root_logger_as_it_was,
 )
-from tests.unit.test_service_mode_example import settings
 
 ALICE = ActorContext(actor_id="alice", permissions=frozenset({"jobs.run", "jobs.read", "costs.read"}))
 QUEUED = JobRequest(app="example/echo", mode="async", payload={"n": 1})

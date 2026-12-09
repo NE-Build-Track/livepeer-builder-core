@@ -26,7 +26,7 @@ from livepeer_builder import EngineApi, EngineSupply, generate_secret_key
 from livepeer_builder.http.server import serve
 from livepeer_builder.testing import FakeAllocationManager, FakeUsageSource, runner
 from livepeer_builder.testing import serve as serve_discovery
-from tests.conftest import allot
+from tests.conftest import allot, settings
 from tests.unit.test_forced_exit_requests import ADMIN, ALICE, UNCERTAIN, PaysThenWaits, request_tasks, stored
 from tests.unit.test_listener_serving import (  # noqa: F401 - the two fixtures are used by name
     both_listen,
@@ -36,7 +36,6 @@ from tests.unit.test_listener_serving import (  # noqa: F401 - the two fixtures 
     signals,
     the_root_logger_as_it_was,
 )
-from tests.unit.test_service_mode_example import settings
 
 LIST_TOOLS = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
 STREAMS = {"Accept": "application/json, text/event-stream"}

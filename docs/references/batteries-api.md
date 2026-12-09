@@ -1,6 +1,6 @@
 # Batteries API (as used by the engine)
 
-Baseline v0.0.3, `03bc9fb` (`internal/app/management.go` is unchanged since `ca09e47`).
+Baseline `3ce0471`, v0.0.3 and three commits that change no `internal/` file (`internal/app/management.go` is unchanged since `ca09e47`).
 Authoritative source: the Batteries `README.md` and `internal/app/management.go`.
 
 - **Auth:** `Livepeer-Clearinghouse-Token: <management secret>`. A permission covers **every**

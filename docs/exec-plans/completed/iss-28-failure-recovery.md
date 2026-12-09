@@ -33,19 +33,30 @@ From ISS-28, as amended on 13 November 2026.
 
 - [x] Distinguish validation, access, capacity, execution, payment and reporting failures across the
   baseline modes (immediate, streamed, async, persistent); keep the evidence for a timeout, a restart, an
-  uncertain outcome and a failed final save. Every job has a `category` and a `recovery`, computed
-  from its own record (`contracts/recovery.py`); `restart`, `final_save_failed`, `queue_expired`,
-  `not_connected` and `released` keep the evidence. Shown by `tests/unit/test_recovery.py` (one row per
-  line of the guide's table, and the properties under Hypothesis), `tests/unit/test_connect_phase.py`,
-  `tests/unit/test_released_streams.py`, `tests/unit/test_session_recovery.py` and the migrations' tests
-  in `tests/store/`.
+  uncertain outcome and a failed final save. Every job carries the computed fields `category` and
+  `recovery`, read from its own record (`contracts/recovery.py`). Both are nullable: a job that ended
+  without succeeding has both; a queued job is `(None, resume)`; a running or succeeded job is
+  `(None, None)`. `restart`, `final_save_failed`, `queue_expired`, `not_connected` and `released` keep
+  the evidence. Shown by `tests/unit/test_recovery.py` (a row for every failure kind and reason and for
+  the succeeded, running and queued jobs, and the properties under Hypothesis),
+  `tests/unit/test_connect_phase.py`, `tests/unit/test_released_streams.py`,
+  `tests/unit/test_session_recovery.py` and the migrations' tests in `tests/store/`. The guide's table
+  also has lines that are not a job's own fields: answers refused before any job exists (400, 401, 403,
+  422, admission's `NoCapacity`) carry their category and recovery in the error body
+  (`tests/unit/test_error_description.py`); an async job a restart requeued reads `resume` as every
+  queued job does; and `reporting` / `admin` is what reconciliation attaches to a cost left `pending`,
+  not a change to its job.
 - [x] Recovery checks existing work before supported retries and does not infer success from payment
   alone. Generic cancellation, automatic failover and exactly-once execution are not promised. D57's
-  closed list of what a repeated `operation_ref` dispatches again sits beside the classifier; a paid
+  closed list of what a repeated `operation_ref` dispatches again sits beside the classifier. A paid
   job is never `retry`, an `uncertain` one is `check`, and a `retry` job never reached a runner (the
-  Hypothesis properties in `tests/unit/test_recovery.py`). Costs left `pending` too long are counted in
-  health and listed by reconciliation (`tests/unit/test_pending_costs.py`,
-  `tests/store/test_pending_costs.py`).
+  Hypothesis properties in `tests/unit/test_recovery.py`, which check eligibility). The dispatch itself
+  is shown by `tests/unit/test_connect_phase.py`: after connect-only failures the same reference makes a
+  new job and another transport call; once an attempt may have sent work, it raises `OperationExists`.
+  Usage that confirms a payment the signer never answered marks the manifest paid and leaves the job
+  `uncertain` / `check` (`test_a_signer_that_gives_no_answer_keeps_the_manifest_and_an_uncertain_job`
+  in `tests/unit/test_signing_intent.py`). Costs left `pending` too long are counted in health and
+  listed by reconciliation (`tests/unit/test_pending_costs.py`, `tests/store/test_pending_costs.py`).
 
 ## Progress
 

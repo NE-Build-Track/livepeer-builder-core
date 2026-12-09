@@ -10,8 +10,12 @@
 >
 > **Built and merged** into `releases/m4`: the classification (#218) and the connect-phase split (#219)
 > on 3 December 2026, and T17 with the session rows (#230) and the costs pending too long (#231) on
-> 8 December 2026. The [test plan](#test-plan-test-driven) is marked, and the work is recorded in
-> [the exec plan](../../exec-plans/completed/iss-28-failure-recovery.md).
+> 8 December 2026. The work is recorded in [the exec plan](../../exec-plans/completed/iss-28-failure-recovery.md),
+> whose acceptance is what was delivered and where each part is shown. The
+> [test plan](#test-plan-test-driven) and its definition of done are historical: they are the plan as
+> proposed, marked where a row was built as written. Their open rows and the consumers' switch to
+> `recovery` are not ISS-28's acceptance; the consumers' switch is follow-up through
+> [#116](https://github.com/NE-Build-Track/livepeer-builder-core/issues/116).
 
 **Status:** locked (D71), built and merged (#218, #219, #230, #231). The proposal below, from "Decision
 proposed" on, is kept as it was locked: where a locked answer, the amendment or a later decision
@@ -177,6 +181,9 @@ after signing → `uncertain`, `check`; engine restart → the session lapses, `
 
 ## Test plan (test-driven)
 
+> **Historical.** The plan as proposed. What was delivered, and the tests that show it, is the
+> [exec plan's acceptance](../../exec-plans/completed/iss-28-failure-recovery.md#acceptance).
+
 **Levels.** The classifier is a pure function, tested as a table (one row per line of the
 classification above), plus a property test with Hypothesis (already used in `test_properties.py`):
 any job with a paid attempt is never `retry`, any `uncertain` job is `check`. Job-level tests produce
@@ -199,7 +206,7 @@ that fails `finish_job` once (failed final save); `FixedClock`; the SDK's `PAYME
 [x] restart with an in_flight paid attempt → interrupted/restart, uncertain, check
 [ ] failed final save after a 2xx: restart gives interrupted/final_save_failed, uncertain, attempt kept succeeded
 [x] failed final save: cost class uncertain (Q1)
-[ ] usage confirming an unknown session leaves an uncertain job uncertain (no success from payment)
+[x] usage confirming an unknown session leaves an uncertain job uncertain (no success from payment)
 [ ] finish_job on an ended job changes nothing (store, both backends)
 [ ] stream: each D34–D40 end gives the documented category and recovery
 [x] T17: a metered stream released by the orchestrator, then ended cleanly → uncertain / released
@@ -212,7 +219,7 @@ that fails `finish_job` once (failed final save); `FixedClock`; the SDK's `PAYME
 [ ] engine.md's table lists every kind and reason (doc test)
 ```
 
-**Definition of done.** List empty, `[?]` answered; `AGENTS.md` checks green (pytest, coverage gates,
+**Definition of done (historical, as proposed).** List empty, `[?]` answered; `AGENTS.md` checks green (pytest, coverage gates,
 diff-cover, ruff, mypy strict, `check_docs.py`, `gen-docs`) and `tests/store` on PostgreSQL; `engine.md`,
 `payments.md`, OpenAPI, T17 closed; ChatLPT and inference-gateway switched to `recovery`.
 

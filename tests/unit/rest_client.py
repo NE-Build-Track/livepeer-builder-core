@@ -13,7 +13,7 @@ Members with no route (``discovery.candidates``, the lifecycle) and the synchron
 
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -62,6 +62,12 @@ JOB_ID = "livepeer-job-id"
 
 def as_actor(actor: ActorContext) -> dict[str, str]:
     return {ACTOR_HEADER: actor.model_dump_json()}
+
+
+def instant(when: datetime) -> str:
+    """``when`` as a query time. REST refuses one with no offset (T25), and the facade reads such a time
+    as UTC, so that is the offset sent. Any other offset is sent as given: REST judges its range itself."""
+    return (when if when.utcoffset() is not None else when.replace(tzinfo=UTC)).isoformat()
 
 
 class ActorFromHeader:
@@ -263,9 +269,7 @@ class RestCosts:
         end: datetime | None = None,
         actor_id: str | None = None,
     ) -> CostSummary:
-        query = {
-            name: when.isoformat() for name, when in (("start", start), ("end", end)) if when is not None
-        }
+        query = {name: instant(when) for name, when in (("start", start), ("end", end)) if when is not None}
         if actor_id is not None:
             query["actor_id"] = actor_id
         answer = await self._rest.send(actor, "GET", "/v1/costs/summary", params=query)

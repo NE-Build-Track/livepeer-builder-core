@@ -45,14 +45,17 @@ Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4` / 
   observer reads the chain for at most four payer and orchestrator pairs at once that have no valid
   cached answer (`payerReadLimit` in `eth/senderwatcher.go`), so when many new orchestrators are paid
   together a fifth such pair fails 400 `payer funds unavailable`. The probe asks only about the
-  signer's own pair, and a valid cached answer is returned before the limit is checked, so `/readyz`
-  stays 200 unless that pair itself needs a read while four are running. The probe keeps its pair
-  cached when it runs more often than every 10 minutes (`payerIdle`); how a refresh invalidates or
-  prunes cached answers is in `senderInfo`, `payerChanges` and `prunePayers` at the pin. Watch for
-  400 `payer funds unavailable` from `/generate-live-payment` in the signer's log. The engine stores
-  that attempt's session `unpaid` ([payments.md](../contracts/payments.md)) and today counts it as
-  `payment_refused` and fails over to another orchestrator, which during a burst is usually another
-  uncached pair (#263).
+  signer's own pair, and a valid cached answer is returned before the limit is checked, so saturation
+  turns `/readyz` 503 only when that pair itself needs a read while four are running. A 503 can also
+  mean no usable observation (the bullet above), so it is not by itself evidence that the limit was
+  hit. The probe keeps its pair cached when it runs more often than every 10 minutes (`payerIdle`); how
+  a refresh invalidates or prunes cached answers is in `senderInfo`, `payerChanges` and `prunePayers`
+  at the pin. Watch for 400 `payer funds unavailable` from `/generate-live-payment` in the signer's
+  log. The engine stores that attempt's session `unpaid` ([payments.md](../contracts/payments.md)) and
+  today counts it as an unpaid `payment_refused`, so it tries the next runner
+  ([engine.md](../contracts/engine.md#behavior-the-contract-fixes)): first that orchestrator's other
+  runners, the same pair that just missed, and another orchestrator, a new pair that during a burst is
+  usually uncached too, only once those are used up. Each attempt counts against `max_attempts` (#263).
 - **At a clearinghouse (#166):** the signer is published, and each enterprise's engine calls it itself,
   with an allocation's own key as the bearer. The clearinghouse's engine is not in that path, so the
   authorization webhook is the only check at signing and stays configured (D85 point 1, as amended on 19

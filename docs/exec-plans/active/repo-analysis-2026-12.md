@@ -25,9 +25,10 @@
   | 4. Provider records and clean-up | `tasks/m4/provider-cleanup` | S7 without A13, and S8 | `releases/m4` |
 
   In PR 1 the S2 split is its own commit, with no behavior change and no test edited except imports.
-- **Progress:** S1 is built and not yet reviewed. Q1 and Q2 are answered: A1 counts as 0 and the contract
-  will say so (S10), and A7 is accepted as debt (T56), so S9 is dropped. The other slices are ready to
-  start, except that S3 follows S2.
+- **Progress:** built and not yet reviewed: S1 (A2) in draft #253; S4, S5 and S10 in draft #256; S6 in
+  draft #254; S7 except A13, and S8, in draft #255 (see [Progress](#progress)). Q1 and Q2 are answered:
+  A1 counts as 0 and the contract says so (S10), and A7 is accepted as debt (T56), so S9 is dropped.
+  What remains is S2, S3 and A13, all on #253; S3 follows S2.
 
 ## Goal
 
@@ -110,8 +111,14 @@ helper whose only purpose is to make the file shorter.
 - **A5 test:** a stream with `timeout_s=1` whose first runner fails `not_connected` after the deadline.
 The second runner is never called, and the job ends `timeout`. A scratch version of this test recorded
 `[('https://r1', 0.997), ('https://r2', 0.001)]`.
-- **A5 change:** `await self._in_time(job, request, attempts, deadline, None)` at the top of `open()`'s
-loop, before `_start_attempt`.
+- **A5 second test:** a stream whose attempt-row write is what crosses the deadline. `transport.open` is
+never called, the attempt ends `refused`, and the job ends `failed` / `timeout`.
+- **A5 change:** measure the deadline twice in `open()`'s loop, as `dispatch` does (engine.md rule 6):
+`_in_time(job, request, attempts, deadline, None)` before `_start_attempt`, and again with
+`written=True` after the row is stored, which ends that row `refused` (`_never_called`) when the write
+crossed the deadline. The runner is then never opened. One call before `_start_attempt` is not enough:
+it stops a later failover, but once the write crosses the deadline `max(budget, 0.001)` and
+`open_grace_s` still open the runner. `claim` stays `None`: a stream is not claimed.
 - **A6 tests:**
   - An immediate job whose signer asks for a refresh returns by `timeout_s`.
   - An async job in the same case ends `timeout`, not `runner_error`.
@@ -225,8 +232,9 @@ Q1 keeps today's behavior, so no code changes. The usage parser and `fees_of` st
 
 - **Test:** an applied row with `computed_fee_eth: "[error]"` and `computed_fee_usd: "0.25"` gives
 `fee_eth = 0`, `fee_usd = 0.25`, and the job ends `observed`. This pins the decided behavior.
-- **Contract:** payments.md's units section and its `fee_eth` row replace "always present, because
-signer events require it" with the rule: an applied row that states no ETH fee (`null`, `""`,
+- **Contract:** payments.md says it twice, and both sentences take the rule: the Units paragraph ("`fee_eth`
+(always present, because signer events require it)") and the attribution table's `fee_eth` row ("Always
+present: signer events carry it"). The rule: an applied row that states no ETH fee (`null`, `""`,
 `"[error]"`) counts as 0 ETH. The USD side is unchanged: an unpriced row leaves `fee_usd` `null`.
 - **Tracker:** T55 is closed by this slice.
 
@@ -280,8 +288,9 @@ uv run lpb smoke
 - **8 December 2026: scope is one engine per database.** A second engine on one database is T44.
 Source: [engine.md](../../contracts/engine.md) ("No HA").
 - **8 December 2026: A1 is a contract question, not a parser bug.** The parser stores `"[error]"` with
-no fee on purpose, and the contract says `fee_eth` is always present. Any change goes in `fees_of`
-after Q1. Source: the second review of the analysis.
+no fee on purpose, and the contract says `fee_eth` is always present. A code change would have gone in
+`fees_of`; Q1 kept today's behavior, so the parser and `fees_of` stay as they are and only the contract
+changes (S10). Source: the second review of the analysis.
 - **8 December 2026: A17 is lean only.** The two recipes hash different inputs, so changing one cannot
 make the keys disagree. Source: the second review.
 - **8 December 2026: split before adding.** `services/dispatch.py` is at the 500-line cap, so S3 starts

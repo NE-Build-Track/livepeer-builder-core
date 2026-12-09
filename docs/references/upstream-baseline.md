@@ -60,9 +60,10 @@ The pins above are git SHAs, not versioned packages: the SDK is a `git+https` di
 [go-livepeer](https://github.com/livepeer/go-livepeer) (D2). Dependabot does not follow those git
 SHAs. Two workflows share `scripts/check_upstream.py`:
 
-1. Read each SHA from those files (the same source the tests use). The clearinghouse stack
-   (`deploy/clearinghouse/compose.yaml`) builds the same node and Batteries SHAs; a structure test
-   fails when it drifts from the dev stack, including the `node:` and `batteries:` image tags.
+1. Read each SHA from those files (the same source the tests use). When
+   `deploy/clearinghouse/compose.yaml` is in the tree, it builds the same node and Batteries
+   SHAs; a structure test fails when it drifts from the dev stack, including the `node:` and
+   `batteries:` image tags.
 2. Compare each SHA with the upstream default-branch HEAD and, when one exists, the latest GitHub
    release. A release that is *behind* the pin (the SDK's `v1.0.0`) is not an update. The issue
    text says how many commits that release is behind, and the comparison fingerprint omits it, so

@@ -259,17 +259,21 @@ uv run lpb smoke
   readers, then a second reviewer who re-checked A1 to A20. Not re-run: the 10.6 s and 90 s timings, the
   PostgreSQL 500 in A14, and `uv lock` for A20.
 - [x] **8 December 2026, S1 built (A2), not reviewed.** The first commit of PR 1
-  (`tasks/m4/runner-call-fixes`). The full suite passes (6434 passed, 249 skipped), and ruff, mypy and
+  (`tasks/m4/runner-call-fixes`, draft #253). The full suite passes (6434 passed, 249 skipped), and ruff, mypy and
   `check_docs` are clean.
 - [ ] S2: split `dispatch.py` by job.
 - [ ] S3: deadlines (A5, A6).
-- [ ] S4: the purge and the usage index (A3, A4, A16, A18).
-- [ ] S5: cost sync re-projection (A10).
-- [ ] S6: the HTTP boundary (A8, A9, A14, A15, A18).
-- [ ] S7: provider records and shared rules (A11, A12, A13, A17).
-- [ ] S8: lean (A19, A20, A21).
+- [x] **9 December 2026, S4 built (A3, A4, A16, A18), not reviewed.** Draft #256
+  (`tasks/m4/cost-sync-fixes`), with migration 0023.
+- [x] **9 December 2026, S5 built (A10), not reviewed.** Draft #256.
+- [x] **9 December 2026, S6 built (A8, A9, A14, A15, A18), not reviewed.** Draft #254
+  (`tasks/m4/http-boundary-fixes`).
+- [x] **9 December 2026, S7 built except A13, not reviewed.** A11, A12 and A17 are in draft #255
+  (`tasks/m4/provider-cleanup`). A13 is still to do, in PR 1 (#253).
+- [x] **9 December 2026, S8 built (A19, A20, A21), not reviewed.** Draft #255.
 - [x] **8 December 2026.** Q1 and Q2 answered by John (see the decision log).
-- [ ] S10: an applied row with no ETH fee counts as 0, in the contract (A1).
+- [x] **9 December 2026, S10 built (A1), not reviewed.** Draft #256: the contract text and a test, with no
+  code change.
 
 ## Decision log
 

@@ -21,34 +21,55 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from livepeer_builder.contracts import PurgeReport
 from livepeer_builder.store import schema as t
+from livepeer_builder.store.rows import chunks
+
+# A job's own rows, deleted by table before the job.
+_JOB_ROWS = (t.payment_sessions, t.attempts, t.cost_projections, t.job_results, t.job_requests)
 
 
 async def purge(
     engine: AsyncEngine, now: datetime, jobs_days: int | None, usage_days: int | None
 ) -> PurgeReport:
-    jobs_deleted = usage_deleted = 0
+    """Each step commits on its own, and the job and usage deletes once per chunk of 500 (A3): on SQLite
+    a writer waits for one chunk at most, never for the whole purge. A purge cut off part way leaves
+    every job it did not reach whole, and the next purge goes on from there."""
+    past_due = t.job_results.c.expires_at.is_not(None) & (t.job_results.c.expires_at <= now)
     async with engine.begin() as conn:
-        past_due = t.job_results.c.expires_at.is_not(None) & (t.job_results.c.expires_at <= now)
         results_deleted = (await conn.execute(delete(t.job_results).where(past_due))).rowcount
-        if jobs_days is not None:
-            cutoff = now - timedelta(days=jobs_days)
-            expired = select(t.jobs.c.id).where(
-                t.jobs.c.state.in_(("succeeded", "failed")), t.jobs.c.completed_at < cutoff
-            )
-            ids = list((await conn.execute(expired)).scalars())
-            for start in range(0, len(ids), 500):
-                chunk = ids[start : start + 500]
-                await conn.execute(delete(t.payment_sessions).where(t.payment_sessions.c.job_id.in_(chunk)))
-                await conn.execute(delete(t.attempts).where(t.attempts.c.job_id.in_(chunk)))
-                await conn.execute(delete(t.cost_projections).where(t.cost_projections.c.job_id.in_(chunk)))
-                await conn.execute(delete(t.job_results).where(t.job_results.c.job_id.in_(chunk)))
-                await conn.execute(delete(t.job_requests).where(t.job_requests.c.job_id.in_(chunk)))
-                await conn.execute(delete(t.jobs).where(t.jobs.c.id.in_(chunk)))
-            jobs_deleted = len(ids)
-        if usage_days is not None:
-            cutoff = now - timedelta(days=usage_days)
-            result = await conn.execute(delete(t.usage_rows).where(t.usage_rows.c.created_at < cutoff))
-            usage_deleted = result.rowcount
+    jobs_deleted = usage_deleted = 0
+    if jobs_days is not None:
+        jobs_deleted = await _purge_jobs(engine, now - timedelta(days=jobs_days))
+    if usage_days is not None:
+        usage_deleted = await _purge_usage(engine, now - timedelta(days=usage_days))
     return PurgeReport(
         jobs_deleted=jobs_deleted, usage_rows_deleted=usage_deleted, results_deleted=results_deleted
     )
+
+
+async def _purge_jobs(engine: AsyncEngine, cutoff: datetime) -> int:
+    expired = select(t.jobs.c.id).where(
+        t.jobs.c.state.in_(("succeeded", "failed")), t.jobs.c.completed_at < cutoff
+    )
+    async with engine.connect() as conn:  # read apart: each chunk's transaction starts with a write
+        ids = list((await conn.execute(expired)).scalars())
+    deleted = 0
+    for chunk in chunks(ids):
+        async with engine.begin() as conn:  # a job goes with its rows, or stays with them
+            for table in _JOB_ROWS:
+                await conn.execute(delete(table).where(table.c.job_id.in_(chunk)))
+            deleted += (await conn.execute(delete(t.jobs).where(t.jobs.c.id.in_(chunk)))).rowcount
+    return deleted
+
+
+async def _purge_usage(engine: AsyncEngine, cutoff: datetime) -> int:
+    async with engine.connect() as conn:
+        ids = list(
+            (
+                await conn.execute(select(t.usage_rows.c.id).where(t.usage_rows.c.created_at < cutoff))
+            ).scalars()
+        )
+    deleted = 0
+    for chunk in chunks(ids):
+        async with engine.begin() as conn:
+            deleted += (await conn.execute(delete(t.usage_rows).where(t.usage_rows.c.id.in_(chunk)))).rowcount
+    return deleted

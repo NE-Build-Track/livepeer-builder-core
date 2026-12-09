@@ -258,7 +258,10 @@ the results whose time has passed: a result stored while `LPB_RETENTION_RESULTS_
 its `expires_at` after the setting is turned off, and is deleted when that time comes. Every purge deletes the results whose time has passed: a result keeps the
 `expires_at` it was given when its job ended, whatever the setting is now, and `lpb purge` deletes
 them whatever the settings. It runs through the store's `maintenance`
-capability, which `SqlStore` provides; a store without one purges nothing. Batteries stays the
+capability, which `SqlStore` provides; a store without one purges nothing. `SqlStore` commits the purge a step
+at a time: the expired results, then the jobs and the usage rows in chunks of 500, each chunk in its own
+transaction, so a write waits for one chunk at most (A3). A purge cut off part way has deleted whole jobs
+only, each with its own rows, and the next purge goes on from there. Batteries stays the
 authority for network accounting. Purging the engine cache never changes provider balances.
 
 ## Backup and restore

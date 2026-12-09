@@ -23,16 +23,16 @@ QueryId = Annotated[StoredText | None, Query()]  # optional: absent means "not n
 
 
 def _in_utc(value: datetime) -> datetime:
-    """The same time in UTC; one with no offset is read as UTC, as the store reads it. An offset can put
-    a time outside the years a datetime holds (``0001-01-01T00:00+14:00`` is in the year before 1). The
-    store converts every time it is handed, and met that one as an ``OverflowError``: a 500."""
+    """The same time in UTC. An offset can put a time outside the years a datetime holds
+    (``0001-01-01T00:00+14:00`` is in the year before 1). The store converts every time it is handed, and
+    met that one as an ``OverflowError``: a 500."""
     try:
-        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+        return value.astimezone(UTC)
     except OverflowError as error:
         raise ValueError("must be a time from year 1 to year 9999 in UTC") from error
 
 
-# Every time a route reads from its query string, a 422 when UTC cannot hold it.
+# Every time a route reads from its query string: a 422 without an offset, since a client's local time
+# without its zone would read as another instant (D59, T25), and a 422 when UTC cannot hold it.
 # ``tests/structure/test_route_params.py`` fails when a route declares a plain ``datetime`` instead.
-QueryTime = Annotated[Annotated[datetime, AfterValidator(_in_utc)] | None, Query()]
-QueryInstant = Annotated[Annotated[AwareDatetime, AfterValidator(_in_utc)] | None, Query()]  # offset required
+QueryInstant = Annotated[Annotated[AwareDatetime, AfterValidator(_in_utc)] | None, Query()]

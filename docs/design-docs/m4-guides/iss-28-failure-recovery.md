@@ -204,10 +204,10 @@ that fails `finish_job` once (failed final save); `FixedClock`; the SDK's `PAYME
 [x] payment_unknown → uncertain / check
 [x] property: a job with any paid attempt is never retry; every uncertain job is check
 [x] restart with an in_flight paid attempt → interrupted/restart, uncertain, check
-[ ] failed final save after a 2xx: restart gives interrupted/final_save_failed, uncertain, attempt kept succeeded
+[x] failed final save after a 2xx: restart gives interrupted/final_save_failed, uncertain, attempt kept succeeded
 [x] failed final save: cost class uncertain (Q1)
 [x] usage confirming an unknown session leaves an uncertain job uncertain (no success from payment)
-[ ] finish_job on an ended job changes nothing (store, both backends)
+[x] finish_job on an ended job changes nothing (store, both backends)
 [ ] stream: each D34–D40 end gives the documented category and recovery
 [x] T17: a metered stream released by the orchestrator, then ended cleanly → uncertain / released
 [ ] async: queued job across a restart → resume; result_not_stored → reporting / check   (ISS-26)
@@ -216,7 +216,7 @@ that fails `finish_job` once (failed final save); `FixedClock`; the SDK's `PAYME
 [x] boundary errors: 400/401/403/422/503 bodies carry category and recovery
 [x] REST: every recovery == retry answer has Retry-After; no check or operator answer has one
 [ ] FakeEngine classifies every row identically
-[ ] engine.md's table lists every kind and reason (doc test)
+[x] engine.md's table lists every kind and reason (doc test)
 ```
 
 **Definition of done (historical, as proposed).** List empty, `[?]` answered; `AGENTS.md` checks green (pytest, coverage gates,

@@ -34,11 +34,13 @@ From ISS-28, as amended on 13 November 2026.
 - [x] Distinguish validation, access, capacity, execution, payment and reporting failures across the
   baseline modes (immediate, streamed, async, persistent); keep the evidence for a timeout, a restart, an
   uncertain outcome and a failed final save. Every job carries the computed fields `category` and
-  `recovery`, read from its own record (`contracts/recovery.py`). Both are nullable: a job that ended
-  without succeeding has both; a queued job is `(None, resume)`; a running or succeeded job is
-  `(None, None)`. `restart`, `final_save_failed`, `queue_expired`, `not_connected` and `released` keep
-  the evidence. Shown by `tests/unit/test_recovery.py` (a row for every failure kind and reason and for
-  the succeeded, running and queued jobs, and the properties under Hypothesis),
+  `recovery`, read from its own record (`contracts/recovery.py`). Both are nullable: a failed or
+  uncertain job with a recorded `failure` has both; a queued job is `(None, resume)`; a running or
+  succeeded job, and a failed or uncertain one with no `failure` recorded, is `(None, None)` (the last
+  is pinned by `tests/unit/test_error_description.py`). `restart`, `final_save_failed`, `queue_expired`,
+  `not_connected` and `released` keep the evidence. Shown by `tests/unit/test_recovery.py` (a row for
+  every failure kind and reason and for the succeeded, running and queued jobs, and the properties under
+  Hypothesis),
   `tests/unit/test_connect_phase.py`, `tests/unit/test_released_streams.py`,
   `tests/unit/test_session_recovery.py` and the migrations' tests in `tests/store/`. The guide's table
   also has lines that are not a job's own fields: answers refused before any job exists (400, 401, 403,
@@ -53,8 +55,9 @@ From ISS-28, as amended on 13 November 2026.
   Hypothesis properties in `tests/unit/test_recovery.py`, which check eligibility). The dispatch itself
   is shown by `tests/unit/test_connect_phase.py`: after connect-only failures the same reference makes a
   new job and another transport call; once an attempt may have sent work, it raises `OperationExists`.
-  Usage that confirms a payment the signer never answered marks the manifest paid and leaves the job
-  `uncertain` / `check` (`test_a_signer_that_gives_no_answer_keeps_the_manifest_and_an_uncertain_job`
+  Usage that confirms a payment the signer never answered marks the manifest paid and leaves the job in
+  state `uncertain`, with category `payment` and recovery `check`
+  (`test_a_signer_that_gives_no_answer_keeps_the_manifest_and_an_uncertain_job`
   in `tests/unit/test_signing_intent.py`). Costs left `pending` too long are counted in health and
   listed by reconciliation (`tests/unit/test_pending_costs.py`, `tests/store/test_pending_costs.py`).
 

@@ -6,6 +6,7 @@ mean the signer and discovery are not the same node. Failure messages say which 
 
 from __future__ import annotations
 
+import base64
 import re
 import runpy
 from dataclasses import replace
@@ -24,8 +25,8 @@ class FakeGitHub:
     """In-memory GitHub: maps GET paths, records POST/PATCH, serves issues."""
 
     def __init__(self) -> None:
-        self.gets: dict[str, Any] = {}
-        self.missing: set[str] = set()
+        self.gets: dict[str | tuple[str, str], Any] = {}
+        self.missing: set[str | tuple[str, str]] = set()
         self.posted: list[tuple[str, dict[str, Any]]] = []
         self.patched: list[tuple[str, dict[str, Any]]] = []
         self.issues: list[dict[str, Any]] = []
@@ -46,8 +47,12 @@ class FakeGitHub:
             ]
             start = (int(params["page"]) - 1) * int(params["per_page"])
             return issues[start : start + int(params["per_page"])]
-        if path in self.missing:
+        ref = (params or {}).get("ref")
+        keyed = (path, ref)
+        if keyed in self.missing or path in self.missing:
             raise CHECK["GitHubError"]("GET", path, 404, "Not Found")
+        if ref and keyed in self.gets:
+            return self.gets[keyed]
         assert path in self.gets, f"unexpected GET {path} {params}"
         return self.gets[path]
 
@@ -131,11 +136,12 @@ def _wired(
 
 
 def test_the_workflow_compares_pins_daily_and_on_demand() -> None:
-    """Pull requests only report. The notifier checks out the pin ref and is not a pull_request job."""
+    """Pull requests only report. The notifier reads main and releases/* and is not a pull_request job."""
     report = (ROOT / ".github" / "workflows" / "upstream.yml").read_text()
     notify = (ROOT / ".github" / "workflows" / "upstream-notify.yml").read_text()
     docs = (ROOT / "docs" / "references" / "upstream-baseline.md").read_text()
     assert "pull_request:" in report
+    assert 'branches: [main, "releases/**"]' in report
     assert "schedule:" not in report
     assert "workflow_dispatch:" not in report
     assert "issues: write" not in report
@@ -145,10 +151,11 @@ def test_the_workflow_compares_pins_daily_and_on_demand() -> None:
     assert "cron:" in notify
     assert "workflow_dispatch:" in notify
     assert "pull_request:" not in notify
+    assert "push:" not in notify
     assert "issues: write" in notify
     assert "secrets.UPSTREAM_GITHUB_TOKEN" in notify
-    assert "vars.UPSTREAM_PIN_REF || 'releases/m4'" in notify
-    assert "scripts/check_upstream.py" in notify
+    assert "UPSTREAM_PIN_REF" not in notify
+    assert "check_upstream.py --branches" in notify
     assert CHECK["LABEL"] in docs
 
 
@@ -462,6 +469,74 @@ def test_release_only_notification_links_to_its_commits() -> None:
     report = CHECK["probe"](github, pin)
     assert report.has_update
     assert f"/compare/{pin.sha}...2222222" in CHECK["issue_body"](report)
+
+
+def _file(text: str) -> dict[str, str]:
+    return {
+        "encoding": "base64",
+        "content": base64.b64encode(text.encode()).decode(),
+        "type": "file",
+    }
+
+
+def test_main_and_a_release_branch_get_separate_trackers() -> None:
+    github = FakeGitHub()
+    pin = _pin("node", "889d0fa4a5c35808032e42d0983f5d6f03ced7ff")
+    _wired(github, pin.upstream.repo, pin.sha, head="cafa3cee13d98e183ffeae27e10c2f31a75547cf", ahead=15)
+    report = CHECK["probe"](github, pin)
+    actions = CHECK["notify"](
+        github,
+        "owner/project",
+        [replace(report, ref="main"), replace(report, ref="releases/m4")],
+    )
+    assert actions == [
+        "opened #1 for main livepeer/node",
+        "opened #2 for releases/m4 livepeer/node",
+    ]
+    assert github.issues[0]["title"] == "Upstream update: livepeer/node (main)"
+    assert "<!-- upstream-update: main livepeer/node -->" in github.issues[0]["body"]
+    assert "<!-- upstream-update: releases/m4 livepeer/node -->" in github.issues[1]["body"]
+    assert "- **Branch:** `releases/m4`" in github.issues[1]["body"]
+
+
+def test_watched_branches_skip_a_ref_with_no_pin_files() -> None:
+    github = FakeGitHub()
+    repo = "owner/project"
+    github.gets[f"/repos/{repo}/branches"] = [
+        {"name": "tasks/m4/iss-28"},
+        {"name": "releases/m4"},
+        {"name": "main"},
+        {"name": "releases/empty"},
+    ]
+    pyproject = "livepeer-gateway @ git+https://github.com/livepeer/livepeer-python-gateway.git@aaaaaaaa"
+    compose = (
+        "https://github.com/livepeer/node.git#bbbbbbb\n"
+        "https://github.com/livepeer/node.git#bbbbbbb\n"
+        "https://github.com/livepeer/clearinghouse-batteries.git#ccccccc\n"
+    )
+    for ref in ("main", "releases/m4"):
+        github.gets[(f"/repos/{repo}/contents/pyproject.toml", ref)] = _file(pyproject)
+        github.gets[(f"/repos/{repo}/contents/deploy/dev-stack/compose.yaml", ref)] = _file(compose)
+    github.missing.add((f"/repos/{repo}/contents/pyproject.toml", "releases/empty"))
+    for key in ("sdk", "node", "batteries"):
+        pin = _pin(key, {"sdk": "aaaaaaaa", "node": "bbbbbbb", "batteries": "ccccccc"}[key])
+        _wired(github, pin.upstream.repo, pin.sha, head=pin.sha, ahead=0)
+    reports = CHECK["reports_for_watched_branches"](github, repo)
+    assert [report.ref for report in reports] == [
+        "main",
+        "main",
+        "main",
+        "releases/m4",
+        "releases/m4",
+        "releases/m4",
+    ]
+    assert [report.repo for report in reports] == [
+        "livepeer/livepeer-python-gateway",
+        "livepeer/node",
+        "livepeer/clearinghouse-batteries",
+    ] * 2
+    assert not CHECK["is_watched_branch"]("tasks/m4/iss-28")
+    assert CHECK["is_watched_branch"]("releases/final")
 
 
 def test_main_keeps_upstream_reads_and_issue_writes_on_their_own_clients(

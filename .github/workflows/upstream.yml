@@ -1,7 +1,8 @@
 # Compare the SDK, livepeer/node and Batteries pins on this branch with upstream.
-# This file is the pull-request and push job only. It does not open issues and it does not
-# read UPSTREAM_GITHUB_TOKEN: a same-repo pull request runs this file from the PR head.
-# The daily notifier is .github/workflows/upstream-notify.yml.
+# Runs for pull requests and for pushes to main and releases/*. It does not open issues
+# and it does not read UPSTREAM_GITHUB_TOKEN: a same-repo pull request runs this file
+# from the PR head. The daily notifier is .github/workflows/upstream-notify.yml, which
+# reads main and every releases/* branch.
 name: upstream pins
 
 on:

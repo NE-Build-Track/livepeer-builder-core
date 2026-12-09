@@ -3,15 +3,17 @@
 Pins are read from ``pyproject.toml`` (the SDK git SHA) and ``deploy/dev-stack/compose.yaml``
 (node and Batteries git SHAs). Dependabot does not understand those git build contexts, so this
 script is the check. The scheduled workflow opens or updates one ``upstream-update`` issue per
-dependency that has moved, and refreshes that issue instead of opening another.
+branch and dependency that has moved, and refreshes that issue instead of opening another.
 
     python scripts/check_upstream.py
     python scripts/check_upstream.py --notify   # GITHUB_TOKEN + GITHUB_REPOSITORY
+    python scripts/check_upstream.py --branches --notify  # main and every releases/* branch
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -20,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +33,7 @@ ACTIONS_BOT = "github-actions[bot]"
 LABEL_COLOR = "fbca04"
 LABEL_DESCRIPTION = "An upstream pin (SDK, node, or Batteries) has a newer commit or release"
 USER_AGENT = "livepeer-builder-upstream-check"
-MARKER = "<!-- upstream-update: {repo} -->"
+MARKER = "<!-- upstream-update: {identity} -->"
 FINGERPRINT = "<!-- upstream-fingerprint: {value} -->"
 TITLE = "Upstream update: {repo}"
 
@@ -117,10 +119,18 @@ class Report:
     default_branch: str
     head: Ref
     release: Ref | None
+    ref: str = ""
 
     @property
     def repo(self) -> str:
         return self.pin.upstream.repo
+
+    @property
+    def identity(self) -> str:
+        """Tracker key. A pin on main and the same repo on releases/m4 are different issues."""
+        if self.ref:
+            return f"{self.ref} {self.repo}"
+        return self.repo
 
     @property
     def has_update(self) -> bool:
@@ -214,11 +224,10 @@ class GitHub:
             ) from None
 
 
-def load_pins(root: Path = ROOT) -> list[Pin]:
+def pins_from_texts(texts: Mapping[str, str]) -> list[Pin]:
     pins: list[Pin] = []
     for upstream in UPSTREAMS:
-        path = root / upstream.pin_file
-        text = path.read_text()
+        text = texts[upstream.pin_file]
         found = re.findall(upstream.pin_pattern, text)
         if not found:
             raise SystemExit(f"{upstream.pin_file} has no {upstream.repo} git SHA: {upstream.pin_pattern}")
@@ -236,6 +245,74 @@ def load_pins(root: Path = ROOT) -> list[Pin]:
             )
         )
     return pins
+
+
+def load_pins(root: Path = ROOT) -> list[Pin]:
+    texts: dict[str, str] = {}
+    for upstream in UPSTREAMS:
+        texts[upstream.pin_file] = (root / upstream.pin_file).read_text()
+    return pins_from_texts(texts)
+
+
+def is_watched_branch(name: str) -> bool:
+    """main and release branches. GitHub schedules only the default branch, so one run reads these."""
+    return name == "main" or name.startswith("releases/")
+
+
+def watched_branches(github: GitHub, repository: str) -> list[str]:
+    names: list[str] = []
+    page = 1
+    while True:
+        batch = github.get(
+            f"/repos/{repository}/branches",
+            {"per_page": "100", "page": str(page)},
+        )
+        names.extend(str(item["name"]) for item in batch if is_watched_branch(str(item["name"])))
+        if len(batch) < 100:
+            break
+        page += 1
+    return sorted(names, key=lambda name: (name != "main", name))
+
+
+def pins_on_ref(github: GitHub, repository: str, ref: str) -> list[Pin] | None:
+    """Pins committed on ``ref``, or None when that ref does not carry the pin files."""
+    texts: dict[str, str] = {}
+    for path in dict.fromkeys(upstream.pin_file for upstream in UPSTREAMS):
+        try:
+            payload = github.get(
+                f"/repos/{repository}/contents/{path}",
+                {"ref": ref},
+            )
+        except GitHubError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        if not isinstance(payload, dict) or payload.get("encoding") != "base64":
+            raise SystemExit(f"{ref}:{path} is not a file the checker can read")
+        texts[path] = base64.b64decode(str(payload["content"])).decode()
+    return pins_from_texts(texts)
+
+
+def reports_for_watched_branches(
+    github: GitHub,
+    repository: str,
+    probe_with: GitHub | None = None,
+) -> list[Report]:
+    """One report per pin on main and each releases/* ref. ``probe_with`` reads the upstreams."""
+    upstream = github if probe_with is None else probe_with
+    reports: list[Report] = []
+    skipped: list[str] = []
+    for name in watched_branches(github, repository):
+        pins = pins_on_ref(github, repository, name)
+        if pins is None:
+            skipped.append(name)
+            continue
+        reports.extend(replace(probe(upstream, pin), ref=name) for pin in pins)
+    if skipped:
+        sys.stderr.write("check_upstream: no pin files on " + ", ".join(skipped) + "\n")
+    if not reports:
+        raise SystemExit("check_upstream: no main or releases/* branch has the pin files")
+    return reports
 
 
 def _ref(
@@ -317,7 +394,10 @@ def compare_url(report: Report) -> str:
 
 
 def issue_title(report: Report) -> str:
-    return TITLE.format(repo=report.repo)
+    title = TITLE.format(repo=report.repo)
+    if report.ref:
+        return f"{title} ({report.ref})"
+    return title
 
 
 def issue_body(report: Report) -> str:
@@ -326,13 +406,15 @@ def issue_body(report: Report) -> str:
     if report.release is not None:
         rel = report.release
         release_row = f"[{rel.label}]({rel.url}) `{rel.sha}` ({_distance(rel)})"
+    branch_row = [f"- **Branch:** `{report.ref}`"] if report.ref else []
     return "\n".join(
         [
-            MARKER.format(repo=report.repo),
+            MARKER.format(identity=report.identity),
             FINGERPRINT.format(value=report.fingerprint),
             "",
             f"{pin.upstream.title} (`{report.repo}`) has moved past this repository's pin.",
             "",
+            *branch_row,
             f"- **Pinned in:** `{pin.upstream.pin_file}`",
             f"- **Why it is pinned this way:** {pin.upstream.why}",
             f"- **Current pin:** `{pin.sha}`",
@@ -349,8 +431,8 @@ def issue_body(report: Report) -> str:
     )
 
 
-def _marker_in(body: str, repo: str) -> bool:
-    return body.partition("\n")[0].rstrip("\r") == MARKER.format(repo=repo)
+def _marker_in(body: str, report: Report) -> bool:
+    return body.partition("\n")[0].rstrip("\r") == MARKER.format(identity=report.identity)
 
 
 def _fingerprint_in(body: str) -> str | None:
@@ -411,20 +493,23 @@ def notify(
     reports: Sequence[Report],
     creator: str = ACTIONS_BOT,
 ) -> list[str]:
-    """Open, update or close one tracking issue per dependency. Returns one line per action."""
+    """Open, update or close one tracking issue per branch and dependency."""
     _ensure_label(github, repository)
     trackers = _tracking_issues(github, repository, creator)
     actions: list[str] = []
     for report in reports:
         existing = max(
-            (issue for issue in trackers if _marker_in(issue.get("body") or "", report.repo)),
+            (issue for issue in trackers if _marker_in(issue.get("body") or "", report)),
             key=lambda issue: (issue["state"] == "open", issue["number"]),
             default=None,
         )
         if not report.has_update:
             if existing is not None and existing["state"] == "open":
                 number = int(existing["number"])
-                message = f"The pin in `{report.pin.upstream.pin_file}` has caught up at `{report.pin.sha}`."
+                where = f" on `{report.ref}`" if report.ref else ""
+                message = (
+                    f"The pin in `{report.pin.upstream.pin_file}`{where} has caught up at `{report.pin.sha}`."
+                )
                 github.post(
                     f"/repos/{repository}/issues/{number}/comments",
                     {"body": message},
@@ -436,7 +521,7 @@ def notify(
                         "state_reason": "completed",
                         "body": "\n".join(
                             [
-                                MARKER.format(repo=report.repo),
+                                MARKER.format(identity=report.identity),
                                 FINGERPRINT.format(value=report.fingerprint),
                                 "",
                                 message,
@@ -444,9 +529,9 @@ def notify(
                         ),
                     },
                 )
-                actions.append(f"closed #{number} for {report.repo} (pin caught up)")
+                actions.append(f"closed #{number} for {report.identity} (pin caught up)")
             else:
-                actions.append(f"ok {report.repo} at {report.pin.sha}")
+                actions.append(f"ok {report.identity} at {report.pin.sha}")
             continue
         body = issue_body(report)
         title = issue_title(report)
@@ -455,11 +540,11 @@ def notify(
                 f"/repos/{repository}/issues",
                 {"title": title, "body": body, "labels": [LABEL]},
             )
-            actions.append(f"opened #{created['number']} for {report.repo}")
+            actions.append(f"opened #{created['number']} for {report.identity}")
             continue
         number = int(existing["number"])
         if _same_comparison(existing, report):
-            actions.append(f"unchanged #{number} for {report.repo}")
+            actions.append(f"unchanged #{number} for {report.identity}")
             continue
         changes = {"title": title, "body": body}
         reopened = existing["state"] == "closed"
@@ -471,15 +556,22 @@ def notify(
             {"body": f"Updated the comparison for pin `{report.pin.sha}`. Compare: {compare_url(report)}"},
         )
         action = "reopened" if reopened else "updated"
-        actions.append(f"{action} #{number} for {report.repo}")
+        actions.append(f"{action} #{number} for {report.identity}")
     return actions
 
 
 def render(reports: Sequence[Report], actions: Sequence[str] | None = None) -> str:
-    lines = [
-        "| Dependency | Pin | Default branch | Ahead | Latest release | Update |",
-        "| --- | --- | --- | ---: | --- | --- |",
-    ]
+    headed = any(report.ref for report in reports)
+    if headed:
+        lines = [
+            "| Branch | Dependency | Pin | Default branch | Ahead | Latest release | Update |",
+            "| --- | --- | --- | --- | ---: | --- | --- |",
+        ]
+    else:
+        lines = [
+            "| Dependency | Pin | Default branch | Ahead | Latest release | Update |",
+            "| --- | --- | --- | ---: | --- | --- |",
+        ]
     for report in reports:
         release = "—"
         if report.release is not None:
@@ -488,20 +580,17 @@ def render(reports: Sequence[Report], actions: Sequence[str] | None = None) -> s
                 release += f" (+{report.release.ahead})"
             elif report.release.behind > 0:
                 release += f" ({report.release.behind} behind)"
-        lines.append(
-            "| "
-            + " | ".join(
-                [
-                    report.repo,
-                    f"`{report.pin.sha[:12]}`",
-                    f"`{report.head.sha[:12]}`",
-                    str(report.head.ahead),
-                    release,
-                    "yes" if report.has_update else "no",
-                ]
-            )
-            + " |"
-        )
+        cells = [
+            report.repo,
+            f"`{report.pin.sha[:12]}`",
+            f"`{report.head.sha[:12]}`",
+            str(report.head.ahead),
+            release,
+            "yes" if report.has_update else "no",
+        ]
+        if headed:
+            cells.insert(0, f"`{report.ref}`")
+        lines.append("| " + " | ".join(cells) + " |")
     if actions:
         lines.append("")
         lines.extend(f"- {action}" for action in actions)
@@ -520,6 +609,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=os.environ.get("GITHUB_REPOSITORY", ""),
         help="owner/name that receives tracking issues (default: GITHUB_REPOSITORY)",
     )
+    parser.add_argument(
+        "--branches",
+        action="store_true",
+        help="Read pins from main and every releases/* branch via the GitHub API",
+    )
     return parser.parse_args(argv)
 
 
@@ -531,11 +625,18 @@ def token_from_env(env: Mapping[str, str] | None = None) -> str | None:
 
 def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int:
     args = parse_args(argv)
-    pins = load_pins()
-    client = github or GitHub(
-        token=token_from_env(),
-    )
-    reports = [probe(client, pin) for pin in pins]
+    if args.branches:
+        if not args.repository:
+            sys.stderr.write("check_upstream: --branches needs --repository or GITHUB_REPOSITORY\n")
+            return 2
+        # Branch contents are this repository (GITHUB_TOKEN). Upstream compares use the upstream
+        # token when one is set. A test that injects one client uses it for both.
+        reader = github or GitHub(token=os.environ.get("GITHUB_TOKEN") or token_from_env())
+        upstream = github or GitHub(token=token_from_env())
+        reports = reports_for_watched_branches(reader, args.repository, upstream)
+    else:
+        client = github or GitHub(token=token_from_env())
+        reports = [probe(client, pin) for pin in load_pins()]
     actions: list[str] | None = None
     if args.notify:
         if not args.repository:

@@ -6,10 +6,10 @@ then. Now the engine tries them anyway, after any runner with room, when the att
 each refuses, the job fails ``refused`` through the normal failover path: 503 and ``Retry-After: 5`` as
 before.
 
-A job that would pay keeps the free fast fail. The node looks at capacity before it asks for payment, but
-it reserves no slot, so a full runner's 503 can still arrive on the paid request, and the ticket is
-charged only when the signer signed it. When every runner advertises zero, the engine tries only the
-runners it would sign nothing for; with none
+A job that would pay keeps the free fast fail. An attempt is charged when the signer returns a ticket,
+and a full runner's 503 can arrive on the paid request after that: a livepeer/node without the capacity
+check (node #67) asks for payment before it looks at capacity, and with the check reserves no slot. When
+every runner advertises zero, the engine tries only the runners it would sign nothing for; with none
 left the job fails ``no_capacity`` before any attempt, nothing signed.
 
 These tests carry into ISS-48 (see ``discovery_wire``).

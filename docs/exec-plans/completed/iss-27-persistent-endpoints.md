@@ -215,3 +215,7 @@ From ISS-27, as amended on 13 November 2026.
   their row counts, so they show no mapping. The fallback stays unbuilt until a run shows a split.
   Source: [the
   evidence](../../references/evidence/2026-12-09-iss-27-live-sessions.md#q7-one-batteries-payment-session-for-each-manifest).
+- **9 December 2026, D70 point 4: the representative endpoint is `live/voice-agent`.** D70 named
+  `realtime-transcription`, with a CPU-only WebSocket runner as the fallback. ComfyStream's GPU voice
+  agent, served as `live/voice-agent`, is accepted in its place: its paid sessions through ChatLPT and the
+  REST routes are the live evidence. Source: John, on #257.

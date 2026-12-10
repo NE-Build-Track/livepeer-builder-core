@@ -159,9 +159,30 @@ async def test_progress_goes_only_to_a_caller_that_asked_and_never_carries_the_r
     token = await key(stack.engine, "alice")
     await provision(stack.engine, "alice")
     answer = b'{"runner": "secret-bytes"}'
+    # The client's handler only sees a notice once the response stream delivers it, and that stream stays
+    # open until the runner returns. Waiting on the handler before opening the gate would never return.
+    # The server's own report is the moment a notice has been sent.
+    sent: asyncio.Event | None = None
+    real_liveness = tools._with_liveness
+
+    async def liveness(ctx: tools.Ctx, work: object, detached: set[object]) -> object:
+        class _Watch:
+            def __getattr__(self, name: str) -> object:
+                return getattr(ctx, name)
+
+            async def report_progress(self, *args: object, **kwargs: object) -> None:
+                if sent is not None:
+                    sent.set()
+                await ctx.report_progress(*args, **kwargs)  # type: ignore[arg-type]
+
+        return await real_liveness(_Watch(), work, detached)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tools, "_with_liveness", liveness)
 
     async def heard(asked: bool) -> list[ProgressNotification]:
+        nonlocal sent
         notices: list[ProgressNotification] = []
+        sent = asyncio.Event()
 
         async def handle(message: object) -> None:
             if isinstance(message, ProgressNotification):
@@ -177,7 +198,8 @@ async def test_progress_goes_only_to_a_caller_that_asked_and_never_carries_the_r
                     "run_job", {"app": "example/echo"}, progress_callback=listen if asked else None
                 )
             )
-            await asyncio.sleep(0.1)
+            if asked:  # hold the runner until a notice has been sent, then let it answer
+                await asyncio.wait_for(sent.wait(), 5)
             transport.gate.set()
             ran = await call
         assert not ran.is_error and ran.structured_content is not None, ran.content

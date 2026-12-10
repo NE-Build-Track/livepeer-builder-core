@@ -4,17 +4,41 @@ Network cost is the expected value of tickets at signing (docs/contracts/payment
 settlement and not a retail price. Missing evidence is ``pending``, never zero.
 """
 
-from collections.abc import Iterable
+import hashlib
+import json
+import re
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
 from pydantic import Field
 
-from livepeer_builder.contracts.common import Contract, Money
+from livepeer_builder.contracts.common import Contract, Money, StoredText
 
 UsageStatus = Literal["applied", "quarantined", "ignored", "duplicate"]
+
+# Why cost sync set a usage row aside (#114, C13): a closed set, listed in docs/contracts/payments.md. An
+# ``unstorable_<field>`` names a text column of ``lpb_usage_rows`` (``USAGE_ROW_LIMITS`` below;
+# tests/store/test_usage_set_aside.py fails when the two disagree).
+SetAsideReason = Literal[
+    "missing_id",
+    "unknown_status",
+    "unreadable_created_at",
+    "unreadable_fee",
+    "unreadable_row",
+    "unstorable_id",
+    "unstorable_event_id",
+    "unstorable_manifest_id",
+    "unstorable_allocation_id",
+    "unstorable_payment_session_id",
+    "unstorable_request_id",
+    "unstorable_pipeline",
+    "unstorable_computed_fee_eth",
+    "unstorable_computed_fee_usd",
+    "unstorable_currency",
+]
 
 
 class UsageRow(Contract):
@@ -34,9 +58,120 @@ class UsageRow(Contract):
     created_at: datetime
 
 
+class SetAsideUsage(Contract):
+    """A provider usage row the cost sync could not read or store, left out of every cost (#114, C13).
+
+    Kept so reconciliation can name what is missing. ``raw`` is the row as received, for the log only: the
+    store never holds it.
+    """
+
+    # the provider's row id; "sha256:" and a digest of the content when it has none the store can keep
+    id: Annotated[StoredText, Field(min_length=1)]
+    reason: SetAsideReason
+    computed_fee_eth: Decimal | None = None  # as the provider stated it, whatever the row's status
+    computed_fee_usd: Decimal | None = None
+    raw: str = ""
+
+
+SET_ASIDE_RAW_LIMIT = 2000  # how much of a set-aside row's content the log line keeps
+# PostgreSQL takes no NUL in text; no database takes a lone surrogate, which is not Unicode text.
+_UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
+
+
+def storable_text(value: str, limit: int = 200) -> bool:
+    """Whether a text column of ``limit`` characters keeps ``value`` on SQLite and on PostgreSQL."""
+    return len(value) <= limit and _UNSTORABLE.search(value) is None
+
+
+# The longest text ``lpb_usage_rows`` keeps in each column (``store/schema.py``): ids are ``ID``, fees
+# are decimal strings of ``AMOUNT``. tests/store/test_usage_set_aside.py fails when the two disagree.
+USAGE_ROW_LIMITS: dict[str, int] = {
+    "id": 200,
+    "event_id": 200,
+    "manifest_id": 200,
+    "allocation_id": 200,
+    "payment_session_id": 200,
+    "request_id": 200,
+    "pipeline": 200,
+    "computed_fee_eth": 64,
+    "computed_fee_usd": 64,
+    "currency": 8,
+}
+
+
+def plain_length(fee: Decimal) -> int:
+    """How many characters a finite fee takes written out as Batteries writes one: its digits, a point
+    when it has a fraction, a minus sign when it is negative, and no exponent. Counted, never written:
+    the digits of ``9E+999999`` would be a million characters."""
+    sign, digits, exponent = fee.as_tuple()
+    if not isinstance(exponent, int):
+        raise ValueError("a fee is a finite number")
+    if exponent >= 0:
+        return sign + (1 if fee.is_zero() else len(digits) + exponent)
+    return sign + (len(digits) + 1 if len(digits) > -exponent else 2 - exponent)
+
+
+def storable_fee(fee: Decimal, limit: int = 64) -> bool:
+    """Whether the store's decimal-string column of ``limit`` characters keeps ``fee`` (#158): the fee
+    written out with no exponent fits it, and so does the text the store writes. A fee is measured by its
+    digits, whatever form its source gave it. Python writes ``9E+999999`` in nine characters, and two
+    such fees cannot be added; it writes ``0.000000039`` as ``3.9E-8``, which is the same amount."""
+    return fee.is_finite() and plain_length(fee) <= limit and len(str(fee)) <= limit
+
+
+def unstorable_field(row: UsageRow) -> str | None:
+    """The first field of ``row`` the store cannot keep, or None when it keeps the row. A text is held
+    to its column's length; a fee is held to it by its digits (``storable_fee``)."""
+    for name, limit in USAGE_ROW_LIMITS.items():
+        value = getattr(row, name)
+        if isinstance(value, Decimal):
+            kept = storable_fee(value, limit)
+        else:
+            kept = value is None or storable_text(str(value), limit)
+        if not kept:
+            return name
+    return None
+
+
+def unstorable_reason(field: str) -> SetAsideReason:
+    """The reason for a row whose ``field`` (one of ``USAGE_ROW_LIMITS``) the store cannot keep."""
+    return cast(SetAsideReason, f"unstorable_{field}")
+
+
+def set_aside_record(
+    reason: SetAsideReason,
+    content: Mapping[str, object] | str,
+    *,
+    row_id: str | None,
+    fee_eth: Decimal | None,
+    fee_usd: Decimal | None,
+) -> SetAsideUsage:
+    """The record of one row left out. ``content`` is the row as received: JSON data, or the row's own
+    text when it could not be decoded.
+
+    The same content always gets the same id, so a page read again records nothing twice. A fee is kept
+    when it is a finite number and the table can hold its digits."""
+    raw = content if isinstance(content, str) else json.dumps(content, sort_keys=True, default=str)
+    kept_id = row_id if row_id and storable_text(row_id) else None
+    return SetAsideUsage(
+        id=kept_id or "sha256:" + hashlib.sha256(raw.encode()).hexdigest(),
+        reason=reason,
+        computed_fee_eth=_storable_fee(fee_eth),
+        computed_fee_usd=_storable_fee(fee_usd),
+        raw=raw[:SET_ASIDE_RAW_LIMIT],
+    )
+
+
+def _storable_fee(fee: Decimal | None) -> Decimal | None:
+    """The fee when it is finite and its digits fit the store's decimal-string column (``storable_fee``);
+    otherwise None. The record takes no ``NaN`` or ``Infinity``, so no fee stops a row being set aside."""
+    return fee if fee is not None and storable_fee(fee) else None
+
+
 class UsagePage(Contract):
     items: tuple[UsageRow, ...]
     next_cursor: str = ""
+    set_aside: tuple[SetAsideUsage, ...] = ()  # the page's items its source could not read as a UsageRow
 
 
 class SyncCheckpoint(Contract):
@@ -46,9 +181,10 @@ class SyncCheckpoint(Contract):
 
 class SyncReport(Contract):
     pages: int
-    rows_seen: int
+    rows_seen: int  # every row the provider delivered, set aside or not
     rows_new: int
     jobs_updated: int = 0
+    rows_set_aside: int = 0  # rows this sync left out and had not recorded before (#114, C13)
 
 
 CostClass = Literal["delivered", "failed_after_payment", "uncertain", "pending"]
@@ -112,13 +248,33 @@ class CostSummary(Contract):
     by_app: dict[str, dict[CostClass, Fees]] = Field(default_factory=dict)
 
 
+class PendingTooLong(Contract):
+    """An ended job whose cost is still ``pending`` past the threshold (ISS-28, Q4). Its state and its cost
+    class do not change; the usage it waits for may still come."""
+
+    job_id: UUID
+    ended_at: datetime
+    category: Literal["reporting"] = "reporting"
+    recovery: Literal["admin"] = "admin"
+
+
 class Reconciliation(Contract):
     """Batteries spent = delivered + failed_after_payment + uncertain + unattributed (per allocation)."""
 
-    application_id: str
+    tenant_id: str
     actor_id: str | None
-    allocation_id: str
+    allocation_id: str  # the one reconciled: only the attempts it paid are counted (#115, C9)
+    # The actor's other allocations, each reconciled by naming it: the current one, and every earlier one
+    # that paid an attempt.
+    other_allocations: tuple[str, ...] = ()
     provider_spent: Money | None
     by_class: dict[CostClass, Fees]
     unattributed: Fees
     balanced: bool | None  # None when the provider figure is unavailable
+    # The reconciled allocation's ended jobs whose cost has stayed pending past LPB_COST_PENDING_ALERT_S
+    # (ISS-28, D71 Q4): those whose waiting payment session is on an attempt it paid, read in the same
+    # snapshot as ``by_class``. Their usage has not arrived, or not been matched. ``reporting`` / ``admin``:
+    # an operator looks at the usage feed. The oldest first, at most 100; ``pending_too_long_count`` counts
+    # them all. Both ``None`` when a supplied store's snapshot cannot read them: unknown, not none overdue.
+    pending_too_long: tuple[PendingTooLong, ...] | None = None
+    pending_too_long_count: int | None = None

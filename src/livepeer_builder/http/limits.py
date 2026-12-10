@@ -2,13 +2,15 @@
 
 FastAPI reads a whole body into memory before it validates anything, so the limit sits in front of the
 app: a declared ``Content-Length`` over it is refused at once, and a body streamed without one is cut off
-when the bytes received pass it. Only ``/v1/`` is limited; routes an operator adds elsewhere, and a
-persistent endpoint's proxy, carry traffic whose limits are their own.
+when the bytes received pass it. Only ``/v1/`` is limited, a session's proxy too (ISS-27), whose body is
+read whole before it is sent on; routes an operator adds elsewhere carry traffic whose limits are their own.
 """
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from livepeer_builder.problems import PROBLEM_CONTENT_TYPE, problem
 
 DEFAULT_MAX_REQUEST_BYTES = 16 * 1024 * 1024  # an 8 MiB raw_body is about 10.7 MiB as base64 in JSON
 
@@ -23,9 +25,9 @@ class RequestTooLarge(HTTPException):
 
 
 def refusal(exc: RequestTooLarge) -> JSONResponse:
-    return JSONResponse(
-        {"error": exc.detail, "code": "request_too_large", "limit_bytes": exc.limit}, status_code=413
-    )
+    """A problem (ISS-29) with code ``request_too_large`` and the limit in ``limit_bytes``."""
+    refused = problem(413, "request_too_large", str(exc.detail), limit_bytes=exc.limit)
+    return JSONResponse(refused.body, status_code=413, media_type=PROBLEM_CONTENT_TYPE)
 
 
 class RequestSizeLimit:

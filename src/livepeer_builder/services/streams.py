@@ -36,6 +36,7 @@ from livepeer_builder.contracts import (
     ResultRef,
     SignedSession,
 )
+from livepeer_builder.contracts.http import response_content_type
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import Clock, JobRepo, RunnerStream
 from livepeer_builder.services.failover import attempt_verdict, failure_kind, failure_of
@@ -70,11 +71,14 @@ class _Ending:
     status_code: int | None = None
     body: str | None = None
     settle: bool = False  # wait settle_s for the runner to end the stream before deciding
+    said_done: bool = False  # the caller's complete(): its word, never read as a release's end (D38)
 
 
 _SUCCEEDED = _Ending("succeeded")
+_COMPLETED = _Ending("succeeded", said_done=True)
 _STOPPED = "the caller stopped reading the stream"
 _DISCONNECTED = "the client disconnected"
+_RELEASED = "the orchestrator released the session that paid for the stream while it ran"
 
 
 class _Timeout(Exception):
@@ -122,6 +126,7 @@ class JobStream:
         self._attempts = attempts
         self._stream = stream
         self._return_http_errors = request.return_http_errors
+        self._released = False  # the orchestrator released its paying session while it ran (T17)
         self._returned_http_error = False
         self._idle = request.idle_timeout_s
         self._slot = slot
@@ -158,7 +163,7 @@ class JobStream:
 
     @property
     def content_type(self) -> str:
-        return self._stream.content_type
+        return response_content_type(self._stream.content_type)  # a supplied transport's too (#158)
 
     @property
     def finished(self) -> bool:
@@ -186,7 +191,7 @@ class JobStream:
         when the stream's own format says it is done (for example ``data: [DONE]``) and you stop
         reading before the runner closes the connection. Does nothing once the stream has ended.
         """
-        await run_shielded(self._wait(self._begin(_SUCCEEDED)))
+        await run_shielded(self._wait(self._begin(_COMPLETED)))
 
     async def aclose(self) -> None:
         """Stop now: close the runner stream (spending stops) and record the attempt ``abandoned``."""
@@ -246,6 +251,10 @@ class JobStream:
             )
             raise JobFailed(self._job) from exc
         await run_shielded(self._wait(self._begin(_SUCCEEDED)))
+        if self._released:
+            # released while it ran (T17): the caller has every byte, but not a complete answer, so the
+            # transfer is cut short as any failure after the first chunk is (http/streaming.py)
+            raise JobFailed(self._job)
 
     async def _ended_already(self) -> None:
         """Iterating a stream that already ended: nothing more, or the failure that ended it."""
@@ -376,44 +385,28 @@ class JobStream:
                 await self._stream.aclose()
 
     async def _record(self, ending: _Ending) -> None:
-        if ending.outcome == "succeeded" and self._return_http_errors and self._stream.status_code >= 300:
-            self._returned_http_error = True
-            status = self._stream.status_code
-            ending = _Ending(
-                "refused" if status == 503 else "http", "Runner returned HTTP error", status_code=status
-            )
+        ending = self._as_http_error(ending)
         await self._stop_runner()
+        # read once the runner stream is closed: a renewal 404 that lands as the runner ends the body is
+        # kept, so a stream whose paying session the orchestrator released, however cleanly the runner
+        # ended it, may not have run to its end (T17)
+        released = ending.outcome == "succeeded" and not ending.said_done and self._stream.released
+        if released:
+            ending = _Ending("abandoned", _RELEASED)
         await self._store_attempt(ending.outcome, ending.status_code)
         if ending.outcome == "succeeded":
             result = ResultRef(
                 storage="inline",
-                content_type=self._stream.content_type,
+                content_type=self.content_type,
                 size_bytes=self._size,
                 sha256=self._hash.hexdigest(),
             )
             state: JobState = "succeeded"
             self._job = await self._finish(self._job, state, None, result, self._attempts)
         else:
-            paid = self._attempts[-1].payment_sent  # only the last attempt decides the state
-            any_paid = any(attempt.payment_sent for attempt in self._attempts)  # earlier ones too
-            failure = Failure(
-                kind=failure_kind(ending.outcome, ending.status_code),
-                message=ending.message,
-                status_code=ending.status_code,
-                body=ending.body[:BODY_LIMIT] if ending.body else None,
-                payment_sent=any_paid,
-            )
-            if self._returned_http_error:  # a paid 502 or 504 may still be running behind the proxy (D52)
-                # recorded as a raised runner error would be: a 404 or 409 that ends a job is ``refused``
-                answer = RunnerCallError(
-                    ending.outcome, ending.message, payment_sent=paid, status_code=ending.status_code
-                )
-                failure = failure_of(answer, any_paid)
-                verdict = attempt_verdict(ending.outcome, ending.status_code, paid)
-                state = "uncertain" if verdict == "uncertain" else "failed"
-            else:
-                state = "uncertain" if paid else "failed"
+            state, failure = self._failed(ending, released)
             self._job = await self._finish(self._job, state, failure, None, self._attempts)
+            self._released = released  # told once written: a lost write ends as any lost end (D34)
         _LOG.info(
             "stream ended",
             extra={
@@ -424,6 +417,37 @@ class JobStream:
                 "bytes": self._size,
             },
         )
+
+    def _as_http_error(self, ending: _Ending) -> _Ending:
+        """A runner's error status as the stream's ending, when the caller asked for HTTP errors (D52)."""
+        if ending.outcome != "succeeded" or not self._return_http_errors or self._stream.status_code < 300:
+            return ending
+        self._returned_http_error = True
+        status = self._stream.status_code
+        return _Ending(
+            "refused" if status == 503 else "http", "Runner returned HTTP error", status_code=status
+        )
+
+    def _failed(self, ending: _Ending, released: bool) -> tuple[JobState, Failure]:
+        """The state and failure of a stream that did not succeed."""
+        paid = self._attempts[-1].payment_sent  # only the last attempt decides the state
+        any_paid = any(attempt.payment_sent for attempt in self._attempts)  # earlier ones too
+        if self._returned_http_error:  # a paid 502 or 504 may still be running behind the proxy (D52)
+            # recorded as a raised runner error would be: a 404 or 409 that ends a job is ``refused``
+            answer = RunnerCallError(
+                ending.outcome, ending.message, payment_sent=paid, status_code=ending.status_code
+            )
+            verdict = attempt_verdict(ending.outcome, ending.status_code, paid)
+            return ("uncertain" if verdict == "uncertain" else "failed"), failure_of(answer, any_paid)
+        failure = Failure(
+            kind=failure_kind(ending.outcome, ending.status_code),
+            message=ending.message,
+            status_code=ending.status_code,
+            body=ending.body[:BODY_LIMIT] if ending.body else None,
+            payment_sent=any_paid,
+            reason="released" if released else None,
+        )
+        return ("uncertain" if paid else "failed"), failure
 
     async def _store_attempt(self, outcome: AttemptOutcome, status_code: int | None = None) -> None:
         current = self._attempts[-1]

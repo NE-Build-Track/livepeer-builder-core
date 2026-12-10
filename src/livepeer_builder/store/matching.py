@@ -27,13 +27,15 @@ def projection_current() -> ColumnElement[bool]:
     return t.cost_projections.c.evidence_version >= t.jobs.c.evidence_version
 
 
+def projection_stands() -> ColumnElement[bool]:
+    """The stored projection stands for its job: computed after the job ended, from its current evidence.
+    What cost classification reads in place of computing the job again (``services/costs.py``)."""
+    return and_(t.cost_projections.c.updated_at >= t.jobs.c.completed_at, projection_current())
+
+
 def projection_out_of_date() -> ColumnElement[bool]:
     """No projection, one stored before the job ended, or one computed from older evidence."""
-    return or_(
-        t.cost_projections.c.job_id.is_(None),
-        t.jobs.c.completed_at > t.cost_projections.c.updated_at,
-        ~projection_current(),
-    )
+    return or_(t.cost_projections.c.job_id.is_(None), ~projection_stands())
 
 
 async def bump_evidence(conn: AsyncConnection, job_ids: Iterable[str]) -> None:
@@ -82,11 +84,11 @@ def jobs_needing_projection(job_ids: Sequence[str]) -> ColumnElement[bool]:
 
 
 def in_window(
-    application_id: str, actor_id: str | None, start: datetime, end: datetime
+    tenant_id: str, actor_id: str | None, start: datetime, end: datetime
 ) -> list[ColumnElement[bool]]:
-    """Jobs of one application (and actor, when given) created in [start, end)."""
+    """Jobs of one tenant (and actor, when given) created in [start, end)."""
     clauses = [
-        t.jobs.c.application_id == application_id,
+        t.jobs.c.tenant_id == tenant_id,
         t.jobs.c.created_at >= start,
         t.jobs.c.created_at < end,
     ]

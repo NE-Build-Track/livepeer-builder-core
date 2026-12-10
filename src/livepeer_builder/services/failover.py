@@ -12,9 +12,12 @@ from livepeer_builder.contracts import (
     CallTimings,
     Failure,
     FailureKind,
+    FailureReason,
+    JobState,
     Runner,
     reason_fits,
 )
+from livepeer_builder.contracts.recovery import NOT_RUN_STATUSES
 from livepeer_builder.errors import RunnerCallError
 from livepeer_builder.protocols import Clock, JobRepo, RunnerStream
 from livepeer_builder.utils import BODY_LIMIT
@@ -23,13 +26,19 @@ _LOG = logging.getLogger(__name__)
 
 Verdict = Literal["failover", "failed", "uncertain"]
 
-FAILOVER_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"refused", "unreachable", "payment_refused"})
-UNCERTAIN_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"unreachable", "timeout"})  # paid: it may have run
+FAILOVER_OUTCOMES: frozenset[AttemptOutcome] = frozenset(
+    {"refused", "unreachable", "not_connected", "payment_refused"}
+)
+# Paid, it may have run. A paid attempt that never connected is kept with them: its payment was signed for
+# a request that never went out, and how the engine treats a payment stays as it was (D71 Q2 is unpaid).
+UNCERTAIN_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"unreachable", "not_connected", "timeout"})
 _PAID_FAILOVER_OUTCOMES: frozenset[AttemptOutcome] = frozenset({"refused", "payment_refused"})
-# 404 and 409: the orchestrator refused before the app ran (a runner stop, gateway #83).
-NOT_RUN_STATUSES = frozenset({404, 409})
 # 502 and 504: the proxy lost the runner, so the work may have run. A 500 ran and failed.
 MAY_HAVE_RUN_STATUSES = frozenset({502, 504})
+# An async job claimed this often with no attempt ever written is not claimed again (D69 (2)). The
+# claims counted are the ones that were not given back by a job that only had to wait (the store's
+# ``requeue_unstarted``): a claim given back keeps its number and uses up none of these.
+MAX_CLAIMS = 3
 
 
 def attempt_verdict(
@@ -66,20 +75,86 @@ def refused_everything(attempt: Attempt) -> bool:
 
 async def recover_interrupted(store: JobRepo, clock: Clock) -> int:
     """Resolve jobs a restart left ``running``. One that may hold a payment for work with an unknown
-    outcome becomes ``uncertain``; attempts it failed over from do not count (D52)."""
-    recovered = 0
+    outcome becomes ``uncertain``; attempts it failed over from do not count (D52).
+
+    An async job a worker claimed and wrote no attempt for is the exception (D69 (2), ISS-26): the
+    attempt row is written before any runner call, so nothing went out, and it goes back to the queue.
+    ``MAX_CLAIMS`` claims that count, so a job that brings the engine down before its first attempt is
+    not claimed for ever: after the last it is resolved like any other. A job with an attempt is never run
+    again by the engine. Returns the jobs resolved, not the ones put back."""
+    recovered = requeued = 0
     for job in await store.jobs_in_state("running"):
-        maybe_paid = payment_unresolved(job.attempts)
-        failure = Failure(
-            kind="interrupted",
-            message="the engine stopped while this job was running",
-            payment_sent=any(a.payment_sent for a in job.attempts),
-        )
-        await store.finish_job(job.id, "uncertain" if maybe_paid else "failed", failure, None, clock.now())
+        unstarted = job.mode == "async" and not job.attempts
+        if unstarted and await store.requeue_unstarted(job.id, MAX_CLAIMS):
+            requeued += 1
+            continue
+        state, failure = interrupted_end(job.attempts, session=job.mode == "session")
+        await store.finish_job(job.id, state, failure, None, clock.now())
         recovered += 1
-    if recovered:
-        _LOG.warning("recovered interrupted jobs", extra={"event": "jobs.recovered", "count": recovered})
+    if recovered or requeued:
+        _LOG.warning(
+            "recovered interrupted jobs",
+            extra={"event": "jobs.recovered", "count": recovered, "requeued": requeued},
+        )
     return recovered
+
+
+def interrupted_end(attempts: Sequence[Attempt], *, session: bool = False) -> tuple[JobState, Failure]:
+    """How a job ends that the engine stopped running and will not run again: ``uncertain`` if it may
+    hold a payment for work with an unknown outcome. A restart ends a ``running`` job so, and the async
+    worker ends so a job it stopped before its first attempt that cannot go back to the queue.
+
+    The reason says which (ISS-28, D71): ``final_save_failed`` when the last attempt had succeeded, so the
+    runner answered and the engine lost the job's end (G3), and ``restart`` otherwise. A failed final save
+    is never ``succeeded``: the caller may never have had the answer. A ``session`` job's attempt is in
+    flight while the session is open, and succeeded once it ended: a session found open is ``restart``,
+    ``uncertain`` only when its reserve paid (``_unresolved``), and one whose job end was lost after its
+    attempt succeeded is that lost final save (ISS-27, ISS-28, #225)."""
+    last = max(attempts, key=lambda attempt: attempt.number, default=None)
+    answered = last is not None and last.outcome == "succeeded"
+    failure = Failure(
+        kind="interrupted",
+        message=(
+            "the runner answered and the engine stopped before it recorded the job's end"
+            if answered
+            else "the engine stopped while this job was running"
+        ),
+        payment_sent=any(attempt.payment_sent for attempt in attempts),
+        reason="final_save_failed" if answered else "restart",
+    )
+    state: JobState = "uncertain" if answered or _unresolved(attempts, session) else "failed"
+    return state, failure
+
+
+def _unresolved(attempts: Sequence[Attempt], session: bool) -> bool:
+    """Whether a payment may be unresolved. A ``session`` job's reserve that returned (``in_flight`` with
+    its status, until the session ends) is not a call under way: what it paid is known (#225)."""
+    last = max(attempts, key=lambda attempt: attempt.number, default=None)
+    returned = last is not None and last.status_code is not None and last.outcome == "in_flight"
+    if session and last is not None and returned:
+        return last.payment_sent or any(signed.payment_state != "unpaid" for signed in last.sessions)
+    return payment_unresolved(attempts)
+
+
+def error_end(attempts: Sequence[Attempt], cause: str, *, session: bool = False) -> tuple[JobState, Failure]:
+    """How a job ends that an error of the engine's own stopped, ``cause`` being the error's name.
+
+    When the last attempt had succeeded, the runner answered and this error is the write of the job's
+    end failing while the process is still up (G3). That is the same end as a restart that finds the
+    attempt already ``succeeded``: ``interrupted`` / ``final_save_failed``, ``uncertain`` even when
+    nothing was paid, because the caller may never have had the answer (D71). Any other error of the
+    engine's own stays ``runner_error``, ``uncertain`` only when a payment may be unresolved: for a
+    ``session`` job, one after its reserve returned is unresolved only when the reserve paid (ISS-27).
+    """
+    last = max(attempts, key=lambda attempt: attempt.number, default=None)
+    if last is not None and last.outcome == "succeeded":
+        return interrupted_end(attempts)
+    failure = Failure(
+        kind="runner_error",
+        message=f"engine error: {cause}",
+        payment_sent=any(attempt.payment_sent for attempt in attempts),
+    )
+    return ("uncertain" if _unresolved(attempts, session) else "failed"), failure
 
 
 def failure_kind(outcome: AttemptOutcome, status_code: int | None) -> FailureKind:
@@ -91,6 +166,8 @@ def failure_kind(outcome: AttemptOutcome, status_code: int | None) -> FailureKin
         return "payment_unknown"
     if outcome == "payment_refused":
         return "payment"
+    if outcome == "not_connected":
+        return "unreachable"
     if outcome in ("in_flight", "succeeded"):
         return "runner_error"
     return cast(FailureKind, outcome)
@@ -125,7 +202,13 @@ def stream_timings(stream: object) -> CallTimings | None:
     return timings if isinstance(timings, CallTimings) else None
 
 
-def failure_of(error: RunnerCallError, paid: bool, tried: int = 1) -> Failure:
+def failure_of(
+    error: RunnerCallError,
+    paid: bool,
+    tried: int = 1,
+    *,
+    attempts: Sequence[Attempt] | None = None,
+) -> Failure:
     """A 404 or 409 is reported as ``refused``. ``status_code`` keeps the orchestrator's status.
 
     ``payment_unknown`` means the signer was asked and may have charged. It is not a retryable refusal,
@@ -139,7 +222,12 @@ def failure_of(error: RunnerCallError, paid: bool, tried: int = 1) -> Failure:
         kind = "refused"
     else:
         kind = failure_kind(error.kind, error.status_code)
-    reason = "signer_unknown" if error.payment_unknown else error.reason
+    reason: FailureReason | None = "signer_unknown" if error.payment_unknown else error.reason
+    # The reason means every attempt failed to connect. One that may have sent its request leaves no
+    # reason, so the reference stays held (D71 Q2).
+    every_connect = attempts is None or all(item.outcome == "not_connected" for item in attempts)
+    if reason is None and error.kind == "not_connected" and kind == "unreachable" and every_connect:
+        reason = "not_connected"
     if reason is not None and not reason_fits(kind, reason):
         reason = None  # a transport's reason that does not fit what the engine made of its error
     return Failure(

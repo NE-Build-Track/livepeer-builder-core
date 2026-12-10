@@ -46,7 +46,7 @@ def refused(response: httpx.Response) -> None:
     assert response.status_code == 413, response.text
     body = response.json()
     assert (body["code"], body["limit_bytes"]) == ("request_too_large", LIMIT)
-    assert str(LIMIT) in body["error"]
+    assert str(LIMIT) in body["detail"]
 
 
 async def test_a_declared_length_over_the_limit_is_413_before_anything_else(
@@ -93,9 +93,7 @@ def test_the_default_admits_the_largest_raw_body_a_job_may_carry() -> None:
             "raw_body": base64.b64encode(b"\0" * (8 * 1024 * 1024)).decode(),
         }
     )
-    default = EngineSettings.model_validate(
-        {"database_url": "sqlite+aiosqlite:///:memory:", "discovery_url": "http://127.0.0.1:9/discovery"}
-    )
+    default = EngineSettings.model_validate({"database_url": "sqlite+aiosqlite:///:memory:"})
     assert len(largest.encode()) < default.http_max_request_bytes == 16 * 1024 * 1024
 
 

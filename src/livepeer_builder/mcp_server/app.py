@@ -1,0 +1,103 @@
+"""The MCP server and its Streamable HTTP endpoint (stateless: no ``Mcp-Session-Id``, one POST per message).
+
+Responses are SSE, so ``run_job`` progress reaches the client while the job runs. ``GET`` on the endpoint
+is 405 (no server-initiated stream). The SDK's own DNS-rebinding check is off: ``McpGate`` checks
+``Origin`` against ``LPB_MCP_ALLOWED_ORIGINS`` and leaves ``Host`` alone, since the engine sits behind
+proxies and container names.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
+from typing import Any
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+
+from livepeer_builder.api import WorkApi
+from livepeer_builder.config import EngineSettings
+from livepeer_builder.mcp_server.auth import Accepts, ASGIApp, McpGate
+from livepeer_builder.mcp_server.metadata import metadata_url
+from livepeer_builder.mcp_server.tools import Detached, register_tools
+
+INSTRUCTIONS = """\
+Livepeer Builder engine: run AI jobs on the Livepeer network, paid from your allocation (no wallet).
+
+A typical journey: list_offerings to see what the network runs, get_rates for one app's prices,
+get_allowance for what you can spend, run_job to run it, then get_job and get_job_cost (cost is
+pending until the payment provider reports it). Errors carry the same status and code as the REST API.
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class McpEndpoint:
+    """The authenticated ASGI endpoint, and the context manager that must run inside the host app's
+    lifespan (the SDK's session manager; a mounted sub-app's lifespan never runs on its own). Leaving
+    ``run()`` ends the tool calls still running and the jobs they were waiting for, so leave it before
+    the engine stops."""
+
+    asgi: ASGIApp
+    run: Callable[[], AbstractAsyncContextManager[None]]
+    server: MCPServer[Any]
+
+
+def create_mcp_server(
+    engine: WorkApi, settings: EngineSettings | None = None, detached: Detached | None = None
+) -> MCPServer[Any]:
+    """The tools over ``engine``, without a transport (for an in-memory client in tests, or stdio).
+    ``detached`` is where ``run_job`` keeps a job whose tool call was cancelled; whoever runs the server
+    ends those jobs before the engine stops, as ``create_mcp_endpoint`` does."""
+    server: MCPServer[Any] = MCPServer(
+        name="livepeer-builder",
+        title="Livepeer Builder engine",
+        version=engine.health().version,
+        instructions=INSTRUCTIONS,
+        subscriptions=False,
+    )
+    register_tools(server, engine, settings or EngineSettings(), set() if detached is None else detached)
+    return server
+
+
+def create_mcp_endpoint(
+    engine: WorkApi, settings: EngineSettings | None = None, *, accepts: Accepts | None = None
+) -> McpEndpoint:
+    """The endpoint over ``engine``, typed against the work half of the facade: MCP is the work half's
+    (D73 as amended on 18 November 2026). ``accepts`` is the rule of the listener that serves it about
+    the credentials it takes (``Listener.check``); without one every credential the chain takes passes."""
+    settings = settings or EngineSettings()
+    detached: Detached = set()
+    server = create_mcp_server(engine, settings, detached)
+    server.streamable_http_app(  # builds the session manager; the Starlette app it returns is not used
+        streamable_http_path=settings.mcp_path,
+        stateless_http=True,
+        json_response=False,
+        max_request_body_size=settings.http_max_request_bytes,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    manager = server.session_manager
+    metadata = metadata_url(settings)
+    gate = McpGate(StreamableHTTPASGIApp(manager), engine, settings.mcp_allowed_origins, accepts, metadata)
+    return McpEndpoint(asgi=gate, run=lambda: _running(manager, detached), server=server)
+
+
+@asynccontextmanager
+async def _running(manager: StreamableHTTPSessionManager, detached: Detached) -> AsyncIterator[None]:
+    """The session manager, and on the way out the jobs its tool calls left running.
+
+    The SDK runs each tool call in the manager's own task group, not in the request's task: ending a
+    request does not end its tool call, and leaving ``manager.run()`` cancels them all. A cancelled
+    ``run_job`` leaves its job running (``tools._with_liveness``), so those jobs are cancelled here and
+    waited for: each writes its end as a cancelled job does (``uncertain`` when it was paid), before
+    the engine closes its store. A REST request still running at a forced exit ends the same way
+    (``http/server.py``)."""
+    try:
+        async with manager.run():
+            yield
+    finally:
+        left = [job for job in detached if not job.done()]
+        for job in left:
+            job.cancel()
+        if left:
+            await asyncio.wait(left)

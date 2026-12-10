@@ -57,9 +57,17 @@ it is met.
 
 ## M4: Reuse and reliability (open)
 
-No exec plan is active yet. The implementation guides are in
-[design-docs/m4-guides/](design-docs/m4-guides/index.md), and what M3 left open is in
-[milestones.md](product-specs/milestones.md#carried-forward-to-m4). Add a plan to `exec-plans/active/`
-when work on a ticket starts.
+The implementation guides are in [design-docs/m4-guides/](design-docs/m4-guides/index.md), and what M3
+left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m4). Add a plan to
+`exec-plans/active/` when work on a ticket starts.
+
+| Ticket | Plan | Owners |
+| --- | --- | --- |
+| ISS-31 The payment clearinghouse (P1 to P8, #162 to #169) | [completed/iss-31-payment-clearinghouse.md](exec-plans/completed/iss-31-payment-clearinghouse.md) | Mike |
+| ISS-26 Asynchronous jobs and durable recovery handles | [completed/iss-26-async-jobs.md](exec-plans/completed/iss-26-async-jobs.md) | John (Mike reviews) |
+| ISS-27 Persistent application endpoints (sessions) | [active/iss-27-persistent-endpoints.md](exec-plans/active/iss-27-persistent-endpoints.md) | John (Mike reviews) |
+| ISS-28 Failure classification and recovery across baseline modes | [active/iss-28-failure-recovery.md](exec-plans/active/iss-28-failure-recovery.md) | John (Mike reviews) |
+| ISS-29 REST coverage across the required execution modes | [active/iss-29-rest-coverage.md](exec-plans/active/iss-29-rest-coverage.md) | John (Mike reviews) |
+| ISS-30 The same authorized journey through MCP | [active/iss-30-mcp.md](exec-plans/active/iss-30-mcp.md) | John (Mike reviews) |
 
 Nothing closes without Mike's review. Josh reviews engine code.

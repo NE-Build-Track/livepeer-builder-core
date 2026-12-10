@@ -15,7 +15,10 @@
   error description, and slice 3b (`tasks/m4/iss-28-connect-phase`, the connect-phase split) follows
   it. The pending-cost count (Q4) comes later in the stack. The rows
   for streams after a release (T17) and for sessions come after ISS-27's sessions.
-- **Progress:** slices 3a (the classification) and 3b (the connect-phase split) are built.
+- **Progress:** **done** in the engine. All four slices are merged into `releases/m4`: the
+  classification ([#218](https://github.com/NE-Build-Track/livepeer-builder-core/pull/218)) and the connect-phase split ([#219](https://github.com/NE-Build-Track/livepeer-builder-core/pull/219)) on 3 December 2026, and T17 with the
+  session rows ([#230](https://github.com/NE-Build-Track/livepeer-builder-core/pull/230)) and the costs pending too long ([#231](https://github.com/NE-Build-Track/livepeer-builder-core/pull/231)) on 8 December 2026. The consumer
+  apps' switch to `recovery` is theirs, under #116.
 
 ## Goal
 
@@ -28,11 +31,35 @@ success is never inferred from payment.
 
 From ISS-28, as amended on 13 November 2026.
 
-- [ ] Distinguish validation, access, capacity, execution, payment and reporting failures across the
+- [x] Distinguish validation, access, capacity, execution, payment and reporting failures across the
   baseline modes (immediate, streamed, async, persistent); keep the evidence for a timeout, a restart, an
-  uncertain outcome and a failed final save.
-- [ ] Recovery checks existing work before supported retries and does not infer success from payment
-  alone. Generic cancellation, automatic failover and exactly-once execution are not promised.
+  uncertain outcome and a failed final save. Every job carries the computed fields `category` and
+  `recovery`, read from its own record (`contracts/recovery.py`). Both are nullable: a failed or
+  uncertain job with a recorded `failure` has both; a queued job is `(None, resume)`; a running or
+  succeeded job, and a failed or uncertain one with no `failure` recorded, is `(None, None)` (the last
+  is pinned by `tests/unit/test_error_description.py`). `restart`, `final_save_failed`, `queue_expired`,
+  `not_connected` and `released` keep the evidence. Shown by `tests/unit/test_recovery.py` (a row for
+  every failure kind and reason and for the succeeded, running and queued jobs, and the properties under
+  Hypothesis),
+  `tests/unit/test_connect_phase.py`, `tests/unit/test_released_streams.py`,
+  `tests/unit/test_session_recovery.py` and the migrations' tests in `tests/store/`. The guide's table
+  also has lines that are not a job's own fields: answers refused before any job exists (400, 401, 403,
+  422, admission's `NoCapacity`) carry their category and recovery in the error body
+  (`tests/unit/test_error_description.py`); an async job a restart requeued reads `resume` as every
+  queued job does; and `reporting` / `admin` is what reconciliation attaches to a cost left `pending`,
+  not a change to its job.
+- [x] Recovery checks existing work before supported retries and does not infer success from payment
+  alone. Generic cancellation, automatic failover and exactly-once execution are not promised. D57's
+  closed list of what a repeated `operation_ref` dispatches again sits beside the classifier. A paid
+  job is never `retry`, an `uncertain` one is `check`, and a `retry` job never reached a runner (the
+  Hypothesis properties in `tests/unit/test_recovery.py`, which check eligibility). The dispatch itself
+  is shown by `tests/unit/test_connect_phase.py`: after connect-only failures the same reference makes a
+  new job and another transport call; once an attempt may have sent work, it raises `OperationExists`.
+  Usage that confirms a payment the signer never answered marks the manifest paid and leaves the job in
+  state `uncertain`, with category `payment` and recovery `check`
+  (`test_a_signer_that_gives_no_answer_keeps_the_manifest_and_an_uncertain_job`
+  in `tests/unit/test_signing_intent.py`). Costs left `pending` too long are counted in health and
+  listed by reconciliation (`tests/unit/test_pending_costs.py`, `tests/store/test_pending_costs.py`).
 
 ## Progress
 
@@ -77,7 +104,11 @@ From ISS-28, as amended on 13 November 2026.
   succeeded and the job's end was lost. T17 is closed. Shown by
   `tests/unit/test_released_streams.py` (the loopback signer's renewal 404),
   `tests/store/test_released_migration.py` and `tests/unit/test_session_recovery.py`.
-- [ ] The consumers (ChatLPT and inference-gateway) switch to `recovery`.
+- [x] **8 December 2026, merged.** Slices 3a and 3b merged into `releases/m4` on 3 December 2026
+  ([#218](https://github.com/NE-Build-Track/livepeer-builder-core/pull/218), [#219](https://github.com/NE-Build-Track/livepeer-builder-core/pull/219)), and slices 3c and 3d on 8 December 2026 ([#230](https://github.com/NE-Build-Track/livepeer-builder-core/pull/230), [#231](https://github.com/NE-Build-Track/livepeer-builder-core/pull/231)).
+- [-] The consumers (ChatLPT and inference-gateway) switch to `recovery`. Not part of ISS-28's
+  acceptance: it is a change in each consumer app, which pins the engine through
+  [#116](https://github.com/NE-Build-Track/livepeer-builder-core/issues/116).
 
 ## Decision log
 

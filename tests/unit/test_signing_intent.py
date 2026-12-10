@@ -120,6 +120,7 @@ async def test_a_signer_that_gives_no_answer_keeps_the_manifest_and_an_uncertain
     assert cost.attempts[0].cost_class == "uncertain" and cost.billable.fee_eth == 0
     confirmed = await engine.jobs.get(alice, job.id)
     assert states(confirmed.attempts[0]) == [("m-1", "paid")]  # unique usage confirms the payment
+    assert (confirmed.state, confirmed.recovery) == ("uncertain", "check")  # not that the work succeeded
 
 
 async def test_a_refused_manifest_is_stored_unpaid_and_never_billed(

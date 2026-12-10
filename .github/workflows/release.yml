@@ -1,0 +1,60 @@
+# Release publishing: a `v*` tag publishes this package to PyPI via Trusted Publishing
+# (OIDC, no API token). Configure the trusted publisher on PyPI:
+#   publisher: NE-Build-Track/livepeer-builder-core
+#   workflow: release.yml
+#   environment: pypi
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON: "3.12"
+
+jobs:
+  build:
+    name: build sdist and wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # hatch-vcs derives the version from the tag; the tag must be in the history
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify the version matches the tag
+        run: |
+          version="$(git describe --tags --match 'v[0-9]*' | sed 's/^v//')"
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match the git-describe version ${version}"
+            exit 1
+          fi
+      - run: pipx run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: publish to PyPI (Trusted Publishing)
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      # Add reviewers on the `pypi` environment for an extra human gate on releases.
+    permissions:
+      id-token: write # OIDC token for PyPI Trusted Publishing
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1

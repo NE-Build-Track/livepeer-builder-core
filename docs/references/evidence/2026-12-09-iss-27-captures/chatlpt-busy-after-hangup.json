@@ -1,0 +1,149 @@
+{
+  "about": "ChatLPT's own log around a voice call hung up at 16:21:05 UTC on 9 December, before 992774b: livepeer-discovery refreshing every 30 s, the engine reading it every 15 s (its default). Each voice.started is a call; a busy ending is the engine's no_capacity before any payment. Call ids and the user are left out",
+  "hung_up_at": "16:21:05.525",
+  "busy_refusals": 11,
+  "events": [
+    {
+      "at": "16:21:05.525",
+      "event": "sessions.ended",
+      "session_id": "612f9f94-b4d2-4f46-b6f4-96ea318091c6"
+    },
+    {
+      "at": "16:21:05.528",
+      "event": "voice.ended",
+      "ending": "hangup",
+      "session_id": "612f9f94-b4d2-4f46-b6f4-96ea318091c6"
+    },
+    {
+      "at": "16:21:10.187",
+      "event": "engine read livepeer-discovery"
+    },
+    {
+      "at": "16:21:13.615",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:13.637",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:14.508",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:14.531",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:14.973",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:14.994",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:15.463",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:15.479",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:15.862",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:15.883",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:16.194",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:16.215",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:16.380",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:16.401",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:16.531",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:16.552",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:17.761",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:17.855",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:18.588",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:18.605",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:18.994",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:19.015",
+      "event": "voice.ended",
+      "ending": "busy",
+      "session_id": null
+    },
+    {
+      "at": "16:21:25.192",
+      "event": "engine read livepeer-discovery"
+    },
+    {
+      "at": "16:21:40.196",
+      "event": "engine read livepeer-discovery"
+    },
+    {
+      "at": "16:21:40.519",
+      "event": "voice.started"
+    },
+    {
+      "at": "16:21:40.958",
+      "event": "voice.live",
+      "session_id": "70767a0a-14a2-4dab-9673-caf112904f28"
+    }
+  ]
+}

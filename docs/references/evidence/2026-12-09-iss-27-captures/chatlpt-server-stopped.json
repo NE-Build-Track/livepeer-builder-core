@@ -1,0 +1,22 @@
+{
+  "mode": "term",
+  "call_id": "cd3e8d20-543c-4305-9339-7b40e607909c",
+  "socket_close": {
+    "code": 1012,
+    "reason": "",
+    "after_s": 0.05
+  },
+  "events_after_live": [
+    "chatlpt.live"
+  ],
+  "ended_event": null,
+  "server_exit_s": 0.3,
+  "row_after_stop": {
+    "state": "ended",
+    "ending": "engine_stopped",
+    "session_id": "65565a97-7c46-49f7-afaa-d5216d48a949",
+    "live_at": "2026-12-09 16:35:37.759250",
+    "ended_at": "2026-12-09 16:35:46.013265"
+  },
+  "about": "ISS-27 through ChatLPT: a live call, then SIGTERM to ChatLPT's server"
+}

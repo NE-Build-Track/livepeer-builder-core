@@ -1,0 +1,74 @@
+{
+  "stack": "PymtHouse / Livepeer production demo",
+  "app": "live/voice-agent",
+  "input": "Synthetic spoken squirrel image prompt, PCM16 mono 24 kHz",
+  "discovery": [
+    {
+      "mode": "persistent",
+      "available": 1
+    }
+  ],
+  "session_id": "4001af16-3818-4237-8dd8-8da177605b35",
+  "job_id": "4001af16-3818-4237-8dd8-8da177605b35",
+  "opened": "2026-12-09T00:59:25.682854Z",
+  "operation_ref": "66e9f506-6a55-486c-badc-8577f9e7cb74",
+  "open_replay_same_id": true,
+  "upgrade_status": 101,
+  "events": [
+    "start",
+    "session.created",
+    "input_audio_buffer.speech_started",
+    "input_audio_buffer.speech_stopped",
+    "input_audio_buffer.committed",
+    "conversation.item.created",
+    "conversation.item.input_audio_transcription.completed",
+    "end"
+  ],
+  "input_sha256": "7dbc22afdedd085e6541d4c932c518e1bfb2ac772ef13b8b22345f6290fe8e61",
+  "transcript": "Make an image of a red squirrel sitting upright on a mossy oak branch, gripping an acorn, in golden morning sunlight.",
+  "result_item_id": "item_fb7b0da27a1640919c37",
+  "after_renewal_window": "open",
+  "end_reason": "closed",
+  "state": "closed",
+  "ending": "closed",
+  "closed": "2026-12-09T01:00:31.543871Z",
+  "job_mode": "session",
+  "job_state": "succeeded",
+  "payment_references": [
+    {
+      "manifest_id": "hmac-sha256:cc856c85d400722d290e958a9b49e148",
+      "payment_session_id": "AaJYT_cTdQWKePBzLlU54A",
+      "match": "matched",
+      "payment_state": "paid"
+    }
+  ],
+  "cost": {
+    "job_id": "4001af16-3818-4237-8dd8-8da177605b35",
+    "status": "observed",
+    "fees": {
+      "fee_eth": "2.710316E-12",
+      "fee_usd": "3.881824416E-9",
+      "row_count": 2
+    },
+    "attempts": [
+      {
+        "attempt_number": 1,
+        "cost_class": "delivered",
+        "fees": {
+          "fee_eth": "2.710316E-12",
+          "fee_usd": "3.881824416E-9",
+          "row_count": 2
+        }
+      }
+    ],
+    "first_observed_at": null,
+    "updated_at": null,
+    "billable": {
+      "fee_eth": "2.710316E-12",
+      "fee_usd": "3.881824416E-9",
+      "row_count": 2
+    }
+  },
+  "engine_commit": "7e16ba1fbeb66fceb5aef0e75ee620c7558623b5",
+  "deployment": "fbff47c4-a491-4677-98a8-88863bb88212"
+}

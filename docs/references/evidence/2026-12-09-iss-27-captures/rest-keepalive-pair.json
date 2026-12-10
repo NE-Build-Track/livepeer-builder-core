@@ -1,0 +1,149 @@
+{
+  "about": "ISS-27 over REST on releases/m4, 9 December 17:36 to 17:38 UTC, on ai1's media/ffmpeg-live: two sessions that differ only in keepalive_path, each with idle_timeout_s 120, one GET {proxy_path}/health within the setup deadline, then 45 s with nothing through the proxy, watching the orchestrator's own capacity_used (quiet: changes only) and the engine's session, then GET /health again and the owner's close",
+  "keep": {
+    "mode": "keep",
+    "app": "media/ffmpeg-live",
+    "request": {
+      "app": "media/ffmpeg-live",
+      "max_duration_s": 180,
+      "idle_timeout_s": 120,
+      "keepalive_path": "/health"
+    },
+    "open": {
+      "status": 201,
+      "at": "17:36:27.157",
+      "session": {
+        "id": "e33d37d6-a8cd-425d-8e37-5e864b63c490",
+        "state": "open",
+        "max_duration_s": 180,
+        "idle_timeout_s": 120,
+        "keepalive_path": "/health",
+        "opened_at": "2026-12-09T17:36:27.153464Z"
+      }
+    },
+    "orchestrator_used_after_open": 1,
+    "first_health": {
+      "status": 200,
+      "s_after_open": 0.59
+    },
+    "quiet": [
+      {
+        "s": 0.0,
+        "orchestrator_used": 1,
+        "state": "open",
+        "ending": null,
+        "closed_at": null
+      }
+    ],
+    "health_after_quiet": {
+      "status": 200,
+      "code": null,
+      "title": null
+    },
+    "close": {
+      "status": 200,
+      "state": "closed",
+      "ending": "closed",
+      "closed_at": "2026-12-09T17:37:15.780885Z"
+    },
+    "final": {
+      "state": "closed",
+      "ending": "closed",
+      "closed_at": "2026-12-09T17:37:15.780885Z",
+      "seconds_open": 48.6
+    },
+    "orchestrator_used_at_end": 0,
+    "session_id": "e33d37d6-a8cd-425d-8e37-5e864b63c490",
+    "cost": {
+      "cost_status": "observed",
+      "fees": {
+        "fee_eth": "2.569602E-12",
+        "fee_usd": "3.853773865E-9",
+        "row_count": 2
+      },
+      "job_state": "succeeded",
+      "payments": []
+    }
+  },
+  "nokeep": {
+    "mode": "nokeep",
+    "app": "media/ffmpeg-live",
+    "request": {
+      "app": "media/ffmpeg-live",
+      "max_duration_s": 180,
+      "idle_timeout_s": 120
+    },
+    "open": {
+      "status": 201,
+      "at": "17:37:35.817",
+      "session": {
+        "id": "32864a11-4cea-4e72-8833-932ce6a5c0ee",
+        "state": "open",
+        "max_duration_s": 180,
+        "idle_timeout_s": 120,
+        "keepalive_path": null,
+        "opened_at": "2026-12-09T17:37:35.814340Z"
+      }
+    },
+    "orchestrator_used_after_open": 1,
+    "first_health": {
+      "status": 200,
+      "s_after_open": 0.62
+    },
+    "quiet": [
+      {
+        "s": 0.0,
+        "orchestrator_used": 1,
+        "state": "open",
+        "ending": null,
+        "closed_at": null
+      },
+      {
+        "s": 30.7,
+        "orchestrator_used": 0,
+        "state": "open",
+        "ending": null,
+        "closed_at": null
+      }
+    ],
+    "health_after_quiet": {
+      "status": 404,
+      "code": null,
+      "title": null
+    },
+    "close": {
+      "status": 200,
+      "state": "closed",
+      "ending": "closed",
+      "closed_at": "2026-12-09T17:38:24.462185Z"
+    },
+    "final": {
+      "state": "closed",
+      "ending": "closed",
+      "closed_at": "2026-12-09T17:38:24.462185Z",
+      "seconds_open": 48.6
+    },
+    "orchestrator_used_at_end": 0,
+    "session_id": "32864a11-4cea-4e72-8833-932ce6a5c0ee",
+    "cost": {
+      "cost_status": "observed",
+      "fees": {
+        "fee_eth": "2.569602E-12",
+        "fee_usd": "3.853773865E-9",
+        "row_count": 2
+      },
+      "job_state": "succeeded",
+      "payments": []
+    },
+    "engine_log": [
+      {
+        "at": "17:38:24.460",
+        "event": "sessions.stop_released"
+      },
+      {
+        "at": "17:38:24.463",
+        "event": "sessions.ended"
+      }
+    ]
+  }
+}

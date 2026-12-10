@@ -36,7 +36,7 @@ change that moves a ticket.
 | Standalone API keys (hashed, scoped, revocable; inspection without disclosure) | `services/keys.py`, `adapters/auth.py` | `test_issued_key_authenticates_and_revocation_stops_it` | [access.md#modes](../contracts/access.md#modes) |
 | Ownership and admin boundary | `services/policy.py` | `test_policy_needs_permission_and_ownership`, `test_admin_operations_need_an_admin_credential`, `test_other_actors_jobs_are_invisible` | [access.md#defaultpolicy](../contracts/access.md#defaultpolicy) |
 | One-time admin bootstrap | `KeyService.bootstrap_admin`, `lpb bootstrap-admin` | `test_bootstrap_admin_is_one_time` | [access.md#boundaries](../contracts/access.md#boundaries) |
-| No additional user-facing engine key | `adapters/auth.py`, imported mode | `tests/unit/test_extension_examples.py` | [access.md#boundaries](../contracts/access.md#boundaries) |
+| No additional user-facing engine key | `adapters/auth.py`, imported mode | `examples/service` (`api_keys=None`) | [access.md#boundaries](../contracts/access.md#boundaries) |
 | Unchecked fields can't establish identity | `adapters/auth.py` | `test_request_fields_cannot_establish_identity` | [access.md#boundaries](../contracts/access.md#boundaries) |
 | Payment-key custody | `adapters/secrets.py` | `test_secret_stores`, `test_payment_key_is_stored_encrypted_and_only_referenced` | [SECURITY.md](../SECURITY.md) |
 | JWT bearer, trusted backend, MCP metadata (**defined**, M4) | — | — | [access.md#service-mode](../contracts/access.md#service-mode) |
@@ -60,7 +60,7 @@ change that moves a ticket.
 | One distribution with `[server]` and `[postgres]` extras; dev versions from git | `pyproject.toml` (hatchling + hatch-vcs) |
 | Imports and starts without the reference app, PymtHouse or private source | `lpb smoke`; verified by a clean install of the built wheel (12 October) |
 | Public interfaces documented | [ARCHITECTURE.md](../../ARCHITECTURE.md), [contracts/](../contracts/index.md), generated [interfaces](../generated/interfaces.md) and [contracts](../generated/contracts.md) class diagrams |
-| Enterprise extension proven without core patches | [extending-the-engine.md](../design-docs/extending-the-engine.md); `tests/unit/test_extension_examples.py` |
+| Enterprise extension proven without core patches | [extending-the-engine.md](../design-docs/extending-the-engine.md); `examples/embedded` |
 | Layering and third-party confinement enforced | `tests/structure/test_layers.py` |
 | Durable default store (no silent in-memory store) | `config.py` `DEFAULT_DATABASE_URL`; `test_settings_from_environment` |
 | SDK dependency survives installation | Direct-reference pin, verified to include `on_payment_session` and `manifest_id` (T1) |

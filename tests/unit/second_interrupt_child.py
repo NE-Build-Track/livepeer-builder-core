@@ -22,9 +22,8 @@ from livepeer_builder import BuilderEngine, EngineSupply, generate_secret_key
 from livepeer_builder.http.server import serve
 from livepeer_builder.testing import FakeAllocationManager, FakeUsageSource, runner
 from livepeer_builder.testing import serve as serve_discovery
-from tests.conftest import allot
+from tests.conftest import allot, settings
 from tests.unit.test_forced_exit_requests import ADMIN, ALICE, PaysThenWaits, request_tasks, stored
-from tests.unit.test_service_mode_example import settings
 
 
 async def interrupt_twice(engine: Any, transport: PaysThenWaits, port: int) -> None:

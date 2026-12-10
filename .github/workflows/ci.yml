@@ -111,6 +111,36 @@ jobs:
           path: dist/
           retention-days: 14
 
+  examples:
+    name: examples install the wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - name: Build the wheel
+        run: uv build
+      - name: The wheel contains no examples
+        run: |
+          python - <<'PY'
+          import glob
+          import zipfile
+          wheel = glob.glob("dist/*.whl")[0]
+          names = zipfile.ZipFile(wheel).namelist()
+          shipped = [name for name in names if name.startswith("examples/") or "/examples/" in name]
+          if shipped:
+              raise SystemExit(f"the wheel ships examples: {shipped}")
+          PY
+      - name: Install the wheel and run each example's tests
+        run: |
+          uv venv /tmp/examples
+          wheel=$(echo dist/*.whl)
+          uv pip install --python /tmp/examples/bin/python "${wheel}[server]" pytest pytest-asyncio
+          /tmp/examples/bin/lpb smoke
+          PYTHONPATH=examples/embedded:examples/service:examples/commerce \
+            /tmp/examples/bin/pytest examples/embedded examples/service examples/commerce -q
+
   sonarqube:
     name: tests (SQLite), SonarQube Quality Gate
     runs-on: ubuntu-latest

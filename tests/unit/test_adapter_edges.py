@@ -10,6 +10,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
+from embedded_example import AuditedVaultSecretStore
 
 from livepeer_builder import generate_secret_key
 from livepeer_builder.adapters.batteries import (
@@ -37,7 +38,6 @@ from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import FixedClock, MemorySecretStore
 from tests.unit.test_admin_repeats import OnePathVault
-from tests.unit.test_extension_examples import AuditedVaultSecretStore
 
 # -- Batteries -----------------------------------------------------------------------------------------
 

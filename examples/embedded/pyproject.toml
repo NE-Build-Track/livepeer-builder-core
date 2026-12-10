@@ -1,0 +1,16 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "livepeer-builder-example-embedded"
+version = "0.0.0"
+description = "Embedded-engine example: enterprise authenticator, policy, vault, selection and discovery"
+requires-python = ">=3.12"
+dependencies = ["livepeer-builder"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["embedded_example"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

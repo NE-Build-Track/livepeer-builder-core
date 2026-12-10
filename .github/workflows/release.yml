@@ -27,14 +27,37 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Verify the version matches the tag
-        run: |
-          version="$(git describe --tags --match 'v[0-9]*' | sed 's/^v//')"
-          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match the git-describe version ${version}"
-            exit 1
-          fi
       - run: pipx run build
+      - name: Verify the built version matches the tag
+        run: |
+          # The version that would be uploaded comes from the wheel metadata, not git describe:
+          # hatch-vcs may append a local segment (+g…, +dirty) or fall back to 0.0.0, and PyPI
+          # refuses any local segment. Read it from the built wheel and require an exact match.
+          python - "$GITHUB_REF_NAME" <<'EOF'
+          import pathlib
+          import sys
+          import zipfile
+
+          tag = sys.argv[1]
+          expected = tag[1:] if tag.startswith("v") else tag
+          wheel = next(iter(pathlib.Path("dist").glob("*.whl")))
+          with zipfile.ZipFile(wheel) as archive:
+              metadata = next(
+                  name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
+              )
+              version = next(
+                  line.split(": ", 1)[1].strip()
+                  for line in archive.read(metadata).decode().splitlines()
+                  if line.startswith("Version: ")
+              )
+          if version != expected:
+              sys.exit(
+                  f"::error::{wheel.name} reports version {version!r}, but tag {tag} expects {expected!r}"
+              )
+          if "+" in version:
+              sys.exit(f"::error::version {version!r} has a local segment; PyPI refuses it")
+          print(f"wheel version {version} matches tag {tag}")
+          EOF
       - uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -44,6 +67,11 @@ jobs:
   publish:
     name: publish to PyPI (Trusted Publishing)
     needs: build
+    # T1: pyproject.toml carries a direct git reference (livepeer-gateway @ git+…), and PyPI
+    # refuses direct-URL deps in Requires-Dist, so every upload would fail until the upstream
+    # SDK release lands (livepeer/livepeer-python-gateway#98). Flip the repo variable
+    # PYPI_PUBLISH_ENABLED=true only after that switch; until then tags build but do not publish.
+    if: vars.PYPI_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -57,4 +85,6 @@ jobs:
           name: dist
           path: dist/
       - name: Publish
-        uses: pypa/gh-action-pypi-publish@release/v1
+        # release/v1 = 7245906fb61fa33a13554f9d5fb856fe61758086, pinned like ci.yml pins checkout.
+        # Bump by re-resolving the branch and updating both this comment and the ref.
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

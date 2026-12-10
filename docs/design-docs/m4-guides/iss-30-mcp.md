@@ -8,8 +8,8 @@
 > **Amended on 18 November 2026** by the payment clearinghouse (D82 to D86). See [Amended on 18
 > November 2026](#amended-on-18-november-2026).
 
-**Status:** proposal for discussion, 29 October 2026. Nothing here is decided until it is locked; locked
-rules become decisions, numbered when they are locked.\
+**Status:** implemented. The locked rules are D73. Claude Code's evidence, an `lpk_` session and an OAuth
+session, is the [9 December page](../../references/evidence/2026-12-09-iss-30-mcp-claude-code.md).\
 **Tracker:** ISS-30 ([Network-Engineering-SPE#44](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/44)).\
 **Owner:** John (engine). **Reviewers:** Mike, John.\
 **Verified against:** builder-core `releases/m3` at `d3df806`; livepeer/console (`livepeer-console`) at
@@ -163,40 +163,40 @@ does. (5) Manual interop evidence with the ISS-19 client.
 
 ```text
 Transport and auth
-[ ] unauthenticated POST /mcp: 401 + the chain's challenge; no JSON-RPC handled
-[ ] lpk_ key in Authorization: tools/list returns exactly the M4 tool names
-[ ] revoked key and expired JWT: 401
-[ ] an enterprise Authenticator reading another header is honored (no bearer needed)
-[ ] Origin outside LPB_MCP_ALLOWED_ORIGINS: 403; no Origin: allowed            (verify)
-[ ] GET /mcp: 405
+[x] unauthenticated POST /mcp: 401 + the chain's challenge; no JSON-RPC handled
+[x] lpk_ key in Authorization: tools/list returns exactly the M4 tool names
+[x] revoked key and expired JWT: 401
+[x] an enterprise Authenticator reading another header is honored (no bearer needed)
+[x] Origin outside LPB_MCP_ALLOWED_ORIGINS: 403; no Origin: allowed
+[x] GET /mcp: 405
 [x] JWT on: PRM document fields; 401 carries resource_metadata
 [x] token for the MCP resource accepted; token for another audience refused
 Tools
-[ ] list_offerings matches GET /v1/offerings
-[ ] get_rates without discover: tool error 403, as REST
-[ ] run_job JSON result: structuredContent equals the runner body; job id present
-[ ] run_job image result: image content, same bytes
-[ ] run_job over LPB_MCP_MAX_RESULT_BYTES: no bytes, size, sha256 and a note that names async
-[ ] run_job unprovisioned: isError, status 402, code not_provisioned, job included
-[ ] run_job repeated operation_ref: same 409 code as REST (ISS-14)
-[ ] run_job mode=async: isError, status 400 (InvalidRequest), as jobs.run answers since ISS-26
-[ ] progress notifications carry no runner bytes; none without a progressToken
-[ ] get_job of another actor's job: 404 (not 403), as REST
-[ ] get_job_cost, get_cost_summary, get_allowance match their REST answers
+[x] list_offerings matches GET /v1/offerings
+[x] get_rates without discover: tool error 403, as REST
+[x] run_job JSON result: structuredContent equals the runner body; job id present
+[x] run_job image result: image content, same bytes
+[x] run_job over LPB_MCP_MAX_RESULT_BYTES: no bytes, size, sha256 and a note that names async
+[x] run_job unprovisioned: isError, status 402, code job_failed (the job's failure is not_provisioned)
+[x] run_job repeated operation_ref: same 409 code as REST (ISS-14)
+[x] run_job mode=async: isError, status 400 (InvalidRequest), as jobs.run answers since ISS-26
+[x] progress notifications carry no runner bytes; none without a progressToken
+[x] get_job of another actor's job: 404 (not 403), as REST
+[x] get_job_cost, get_cost_summary, get_allowance match their REST answers
 Parity and structure
-[ ] parity table: every REST case for these operations gives the same status and code over MCP
-[ ] errors.describe drives both adapters (HTTP handlers unchanged in behavior)
-[ ] mcp imported only under mcp_server/; import livepeer_builder loads no mcp
-[ ] LPB_MCP unset: /mcp is 404; LPB_MCP=true without the extra: lpb serve exits 2 with the hint
+[x] parity table: every REST case for these operations gives the same status and code over MCP
+[x] errors.describe drives both adapters (HTTP handlers unchanged in behavior)
+[x] mcp imported only under mcp_server/; import livepeer_builder loads no mcp
+[x] LPB_MCP unset: /mcp is 404; LPB_MCP=true without the extra: lpb serve exits 2 with the hint
 ```
 
 **Gears.** Obvious Implementation throughout; Triangulate the content mapping across content types.
 
-**Definition of done.** List empty or answered; `AGENTS.md` checks green (`uv run pytest`, coverage gates,
-`diff-cover`, `ruff`, `mypy` strict, `scripts/check_docs.py`, `lpb gen-docs`, `lpb smoke`); docs above
-updated; an evidence page in `docs/references/evidence/` with the pinned client: an `lpk_` key session and an
-OAuth session against the dev stack's identity provider, each running the representative job and reading
-its cost.
+**Definition of done.** The list above is answered by the unit tests named in
+[the exec plan](../../exec-plans/completed/iss-30-mcp.md). The pinned client is Claude Code, with an
+`lpk_` key session and an OAuth session against the dev stack's Keycloak, each running a paid job and
+reading its cost: [the 9 December page](../../references/evidence/2026-12-09-iss-30-mcp-claude-code.md).
+`blueclaw/chat/qwen3.8-27b` was not in that catalog, so the paid job was `text-to-image`.
 
 ## Upstream dependencies
 
@@ -254,15 +254,12 @@ the source of the measured facts.
 - **Tool errors** reuse the ISS-29 code table. REST problems are RFC 9457, so `errors.describe(exc)`
   returns the fields both adapters render.
 - **Admin from a token claim** (ISS-33) changes the JWT settings this guide lists.
-- **Not verified:** how the pinned client and the identity provider send the resource; whether Claude Code
-  can sign in to the Keycloak realm with OAuth; which clients extend their timeout on progress.
-- **How the client is registered at the identity provider** (John, review of 13 November). The example
-  realm has two confidential clients and no registration for an MCP host, so an MCP client cannot sign in
-  to it today. Two ways to test in slice 3: enable dynamic client registration (DCR) in the realm, or, as
-  John prefers, register the known clients ahead of time, including those that identify themselves with a
-  client ID metadata document (CIMD). Pre-registration is the conservative choice for an enterprise, which
-  may not allow open registration. To verify then: what the pinned Keycloak release supports for CIMD, and
-  how Claude Code is given a registered client id.
+- **Verified 9 December 2026.** Claude Code sends `resource` (RFC 8707) as the endpoint's URL, and
+  Keycloak's token is accepted at that endpoint: `whoami` returned alice's subject. The dev realm
+  pre-registers the public client `claude-code` (PKCE, callback port 33418). Anonymous registration is
+  refused. Claude Code was given that client id and the callback port.
+- **Not re-measured:** which clients extend their timeout on progress. The earlier measurement stands:
+  Claude Code moved a tool call to the background after 120 seconds.
 - **Noted, not decided:** rates arrive mostly in wei with no USD figure, so a model cannot compare a price
   with the USD allowance.
 

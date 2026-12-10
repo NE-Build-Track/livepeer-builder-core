@@ -9,13 +9,14 @@ error).
 import argparse
 import asyncio
 import json
+import re
 import sys
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 import pytest
-from mcp_types import AudioContent, EmbeddedResource, TextContent
+from mcp_types import AudioContent, EmbeddedResource, ProgressNotification, TextContent
 
 from livepeer_builder import EngineSettings, cli
 from livepeer_builder.contracts import Job, JobResult
@@ -111,11 +112,7 @@ async def test_the_read_tools_answer_as_rest(stack: Stack, transport: ScriptedTr
     paged = [job["id"] for page in (first, second) for job in page.structured_content["jobs"]]
     assert len(set(paged)) == 2  # both, though the clock gave them one created_at (Cursor, #236)
     summary = await _call(stack, token, "get_cost_summary", {})
-    assert summary.structured_content is not None
-    assert (
-        summary.structured_content["jobs_pending"]
-        == (await stack.rest.get("/v1/costs/summary", headers=headers)).json()["jobs_pending"]
-    )
+    assert summary.structured_content == (await stack.rest.get("/v1/costs/summary", headers=headers)).json()
     allowance = await _call(stack, token, "get_allowance", {})
     assert allowance.structured_content == (await stack.rest.get("/v1/allowance", headers=headers)).json()
     rates = await _call(stack, token, "get_rates", {"app": "example/echo"})
@@ -151,6 +148,68 @@ async def test_a_long_run_job_reports_that_it_is_still_running(monkeypatch: pyte
     await asyncio.wait_for(ctx.twice.wait(), 5)
     finish.set()
     assert await waiting == "ended" and ctx.heard[:2] == ["running, 0.01s", "running, 0.02s"]
+
+
+async def test_progress_goes_only_to_a_caller_that_asked_and_never_carries_the_runners_bytes(
+    stack: Stack,  # noqa: F811
+    transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tools, "PROGRESS_INTERVAL_S", 0.01)
+    token = await key(stack.engine, "alice")
+    await provision(stack.engine, "alice")
+    answer = b'{"runner": "secret-bytes"}'
+    # The client's handler only sees a notice once the response stream delivers it, and that stream stays
+    # open until the runner returns. Waiting on the handler before opening the gate would never return.
+    # The server's own report is the moment a notice has been sent.
+    sent: asyncio.Event | None = None
+    real_liveness = tools._with_liveness
+
+    async def liveness(ctx: tools.Ctx, work: object, detached: set[object]) -> object:
+        class _Watch:
+            def __getattr__(self, name: str) -> object:
+                return getattr(ctx, name)
+
+            async def report_progress(self, *args: object, **kwargs: object) -> None:
+                if sent is not None:
+                    sent.set()
+                await ctx.report_progress(*args, **kwargs)  # type: ignore[arg-type]
+
+        return await real_liveness(_Watch(), work, detached)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tools, "_with_liveness", liveness)
+
+    async def heard(asked: bool) -> list[ProgressNotification]:
+        nonlocal sent
+        notices: list[ProgressNotification] = []
+        sent = asyncio.Event()
+
+        async def handle(message: object) -> None:
+            if isinstance(message, ProgressNotification):
+                notices.append(message)
+
+        async def listen(progress: float, total: float | None, message: str | None) -> None:
+            return None
+
+        transport.gate, transport.steps = asyncio.Event(), [ScriptedTransport.ok(answer)]
+        async with stack.connect(token, message_handler=handle) as client:
+            call = asyncio.ensure_future(
+                client.call_tool(
+                    "run_job", {"app": "example/echo"}, progress_callback=listen if asked else None
+                )
+            )
+            if asked:  # hold the runner until a notice has been sent, then let it answer
+                await asyncio.wait_for(sent.wait(), 5)
+            transport.gate.set()
+            ran = await call
+        assert not ran.is_error and ran.structured_content is not None, ran.content
+        assert ran.structured_content["data"] == {"runner": "secret-bytes"}
+        return notices
+
+    asked = await heard(asked=True)
+    assert asked and all(re.fullmatch(r"running, [\d.]+s", notice.params.message or "") for notice in asked)
+    assert "secret-bytes" not in "".join(notice.model_dump_json() for notice in asked)
+    assert await heard(asked=False) == []  # no progress token, no notice
 
 
 async def test_a_cancelled_call_leaves_its_job_running_until_it_ends(monkeypatch: pytest.MonkeyPatch) -> None:

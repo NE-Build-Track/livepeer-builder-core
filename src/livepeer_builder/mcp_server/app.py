@@ -22,6 +22,10 @@ from livepeer_builder.mcp_server.auth import Accepts, ASGIApp, McpGate
 from livepeer_builder.mcp_server.metadata import metadata_url
 from livepeer_builder.mcp_server.tools import Detached, register_tools
 
+McpTools = Callable[[MCPServer[Any]], None]
+"""Adds an embedder's tools to the server after the engine's own. A tool reads the signed-in actor with
+``actor_of`` on the request scope, the same actor the gate authenticated for the engine's tools."""
+
 INSTRUCTIONS = """\
 Livepeer Builder engine: run AI jobs on the Livepeer network, paid from your allocation (no wallet).
 
@@ -44,11 +48,15 @@ class McpEndpoint:
 
 
 def create_mcp_server(
-    engine: WorkApi, settings: EngineSettings | None = None, detached: Detached | None = None
+    engine: WorkApi,
+    settings: EngineSettings | None = None,
+    detached: Detached | None = None,
+    tools: McpTools | None = None,
 ) -> MCPServer[Any]:
     """The tools over ``engine``, without a transport (for an in-memory client in tests, or stdio).
     ``detached`` is where ``run_job`` keeps a job whose tool call was cancelled; whoever runs the server
-    ends those jobs before the engine stops, as ``create_mcp_endpoint`` does."""
+    ends those jobs before the engine stops, as ``create_mcp_endpoint`` does. ``tools`` adds an embedder's
+    own tools on the same server, after the engine's, so they take the same sign-in."""
     server: MCPServer[Any] = MCPServer(
         name="livepeer-builder",
         title="Livepeer Builder engine",
@@ -57,18 +65,24 @@ def create_mcp_server(
         subscriptions=False,
     )
     register_tools(server, engine, settings or EngineSettings(), set() if detached is None else detached)
+    if tools is not None:
+        tools(server)
     return server
 
 
 def create_mcp_endpoint(
-    engine: WorkApi, settings: EngineSettings | None = None, *, accepts: Accepts | None = None
+    engine: WorkApi,
+    settings: EngineSettings | None = None,
+    *,
+    accepts: Accepts | None = None,
+    tools: McpTools | None = None,
 ) -> McpEndpoint:
     """The endpoint over ``engine``, typed against the work half of the facade: MCP is the work half's
     (D73 as amended on 18 November 2026). ``accepts`` is the rule of the listener that serves it about
     the credentials it takes (``Listener.check``); without one every credential the chain takes passes."""
     settings = settings or EngineSettings()
     detached: Detached = set()
-    server = create_mcp_server(engine, settings, detached)
+    server = create_mcp_server(engine, settings, detached, tools)
     server.streamable_http_app(  # builds the session manager; the Starlette app it returns is not used
         streamable_http_path=settings.mcp_path,
         stateless_http=True,

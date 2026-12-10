@@ -17,7 +17,7 @@ does not declare (``http/query_names.py``) is not applied to it, as it is not ap
 pages (docs/contracts/mcp.md, "Not a REST route"; tests/unit/test_mcp_mounting.py).
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -30,9 +30,16 @@ from livepeer_builder.config import EngineSettings
 MCP_EXTRA_HINT = "the MCP endpoint needs: pip install 'livepeer-builder[mcp]'"
 
 
-def mount_mcp(app: FastAPI, engine: WorkApi, settings: EngineSettings) -> None:
+def mount_mcp(
+    app: FastAPI,
+    engine: WorkApi,
+    settings: EngineSettings,
+    tools: Callable[[Any], None] | None = None,
+) -> None:
     """Serve MCP at ``settings.mcp_path`` on ``app``, to the credentials the app's listener takes, and
-    run its session manager inside the app's lifespan. An app that already serves that path is refused:
+    run its session manager inside the app's lifespan. ``tools`` adds the host's own tools on that server,
+    after the engine's, and each one sees the actor the gate authenticated. An app that already serves that
+    path is refused:
     with ``LPB_MCP=true`` the engine's own app serves it, and a second mount would run a second session
     manager behind a route that is never reached.
 
@@ -51,7 +58,9 @@ def mount_mcp(app: FastAPI, engine: WorkApi, settings: EngineSettings) -> None:
     # The listener says which credentials it takes (http/listeners.py, #167), as it does for a REST
     # route (http/auth.py). An app that is no listener's takes every credential.
     listener = getattr(app.state, "listener", None)
-    endpoint = create_mcp_endpoint(engine, settings, accepts=None if listener is None else listener.check)
+    endpoint = create_mcp_endpoint(
+        engine, settings, accepts=None if listener is None else listener.check, tools=tools
+    )
     app.router.add_route(settings.mcp_path, endpoint.asgi, include_in_schema=False)  # type: ignore[arg-type]
     document = protected_resource(settings)
     if document is not None:  # RFC 9728, with JWT and LPB_MCP_RESOURCE: no credential, as a discovery page

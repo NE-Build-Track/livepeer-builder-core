@@ -4,7 +4,7 @@
 engine: the public listener on ``LPB_HTTP_HOST`` and ``LPB_HTTP_PORT``, the private one on
 ``LPB_HTTP_PRIVATE_HOST`` (loopback unless set) and that port. The engine starts once and stops once, an
 address that cannot be bound stops both and the engine, and one listener never serves without the other.
-Without the setting nothing changes: one listener, as tests/unit/test_service_mode_example.py and
+Without the setting nothing changes: one listener, as examples/service and
 tests/unit/test_cli.py pin.
 
 The tests that serve bind loopback on a port the system picked, and leave nothing listening.
@@ -35,7 +35,7 @@ from livepeer_builder.http.server import (
     serve,
 )
 from livepeer_builder.store import SqlStore
-from tests.unit.test_service_mode_example import settings
+from tests.conftest import settings
 
 TENANTS = "/v1/clearinghouse/tenants"
 

@@ -6,17 +6,16 @@ goes on a `releases/m2` branch in each. The SDK, node and Batteries forks matche
 
 | Component | Repository | Baseline commit | Used by |
 | --- | --- | --- | --- |
-| Python gateway SDK | [livepeer/livepeer-python-gateway](https://github.com/livepeer/livepeer-python-gateway) | `44df06157fcdb864e37d971e8caba86b2a7dc92e` (12 October baseline); pinned now to `2017a80` on `main` (26 October: [#76](https://github.com/livepeer/livepeer-python-gateway/pull/76), [#80](https://github.com/livepeer/livepeer-python-gateway/pull/80), [#81](https://github.com/livepeer/livepeer-python-gateway/pull/81), [#83](https://github.com/livepeer/livepeer-python-gateway/pull/83); was `76a1a1c`, and `3238731` on the NE fork before that) | `adapters/sdk.py` |
+| Python gateway SDK | [livepeer/livepeer-python-gateway](https://github.com/livepeer/livepeer-python-gateway) | PyPI `livepeer-gateway` `1.1.0` (11 December; first release with the payment-session callback and TLS enforcement). Before that: pinned to `2017a80` on `main` (26 October: [#76](https://github.com/livepeer/livepeer-python-gateway/pull/76), [#80](https://github.com/livepeer/livepeer-python-gateway/pull/80), [#81](https://github.com/livepeer/livepeer-python-gateway/pull/81), [#83](https://github.com/livepeer/livepeer-python-gateway/pull/83); was `76a1a1c`, and `3238731` on the NE fork before that); baseline `44df06157fcdb864e37d971e8caba86b2a7dc92e` (12 October) | `adapters/sdk.py` |
 | Signer and orchestrator | [livepeer/node](https://github.com/livepeer/node) | `f45d83fd68f73d195dffe8b45f6cac296d023c49` (main, 10 commits after v1.0.6; was `406b248` / v1.0.2, and `f970be6` and `1432123` before that). The dev stack builds the signer and `livepeer-discovery` from this commit. `tests/unit/node_discovery_f45d83f.json` is that commit's `livepeer-discovery` output, which the discovery reader is tested against; refresh it when this pin moves | dev stack; `HttpDiscoverySource`; [node-signer.md](node-signer.md) |
 | Clearinghouse Batteries | [livepeer/clearinghouse-batteries](https://github.com/livepeer/clearinghouse-batteries) | `ca09e47c067682fb48c3f15425546fb6aa5b6659`. Built from upstream since 28 October, at the same commit: the NE-Build-Track fork has no commits of its own on any branch | `adapters/batteries.py`; [batteries-api.md](batteries-api.md) |
 | Prototype (reference only) | [eliteprox/livepeer-core](https://github.com/eliteprox/livepeer-core) | `bbe1253d9bb84d33914cdb19864aba1e32eb8202` | Starting point for this repository (D4) |
 
 ## The SDK pin
 
-`pyproject.toml` pins `livepeer-gateway` by direct reference to
-`2017a80c740af5fcb0fef4ee84659af9b07fb90c`, the head of
-[livepeer/livepeer-python-gateway](https://github.com/livepeer/livepeer-python-gateway) `main`
-on 26 October. That commit includes:
+`pyproject.toml` pins `livepeer-gateway>=1.1.0`, the first PyPI release of
+[livepeer/livepeer-python-gateway](https://github.com/livepeer/livepeer-python-gateway) that
+carries what the engine needs. That release includes:
 
 - "Enforce TLS" ([#76](https://github.com/livepeer/livepeer-python-gateway/pull/76), `fc47903`);
 - streamable runner request bodies ([#80](https://github.com/livepeer/livepeer-python-gateway/pull/80),
@@ -47,27 +46,28 @@ session's `manifest_id` before the signer is asked, which no SDK callback allows
 signer state. `tests/unit/test_sdk_contract.py` holds the copy to the pinned SDK: it fails when
 `call_runner` or a helper the copy follows changes.
 
-- PyPI `livepeer-gateway` 1.0.0 predates `LivePaymentSession.manifest_id`, so the engine still pins a
-  commit (T1).
-- Exit condition: tech debt T1 (re-pin to a release that includes #81).
+- PyPI `livepeer-gateway` 1.1.0 (11 December) is the first release that includes #81 and the TLS
+  enforcement (#76), so the engine installs it from PyPI instead of a git SHA (T1 closed).
+- Exit condition: met. The pin is a version requirement watched by `scripts/check_upstream.py`.
 
 ## Watching for updates
 
-The pins above are git SHAs, not versioned packages: the SDK is a `git+https` direct reference in
+The pins above are a version requirement and git SHAs: the SDK is `livepeer-gateway>=1.1.0` in
 `pyproject.toml`, and the dev stack builds [livepeer/node](https://github.com/livepeer/node) and
 [livepeer/clearinghouse-batteries](https://github.com/livepeer/clearinghouse-batteries) from
 `deploy/dev-stack/compose.yaml` `build.context` URLs. That is **livepeer/node**, not
 [go-livepeer](https://github.com/livepeer/go-livepeer) (D2). Dependabot does not follow those git
 SHAs. Two workflows share `scripts/check_upstream.py`:
 
-1. Read each SHA from those files (the same source the tests use). When
+1. Read each pin from those files (the same source the tests use). When
    `deploy/clearinghouse/compose.yaml` is in the tree, it builds the same node and Batteries
    SHAs; a structure test fails when it drifts from the dev stack, including the `node:` and
    `batteries:` image tags.
-2. Compare each SHA with the upstream default-branch HEAD and, when one exists, the latest GitHub
-   release. A release that is *behind* the pin (the SDK's `v1.0.0`) is not an update. The issue
-   text says how many commits that release is behind, and the comparison fingerprint omits it, so
-   a newer tag that is still not ahead of the pin does not reopen a dismissed tracker.
+2. Compare each git SHA pin with the upstream default-branch HEAD and, when one exists, the latest
+   GitHub release. A release that is *behind* the pin is not an update. The issue text says how
+   many commits that release is behind, and the comparison fingerprint omits it, so a newer tag
+   that is still not ahead of the pin does not reopen a dismissed tracker. The SDK version pin has
+   no commit baseline: only a latest release tag *newer* than the pinned version is an update.
 3. `.github/workflows/upstream-notify.yml` runs on the daily cron, or a default-branch
    `workflow_dispatch` with **Open or update tracking issues**. It reads `main` and every
    `releases/*` branch and opens or refreshes **one** issue labelled `upstream-update` per

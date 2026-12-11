@@ -66,6 +66,9 @@ class Upstream:
     pin_file: str
     pin_pattern: str
     why: str
+    # A version pin (PyPI requirement) has no git SHA to compare against: the checker watches
+    # the repo's latest release tag instead of a pinned commit.
+    version_pin: bool = False
 
 
 # The node this engine pays is livepeer/node (D2), not go-livepeer. Each pattern captures the SHA
@@ -76,11 +79,9 @@ UPSTREAMS: tuple[Upstream, ...] = (
         repo="livepeer/livepeer-python-gateway",
         title="Python gateway SDK",
         pin_file="pyproject.toml",
-        pin_pattern=(
-            r"livepeer-gateway @ git\+https://github.com/livepeer/livepeer-python-gateway\.git"
-            r"@([0-9a-f]{7,40})"
-        ),
-        why="Installed by git SHA (PyPI 1.0.0 lacks on_payment_session; tech debt T1)",
+        pin_pattern=r"livepeer-gateway>=(\d+\.\d+\.\d+(?:rc\d+)?)",
+        why="Installed from PyPI (1.1.0 is the first release with the payment-session callback; T1 closed)",
+        version_pin=True,
     ),
     Upstream(
         key="node",
@@ -138,6 +139,9 @@ class Report:
 
     @property
     def has_update(self) -> bool:
+        if self.pin.upstream.version_pin:
+            # A version pin has no commit baseline: only a newer release tag is an update.
+            return self.release is not None and self.release.ahead > 0
         if self.head.ahead > 0:
             return True
         return self.release is not None and self.release.ahead > 0
@@ -149,6 +153,8 @@ class Report:
         release = "none"
         if self.release is not None and self.release.ahead > 0:
             release = f"{self.release.sha}@{self.release.label}"
+        if self.pin.upstream.version_pin:
+            return f"pin={self.pin.sha}|release={release}"
         return f"pin={self.pin.sha}|head={self.head.sha}|release={release}"
 
 
@@ -234,11 +240,12 @@ def _pin_in_text(
     where: str,
 ) -> tuple[Pin | None, str | None]:
     found = re.findall(upstream.pin_pattern, text)
+    kind = "version" if upstream.version_pin else "git SHA"
     if not found:
-        return None, f"{where} has no {upstream.repo} git SHA: {upstream.pin_pattern}"
+        return None, f"{where} has no {upstream.repo} {kind}: {upstream.pin_pattern}"
     unique = set(found)
     if len(unique) != 1:
-        return None, f"{where} pins {upstream.repo} to more than one SHA: {sorted(unique)}"
+        return None, f"{where} pins {upstream.repo} to more than one {kind}: {sorted(unique)}"
     (sha,) = unique
     return (
         Pin(
@@ -437,10 +444,32 @@ def _distance(ref: Ref) -> str:
     return " and ".join(parts) + " the pin"
 
 
+def _version_key(version: str) -> tuple[int, ...]:
+    """Comparable key for a plain release version: ``1.10.0`` is newer than ``1.9.0``."""
+    parts: list[int] = []
+    for chunk in version.split("."):
+        digits = ""
+        for char in chunk:
+            if char.isdigit():
+                digits += char
+            else:
+                break
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
+
+
 def probe(github: GitHub, pin: Pin) -> Report:
     repo = pin.upstream.repo
     info = github.get(f"/repos/{repo}")
     default_branch = str(info["default_branch"])
+    try:
+        latest = github.get(f"/repos/{repo}/releases/latest")
+    except GitHubError as exc:
+        if exc.status != 404:
+            raise
+        latest = None
+    if pin.upstream.version_pin:
+        return _probe_version(github, pin, default_branch, latest)
     pin_sha = str(github.get(f"/repos/{repo}/commits/{pin.sha}")["sha"])
     head_sha = str(github.get(f"/repos/{repo}/commits/{default_branch}")["sha"])
     head = _ref(
@@ -452,12 +481,7 @@ def probe(github: GitHub, pin: Pin) -> Report:
         f"https://github.com/{repo}/commit/{head_sha}",
     )
     release: Ref | None = None
-    try:
-        latest = github.get(f"/repos/{repo}/releases/latest")
-    except GitHubError as exc:
-        if exc.status != 404:
-            raise
-    else:
+    if latest is not None:
         tag = str(latest["tag_name"])
         tag_sha = str(github.get(f"/repos/{repo}/commits/{tag}")["sha"])
         release = _ref(
@@ -480,7 +504,67 @@ def probe(github: GitHub, pin: Pin) -> Report:
     )
 
 
+def _probe_version(
+    github: GitHub,
+    pin: Pin,
+    default_branch: str,
+    latest: dict[str, Any] | None,
+) -> Report:
+    """A version pin has no commit to compare against: the pinned version is the baseline.
+
+    ``Pin.sha`` holds the version (``1.1.0``). A latest release tag newer than the pin is an
+    update. With a release, the default branch is compared against the tag's commit (unreleased
+    commits); without one there is no baseline commit and the head carries no distance.
+    """
+    repo = pin.upstream.repo
+    version = pin.sha
+    head_sha = str(github.get(f"/repos/{repo}/commits/{default_branch}")["sha"])
+    head_url = f"https://github.com/{repo}/commit/{head_sha}"
+    release: Ref | None = None
+    if latest is not None:
+        tag = str(latest["tag_name"])
+        tag_sha = str(github.get(f"/repos/{repo}/commits/{tag}")["sha"])
+        newer = _version_key(tag.removeprefix("v")) > _version_key(version)
+        release = Ref(
+            sha=tag_sha,
+            ahead=1 if newer else 0,
+            behind=0,
+            label=tag,
+            url=str(latest.get("html_url") or f"https://github.com/{repo}/releases/tag/{tag}"),
+        )
+        head = _ref(
+            github,
+            repo,
+            tag_sha,
+            head_sha,
+            f"{default_branch} HEAD",
+            head_url,
+        )
+    else:
+        head = Ref(
+            sha=head_sha,
+            ahead=0,
+            behind=0,
+            label=f"{default_branch} HEAD",
+            url=head_url,
+        )
+    return Report(
+        pin=Pin(
+            upstream=pin.upstream,
+            sha=version,
+            occurrences=pin.occurrences,
+        ),
+        default_branch=default_branch,
+        head=head,
+        release=release,
+    )
+
+
 def compare_url(report: Report) -> str:
+    if report.pin.upstream.version_pin:
+        # No commit baseline for a version pin: link the latest release (or the default branch).
+        target = report.release if report.release is not None else report.head
+        return str(target.url)
     target = report.release if report.head.ahead == 0 and report.release else report.head
     return f"https://github.com/{report.repo}/compare/{report.pin.sha}...{target.sha}"
 

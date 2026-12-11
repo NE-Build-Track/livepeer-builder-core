@@ -469,17 +469,28 @@ def _version_distance(report: Report, ref: Ref) -> str:
 
 
 def _version_key(version: str) -> tuple[int, ...]:
-    """Comparable key for a plain release version: ``1.10.0`` is newer than ``1.9.0``."""
-    parts: list[int] = []
-    for chunk in version.split("."):
+    """Comparable key for a release version: ``1.10.0`` is newer than ``1.9.0``.
+
+    A prerelease suffix (``1.1.0rc1``) sorts *below* its stable release (``1.1.0``), so a pin
+    of ``1.1.0rc1`` still sees the ``v1.1.0`` tag as newer; rc suffixes of the same core stay
+    ordered (``rc1`` < ``rc2``). Key: ``(major, minor, patch, rc_rank)`` where ``rc_rank`` is
+    ``N - 1000`` for ``rcN`` and ``0`` for a stable release, so any rc is below stable.
+    """
+    core, _, suffix = version.partition("rc")
+    numbers = [int(chunk) if chunk.isdigit() else 0 for chunk in core.split(".")]
+    while len(numbers) < 3:
+        numbers.append(0)
+    if suffix:
         digits = ""
-        for char in chunk:
+        for char in suffix:
             if char.isdigit():
                 digits += char
             else:
                 break
-        parts.append(int(digits) if digits else 0)
-    return tuple(parts)
+        numbers.append((int(digits) if digits else 0) - 1000)
+    else:
+        numbers.append(0)
+    return tuple(numbers)
 
 
 def probe(github: GitHub, pin: Pin) -> Report:

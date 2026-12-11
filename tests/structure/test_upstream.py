@@ -299,6 +299,28 @@ def test_an_older_release_is_not_an_update() -> None:
     assert "0 commit(s) ahead" not in body
 
 
+def test_a_prerelease_pin_still_sees_its_stable_release_as_newer() -> None:
+    """The pin pattern accepts rc suffixes, so an rc pin must not suppress the stable tag."""
+    key = CHECK["_version_key"]
+    assert key("1.1.0rc1") < key("1.1.0")  # an rc pin sees v1.1.0 as newer
+    assert key("1.1.0rc1") < key("1.1.0rc2")
+    assert key("1.9.0") < key("1.10.0")  # numeric, not lexicographic
+    github = FakeGitHub()
+    pin = _pin("sdk", "1.1.0rc1")
+    _wired(
+        github,
+        pin.upstream.repo,
+        pin.sha,
+        head="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ahead=2,
+        release_tag="v1.1.0",
+        release_sha="44df06157fcdb864e37d971e8caba86b2a7dc92e",
+        version_pin=True,
+    )
+    report = CHECK["probe"](github, pin)
+    assert report.has_update  # the stable tag is newer than the rc pin
+
+
 def test_issue_body_names_the_pin_the_new_sha_and_the_compare_url() -> None:
     github = FakeGitHub()
     pin = _pin("batteries", "ca09e47c067682fb48c3f15425546fb6aa5b6659")

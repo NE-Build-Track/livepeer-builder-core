@@ -323,6 +323,36 @@ def test_issue_body_names_the_pin_the_new_sha_and_the_compare_url() -> None:
     assert "<!-- upstream-update: livepeer/clearinghouse-batteries -->" in body
 
 
+def test_a_version_pin_tracker_never_counts_commits_against_the_version() -> None:
+    """The release ``ahead`` is a flag and the head distance is from the tag, not the version."""
+    github = FakeGitHub()
+    pin = _pin("sdk", "1.1.0")
+    head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    tag_sha = "cccccccccccccccccccccccccccccccccccccccc"
+    _wired(
+        github,
+        pin.upstream.repo,
+        pin.sha,
+        head=head,
+        ahead=5,  # five commits from the tag to main
+        release_tag="v1.2.0",
+        release_sha=tag_sha,
+        version_pin=True,
+    )
+    report = CHECK["probe"](github, pin)
+    body = CHECK["issue_body"](report)
+    # The release row compares versions, not commits.
+    assert "newer than the pinned version `1.1.0`" in body
+    # The head row measures from the latest tag, and never claims commits "ahead the pin".
+    assert "5 commit(s) ahead `v1.2.0`" in body
+    assert "commit(s) ahead the pin" not in body
+    assert "the same commit as the pin" not in body
+    # The summary table shows the flag as a word, and no commit count for the version pin.
+    table = CHECK["render"]([report])
+    assert "v1.2.0 (newer)" in table
+    assert "| — |" in table  # the Ahead column for the version pin
+
+
 def test_notify_opens_one_issue_and_refreshes_it_instead_of_duplicating() -> None:
     github = FakeGitHub()
     pin = _pin("sdk", "1.1.0")

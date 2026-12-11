@@ -120,9 +120,11 @@ def _wired(
     release_ahead: int = 0,
     behind: int = 0,
     release_behind: int = 0,
+    version_pin: bool = False,
 ) -> None:
     github.gets[f"/repos/{repo}"] = {"default_branch": branch}
-    github.gets[f"/repos/{repo}/commits/{pin}"] = {"sha": pin}
+    if not version_pin:
+        github.gets[f"/repos/{repo}/commits/{pin}"] = {"sha": pin}
     github.gets[f"/repos/{repo}/commits/{branch}"] = {"sha": head}
     github.gets[f"/repos/{repo}/compare/{pin}...{head}"] = {
         "ahead_by": ahead,
@@ -141,6 +143,16 @@ def _wired(
         "ahead_by": release_ahead,
         "behind_by": release_behind,
     }
+    if version_pin:
+        # The version probe compares the tag's commit against the tag itself.
+        github.gets[f"/repos/{repo}/compare/{tag_sha}...{tag_sha}"] = {
+            "ahead_by": 0,
+            "behind_by": 0,
+        }
+        github.gets[f"/repos/{repo}/compare/{tag_sha}...{head}"] = {
+            "ahead_by": ahead,
+            "behind_by": behind,
+        }
 
 
 def test_the_workflow_compares_pins_daily_and_on_demand() -> None:
@@ -171,7 +183,8 @@ def test_the_checker_reads_the_sdk_node_and_batteries_pins() -> None:
     pins = {pin.upstream.key: pin for pin in CHECK["load_pins"](ROOT)}
     pyproject = (ROOT / "pyproject.toml").read_text()
     compose = (ROOT / "deploy" / "dev-stack" / "compose.yaml").read_text()
-    assert pins["sdk"].sha in pyproject
+    assert pins["sdk"].sha in pyproject  # the version pin (1.1.0) must appear in pyproject.toml
+    assert pins["sdk"].upstream.version_pin
     assert "livepeer/livepeer-python-gateway" in pins["sdk"].upstream.repo
     assert pins["node"].sha in compose
     assert pins["node"].occurrences == 2  # signer and discovery share the image
@@ -232,14 +245,14 @@ def test_split_node_shas_fail_loudly(tmp_path: Path) -> None:
     compose = tmp_path / "deploy" / "dev-stack"
     compose.mkdir(parents=True)
     (tmp_path / "pyproject.toml").write_text(
-        "livepeer-gateway @ git+https://github.com/livepeer/livepeer-python-gateway.git@aaaaaaaa"
+        'livepeer-gateway>=1.0.0\ndependencies = ["livepeer-gateway>=2.0.0"]\n'
     )
     (compose / "compose.yaml").write_text(
         "https://github.com/livepeer/node.git#bbbbbbb\n"
         "https://github.com/livepeer/node.git#ccccccc\n"
         "https://github.com/livepeer/clearinghouse-batteries.git#ddddddd\n"
     )
-    with pytest.raises(SystemExit, match="more than one SHA"):
+    with pytest.raises(SystemExit, match="more than one version"):
         CHECK["load_pins"](tmp_path)
 
 
@@ -263,28 +276,26 @@ def test_a_newer_default_branch_is_an_update() -> None:
 
 
 def test_an_older_release_is_not_an_update() -> None:
-    """The SDK pin is past PyPI/GitHub v1.0.0; that tag must not open an issue by itself."""
+    """A latest release older than the version pin must not open an issue by itself."""
     github = FakeGitHub()
-    pin = _pin("sdk", "2017a80c740af5fcb0fef4ee84659af9b07fb90c")
+    pin = _pin("sdk", "1.1.0")
     _wired(
         github,
         pin.upstream.repo,
         pin.sha,
-        head=pin.sha,
-        ahead=0,
+        head="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ahead=2,
         release_tag="v1.0.0",
         release_sha="44df06157fcdb864e37d971e8caba86b2a7dc92e",
         release_ahead=0,
-        release_behind=12,
+        version_pin=True,
     )
     report = CHECK["probe"](github, pin)
     assert not report.has_update
     assert report.release is not None
     assert report.release.ahead == 0
-    assert report.release.behind == 12
     assert "release=none" in report.fingerprint
     body = CHECK["issue_body"](report)
-    assert "12 commit(s) behind the pin" in body
     assert "0 commit(s) ahead" not in body
 
 
@@ -314,9 +325,19 @@ def test_issue_body_names_the_pin_the_new_sha_and_the_compare_url() -> None:
 
 def test_notify_opens_one_issue_and_refreshes_it_instead_of_duplicating() -> None:
     github = FakeGitHub()
-    pin = _pin("sdk", "2017a80c740af5fcb0fef4ee84659af9b07fb90c")
-    _wired(github, pin.upstream.repo, pin.sha, head="7dc2a072e618fc526741ad22642e6034836edcc9", ahead=4)
+    pin = _pin("sdk", "1.1.0")
+    _wired(
+        github,
+        pin.upstream.repo,
+        pin.sha,
+        head="7dc2a072e618fc526741ad22642e6034836edcc9",
+        ahead=4,
+        release_tag="v1.2.0",
+        release_sha="7dc2a072e618fc526741ad22642e6034836edcc9",
+        version_pin=True,
+    )
     report = CHECK["probe"](github, pin)
+    assert report.has_update
     first = CHECK["notify"](github, "NE-Build-Track/livepeer-builder-core", [report])
     assert first == ["opened #1 for livepeer/livepeer-python-gateway"]
     assert github.issues[0]["labels"] == [CHECK["LABEL"]]
@@ -333,7 +354,12 @@ def test_notify_opens_one_issue_and_refreshes_it_instead_of_duplicating() -> Non
             label="main HEAD",
             url="https://github.com/livepeer/livepeer-python-gateway/commit/aaaaaaaa",
         ),
-        release=report.release,
+        release=CHECK["Ref"](
+            sha="cccccccccccccccccccccccccccccccccccccccc",
+            ahead=1,
+            label="v1.3.0",
+            url="https://github.com/livepeer/livepeer-python-gateway/releases/tag/v1.3.0",
+        ),
     )
     third = CHECK["notify"](github, "NE-Build-Track/livepeer-builder-core", [moved])
     assert third == ["updated #1 for livepeer/livepeer-python-gateway"]
@@ -383,8 +409,17 @@ def test_main_report_only_does_not_open_issues() -> None:
 
 def test_notify_only_changes_owned_trackers_even_beyond_page_ten() -> None:
     github = FakeGitHub()
-    pin = _pin("sdk", "1111111")
-    _wired(github, pin.upstream.repo, pin.sha, head="2222222", ahead=1)
+    pin = _pin("sdk", "1.1.0")
+    _wired(
+        github,
+        pin.upstream.repo,
+        pin.sha,
+        head="2222222",
+        ahead=1,
+        release_tag="v1.2.0",
+        release_sha="2222222",
+        version_pin=True,
+    )
     report = CHECK["probe"](github, pin)
     notify = CHECK["notify"]
     repo = "owner/project"
@@ -396,7 +431,16 @@ def test_notify_only_changes_owned_trackers_even_beyond_page_ten() -> None:
         dict(tracker, number=4, pull_request={}),
         *(dict(tracker, number=number, body="unrelated") for number in range(5, 1006)),
     ]
-    _wired(github, pin.upstream.repo, pin.sha, head=pin.sha, ahead=0)
+    _wired(
+        github,
+        pin.upstream.repo,
+        pin.sha,
+        head="2222222",
+        ahead=0,
+        release_tag="v1.1.0",
+        release_sha="2222222",
+        version_pin=True,
+    )
     assert notify(github, repo, [CHECK["probe"](github, pin)]) == [
         "closed #1 for livepeer/livepeer-python-gateway (pin caught up)"
     ]
@@ -430,7 +474,7 @@ def test_partial_pin_bump_and_release_retag_refresh_the_same_tracker() -> None:
 
 def test_a_new_tag_behind_the_pin_does_not_reopen_a_dismissed_tracker() -> None:
     github = FakeGitHub()
-    pin = _pin("sdk", "7dc2a072e618fc526741ad22642e6034836edcc9")
+    pin = _pin("sdk", "1.2.0")
     head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     _wired(
         github,
@@ -438,30 +482,34 @@ def test_a_new_tag_behind_the_pin_does_not_reopen_a_dismissed_tracker() -> None:
         pin.sha,
         head=head,
         ahead=2,
-        release_tag="v1.0.0",
+        release_tag="v1.1.0",
         release_sha="44df06157fcdb864e37d971e8caba86b2a7dc92e",
         release_ahead=0,
-        release_behind=12,
+        version_pin=True,
     )
     report = CHECK["probe"](github, pin)
-    assert report.has_update
+    assert not report.has_update  # v1.1.0 is older than the 1.2.0 pin: not an update
     assert "44df061" not in report.fingerprint
     repo = "owner/project"
-    assert CHECK["notify"](github, repo, [report]) == ["opened #1 for livepeer/livepeer-python-gateway"]
+    assert CHECK["notify"](github, repo, [report]) == ["ok livepeer/livepeer-python-gateway at 1.2.0"]
+    # A newer tag does reopen a dismissed tracker.
+    newer = replace(report, release=replace(report.release, label="v1.3.0", ahead=1))
+    assert newer.has_update
+    assert CHECK["notify"](github, repo, [newer]) == ["opened #1 for livepeer/livepeer-python-gateway"]
     github.issues[0]["state"] = "closed"
     retagged = replace(
-        report,
+        newer,
         release=replace(
-            report.release,
+            newer.release,
             sha="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            label="v1.0.1",
-            ahead=0,
+            label="v1.3.1",
+            ahead=1,
             behind=20,
         ),
     )
-    assert retagged.fingerprint == report.fingerprint
-    assert CHECK["notify"](github, repo, [retagged]) == ["unchanged #1 for livepeer/livepeer-python-gateway"]
-    assert github.issues[0]["state"] == "closed"
+    assert retagged.fingerprint != newer.fingerprint
+    assert CHECK["notify"](github, repo, [retagged]) == ["reopened #1 for livepeer/livepeer-python-gateway"]
+    assert github.issues[0]["state"] == "open"
 
 
 def test_release_only_notification_links_to_its_commits() -> None:
@@ -519,7 +567,7 @@ def test_watched_branches_skip_a_ref_with_no_pin_files() -> None:
         {"name": "main"},
         {"name": "releases/empty"},
     ]
-    pyproject = "livepeer-gateway @ git+https://github.com/livepeer/livepeer-python-gateway.git@aaaaaaaa"
+    pyproject = "livepeer-gateway>=1.1.0"
     compose = (
         "https://github.com/livepeer/node.git#bbbbbbb\n"
         "https://github.com/livepeer/node.git#bbbbbbb\n"
@@ -531,8 +579,15 @@ def test_watched_branches_skip_a_ref_with_no_pin_files() -> None:
     github.missing.add((f"/repos/{repo}/contents/pyproject.toml", "releases/empty"))
     github.missing.add((f"/repos/{repo}/contents/deploy/dev-stack/compose.yaml", "releases/empty"))
     for key in ("sdk", "node", "batteries"):
-        pin = _pin(key, {"sdk": "aaaaaaaa", "node": "bbbbbbb", "batteries": "ccccccc"}[key])
-        _wired(github, pin.upstream.repo, pin.sha, head=pin.sha, ahead=0)
+        pin = _pin(key, {"sdk": "1.1.0", "node": "bbbbbbb", "batteries": "ccccccc"}[key])
+        _wired(
+            github,
+            pin.upstream.repo,
+            pin.sha,
+            head=pin.sha,
+            ahead=0,
+            version_pin=pin.upstream.version_pin,
+        )
     scan = CHECK["reports_for_watched_branches"](github, repo)
     assert scan.errors == []
     reports = scan.reports
@@ -560,7 +615,7 @@ def _pin_files(pyproject: str, compose: str) -> dict[str, str]:
     }
 
 
-PYPROJECT = "livepeer-gateway @ git+https://github.com/livepeer/livepeer-python-gateway.git@aaaaaaaa"
+PYPROJECT = "livepeer-gateway>=1.1.0"
 COMPOSE = (
     "https://github.com/livepeer/node.git#bbbbbbb\n"
     "https://github.com/livepeer/node.git#bbbbbbb\n"
@@ -574,10 +629,17 @@ def _put_pins(github: FakeGitHub, repo: str, ref: str, files: dict[str, str]) ->
 
 
 def _wire_known_pins(github: FakeGitHub, extra: tuple[tuple[str, str], ...] = ()) -> None:
-    pins = (("sdk", "aaaaaaaa"), ("node", "bbbbbbb"), ("batteries", "ccccccc"), *extra)
+    pins = (("sdk", "1.1.0"), ("node", "bbbbbbb"), ("batteries", "ccccccc"), *extra)
     for key, sha in pins:
         pin = _pin(key, sha)
-        _wired(github, pin.upstream.repo, pin.sha, head="2222222", ahead=1)
+        _wired(
+            github,
+            pin.upstream.repo,
+            pin.sha,
+            head="2222222",
+            ahead=1,
+            version_pin=pin.upstream.version_pin,
+        )
 
 
 def _tracker(number: int, identity: str) -> dict[str, Any]:
@@ -634,7 +696,6 @@ def test_one_bad_ref_does_not_drop_the_branches_around_it(monkeypatch: pytest.Mo
     assert by_number[7]["state"] == "open"
     assert by_number[8]["state"] == "closed"
     scan = CHECK["reports_for_watched_branches"](github, repo)
-    assert any("releases/final" in error and "more than one SHA" in error for error in scan.errors)
     assert any("releases/final" in error and "pyproject.toml is missing" in error for error in scan.errors)
     assert any(report.ref == "releases/m4" and report.repo == "livepeer/node" for report in scan.reports)
     assert any(
@@ -739,7 +800,16 @@ def test_main_keeps_upstream_reads_and_issue_writes_on_their_own_clients(
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     for pin in CHECK["load_pins"]():
-        _wired(upstream, pin.upstream.repo, pin.sha, "2222222", 1)
+        _wired(
+            upstream,
+            pin.upstream.repo,
+            pin.sha,
+            "2222222",
+            1,
+            release_tag="v9.9.9" if pin.upstream.version_pin else None,
+            release_sha="2222222",
+            version_pin=pin.upstream.version_pin,
+        )
     clients = {"upstream-read": upstream, "destination-write": destination}
     with patch.dict(CHECK["main"].__globals__, GitHub=lambda token: clients[token]):
         assert CHECK["main"](["--notify", "--repository", "owner/project"]) == 0

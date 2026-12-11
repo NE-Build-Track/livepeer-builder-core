@@ -444,6 +444,30 @@ def _distance(ref: Ref) -> str:
     return " and ".join(parts) + " the pin"
 
 
+def _version_distance(report: Report, ref: Ref) -> str:
+    """Wording for a version pin, whose ``Ref.ahead`` is a flag, not a commit count.
+
+    For a version pin the release ``Ref`` carries ``ahead=1`` to mean "newer than the pinned
+    version", and the head ``Ref`` measures commits from the latest tag's commit, not from the
+    pin. Saying "N commit(s) ahead the pin" for either would be wrong, so the tracker names the
+    version comparison and the head's distance from the release tag instead.
+    """
+    if ref is report.release:
+        if ref.ahead > 0:
+            return f"newer than the pinned version `{report.pin.sha}`"
+        return f"not newer than the pinned version `{report.pin.sha}`"
+    # The head ref.
+    parts: list[str] = []
+    if ref.ahead > 0:
+        parts.append(f"{ref.ahead} commit(s) ahead")
+    if ref.behind > 0:
+        parts.append(f"{ref.behind} commit(s) behind")
+    if not parts:
+        return "the same commit as the latest release"
+    label = report.release.label if report.release is not None else "the latest release"
+    return " and ".join(parts) + f" `{label}`"
+
+
 def _version_key(version: str) -> tuple[int, ...]:
     """Comparable key for a plain release version: ``1.10.0`` is newer than ``1.9.0``."""
     parts: list[int] = []
@@ -578,10 +602,12 @@ def issue_title(report: Report) -> str:
 
 def issue_body(report: Report) -> str:
     pin = report.pin
+    version_pin = pin.upstream.version_pin
+    distance = (lambda ref: _version_distance(report, ref)) if version_pin else _distance
     release_row = "_none_"
     if report.release is not None:
         rel = report.release
-        release_row = f"[{rel.label}]({rel.url}) `{rel.sha}` ({_distance(rel)})"
+        release_row = f"[{rel.label}]({rel.url}) `{rel.sha}` ({distance(rel)})"
     branch_row = [f"- **Branch:** `{report.ref}`"] if report.ref else []
     return "\n".join(
         [
@@ -595,7 +621,7 @@ def issue_body(report: Report) -> str:
             f"- **Why it is pinned this way:** {pin.upstream.why}",
             f"- **Current pin:** `{pin.sha}`",
             f"- **Default branch (`{report.default_branch}`):** [`{report.head.sha}`]({report.head.url})"
-            f" ({_distance(report.head)})",
+            f" ({distance(report.head)})",
             f"- **Latest release:** {release_row}",
             f"- **Compare:** {compare_url(report)}",
             "",
@@ -848,18 +874,24 @@ def render(reports: Sequence[Report], actions: Sequence[str] | None = None) -> s
             "| --- | --- | --- | ---: | --- | --- |",
         ]
     for report in reports:
+        version_pin = report.pin.upstream.version_pin
         release = "—"
         if report.release is not None:
             release = report.release.label
-            if report.release.ahead > 0:
+            if version_pin:
+                # ahead is a flag for a version pin, not a commit count.
+                if report.release.ahead > 0:
+                    release += " (newer)"
+            elif report.release.ahead > 0:
                 release += f" (+{report.release.ahead})"
             elif report.release.behind > 0:
                 release += f" ({report.release.behind} behind)"
+        ahead = "—" if version_pin else str(report.head.ahead)
         cells = [
             report.repo,
             f"`{report.pin.sha[:12]}`",
             f"`{report.head.sha[:12]}`",
-            str(report.head.ahead),
+            ahead,
             release,
             "yes" if report.has_update else "no",
         ]

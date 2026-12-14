@@ -8,7 +8,7 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class InvoiceLine:
-    """Retail is the fixture's price. Network cost stays absent while the engine still says pending."""
+    """Retail is the fixture's price. Network cost stays absent while it is pending, and only then."""
 
     order_id: str
     actor_id: str
@@ -20,6 +20,8 @@ class InvoiceLine:
     def __post_init__(self) -> None:
         if self.pending and self.network is not None:
             raise ValueError("a pending cost is not an amount")
+        if not self.pending and self.network is None:
+            raise ValueError("a final cost is an amount")
 
     def as_json(self) -> dict[str, str | bool | None]:
         return {
@@ -33,7 +35,8 @@ class InvoiceLine:
 
 
 class Ledger:
-    """``orders``, ``invoice_lines`` and the change cursor. ``path`` is this app's file, never the engine's."""
+    """``orders`` and ``invoice_lines``, both keyed by actor and order. ``path`` is this app's file, never the
+    engine's. A job is settled once its order's line is final; until then each poll reads its cost again."""
 
     def __init__(
         self,
@@ -44,24 +47,19 @@ class Ledger:
         self._db.executescript(
             """
             CREATE TABLE IF NOT EXISTS orders (
-                order_id TEXT PRIMARY KEY,
                 actor_id TEXT NOT NULL,
-                job_id TEXT NOT NULL
+                order_id TEXT NOT NULL,
+                job_id TEXT NOT NULL UNIQUE,
+                PRIMARY KEY (actor_id, order_id)
             );
             CREATE TABLE IF NOT EXISTS invoice_lines (
-                order_id TEXT PRIMARY KEY,
                 actor_id TEXT NOT NULL,
+                order_id TEXT NOT NULL,
                 retail TEXT NOT NULL,
                 network TEXT,
                 cost_class TEXT NOT NULL,
-                pending INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS seen_jobs (
-                job_id TEXT PRIMARY KEY
-            );
-            CREATE TABLE IF NOT EXISTS cursor (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                job_id TEXT NOT NULL
+                pending INTEGER NOT NULL,
+                PRIMARY KEY (actor_id, order_id)
             );
             """
         )
@@ -69,35 +67,37 @@ class Ledger:
     def close(self) -> None:
         self._db.close()
 
-    def order_job(self, order_id: str, actor_id: str, job_id: str) -> None:
+    def order_job(self, actor_id: str, order_id: str, job_id: str) -> None:
         self._db.execute(
-            "INSERT INTO orders (order_id, actor_id, job_id) VALUES (?, ?, ?)"
-            " ON CONFLICT(order_id) DO UPDATE SET job_id = excluded.job_id",
-            (order_id, actor_id, job_id),
+            "INSERT INTO orders (actor_id, order_id, job_id) VALUES (?, ?, ?)"
+            " ON CONFLICT(actor_id, order_id) DO UPDATE SET job_id = excluded.job_id",
+            (actor_id, order_id, job_id),
         )
         self._db.commit()
 
-    def job_id(self, order_id: str) -> str | None:
-        row = self._db.execute("SELECT job_id FROM orders WHERE order_id = ?", (order_id,)).fetchone()
-        return None if row is None else str(row[0])
-
-    def order_for_job(self, job_id: str) -> tuple[str, str] | None:
-        row = self._db.execute("SELECT order_id, actor_id FROM orders WHERE job_id = ?", (job_id,)).fetchone()
+    def unsettled_order(self, job_id: str) -> tuple[str, str] | None:
+        """``(actor_id, order_id)`` of the order ``job_id`` ran, while its line is missing or pending."""
+        row = self._db.execute(
+            "SELECT o.actor_id, o.order_id FROM orders o LEFT JOIN invoice_lines l"
+            " ON l.actor_id = o.actor_id AND l.order_id = o.order_id"
+            " WHERE o.job_id = ? AND (l.pending IS NULL OR l.pending = 1)",
+            (job_id,),
+        ).fetchone()
         return None if row is None else (str(row[0]), str(row[1]))
 
     def write_invoice(self, line: InvoiceLine) -> None:
         self._db.execute(
             """
-            INSERT INTO invoice_lines (order_id, actor_id, retail, network, cost_class, pending)
+            INSERT INTO invoice_lines (actor_id, order_id, retail, network, cost_class, pending)
             VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(order_id) DO UPDATE SET
+            ON CONFLICT(actor_id, order_id) DO UPDATE SET
                 network = excluded.network,
                 cost_class = excluded.cost_class,
                 pending = excluded.pending
             """,
             (
-                line.order_id,
                 line.actor_id,
+                line.order_id,
                 str(line.retail),
                 None if line.network is None else str(line.network),
                 line.cost_class,
@@ -126,17 +126,3 @@ class Ledger:
     def invoice_count(self) -> int:
         row = self._db.execute("SELECT COUNT(*) FROM invoice_lines").fetchone()
         return int(row[0])
-
-    def mark_seen(self, job_id: str) -> bool:
-        """True the first time ``job_id`` is applied. A repeat changes nothing."""
-        cursor = self._db.execute("INSERT OR IGNORE INTO seen_jobs (job_id) VALUES (?)", (job_id,))
-        self._db.execute(
-            "INSERT INTO cursor (id, job_id) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET job_id = excluded.job_id",
-            (job_id,),
-        )
-        self._db.commit()
-        return cursor.rowcount == 1
-
-    def cursor(self) -> str | None:
-        row = self._db.execute("SELECT job_id FROM cursor WHERE id = 1").fetchone()
-        return None if row is None else str(row[0])

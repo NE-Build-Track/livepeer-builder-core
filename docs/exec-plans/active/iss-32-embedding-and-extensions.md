@@ -59,11 +59,13 @@ From ISS-32, as amended on 18 November 2026.
   401. `tests/unit/test_access_sweep.py` runs under its own authenticator, the SSO example's, and
   `JwtBearerAuthenticator`.
 - [x] **9 December 2026, slice 4: the commerce fixture (E5, E6).** `examples/commerce` keeps its own
-  SQLite (`orders`, `invoice_lines`, the change cursor). An order runs one job with
+  SQLite (`orders`, `invoice_lines`, both keyed by actor and order). An order runs one job with
   `operation_ref="order:<id>"`; a retry reads that job and the transport is called once. An invoice line
-  holds the retail price beside a pending network cost, which is absent rather than zero. `EngineChanges`
-  polls `jobs.list_jobs`, applying the same jobs twice changes nothing, and the cursor survives a new
-  process on the same file. `GET /v1/corp/invoice/{order}` is mounted with `extend` and
+  holds the retail price beside the billable network cost, which stays absent rather than zero while it
+  is pending or unpriced in USD; its class follows the delivered attempt. `EngineChanges` reads every
+  page of `jobs.list_jobs` through the engine cursor (`job_cursor`, exported from the root). A poll
+  reads the cost again for each order whose line is not final, so a pending line settles later and a
+  failed refresh is retried. A settled line is never read again, also in a new process on the same file. `GET /v1/corp/invoice/{order}` is mounted with `extend` and
   `actor_dependency` (401 without a credential, 200 with one). A test checks the package imports nothing
   from `livepeer_builder.store` and names no engine database URL.
 - [ ] **Slice 5: the candidate.** After #259, #265 and #266 merge: tag `v0.3.0rc2` on `releases/m4`; the
@@ -81,6 +83,13 @@ From ISS-32, as amended on 18 November 2026.
   ends 18 December, so the fixture polls `GET /v1/jobs` and each job's cost behind its own `EngineChanges`
   port, as D76 allows if ISS-46 slips. Switching to `GET /v1/events` is one adapter when the feed lands.
   Source: John.
+- **14 December 2026, `job_cursor` exported from the root (review of #268).** The fixture must read every
+  page of `jobs.list_jobs`. `before=` filters `created_at < before` (`store/jobs.py`), so it skips jobs
+  sharing a timestamp across a page edge, and `list_jobs` takes a cursor an embedded caller had no public
+  way to write. The root now exports `job_cursor`, a third export beside D76 point 6's two. The cleaner
+  fix, a page that carries its own next cursor as `UsagePage.next_cursor` does, changes the `list_jobs`
+  facade signature and is left for the facade's next revision. Source: proposed in the #268 fix; needs
+  John's sign-off.
 - **9 December 2026, "endpoint/tool".** The additional extension is a REST endpoint through `extend`.
   An enterprise's own MCP tool needs a hook that `mount_mcp` does not offer; that is T55, not part of
   ISS-32's closure. Source: John, for Mike's review.

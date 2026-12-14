@@ -1,21 +1,26 @@
 """Poll the engine's job list. The events feed replaces this one class when it lands (D76)."""
 
-from commerce_example.ledger import Ledger
-from livepeer_builder import ActorContext, EngineApi, Job
+from livepeer_builder import ActorContext, EngineApi, Job, job_cursor
 
 
 class EngineChanges:
-    """The fixture's port onto the engine: ``jobs.list_jobs``, deduped by job id, cursor in the ledger."""
+    """The fixture's port onto the engine: every job ``jobs.list_jobs`` holds, page by page."""
 
     def __init__(
         self,
         engine: EngineApi,
-        ledger: Ledger,
+        page_size: int = 50,
     ) -> None:
         self._engine = engine
-        self._ledger = ledger
+        self._page_size = page_size
 
     async def pull(self, actor: ActorContext) -> tuple[Job, ...]:
-        listed = await self._engine.jobs.list_jobs(actor, limit=50)
-        fresh = [job for job in listed if self._ledger.mark_seen(str(job.id))]
-        return tuple(fresh)
+        # shortcut: reads the whole list on every poll; the events feed (ISS-46) sends only what changed.
+        jobs: list[Job] = []
+        cursor: str | None = None
+        while True:
+            page = await self._engine.jobs.list_jobs(actor, limit=self._page_size, cursor=cursor)
+            jobs.extend(page)
+            if len(page) < self._page_size:
+                return tuple(jobs)
+            cursor = job_cursor(page[-1].id)

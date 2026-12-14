@@ -1,25 +1,68 @@
 """Orders, invoices, repeat handling and polled changes, through the public engine only."""
 
 import ast
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from commerce_example import InvoiceLine, Shop, invoice_routes
+from commerce_example import EngineChanges, InvoiceLine, Shop, invoice_routes
+from commerce_example.app import _line
 from embedded_example import SECRET, SignedSsoHeaderAuthenticator, sign
 
-from livepeer_builder import ActorContext, AllotRequest, EngineSupply, Money, Operation
+from livepeer_builder import (
+    ActorContext,
+    AllotRequest,
+    AttemptCost,
+    EngineSupply,
+    Fees,
+    JobCost,
+    Money,
+    Operation,
+)
 from livepeer_builder.http import create_app
 from livepeer_builder.testing import FakeAllocationManager, ScriptedTransport, make_engine
 
-BUYER = ActorContext(
-    actor_id="alice",
-    tenant_id="acme",
-    permissions=frozenset(
-        {Operation.JOBS_RUN, Operation.JOBS_READ, Operation.COSTS_READ, Operation.DISCOVER}
-    ),
-)
+PERMISSIONS = frozenset({Operation.JOBS_RUN, Operation.JOBS_READ, Operation.COSTS_READ, Operation.DISCOVER})
+BUYER = ActorContext(actor_id="alice", tenant_id="acme", permissions=PERMISSIONS)
+OTHER = ActorContext(actor_id="bob", tenant_id="acme", permissions=PERMISSIONS)
+PRICED = Fees(fee_eth=Decimal("0.001"), fee_usd=Decimal("0.02"), row_count=1)
+UNPRICED = Fees(fee_eth=Decimal("0.001"), fee_usd=None, row_count=1)
+
+
+def _cost(*classes: str, billable: Fees = PRICED, status: str = "observed") -> JobCost:
+    attempts = tuple(
+        AttemptCost(attempt_number=number, cost_class=cost_class, fees=PRICED)
+        for number, cost_class in enumerate(classes, start=1)
+    )
+    now = datetime(2026, 12, 14, tzinfo=UTC)
+    return JobCost(
+        job_id=uuid4(),
+        status=status,
+        fees=PRICED,
+        attempts=attempts,
+        first_observed_at=now,
+        updated_at=now,
+        billable=billable,
+    )
+
+
+class SettledCosts:
+    """Stands in for ``engine.costs.for_job`` once usage has arrived: every job's cost is final. It counts
+    the reads, and raises once for a job named in ``fail``."""
+
+    def __init__(self, fail: set[UUID] | None = None) -> None:
+        self.reads = 0
+        self.fail = fail or set()
+
+    async def for_job(self, actor: ActorContext, job_id: UUID) -> JobCost:
+        self.reads += 1
+        if job_id in self.fail:
+            self.fail.discard(job_id)
+            raise RuntimeError("cost read failed")
+        return _cost("delivered")
 
 
 def _supply(transport: ScriptedTransport) -> EngineSupply:
@@ -36,15 +79,16 @@ def _supply(transport: ScriptedTransport) -> EngineSupply:
 
 async def _allot(engine: object) -> None:
     admin = ActorContext(actor_id="ops", credential_kind="clearinghouse_admin")
-    await engine.payments.allot(  # type: ignore[attr-defined]
-        admin,
-        AllotRequest(
-            operation_ref="allot:acme:alice",
-            tenant_id="acme",
-            actor_id="alice",
-            amount=Money(amount=Decimal(5), currency="USD"),
-        ),
-    )
+    for actor_id in ("alice", "bob"):
+        await engine.payments.allot(  # type: ignore[attr-defined]
+            admin,
+            AllotRequest(
+                operation_ref=f"allot:acme:{actor_id}",
+                tenant_id="acme",
+                actor_id=actor_id,
+                amount=Money(amount=Decimal(5), currency="USD"),
+            ),
+        )
 
 
 @pytest.fixture
@@ -78,22 +122,76 @@ async def test_a_pending_cost_stays_pending_on_the_invoice(shop) -> None:  # typ
     assert line.cost_class == "pending"
 
 
-async def test_changes_applied_twice_change_nothing_and_the_cursor_survives_restart(
-    shop, tmp_path: Path
+async def test_a_pending_invoice_settles_on_a_later_poll_and_is_then_never_read_again(
+    shop, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:  # type: ignore[no-untyped-def]
     opened, transport, engine = shop
     transport.steps = [ScriptedTransport.ok(), ScriptedTransport.ok()]
     await opened.place_order(BUYER, "1003")
     await opened.place_order(BUYER, "1004")
+    assert await opened.apply_changes(BUYER) == 2  # still pending: read again on every poll
+    assert opened.invoice("alice", "1003").pending  # type: ignore[union-attr]
+    settled = SettledCosts()
+    monkeypatch.setattr(engine.costs, "for_job", settled.for_job)
     assert await opened.apply_changes(BUYER) == 2
-    assert opened.ledger.invoice_count() == 2
+    line = opened.invoice("alice", "1003")
+    assert line is not None and not line.pending
+    assert (line.network, line.cost_class) == (Decimal("0.02"), "delivered")
     assert await opened.apply_changes(BUYER) == 0
-    cursor = opened.ledger.cursor()
     restarted = Shop(engine, tmp_path / "commerce.db")
-    assert restarted.ledger.cursor() == cursor
-    assert await restarted.apply_changes(BUYER) == 0
+    assert await restarted.apply_changes(BUYER) == 0  # the settled lines are in the file
     assert restarted.ledger.invoice_count() == 2
+    assert settled.reads == 2
     restarted.ledger.close()
+
+
+async def test_a_failed_refresh_is_read_again_on_the_next_poll(shop, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    opened, transport, engine = shop
+    transport.steps = [ScriptedTransport.ok(), ScriptedTransport.ok()]
+    await opened.place_order(BUYER, "1006")
+    failing = await opened.place_order(BUYER, "1007")
+    monkeypatch.setattr(engine.costs, "for_job", SettledCosts(fail={failing}).for_job)
+    with pytest.raises(RuntimeError):
+        await opened.apply_changes(BUYER)
+    assert await opened.apply_changes(BUYER) >= 1
+    assert not opened.invoice("alice", "1007").pending  # type: ignore[union-attr]
+
+
+async def test_changes_reach_jobs_past_the_first_page(shop) -> None:  # type: ignore[no-untyped-def]
+    opened, transport, _engine = shop
+    opened.changes = EngineChanges(_engine, page_size=2)
+    transport.steps = [ScriptedTransport.ok() for _ in range(5)]
+    placed = {await opened.place_order(BUYER, f"20{n}") for n in range(5)}
+    assert {job.id for job in await opened.changes.pull(BUYER)} == placed
+    assert await opened.apply_changes(BUYER) == 5
+
+
+async def test_two_actors_with_one_order_id_keep_their_own_orders(shop) -> None:  # type: ignore[no-untyped-def]
+    opened, transport, _engine = shop
+    transport.steps = [ScriptedTransport.ok(), ScriptedTransport.ok()]
+    alices = await opened.place_order(BUYER, "1001")
+    bobs = await opened.place_order(OTHER, "1001")
+    assert alices != bobs
+    assert opened.invoice("alice", "1001") is not None
+    assert opened.invoice("bob", "1001") is not None
+    assert opened.ledger.unsettled_order(str(alices)) == ("alice", "1001")
+    assert opened.ledger.unsettled_order(str(bobs)) == ("bob", "1001")
+
+
+def test_a_final_cost_with_no_usd_price_stays_pending() -> None:
+    line = _line("1", "alice", _cost("delivered", billable=UNPRICED))
+    assert line.pending
+    assert line.network is None
+    assert line.cost_class == "pending"
+
+
+def test_a_failed_over_job_is_billed_as_delivered() -> None:
+    line = _line("1", "alice", _cost("failed_after_payment", "delivered"))
+    assert (line.cost_class, line.network, line.pending) == ("delivered", Decimal("0.02"), False)
+    assert _line("1", "alice", _cost("delivered", "uncertain")).cost_class == "delivered"
+    assert (
+        _line("1", "alice", _cost("uncertain", "failed_after_payment")).cost_class == "failed_after_payment"
+    )
 
 
 async def test_the_invoice_route_requires_a_credential(shop) -> None:  # type: ignore[no-untyped-def]
@@ -116,7 +214,7 @@ async def test_the_invoice_route_requires_a_credential(shop) -> None:  # type: i
     assert found.json()["network"] is None
 
 
-def test_a_pending_line_cannot_store_zero() -> None:
+def test_a_pending_line_cannot_store_zero_and_a_final_one_needs_an_amount() -> None:
     with pytest.raises(ValueError, match="pending"):
         InvoiceLine(
             order_id="1",
@@ -125,6 +223,15 @@ def test_a_pending_line_cannot_store_zero() -> None:
             network=Decimal(0),
             cost_class="pending",
             pending=True,
+        )
+    with pytest.raises(ValueError, match="final"):
+        InvoiceLine(
+            order_id="1",
+            actor_id="alice",
+            retail=Decimal("1.50"),
+            network=None,
+            cost_class="delivered",
+            pending=False,
         )
 
 

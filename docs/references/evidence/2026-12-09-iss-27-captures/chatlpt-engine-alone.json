@@ -1,0 +1,158 @@
+{
+  "app": "live/voice-agent",
+  "events": {
+    "session.created": 1,
+    "conversation.item.created": 4,
+    "response.created": 2,
+    "response.output_item.added": 2,
+    "response.content_part.added": 2,
+    "response.audio_transcript.delta": 5,
+    "response.audio.delta": 23,
+    "response.audio.done": 2,
+    "response.audio_transcript.done": 2,
+    "response.content_part.done": 2,
+    "response.output_item.done": 2,
+    "response.done": 2,
+    "input_audio_buffer.speech_started": 1,
+    "input_audio_buffer.speech_stopped": 1,
+    "input_audio_buffer.committed": 1,
+    "conversation.item.input_audio_transcription.completed": 1
+  },
+  "timings_s": {
+    "open": 0.36,
+    "mint_to_socket": 0.101,
+    "turn1_first_audio": 2.839,
+    "turn2_first_audio_after_speech_end": 1.384,
+    "held": 45.0,
+    "close": 0.162,
+    "total": 89.122
+  },
+  "offering": [
+    {
+      "url": "<orchestrator>",
+      "mode": "persistent",
+      "price_info": {
+        "price": "181493",
+        "price_usd": "2.77777777777777777777777778E-10",
+        "currency": "wei",
+        "unit": "seconds"
+      },
+      "metadata": "{\"protocol\":\"openai-realtime-webrtc\",\"transports\":[\"webrtc\",\"websocket\"],\"inputs\":[\"audio\",\"text\"],\"outputs\":[\"audio\",\"text\"],\"llm\":\"Qwen4-35B-A3B\",\"stt\":\"large-v3-turbo\",\"tts\":\"Qwen3-TTS-12Hz-1.7B-CustomVoice\",\"surfaces\":[\"session\",\"realtime\",\"status\"],\"keepalive\":\"/healthz\"}"
+    }
+  ],
+  "session": {
+    "id": "1749ab73-9b92-4477-aa4d-bae3fe0197fd",
+    "state": "open",
+    "keepalive_path": "/healthz",
+    "relay": "verbatim"
+  },
+  "runner_status": {
+    "voices": [
+      "alloy",
+      "serena"
+    ],
+    "engines": {
+      "stt": "large-v3-turbo",
+      "llm": "Qwen4-35B-A3B",
+      "tts": "Qwen3-TTS-12Hz-1.7B-CustomVoice"
+    },
+    "capacity": 1,
+    "transports": [
+      "webrtc",
+      "websocket"
+    ]
+  },
+  "mint_status": 200,
+  "session_config": {
+    "voice": "serena",
+    "modalities": [
+      "audio",
+      "text"
+    ],
+    "input_audio_format": "pcm16",
+    "output_audio_format": "pcm16",
+    "turn_detection": {
+      "type": "server_vad",
+      "threshold": 0.5,
+      "prefix_padding_ms": 300,
+      "silence_duration_ms": 500,
+      "create_response": true,
+      "interrupt_response": true
+    },
+    "model": "Qwen4-35B-A3B"
+  },
+  "subprotocol": "realtime",
+  "turn1_audio_s": 1.84,
+  "turn2_audio_s": 2.48,
+  "transcripts": {
+    "assistant_0": "What is the capital of France?",
+    "user_heard": "What is the capital of France?",
+    "assistant_2": "Paris is the capital of France."
+  },
+  "held_session_state": "open",
+  "socket_close_code": 1006,
+  "socket_ending": "closed",
+  "closed": {
+    "state": "closed",
+    "ending": "closed"
+  },
+  "job": {
+    "state": "succeeded",
+    "mode": "session",
+    "attempts": [
+      {
+        "number": 1,
+        "outcome": "succeeded",
+        "allocation_id": "AaJYcq\u2026",
+        "orchestrator": "<orchestrator>",
+        "sessions": [
+          "hmac-sha256:c560c7575c351a99ebb90976ea3196c6"
+        ]
+      }
+    ]
+  },
+  "cost": {
+    "job_id": "1749ab73-9b92-4477-aa4d-bae3fe0197fd",
+    "status": "observed",
+    "fees": {
+      "fee_eth": "2.540902E-12",
+      "fee_usd": "3.841390209E-9",
+      "row_count": 2
+    },
+    "attempts": [
+      {
+        "attempt_number": 1,
+        "cost_class": "delivered",
+        "fees": {
+          "fee_eth": "2.540902E-12",
+          "fee_usd": "3.841390209E-9",
+          "row_count": 2
+        }
+      }
+    ],
+    "first_observed_at": "2026-12-09T16:32:33.142934Z",
+    "updated_at": "2026-12-09T16:32:33.142936Z",
+    "billable": {
+      "fee_eth": "2.540902E-12",
+      "fee_usd": "3.841390209E-9",
+      "row_count": 2
+    }
+  },
+  "allowance": {
+    "allocation_id": "AaJYcq\u2026",
+    "status": "active",
+    "granted": {
+      "amount": "0.25",
+      "currency": "USD"
+    },
+    "spent": {
+      "amount": "0.079939907402735734",
+      "currency": "USD"
+    },
+    "available": {
+      "amount": "0.170060092597264266",
+      "currency": "USD"
+    }
+  },
+  "about": "ISS-27 engine alone: sessions.open, forward(POST /session), connect(GET /realtime), a text turn and a spoken turn, 45 s held silent, close; ChatLPT's engine construction, ChatLPT stopped"
+}

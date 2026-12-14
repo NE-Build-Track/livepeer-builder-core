@@ -67,10 +67,10 @@ jobs:
   publish:
     name: publish to PyPI (Trusted Publishing)
     needs: build
-    # T1: pyproject.toml carries a direct git reference (livepeer-gateway @ git+…), and PyPI
-    # refuses direct-URL deps in Requires-Dist, so every upload would fail until the upstream
-    # SDK release lands (livepeer/livepeer-python-gateway#98). Flip the repo variable
-    # PYPI_PUBLISH_ENABLED=true only after that switch; until then tags build but do not publish.
+    # Publishing is opt-in: tags build and verify, but upload only once the repo variable
+    # PYPI_PUBLISH_ENABLED is "true". Set it after registering this workflow as the PyPI trusted
+    # publisher (see the header). Requires-Dist has no direct-URL dependency since the SDK moved to
+    # PyPI (livepeer-gateway>=1.1.0, tech debt T1 closed), so PyPI accepts the upload.
     if: vars.PYPI_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment:

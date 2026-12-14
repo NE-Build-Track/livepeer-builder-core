@@ -564,6 +564,43 @@ def test_a_new_tag_behind_the_pin_does_not_reopen_a_dismissed_tracker() -> None:
     assert github.issues[0]["state"] == "open"
 
 
+def test_a_new_tag_behind_a_sha_pin_does_not_reopen_a_dismissed_tracker() -> None:
+    """Node and Batteries: a newer tag still behind the pinned SHA is left out of the fingerprint."""
+    github = FakeGitHub()
+    pin = _pin("node", "7fafb26d98e8d767645896ca5b585e8b33e89ee7")
+    head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    _wired(
+        github,
+        pin.upstream.repo,
+        pin.sha,
+        head=head,
+        ahead=2,
+        release_tag="v1.0.12",
+        release_sha="44df06157fcdb864e37d971e8caba86b2a7dc92e",
+        release_ahead=0,
+        release_behind=12,
+    )
+    report = CHECK["probe"](github, pin)
+    assert report.has_update  # main is ahead of the pin
+    assert "44df061" not in report.fingerprint
+    repo = "owner/project"
+    assert CHECK["notify"](github, repo, [report]) == ["opened #1 for livepeer/node"]
+    github.issues[0]["state"] = "closed"
+    retagged = replace(
+        report,
+        release=replace(
+            report.release,
+            sha="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            label="v1.0.13",
+            ahead=0,
+            behind=20,
+        ),
+    )
+    assert retagged.fingerprint == report.fingerprint
+    assert CHECK["notify"](github, repo, [retagged]) == ["unchanged #1 for livepeer/node"]
+    assert github.issues[0]["state"] == "closed"
+
+
 def test_release_only_notification_links_to_its_commits() -> None:
     github = FakeGitHub()
     pin = _pin("node", "1111111")

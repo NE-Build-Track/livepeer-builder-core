@@ -1,0 +1,28 @@
+{
+  "about": "When a hung-up voice session's slot shows free: the orchestrator's own /discovery and livepeer-discovery's, polled every second, around a ChatLPT call hung up at 16:24:11.120 UTC (engine 'sessions.ended'). Discovery then refreshed every 30 s; the engine's own 15 s refresh comes after it. Changes only.",
+  "date": "2026-12-09",
+  "session_ended_at": "16:24:11.120",
+  "changes": [
+    {
+      "seen_at": "16:23:39",
+      "orchestrator_capacity_used": 1,
+      "orchestrator_observed_at": "16:23:39",
+      "discovery_capacity_used": 1,
+      "discovery_observed_at": "16:23:29"
+    },
+    {
+      "seen_at": "16:24:11",
+      "orchestrator_capacity_used": 0,
+      "orchestrator_observed_at": "16:24:11",
+      "discovery_capacity_used": 1,
+      "discovery_observed_at": "16:23:59"
+    },
+    {
+      "seen_at": "16:24:29",
+      "orchestrator_capacity_used": 0,
+      "orchestrator_observed_at": "16:24:29",
+      "discovery_capacity_used": 0,
+      "discovery_observed_at": "16:24:29"
+    }
+  ]
+}

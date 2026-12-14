@@ -28,6 +28,7 @@ from livepeer_builder.testing import FakeAllocationManager, ScriptedTransport, m
 PERMISSIONS = frozenset({Operation.JOBS_RUN, Operation.JOBS_READ, Operation.COSTS_READ, Operation.DISCOVER})
 BUYER = ActorContext(actor_id="alice", tenant_id="acme", permissions=PERMISSIONS)
 OTHER = ActorContext(actor_id="bob", tenant_id="acme", permissions=PERMISSIONS)
+ELSEWHERE = ActorContext(actor_id="alice", tenant_id="globex", permissions=PERMISSIONS)
 PRICED = Fees(fee_eth=Decimal("0.001"), fee_usd=Decimal("0.02"), row_count=1)
 UNPRICED = Fees(fee_eth=Decimal("0.001"), fee_usd=None, row_count=1)
 
@@ -68,6 +69,7 @@ class SettledCosts:
 def _supply(transport: ScriptedTransport) -> EngineSupply:
     manager = FakeAllocationManager()
     manager.add_grant("acme")
+    manager.add_grant("globex")
     return EngineSupply(
         transport=transport,
         allocation_manager=manager,
@@ -77,14 +79,23 @@ def _supply(transport: ScriptedTransport) -> EngineSupply:
     )
 
 
+def _sso(actor_id: str, tenant_id: str) -> dict[str, str]:
+    return {
+        "x-sso-user": actor_id,
+        "x-sso-tenant": tenant_id,
+        "x-sso-team": "red",
+        "x-sso-signature": sign(SECRET, actor_id, tenant_id, "red"),
+    }
+
+
 async def _allot(engine: object) -> None:
     admin = ActorContext(actor_id="ops", credential_kind="clearinghouse_admin")
-    for actor_id in ("alice", "bob"):
+    for tenant_id, actor_id in (("acme", "alice"), ("acme", "bob"), ("globex", "alice")):
         await engine.payments.allot(  # type: ignore[attr-defined]
             admin,
             AllotRequest(
-                operation_ref=f"allot:acme:{actor_id}",
-                tenant_id="acme",
+                operation_ref=f"allot:{tenant_id}:{actor_id}",
+                tenant_id=tenant_id,
                 actor_id=actor_id,
                 amount=Money(amount=Decimal(5), currency="USD"),
             ),
@@ -114,7 +125,7 @@ async def test_a_pending_cost_stays_pending_on_the_invoice(shop) -> None:  # typ
     opened, transport, _engine = shop
     transport.steps = [ScriptedTransport.ok()]
     await opened.place_order(BUYER, "1002")
-    line = opened.invoice("alice", "1002")
+    line = opened.invoice(BUYER, "1002")
     assert line is not None
     assert line.retail == Decimal("1.50")
     assert line.pending
@@ -130,11 +141,11 @@ async def test_a_pending_invoice_settles_on_a_later_poll_and_is_then_never_read_
     await opened.place_order(BUYER, "1003")
     await opened.place_order(BUYER, "1004")
     assert await opened.apply_changes(BUYER) == 2  # still pending: read again on every poll
-    assert opened.invoice("alice", "1003").pending  # type: ignore[union-attr]
+    assert opened.invoice(BUYER, "1003").pending  # type: ignore[union-attr]
     settled = SettledCosts()
     monkeypatch.setattr(engine.costs, "for_job", settled.for_job)
     assert await opened.apply_changes(BUYER) == 2
-    line = opened.invoice("alice", "1003")
+    line = opened.invoice(BUYER, "1003")
     assert line is not None and not line.pending
     assert (line.network, line.cost_class) == (Decimal("0.02"), "delivered")
     assert await opened.apply_changes(BUYER) == 0
@@ -154,7 +165,7 @@ async def test_a_failed_refresh_is_read_again_on_the_next_poll(shop, monkeypatch
     with pytest.raises(RuntimeError):
         await opened.apply_changes(BUYER)
     assert await opened.apply_changes(BUYER) >= 1
-    assert not opened.invoice("alice", "1007").pending  # type: ignore[union-attr]
+    assert not opened.invoice(BUYER, "1007").pending  # type: ignore[union-attr]
 
 
 async def test_changes_reach_jobs_past_the_first_page(shop) -> None:  # type: ignore[no-untyped-def]
@@ -172,25 +183,45 @@ async def test_two_actors_with_one_order_id_keep_their_own_orders(shop) -> None:
     alices = await opened.place_order(BUYER, "1001")
     bobs = await opened.place_order(OTHER, "1001")
     assert alices != bobs
-    assert opened.invoice("alice", "1001") is not None
-    assert opened.invoice("bob", "1001") is not None
-    assert opened.ledger.unsettled_order(str(alices)) == ("alice", "1001")
-    assert opened.ledger.unsettled_order(str(bobs)) == ("bob", "1001")
+    assert opened.invoice(BUYER, "1001") is not None
+    assert opened.invoice(OTHER, "1001") is not None
+    assert opened.ledger.unsettled_order(str(alices)) == ("acme", "alice", "1001")
+    assert opened.ledger.unsettled_order(str(bobs)) == ("acme", "bob", "1001")
+
+
+async def test_one_user_id_in_two_tenants_keeps_its_own_orders_and_invoices(shop) -> None:  # type: ignore[no-untyped-def]
+    opened, transport, engine = shop
+    transport.steps = [ScriptedTransport.ok() for _ in range(3)]
+    acme = await opened.place_order(BUYER, "1001")
+    globex = await opened.place_order(ELSEWHERE, "1001")
+    await opened.place_order(ELSEWHERE, "1008")
+    assert acme != globex
+    assert opened.ledger.unsettled_order(str(acme)) == ("acme", "alice", "1001")
+    assert opened.ledger.unsettled_order(str(globex)) == ("globex", "alice", "1001")
+    assert opened.ledger.invoice_count() == 3
+    app = create_app(engine, manage_lifecycle=False)
+    invoice_routes(opened)(app, engine)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
+        own = await client.get("/v1/corp/invoice/1001", headers=_sso("alice", "acme"))
+        theirs = await client.get("/v1/corp/invoice/1008", headers=_sso("alice", "acme"))
+    assert (own.status_code, own.json()["tenant_id"]) == (200, "acme")
+    assert theirs.status_code == 404
 
 
 def test_a_final_cost_with_no_usd_price_stays_pending() -> None:
-    line = _line("1", "alice", _cost("delivered", billable=UNPRICED))
+    line = _line("acme", "alice", "1", _cost("delivered", billable=UNPRICED))
     assert line.pending
     assert line.network is None
     assert line.cost_class == "pending"
 
 
 def test_a_failed_over_job_is_billed_as_delivered() -> None:
-    line = _line("1", "alice", _cost("failed_after_payment", "delivered"))
+    line = _line("acme", "alice", "1", _cost("failed_after_payment", "delivered"))
     assert (line.cost_class, line.network, line.pending) == ("delivered", Decimal("0.02"), False)
-    assert _line("1", "alice", _cost("delivered", "uncertain")).cost_class == "delivered"
+    assert _line("acme", "alice", "1", _cost("delivered", "uncertain")).cost_class == "delivered"
     assert (
-        _line("1", "alice", _cost("uncertain", "failed_after_payment")).cost_class == "failed_after_payment"
+        _line("acme", "alice", "1", _cost("uncertain", "failed_after_payment")).cost_class
+        == "failed_after_payment"
     )
 
 
@@ -200,12 +231,7 @@ async def test_the_invoice_route_requires_a_credential(shop) -> None:  # type: i
     await opened.place_order(BUYER, "1005")
     app = create_app(engine, manage_lifecycle=False)
     invoice_routes(opened)(app, engine)
-    headers = {
-        "x-sso-user": "alice",
-        "x-sso-tenant": "acme",
-        "x-sso-team": "red",
-        "x-sso-signature": sign(SECRET, "alice", "acme", "red"),
-    }
+    headers = _sso("alice", "acme")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
         assert (await client.get("/v1/corp/invoice/1005")).status_code == 401
         found = await client.get("/v1/corp/invoice/1005", headers=headers)
@@ -217,6 +243,7 @@ async def test_the_invoice_route_requires_a_credential(shop) -> None:  # type: i
 def test_a_pending_line_cannot_store_zero_and_a_final_one_needs_an_amount() -> None:
     with pytest.raises(ValueError, match="pending"):
         InvoiceLine(
+            tenant_id="acme",
             order_id="1",
             actor_id="alice",
             retail=Decimal("1.50"),
@@ -226,6 +253,7 @@ def test_a_pending_line_cannot_store_zero_and_a_final_one_needs_an_amount() -> N
         )
     with pytest.raises(ValueError, match="final"):
         InvoiceLine(
+            tenant_id="acme",
             order_id="1",
             actor_id="alice",
             retail=Decimal("1.50"),

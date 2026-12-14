@@ -1,0 +1,64 @@
+{
+  "ran_at": "2026-12-09T22:11:00Z/2026-12-09T22:22:00Z",
+  "host": "Claude Code 2.1.340",
+  "engine": "releases/m4 at 2e39aa85 plus the Keycloak overlay",
+  "endpoint": "http://localhost:8080/mcp",
+  "issuer": "http://localhost:8190/realms/livepeer",
+  "app": "text-to-image",
+  "tenant": "<dev-grant>",
+  "sessions": [
+    {
+      "credential": "lpk actor key",
+      "actor_id": "iss30-a",
+      "whoami_kind": "actor",
+      "jobs": [
+        {
+          "id": "1ce56cee-3514-4587-8113-a759213c349b",
+          "operation_ref": "iss30-a-image",
+          "state": "failed",
+          "failure_kind": "runner_rejected",
+          "status_code": 400,
+          "payment_sent": true,
+          "cost_status": "observed",
+          "fee_usd": "0.020002339115327963"
+        },
+        {
+          "id": "2ee63c21-753c-4aeb-902c-da7746d427fa",
+          "operation_ref": "iss30-a-image-2",
+          "state": "succeeded",
+          "status_code": 200,
+          "cost_status": "observed",
+          "fee_usd": "0.020002339115327963"
+        }
+      ],
+      "allocation_spent_usd": "0.040004678230655926",
+      "allocation_granted_usd": "0.05"
+    },
+    {
+      "credential": "oauth",
+      "client_id": "claude-code",
+      "actor_id": "3c446b40-7123-45f1-bbdd-482f8025d1d5",
+      "whoami_kind": "actor",
+      "jobs": [
+        {
+          "operation_ref": "iss30-b-image",
+          "state": "failed",
+          "failure_kind": "runner_rejected",
+          "status_code": 400,
+          "payment_sent": true
+        },
+        {
+          "id": "3f8ac61f-74c0-4472-af82-38625b1bde66",
+          "operation_ref": "iss30-b-image-2",
+          "state": "succeeded",
+          "status_code": 200,
+          "size_bytes": 452551,
+          "payment_sent": true,
+          "cost_status": "observed",
+          "fee_usd": "0.020002339115327963"
+        }
+      ],
+      "allocation_granted_usd": "0.05"
+    }
+  ]
+}

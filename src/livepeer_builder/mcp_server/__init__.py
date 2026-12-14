@@ -13,7 +13,15 @@ app's lifespan, leaving it before the engine stops. There is no ``lpb mcp`` comm
 would be a second engine on the same database (engine.md, one engine process per database).
 """
 
-from livepeer_builder.mcp_server.app import McpEndpoint, create_mcp_endpoint, create_mcp_server
-from livepeer_builder.mcp_server.auth import ACTOR_SCOPE_KEY, McpGate
+from livepeer_builder.mcp_server.app import McpEndpoint, McpTools, create_mcp_endpoint, create_mcp_server
+from livepeer_builder.mcp_server.auth import ACTOR_SCOPE_KEY, McpGate, actor_of
 
-__all__ = ["ACTOR_SCOPE_KEY", "McpEndpoint", "McpGate", "create_mcp_endpoint", "create_mcp_server"]
+__all__ = [
+    "ACTOR_SCOPE_KEY",
+    "McpEndpoint",
+    "McpGate",
+    "McpTools",
+    "actor_of",
+    "create_mcp_endpoint",
+    "create_mcp_server",
+]

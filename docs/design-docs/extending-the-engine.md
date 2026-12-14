@@ -9,8 +9,9 @@ core release and swaps in its own, richer implementations through
 - [generated/interfaces.md](../generated/interfaces.md): every interface, its methods and its default implementations;
 - [generated/contracts.md](../generated/contracts.md): the core data contracts that cross every interface.
 
-**Runnable examples:** `tests/unit/test_extension_examples.py` implements every enterprise variant
-shown below, wires it into a real engine, and proves the behavior in CI.
+**Runnable examples:** `examples/embedded` implements every enterprise variant
+shown below, wires it into a real engine, and proves the behavior in CI. `examples/service` is the
+engine server, and `examples/commerce` is the mock-commerce fixture.
 
 ## What you can replace
 
@@ -162,7 +163,7 @@ carries every caller, so it must grant admin permissions to operators.
 
 ## Wiring it
 
-<!-- example: tests/unit/test_extension_examples.py#wiring -->
+<!-- example: examples/embedded/embedded_example/extensions.py#wiring -->
 ```python
 def enterprise_supply() -> EngineSupply:
     """Replace: parts that substitute a default outright, or that other parts depend on."""
@@ -183,7 +184,7 @@ def enterprise_decorations(parts: EngineParts) -> EngineParts:
 ```
 
 This block is the tested example: `scripts/check_docs.py` fails if it drifts from the region in
-`tests/unit/test_extension_examples.py`. Then:
+`examples/embedded/embedded_example/extensions.py`. Then:
 
 ```python
 settings = EngineSettings.from_env()
@@ -242,10 +243,14 @@ another. The mark that puts the check on a route, `@engine_routes`, is the engin
 your routes: it reaches a route added with `@app.get` inside the marked function, and not one added
 through an `APIRouter` and `include_router`, as `corp_routes` below adds its route.
 
-<!-- example: tests/unit/test_service_mode_example.py#service-mode -->
+<!-- example: examples/service/service_example/app.py#service-mode -->
 ```python
 def corp_supply() -> EngineSupply:
-    return EngineSupply(authenticators=(SignedSsoHeaderAuthenticator(SECRET),))
+    """SSO is the only credential. ``api_keys=None`` removes the key routes and accepts no ``lpk_`` key."""
+    return EngineSupply(
+        authenticators=(SignedSsoHeaderAuthenticator(SECRET),),
+        api_keys=None,
+    )
 
 
 def corp_decorations(parts: EngineParts) -> EngineParts:
@@ -337,7 +342,7 @@ path, or one version of the secret, in each reference
   returns one tenant's rows, by `grant_of`, a map from an allocation to its grant) and
   `MemorySecretStore`.
 - **Wire it** into `BuilderEngine.create(settings, supply=EngineSupply(...))` with an in-memory SQLite
-  store, as `tests/unit/test_extension_examples.py` does.
+  store, as `examples/embedded` does.
 - **A replacement store** must pass `tests/store/test_contract.py` and `test_durability.py`.
 
 ## What's coming

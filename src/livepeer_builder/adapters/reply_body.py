@@ -10,9 +10,8 @@ whole: ``answer_text`` reads the part of it the engine uses and stops there.
 """
 
 import hashlib
-import json
 from collections.abc import AsyncIterable
-from typing import Any, NamedTuple, Protocol
+from typing import NamedTuple, Protocol
 
 from livepeer_builder.utils import BODY_LIMIT
 
@@ -112,14 +111,3 @@ def bytes_holding(characters: int) -> int:
     ``body.decode(errors="replace")[:n]`` for every body: a character the cut divides comes after the
     first ``n``."""
     return 4 * characters
-
-
-def json_object(body: bytes, content_type: str) -> dict[str, Any] | None:
-    mime = content_type.split(";", 1)[0].strip().lower()
-    if not (mime.endswith("/json") or mime.endswith("+json")):
-        return None
-    try:
-        data = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    return data if isinstance(data, dict) else None

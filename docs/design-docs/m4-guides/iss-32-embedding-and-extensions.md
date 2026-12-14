@@ -131,8 +131,9 @@ through the facade or REST:
   `GET /v1/jobs` and each job's `GET /v1/jobs/{id}/cost`, then continue from the 410's `resume_after`
   ([iss-46-events-feed.md](iss-46-events-feed.md#reading)). It accepts `job.finished` or
   `cost.corrected` for a job it never saw created. Until ISS-46 lands, the same consumer polls
-  `GET /v1/jobs?before=` (ISS-29) behind one `EngineChanges` port of the fixture's own, so the switch
-  is one adapter (Q4).
+  every page of `GET /v1/jobs` (ISS-29) behind one `EngineChanges` port of the fixture's own, so the
+  switch is one adapter (Q4). It pages with the engine cursor, not `before=`: `before=` is strict on
+  `created_at`, so jobs sharing a timestamp across a page edge would be skipped.
 - **Additional endpoint.** `GET /v1/corp/invoice/{order}` added with `extend` on the engine's service,
   authenticated by `actor_dependency`; the MCP tool equivalent arrives with ISS-30.
 - **Never writes engine tables:** the fixture opens no engine database URL and imports nothing from
@@ -176,25 +177,25 @@ naming `livepeer_builder.services.policy` and `livepeer_builder.adapters.static`
 
 ```text
 Public surface
-[ ] the examples import only the public API (red today, E2)
-[ ] the wheel contains no examples/ and lpb smoke passes without them
-[ ] each example's tests pass in a clean venv with only the wheel installed
+[x] the examples import only the public API (red today, E2)
+[x] the wheel contains no examples/ and lpb smoke passes without them
+[x] each example's tests pass in a clean venv with only the wheel installed
 Enterprise authentication
-[ ] keys off + SSO authenticator: no /v1/admin/keys route, no lpk_ accepted
+[x] keys off + SSO authenticator: no /v1/keys route, no lpk_ accepted
 [-] not built (Q2): Livepeer-Actor on a service key acts as that actor in the key's application
 [-] not built (Q2): Livepeer-Actor on an actor, admin or JWT credential is ignored
 [-] not built (Q2): a service key cannot assert into another application, nor become admin
-[ ] the ISS-29 access sweep passes under SSO and JWT
+[x] the ISS-29 access sweep passes under SSO and JWT
 Commerce fixture
-[ ] an order runs one job whose operation_ref names the order
-[ ] the same order retried reads the existing job; the transport is called once
-[ ] an invoice line shows retail price and observed network cost side by side
-[ ] a pending cost stays pending on the invoice, never 0
-[ ] events applied twice change nothing (dedupe by id); the cursor survives a restart
-[ ] events from /v1/events, with no polling adapter            (Q4, after ISS-46 slice 3)
-[ ] the fixture opens no engine database and imports nothing from livepeer_builder.store
-[ ] the extra endpoint answers 401 without a credential and 200 with one
-[?] the extra MCP tool goes through the same authenticator     (ISS-30)
+[x] an order runs one job whose operation_ref names the order
+[x] the same order retried reads the existing job; the transport is called once
+[x] an invoice line shows retail price and observed network cost side by side
+[x] a pending cost stays pending on the invoice, never 0
+[x] changes applied twice change nothing (a settled invoice is not read again); that survives a restart
+[-] events from /v1/events, with no polling adapter. The fixture polls jobs.list_jobs (D76's fallback); the feed is ISS-46 and has no code
+[x] the fixture opens no engine database and imports nothing from livepeer_builder.store
+[x] the extra endpoint answers 401 without a credential and 200 with one
+[-] the extra MCP tool goes through the same authenticator. The extension is the REST endpoint; the tool hook is built (#269, T55 closed) and tests/unit/test_mcp.py runs a host tool behind the same gate
 Refactors (#25)
 [ ] a bare FastAPI with only the discovery and jobs routers plus install_error_handlers runs a job
 [ ] a failure through that host app is 503 with Retry-After and Livepeer-Job-Id

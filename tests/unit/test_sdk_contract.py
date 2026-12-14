@@ -22,23 +22,29 @@ from livepeer_gateway.remote_signer import (
 
 from livepeer_builder.adapters import reservation, runner_call, runner_price
 
-COPIED_AT = "7dc2a07"
+COPIED_AT = "v1.1.0"
 # The first 16 hex digits of each function's source sha256 at COPIED_AT. When one fails: read the SDK
 # diff, carry what matters into adapters/runner_call.py or adapters/runner_price.py (_runner_payment_type,
 # _pad_runner_price), then update the digest and COPIED_AT.
+#
+# 7dc2a07 -> v1.1.0 (11 December; #96, #97 and the release): call_runner and stop_runner_session gained
+# an optional validate_url (#97) that refuses redirects; the engine pins runner origins itself in
+# PaidRequest.__init__, and its own runner call and session stop already send allow_redirects=False.
+# http._open_request gained refuse_redirects for that path. #96 refreshes the O2R reader, which the
+# engine does not use. Nothing here changes what the engine's copies do.
 COPIED = {
-    "live_runner.call_runner": "393728fff5c1b545",
+    "live_runner.call_runner": "7be05682e3d73ea4",
     "live_runner._parse_runner_payment_challenge": "379451580ba148b3",
     "live_runner._runner_payment_type": "19d390438f197d34",
     "live_runner._pad_runner_price": "6d9b23d21957da77",
     "live_runner._start_funding": "109226506dcb7277",
     "live_runner._stop_funding": "f518f7d17f4b7b83",
     "live_runner._is_json_content_type": "5e8dad829aed9d1f",
-    "http._open_request": "06cfab075d168d82",
+    "http._open_request": "1c30e83a33d5df4b",
     "http._request_parts": "9b572a482cc870b0",
     # adapters/reservation.py reads a reserve answer and stops a session as these two do (ISS-27)
     "selection.reserve_session": "5ef5282fa64ea840",
-    "live_runner.stop_runner_session": "0f7ae551cf503f60",
+    "live_runner.stop_runner_session": "43f7214cccc74ac0",
 }
 _MODULES = {"live_runner": live_runner, "http": http, "selection": selection}
 

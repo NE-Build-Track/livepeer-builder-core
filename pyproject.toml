@@ -86,6 +86,7 @@ ignore = ["S101"]  # assert is how pytest checks
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "S108", "PT018", "E501"]  # fixture tokens, temp paths, compact asserts
+"examples/**" = ["S105", "S106", "S108", "PT018", "E501"]
 "src/livepeer_builder/cli.py" = ["T201"]  # the CLI prints its results
 
 [tool.mypy]
@@ -125,7 +126,8 @@ exclude_also = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["tests"]
+testpaths = ["tests", "examples"]
+pythonpath = ["examples/embedded", "examples/service", "examples/commerce"]
 markers = [
     "postgres: needs LPB_TEST_POSTGRES_URL (CI runs a Postgres service)",
 ]

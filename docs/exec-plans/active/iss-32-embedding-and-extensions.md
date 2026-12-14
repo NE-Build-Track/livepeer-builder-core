@@ -93,6 +93,9 @@ From ISS-32, as amended on 18 November 2026.
 - **9 December 2026, "endpoint/tool".** The additional extension is a REST endpoint through `extend`.
   An enterprise's own MCP tool needs a hook that `mount_mcp` does not offer; that is T55, not part of
   ISS-32's closure. Source: John, for Mike's review.
+- **14 December 2026, the MCP tool hook.** #269 builds it: `tools=` on `mount_mcp` adds the host's
+  tools behind the same gate, and T55 is closed. ISS-32's extension stays the REST endpoint, and the
+  examples ship no tool. Source: John.
 - **9 December 2026, what stays out.** The trusted-backend authenticator stays in M5 (D76 point 2, T7).
   The rest of #25 (`ServerSettings`, the docs generators, a public `install_error_handlers`) is not
   needed by ISS-32's acceptance and closes #25 on its own (D76 point 5). Source: John, for Mike's review.

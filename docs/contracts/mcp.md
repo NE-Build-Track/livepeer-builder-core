@@ -24,8 +24,15 @@ missing. An embedder calls `mount_mcp(app, engine, settings)` (`livepeer_builder
 app, or passes `extend=functools.partial(mount_mcp, settings=settings)` to `serve` or `build_app` with
 `LPB_MCP` off (with it on, they mount MCP themselves, and a second mount of the same path is refused), or
 mounts `create_mcp_endpoint(engine, settings)` itself and runs its `run()` inside the host app's lifespan,
-leaving it before the engine stops. The settings are the engine's: they say where MCP is served and to
-which origins.
+leaving it before the engine stops. `tools=` on `mount_mcp`, `create_mcp_endpoint` and `create_mcp_server`
+adds the host's own tools on that same server, after the engine's. A name the server already has is
+refused when the server is built, and so is an async callback, which would add nothing. Behind the gate of
+`mount_mcp` and `create_mcp_endpoint`, a host tool reads the actor with `actor_of` on the request scope:
+the person who signed in to the client, the same credential the engine's tools see, and a request with no
+credential is 401 before any tool runs. `create_mcp_server` has no gate, so a tool on it, the engine's or
+the host's, has no signed-in actor. The host prices what it sells.
+The engine does not. `lpb serve` passes no `tools`, so a stock server offers the engine's tools only. The
+settings are the engine's: they say where MCP is served and to which origins.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

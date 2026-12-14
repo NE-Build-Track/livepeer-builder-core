@@ -195,7 +195,7 @@ Commerce fixture
 [-] events from /v1/events, with no polling adapter. The fixture polls jobs.list_jobs (D76's fallback); the feed is ISS-46 and has no code
 [x] the fixture opens no engine database and imports nothing from livepeer_builder.store
 [x] the extra endpoint answers 401 without a credential and 200 with one
-[-] the extra MCP tool goes through the same authenticator. The extension is the REST endpoint; the tool hook is T55
+[-] the extra MCP tool goes through the same authenticator. The extension is the REST endpoint; the tool hook is built (#269, T55 closed) and tests/unit/test_mcp.py runs a host tool behind the same gate
 Refactors (#25)
 [ ] a bare FastAPI with only the discovery and jobs routers plus install_error_handlers runs a job
 [ ] a failure through that host app is 503 with Retry-After and Livepeer-Job-Id

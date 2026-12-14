@@ -133,9 +133,14 @@ and the [tech-debt tracker](../../docs/exec-plans/tech-debt-tracker.md).
   namespace and every payment fails `signer_unavailable`. Recreate it: `docker compose up -d
   --force-recreate --no-build signer` (seen live on 30 October,
   [evidence](../../docs/references/evidence/2026-10-30-m3-live-suite.md)).
-- **The signer and discovery containers run as root** (`user: "0:0"`) so the bind-mounted, owner-only
-  secrets stay readable: the signer's, and discovery's `secrets/rpc-url` (its image's own user, uid
-  65532, could not read it and would exit). Clearinghouse runs as its image's own user. This is dev only.
+- **Recreating `discovery` needs `onchain-discovery` recreated.** It runs in discovery's network
+  namespace (`network_mode: service:discovery`), so after discovery is recreated it stays on the old
+  namespace, `http://127.0.0.1:8941` no longer reaches it, and after 6 failed refreshes discovery drops
+  the chain source. Recreate it: `docker compose up -d --force-recreate --no-build onchain-discovery`.
+- **The signer and onchain-discovery containers run as root** (`user: "0:0"`) so the bind-mounted,
+  owner-only secrets stay readable: the signer's, and onchain-discovery's `secrets/rpc-url` (its image's
+  own user, uid 65532, could not read it and would exit). Clearinghouse and discovery read no secret and
+  run as their images' own users. This is dev only.
 - **Stacks created before 19 November 2026** have a `grant-desk` credential without `escrow.read`,
   which the wallet report (`GET /v1/clearinghouse/wallet`, #167) reads Batteries' escrow report with.
   Add it to that credential in `secrets/clearinghouse.toml` and recreate `clearinghouse`; until then

@@ -2,7 +2,8 @@
 
 ISS-30's interoperability evidence (D73 point 7). Claude Code 2.1.340 called the engine's MCP endpoint
 twice between 22:11 and 22:22 UTC: once with an `lpk_` actor key, once signed in through the dev stack's
-Keycloak overlay. Each session called `whoami`, ran one paid job and read its cost.
+Keycloak overlay. Each session called `whoami`, ran `text-to-image` twice, the runner's first paid
+attempt was rejected (HTTP 400) and both attempts were billed, and read its cost.
 
 The engine was `releases/m4` at `2e39aa85` plus the Keycloak overlay in
 [#265](https://github.com/NE-Build-Track/livepeer-builder-core/pull/265), built into the dev stack's
@@ -35,16 +36,23 @@ $0.02 a request.
 
 The runner answers HTTP 400 "Unsupported or invalid input" to the first paid request and draws the same
 request on the next one. Both complete the 402 exchange, so both are charged. That is the runner's
-behavior recorded as ChatLPT's T13, not the engine sending a ticket on the unpaid challenge. The engine
+behavior, recorded as T13 in ChatLPT's own tech-debt tracker (not this repository's T13, the
+manifest-reference debt; ChatLPT's entry sits on the open #12 branch, not its main), and it is the same
+400-then-draw behavior the image paragraph of
+[2026-12-09-iss-27-live-sessions.md](2026-12-09-iss-27-live-sessions.md) records. It is not the engine
+sending a ticket on the unpaid challenge. The engine
 signs only after the 402, and the attempt is already paid before the runner's 400 comes back.
 
 | Session | Actor | First call | Drew the image | Cost of the image | The actor's allocation afterwards |
 | --- | --- | --- | --- | --- | --- |
 | Key | `iss30-a` | `1ce56cee-3514-4587-8113-a759213c349b`, `runner_rejected`, HTTP 400, `payment_sent` true, cost observed $0.020002 | `2ee63c21-753c-4aeb-902c-da7746d427fa`, `succeeded`, HTTP 200 | observed $0.020002 | $0.040005 spent of $0.05 |
-| OAuth | alice's subject | the same 400, operation ref `iss30-b-image` | `3f8ac61f-74c0-4472-af82-38625b1bde66`, `succeeded`, 452,551 bytes, `payment_sent` true | observed $0.020002 | its $0.05 covered the 400 and the image |
+| OAuth | alice's subject | the same 400, operation ref `iss30-b-image`, `payment_sent` true | `3f8ac61f-74c0-4472-af82-38625b1bde66`, `succeeded`, 452,551 bytes, `payment_sent` true | observed $0.020002 | the capture records $0.05 granted and the image's fee; the 400's fee is not recorded |
 
 `get_job_cost` on each successful job returned `observed`, with `fee_usd` `0.020002339115327963` and one
-delivered usage row. The two sessions together spent about $0.08.
+delivered usage row. The capture stores $0.060007 observed across the two sessions: the key session's
+$0.040005 spent of $0.05 and the OAuth session's image fee. The OAuth session's 400 was billed too
+(`payment_sent` true), but the capture records no job id, `cost_status` or `fee_usd` for it and no
+`allocation_spent_usd` for that session, so its fee and the true total are not shown here.
 
 ## What the sign-in showed
 

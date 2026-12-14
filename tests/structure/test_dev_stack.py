@@ -78,13 +78,20 @@ def _service(compose: str, name: str) -> str:
 
 
 def test_a_service_that_reads_an_owner_only_secret_runs_as_root() -> None:
-    """``secrets/`` is owner-only on the host (init-secrets.py writes mode 0600), and the signer and
-    onchain-discovery images run as their own users, which could not read it."""
-    compose = (STACK / "compose.yaml").read_text()
-    for name in ("signer", "onchain-discovery"):
-        block = _service(compose, name)
-        assert "/run/secrets" in block, f"{name} reads no secret; this check is stale"
-        assert 'user: "0:0"' in block, f"{name} cannot read its owner-only secret"
+    """``secrets/`` is owner-only on the host (init-secrets.py writes mode 0600), and the signer's image
+    runs as its own user, which could not read it."""
+    block = _service((STACK / "compose.yaml").read_text(), "signer")
+    assert "/run/secrets" in block, "the signer reads no secret; this check is stale"
+    assert 'user: "0:0"' in block, "the signer cannot read its owner-only secret"
+
+
+def test_onchain_discoverys_rpc_url_comes_from_env_not_the_command_line() -> None:
+    """The RPC URL carries a provider key. onchain-discovery reads it from its environment, interpolated
+    from .env, never from an argument, which the process list and compose.yaml would show."""
+    block = _service((STACK / "compose.yaml").read_text(), "onchain-discovery")
+    assert "LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL: ${LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL" in block
+    assert "--rpc-url" not in block, "onchain-discovery takes the RPC URL as an argument"
+    assert "LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL=" in (STACK / ".env.example").read_text()
 
 
 def test_only_discovery_reaches_onchain_discovery() -> None:

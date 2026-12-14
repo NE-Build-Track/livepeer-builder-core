@@ -24,8 +24,9 @@ SDK, and opens one `upstream-update` issue per branch and dependency that has mo
 ## Prerequisites
 
 - A **payer keystore** whose account has a funded TicketBroker deposit and reserve on Arbitrum One.
-- An **Arbitrum One RPC URL**. It may contain an API key; it lives only in `secrets/rpc-url`. The
-  signer and `onchain-discovery` read it; `discovery` does not.
+- An **Arbitrum One RPC URL**. It may contain an API key; it lives only in `secrets/rpc-url`, which
+  the signer reads, and in `.env` as `LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL`, which `onchain-discovery`
+  reads from its environment. The engine loads `.env` too, so its container also receives it.
 - No orchestrator list. `onchain-discovery` reads the chain's registrations hourly (its directory
   interval) and GETs each registered orchestrator's `/discovery` every 30 seconds (`--refresh-interval`).
   `discovery` GETs its three sources every 30 seconds (`RefreshInterval`). Both use livepeer/node's
@@ -43,7 +44,8 @@ docker compose up -d --build clearinghouse signer
 cp .env.example .env && chmod 600 .env     # fill LPB_BATTERIES_TOKEN (secrets/engine-token),
                                            # LPB_BATTERIES_GRANTS_TOKEN (secrets/grant-desk-token;
                                            #   turns on the tenant desk, which onboards a tenant),
-                                           # LPB_SECRET_KEY
+                                           # LPB_SECRET_KEY, LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL
+                                           #   (the address in secrets/rpc-url)
 docker compose up -d --build engine
 docker compose up -d discovery onchain-discovery
 ```
@@ -138,10 +140,9 @@ and the [tech-debt tracker](../../docs/exec-plans/tech-debt-tracker.md).
   namespace (`network_mode: service:discovery`), so after discovery is recreated it stays on the old
   namespace, `http://127.0.0.1:8941` no longer reaches it, and after 6 failed refreshes discovery drops
   the chain source. Recreate it: `docker compose up -d --force-recreate --no-build onchain-discovery`.
-- **The signer and onchain-discovery containers run as root** (`user: "0:0"`) so the bind-mounted,
-  owner-only secrets stay readable: the signer's, and onchain-discovery's `secrets/rpc-url` (its image's
-  own user, uid 65532, could not read it and would exit). Clearinghouse and discovery read no secret and
-  run as their images' own users. This is dev only.
+- **The signer container runs as root** (`user: "0:0"`) so its bind-mounted, owner-only secrets stay
+  readable. Clearinghouse, discovery and onchain-discovery mount no secret and run as their images' own
+  users. This is dev only.
 - **Stacks created before 19 November 2026** have a `grant-desk` credential without `escrow.read`,
   which the wallet report (`GET /v1/clearinghouse/wallet`, #167) reads Batteries' escrow report with.
   Add it to that credential in `secrets/clearinghouse.toml` and recreate `clearinghouse`; until then

@@ -56,17 +56,15 @@ services:
   # The orchestrators registered in the AI Service Registry on Arbitrum. It shares discovery's network
   # namespace and listens on its loopback, so only discovery reaches it (one Grants entry there).
   onchain-discovery:
-    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/onchain-discovery:4980928
+    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/onchain-discovery:df002b5
     build:
-      context: https://github.com/NE-Build-Track/livepeer-onchain-discovery.git#49809289f112ea0ccfeb38dddf842e35dbc8ed74
-    user: "0:0"  # dev only: reads the bind-mounted, owner-only secrets/rpc-url
+      context: https://github.com/NE-Build-Track/livepeer-onchain-discovery.git#df002b58df9453706747885037e68a4580df3300
     network_mode: service:discovery
+    environment:  # from .env, kept off the command line (process list, compose file)
+      LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL: ${LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL:-}  # unset: it exits, "RPC URL is required"
     command:
       - --listen=127.0.0.1:8941
-      - --rpc-url-file=/run/secrets/rpc-url
       - --refresh-interval=30s  # a runner's stamp ages here, then in discovery, before the engine reads it
-    volumes:
-      - ./secrets/rpc-url:/run/secrets/rpc-url:ro
     depends_on: [discovery]
 
   engine:

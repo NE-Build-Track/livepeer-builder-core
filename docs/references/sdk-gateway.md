@@ -1,6 +1,18 @@
 # Python gateway SDK (as relied on by the engine)
 
-Baseline `44df061`. Pinned to `7dc2a07`, the head of [livepeer/livepeer-python-gateway](https://github.com/livepeer/livepeer-python-gateway) `main` on 6 November. It is `2017a80` (26 October) plus the challenge probe before a streamed upload ([#90](https://github.com/livepeer/livepeer-python-gateway/pull/90)), which the engine does not use. `2017a80` brought: "Enforce TLS" ([#76](https://github.com/livepeer/livepeer-python-gateway/pull/76)), streamable runner bodies ([#80](https://github.com/livepeer/livepeer-python-gateway/pull/80)), the payment session callback ([#81](https://github.com/livepeer/livepeer-python-gateway/pull/81), which superseded [#77](https://github.com/livepeer/livepeer-python-gateway/pull/77) and livepeer #71) and the runner-side session stop ([#83](https://github.com/livepeer/livepeer-python-gateway/pull/83), [below](#runner-session-stop-83)). The 22 October pin was `76a1a1c`; every call the engine makes is the same in both. The 21 October pin was NE-Build-Track `dev/bytestreaming` `3238731`. See [upstream-baseline.md](upstream-baseline.md) and tech debt T1.
+Baseline `44df061`. Installed from PyPI at `livepeer-gateway>=1.1.0` (11 December), the first
+release of [livepeer/livepeer-python-gateway](https://github.com/livepeer/livepeer-python-gateway)
+with "Enforce TLS" ([#76](https://github.com/livepeer/livepeer-python-gateway/pull/76)), streamable
+runner bodies ([#80](https://github.com/livepeer/livepeer-python-gateway/pull/80)), the payment
+session callback ([#81](https://github.com/livepeer/livepeer-python-gateway/pull/81), which
+superseded [#77](https://github.com/livepeer/livepeer-python-gateway/pull/77) and livepeer #71) and
+the runner-side session stop ([#83](https://github.com/livepeer/livepeer-python-gateway/pull/83),
+[below](#runner-session-stop-83)), plus the challenge probe before a streamed upload
+([#90](https://github.com/livepeer/livepeer-python-gateway/pull/90)), which the engine does not use.
+Before 1.1.0 the engine pinned `main` at `7dc2a07` (6 November; tech debt T1, closed), and before
+that at `2017a80` (26 October). The 22 October pin was `76a1a1c`; every call the engine makes is the same in
+both. The 21 October pin was NE-Build-Track `dev/bytestreaming` `3238731`. See
+[upstream-baseline.md](upstream-baseline.md).
 
 The engine's paid runner call is its own (`adapters/runner_call.py`, D53), adapted from
 `live_runner.call_runner` at `2017a80` (MIT). It sends the runner request over aiohttp, answers the 402

@@ -25,12 +25,13 @@ SDK, and opens one `upstream-update` issue per branch and dependency that has mo
 
 - A **payer keystore** whose account has a funded TicketBroker deposit and reserve on Arbitrum One.
 - An **Arbitrum One RPC URL**. It may contain an API key; it lives only in `secrets/rpc-url`. The
-  signer and discovery both read it.
-- No orchestrator list. `onchain-discovery` reads the chain's registrations hourly, and both it and
-  `discovery` GET each source's `/discovery` every 30 seconds, through livepeer/node's collector: TLS is
-  verified with the system trust store, and a runner without `observed_at`, or one stamped more than 30
-  seconds ahead, is dropped. The combined document was about 1.5 MB on 9 December, under node's 3 MiB
-  limit. The engine still refuses an untrusted certificate when it calls a runner.
+  signer and `onchain-discovery` read it; `discovery` does not.
+- No orchestrator list. `onchain-discovery` reads the chain's registrations hourly (its directory
+  interval) and GETs each registered orchestrator's `/discovery` every 30 seconds (`--refresh-interval`).
+  `discovery` GETs its three sources every 30 seconds (`RefreshInterval`). Both use livepeer/node's
+  collector: TLS is verified with the system trust store, and a runner without `observed_at`, or one
+  stamped more than 30 seconds ahead, is dropped. The combined document was 2.25 MB on 14 December, under
+  node's 3 MiB limit. The engine still refuses an untrusted certificate when it calls a runner.
 
 ## Start
 

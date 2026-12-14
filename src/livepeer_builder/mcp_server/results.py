@@ -130,7 +130,7 @@ def _parsed(result: JobResult) -> Any:
         return result.data
     try:
         return json.loads(result.content)
-    except ValueError:
+    except (ValueError, RecursionError):  # not JSON, or nested past what the decoder reads
         return None
 
 

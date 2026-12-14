@@ -1,0 +1,40 @@
+# An identity provider for the dev stack (ISS-30): Keycloak, and the engine verifying its tokens beside
+# its own keys, with the MCP endpoint on. Optional, and not part of CI: an override of ../compose.yaml,
+#   docker compose -f compose.yaml -f keycloak/compose.yaml up -d
+# run from deploy/dev-stack, so the paths below are relative to that folder. See keycloak/README.md.
+# The issuer is http://localhost:8190: Claude Code sends a token request only to localhost over http.
+# The engine cannot use that name for the keys (inside the container it is the engine itself), so it
+# reads them at the keycloak.localhost alias, which is this service on the dev stack's network.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.1
+    command: [start-dev, --import-realm, --http-port=8190, --hostname=http://localhost:8190]
+    env_file:
+      - path: keycloak/.env
+        required: true
+    environment:
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./keycloak/realm-livepeer.json:/opt/keycloak/data/import/realm-livepeer.json:ro
+    ports: ["127.0.0.1:8190:8190"]
+    networks:
+      default:
+        aliases: [keycloak.localhost]
+    healthcheck:
+      test: [CMD-SHELL, "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      retries: 30
+
+  engine:
+    environment:
+      LPB_AUTH: jwt,api_keys  # Keycloak's tokens, and the engine's own lpk_ keys
+      LPB_JWT_ISSUER: http://localhost:8190/realms/livepeer
+      LPB_JWT_JWKS_URL: http://keycloak.localhost:8190/realms/livepeer/protocol/openid-connect/certs
+      LPB_JWT_AUDIENCE: https://engine.builder.local  # REST's; the MCP endpoint takes LPB_MCP_RESOURCE only
+      LPB_JWT_ALLOW_HTTP: "true"  # local Keycloak over http (D47); never in a deployment
+      LPB_JWT_TENANT_ID: ${LPB_JWT_TENANT_ID:?the tenant whose actors Keycloak signs in (README)}
+      LPB_MCP: "true"
+      LPB_MCP_RESOURCE: http://localhost:8080/mcp  # the endpoint's own URL: its RFC 9728 document and audience
+    depends_on:
+      keycloak:
+        condition: service_healthy

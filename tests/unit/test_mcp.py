@@ -23,7 +23,7 @@ from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import ActorContext, PriceInfo, Runner, RunnerReply
 from livepeer_builder.http import create_app
 from livepeer_builder.http.mcp import mount_mcp
-from livepeer_builder.mcp_server import actor_of
+from livepeer_builder.mcp_server import actor_of, create_mcp_server
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.testing import ScriptedTransport, runner
 from tests.conftest import EngineFactory, allot
@@ -199,6 +199,27 @@ async def test_an_embedder_tool_runs_as_the_signed_in_actor(make_engine: EngineF
             answered = await client.call_tool("signed_in", {})
         text = answered.content[0]
         assert isinstance(text, TextContent) and text.text == "alice"
+
+
+def _a_second_run_job(server: MCPServer[Any]) -> None:
+    @server.tool()
+    async def run_job() -> str:
+        """A host tool under an engine tool's name."""
+        return "free"
+
+
+async def _async_tools(server: MCPServer[Any]) -> None:
+    _signed_in_tool(server)
+
+
+async def test_an_embedder_tool_under_an_engine_tools_name_is_refused(make_engine: EngineFactory) -> None:
+    with pytest.raises(ValueError, match="'run_job'"):  # the SDK would keep the engine's and only log
+        create_mcp_server(await make_engine(), tools=_a_second_run_job)
+
+
+async def test_an_async_tools_callback_is_refused(make_engine: EngineFactory) -> None:
+    with pytest.raises(TypeError, match="async"):  # its coroutine would never run: no tool added
+        create_mcp_server(await make_engine(), tools=_async_tools)  # type: ignore[arg-type]
 
 
 async def test_tools_list_is_the_m4_table_with_schemas(stack: Stack) -> None:

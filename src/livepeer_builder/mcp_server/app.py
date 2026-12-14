@@ -7,6 +7,7 @@ proxies and container names.
 """
 
 import asyncio
+import inspect
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -25,6 +26,27 @@ from livepeer_builder.mcp_server.tools import Detached, register_tools
 McpTools = Callable[[MCPServer[Any]], None]
 """Adds an embedder's tools to the server after the engine's own. A tool reads the signed-in actor with
 ``actor_of`` on the request scope, the same actor the gate authenticated for the engine's tools."""
+
+
+class _Server(MCPServer[Any]):
+    """Refuses a tool under a name the server already has. The SDK keeps the first and only logs, so a
+    host tool named like an engine tool would never run, and its callers would reach the engine's."""
+
+    def __init__(self, **options: Any) -> None:
+        super().__init__(**options)
+        self._names: set[str] = set()
+
+    def add_tool(self, fn: Callable[..., Any], name: str | None = None, *args: Any, **options: Any) -> None:
+        taken = name or fn.__name__  # the name the SDK gives the tool
+        if taken in self._names:
+            raise ValueError(f"the MCP server already has a tool named {taken!r}")
+        super().add_tool(fn, name, *args, **options)
+        self._names.add(taken)
+
+    def remove_tool(self, name: str) -> None:
+        super().remove_tool(name)
+        self._names.discard(name)
+
 
 INSTRUCTIONS = """\
 Livepeer Builder engine: run AI jobs on the Livepeer network, paid from your allocation (no wallet).
@@ -56,8 +78,11 @@ def create_mcp_server(
     """The tools over ``engine``, without a transport (for an in-memory client in tests, or stdio).
     ``detached`` is where ``run_job`` keeps a job whose tool call was cancelled; whoever runs the server
     ends those jobs before the engine stops, as ``create_mcp_endpoint`` does. ``tools`` adds an embedder's
-    own tools on the same server, after the engine's, so they take the same sign-in."""
-    server: MCPServer[Any] = MCPServer(
+    own tools on the same server, after the engine's; a name already taken is refused. This server has no
+    gate: its tools have a signed-in actor only behind ``create_mcp_endpoint``."""
+    if inspect.iscoroutinefunction(tools):  # its coroutine would never run, and no tool would be added
+        raise TypeError("tools= is called once and returns nothing: it cannot be async")
+    server: MCPServer[Any] = _Server(
         name="livepeer-builder",
         title="Livepeer Builder engine",
         version=engine.health().version,

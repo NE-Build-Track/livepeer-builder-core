@@ -1,0 +1,37 @@
+{
+  "job_id": "3262830c-1080-4f7d-b80c-ee7fa29344c7",
+  "rows": [
+    {
+      "id": "AaJYPPPecGCV3dqcnVke4w",
+      "event_id": "b6177a73-96a0-4ab6-bba1-38c06a789fba",
+      "status": "applied",
+      "payment_session_id": "AaJYPO9Iee69p3WuYxK65Q",
+      "computed_fee_eth": "1.94083E-12",
+      "computed_fee_usd": "2.769405133E-9",
+      "created_at": "2026-12-09T00:38:39.326Z"
+    },
+    {
+      "id": "AaJYPP-pfAmPTOxCqvQcUw",
+      "event_id": "88d48bd8-4065-4163-973a-ab896d469c5f",
+      "status": "applied",
+      "payment_session_id": "AaJYPO9Iee69p3WuYxK65Q",
+      "computed_fee_eth": "7.76332E-13",
+      "computed_fee_usd": "1.107762053E-9",
+      "created_at": "2026-12-09T00:38:42.345Z"
+    }
+  ],
+  "matched_payment_reference": [
+    {
+      "manifest_id": "hmac-sha256:a4b67ffa642fa374dab2c3d64d30d6cb",
+      "payment_session_id": "AaJYPO9Iee69p3WuYxK65Q",
+      "match": "matched",
+      "payment_state": "paid"
+    }
+  ],
+  "read_at": "2026-12-09T01:11:06.8406192Z",
+  "selection": "All pages, matched payment reference then all rows with the same allocation and manifest. Raw manifest omitted.",
+  "fee_usd_sum": "0.000000003877167186",
+  "source": "GET /v1/clearinghouse/tenants/{tenant_id}/usage on the clearinghouse's private listener, as its admin; host and tenant id omitted",
+  "distinct_payment_sessions": 1,
+  "matches_engine_total": false
+}

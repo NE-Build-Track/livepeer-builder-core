@@ -59,7 +59,7 @@ From ISS-32, as amended on 18 November 2026.
   401. `tests/unit/test_access_sweep.py` runs under its own authenticator, the SSO example's, and
   `JwtBearerAuthenticator`.
 - [x] **9 December 2026, slice 4: the commerce fixture (E5, E6).** `examples/commerce` keeps its own
-  SQLite (`orders`, `invoice_lines`, both keyed by actor and order). An order runs one job with
+  SQLite (`orders`, `invoice_lines`, both keyed by tenant, actor and order). An order runs one job with
   `operation_ref="order:<id>"`; a retry reads that job and the transport is called once. An invoice line
   holds the retail price beside the billable network cost, which stays absent rather than zero while it
   is pending or unpriced in USD; its class follows the delivered attempt. `EngineChanges` reads every

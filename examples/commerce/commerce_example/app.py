@@ -26,7 +26,7 @@ class Shop:
     ) -> None:
         self._engine = engine
         self.ledger = Ledger(ledger_path)
-        self.changes = EngineChanges(engine, self.ledger)
+        self.changes = EngineChanges(engine)
 
     async def place_order(self, actor: ActorContext, order_id: str) -> UUID:
         """One job whose ``operation_ref`` names the order. A retry reads that job and does not pay again."""
@@ -37,40 +37,53 @@ class Shop:
             if existing.job is None:
                 raise
             job = existing.job
-        self.ledger.order_job(order_id, actor.actor_id, str(job.id))
-        await self._write_invoice(actor, order_id, job.id)
+        self.ledger.order_job(actor.actor_id, order_id, str(job.id))
+        await self._write_invoice(actor, actor.actor_id, order_id, job.id)
         return job.id
 
     async def apply_changes(self, actor: ActorContext) -> int:
-        """Refresh invoices for jobs not applied yet. Applying the same jobs again changes nothing."""
-        fresh = await self.changes.pull(actor)
-        for job in fresh:
-            found = self.ledger.order_for_job(str(job.id))
+        """Refresh the invoice of every order whose line is not final yet, and count them. A settled line
+        is never read again, so applying the same jobs twice changes nothing. A job whose refresh fails
+        stays unsettled and is read again on the next poll."""
+        applied = 0
+        for job in await self.changes.pull(actor):
+            found = self.ledger.unsettled_order(str(job.id))
             if found is None:
                 continue
-            order_id, _actor_id = found
-            await self._write_invoice(actor, order_id, job.id)
-        return len(fresh)
+            owner, order_id = found
+            await self._write_invoice(actor, owner, order_id, job.id)
+            applied += 1
+        return applied
 
     def invoice(self, actor_id: str, order_id: str) -> InvoiceLine | None:
         return self.ledger.invoice(order_id, actor_id)
 
-    async def _write_invoice(self, actor: ActorContext, order_id: str, job_id: UUID) -> None:
+    async def _write_invoice(self, actor: ActorContext, owner: str, order_id: str, job_id: UUID) -> None:
         cost = await self._engine.costs.for_job(actor, job_id)
-        self.ledger.write_invoice(_line(order_id, actor.actor_id, cost))
+        self.ledger.write_invoice(_line(order_id, owner, cost))
 
 
 def _line(order_id: str, actor_id: str, cost: JobCost) -> InvoiceLine:
-    pending = cost.status in {"pending", "none"}
-    attempt = cost.attempts[0].cost_class if cost.attempts else "pending"
+    """The network figure is ``billable``, the delivered attempts' fees (D52). A final cost the engine has
+    not priced in USD stays pending, never an empty final figure."""
+    network = cost.billable.fee_usd
+    pending = cost.status in {"pending", "none"} or network is None
     return InvoiceLine(
         order_id=order_id,
         actor_id=actor_id,
         retail=RETAIL,
-        network=None if pending else cost.fees.fee_usd,
-        cost_class="pending" if pending else attempt,
+        network=None if pending else network,
+        cost_class="pending" if pending else _cost_class(cost),
         pending=pending,
     )
+
+
+def _cost_class(cost: JobCost) -> str:
+    """``delivered`` when any attempt delivered (a failover's last one), else the latest attempt's class."""
+    if any(attempt.cost_class == "delivered" for attempt in cost.attempts):
+        return "delivered"
+    latest = max(cost.attempts, key=lambda attempt: attempt.attempt_number, default=None)
+    return "pending" if latest is None else latest.cost_class
 
 
 def invoice_routes(shop: Shop):

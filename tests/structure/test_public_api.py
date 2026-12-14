@@ -36,14 +36,11 @@ PUBLIC_MODULES = (
     "livepeer_builder.store",
     "livepeer_builder.testing",
 )
+# every example source file is an application, found rather than listed so a new one is guarded too
 APPLICATIONS = (
     ROOT / "src" / "livepeer_builder" / "cli.py",
     ROOT / "src" / "livepeer_builder" / "http" / "server.py",
-    ROOT / "examples" / "embedded" / "embedded_example" / "extensions.py",
-    ROOT / "examples" / "service" / "service_example" / "app.py",
-    ROOT / "examples" / "commerce" / "commerce_example" / "app.py",
-    ROOT / "examples" / "commerce" / "commerce_example" / "changes.py",
-    ROOT / "examples" / "commerce" / "commerce_example" / "ledger.py",
+    *sorted((ROOT / "examples").glob("*/*_example/*.py")),
 )
 # (application, private module) -> why the application may import it
 PRIVATE_ALLOWED = {
@@ -138,7 +135,7 @@ def private_imports(path: Path) -> list[str]:
     return found
 
 
-@pytest.mark.parametrize("path", APPLICATIONS, ids=lambda path: path.name)
+@pytest.mark.parametrize("path", APPLICATIONS, ids=lambda path: str(path.relative_to(ROOT)))
 def test_applications_import_only_the_public_api(path: Path) -> None:
     found = private_imports(path)
     assert not found, (

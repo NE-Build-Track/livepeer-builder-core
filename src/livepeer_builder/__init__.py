@@ -77,6 +77,7 @@ from livepeer_builder.contracts import (
     UsageRow,
     WalletReport,
 )
+from livepeer_builder.contracts.paging import job_cursor
 from livepeer_builder.errors import (
     AccessDenied,
     AlreadyAllotted,
@@ -213,4 +214,5 @@ __all__ = [
     "WalletReport",
     "WorkApi",
     "generate_secret_key",
+    "job_cursor",
 ]

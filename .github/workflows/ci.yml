@@ -136,10 +136,11 @@ jobs:
         run: |
           uv venv /tmp/examples
           wheel=$(echo dist/*.whl)
-          uv pip install --python /tmp/examples/bin/python "${wheel}[server]" pytest pytest-asyncio
+          # the examples install as packages, each with its declared dependencies, and no PYTHONPATH
+          uv pip install --python /tmp/examples/bin/python "${wheel}[server]" \
+            ./examples/embedded ./examples/service "./examples/commerce[test]" pytest pytest-asyncio
           /tmp/examples/bin/lpb smoke
-          PYTHONPATH=examples/embedded:examples/service:examples/commerce \
-            /tmp/examples/bin/pytest examples/embedded examples/service examples/commerce -q
+          /tmp/examples/bin/pytest examples/embedded examples/service examples/commerce -q
 
   sonarqube:
     name: tests (SQLite), SonarQube Quality Gate

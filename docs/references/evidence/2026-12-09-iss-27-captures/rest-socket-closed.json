@@ -1,0 +1,214 @@
+{
+  "about": "ISS-27 over REST on releases/m4: the same open and upgrade, one spoken turn, then the client closes its socket and leaves the session open (idle_timeout_s 85); the session is read until it ends. Its payment reference read 'unmatched' before the cost sync matched it (rest-ledger.json)",
+  "mode": "socket-closed",
+  "timings_s": {
+    "open": 0.235,
+    "mint_to_socket": 0.109
+  },
+  "open": {
+    "status": 201,
+    "location_is_session": true,
+    "job_id_header": "1a038ecb-04ea-4fa0-a221-db4827531b0f",
+    "session": {
+      "id": "1a038ecb-04ea-4fa0-a221-db4827531b0f",
+      "job_id": "1a038ecb-04ea-4fa0-a221-db4827531b0f",
+      "app": "live/voice-agent",
+      "state": "open",
+      "max_duration_s": 180,
+      "idle_timeout_s": 85,
+      "keepalive_path": "/healthz",
+      "relay": "frames",
+      "opened_at": "2026-12-09T16:51:20.935217Z"
+    }
+  },
+  "repeat": {
+    "status": 200,
+    "replayed": "true",
+    "same_id": true
+  },
+  "repeat_other_request": {
+    "status": 409,
+    "code": "operation_conflict",
+    "title": "Operation reference used for another request"
+  },
+  "proxy_get_status": {
+    "status": 200,
+    "voices": [
+      "alloy",
+      "serena"
+    ],
+    "capacity": 1,
+    "engines": {
+      "stt": "large-v3-turbo",
+      "llm": "Qwen4-35B-A3B",
+      "tts": "Qwen3-TTS-12Hz-1.7B-CustomVoice"
+    }
+  },
+  "other_actor_proxy": {
+    "status": 404,
+    "code": "not_found",
+    "title": "Not found"
+  },
+  "proxy_post_session": {
+    "status": 200
+  },
+  "upgrade": {
+    "status": 101,
+    "subprotocol": "realtime",
+    "job_id_header": null,
+    "session_id_header": null
+  },
+  "socket_close": {
+    "code": 1000,
+    "reason": ""
+  },
+  "after_client_left": {
+    "seconds": 2.0,
+    "state": "closed",
+    "ending": "interrupted",
+    "closed_at": "2026-12-09T16:51:31.242752Z"
+  },
+  "frames": [
+    {
+      "type": "start",
+      "t": 0.0,
+      "job_id": "1a038ecb-04ea-4fa0-a221-db4827531b0f",
+      "session_id": "1a038ecb-04ea-4fa0-a221-db4827531b0f",
+      "reason": null
+    },
+    {
+      "type": "session.created",
+      "t": 0.0
+    },
+    {
+      "type": "input_audio_buffer.speech_started",
+      "t": 0.15
+    },
+    {
+      "type": "input_audio_buffer.speech_stopped",
+      "t": 1.97
+    },
+    {
+      "type": "input_audio_buffer.committed",
+      "t": 1.97
+    },
+    {
+      "type": "conversation.item.created",
+      "t": 1.97
+    },
+    {
+      "type": "conversation.item.input_audio_transcription.completed",
+      "t": 2.09,
+      "transcript": "What is the capital of France?"
+    },
+    {
+      "type": "response.created",
+      "t": 2.09
+    },
+    {
+      "type": "response.output_item.added",
+      "t": 2.2
+    },
+    {
+      "type": "conversation.item.created",
+      "t": 2.2
+    },
+    {
+      "type": "response.content_part.added",
+      "t": 2.2
+    },
+    {
+      "type": "response.audio.done",
+      "t": 5.25
+    },
+    {
+      "type": "response.audio_transcript.done",
+      "t": 5.25,
+      "transcript": "The capital of France is Paris."
+    },
+    {
+      "type": "response.content_part.done",
+      "t": 5.25
+    },
+    {
+      "type": "response.output_item.done",
+      "t": 5.25
+    },
+    {
+      "type": "response.done",
+      "t": 5.25
+    }
+  ],
+  "reads": {
+    "owner": {
+      "session": 200,
+      "job": 200
+    },
+    "other_actor": {
+      "session": 404,
+      "job": 404
+    }
+  },
+  "other_actor_list_has_it": false,
+  "job": {
+    "mode": "session",
+    "state": "succeeded",
+    "attempts": [
+      {
+        "number": 1,
+        "outcome": "succeeded",
+        "payment_sent": true,
+        "payments": [
+          {
+            "manifest_id": "hmac-sha256:65b6813cc3189c753ad2ce68f4027021",
+            "payment_session_id": null,
+            "match": "unmatched",
+            "payment_state": "paid"
+          }
+        ]
+      }
+    ]
+  },
+  "cost": {
+    "job_id": "1a038ecb-04ea-4fa0-a221-db4827531b0f",
+    "status": "observed",
+    "fees": {
+      "fee_eth": "2.569602E-12",
+      "fee_usd": "3.884779485E-9",
+      "row_count": 2
+    },
+    "attempts": [
+      {
+        "attempt_number": 1,
+        "cost_class": "delivered",
+        "fees": {
+          "fee_eth": "2.569602E-12",
+          "fee_usd": "3.884779485E-9",
+          "row_count": 2
+        }
+      }
+    ],
+    "first_observed_at": "2026-12-09T16:51:42.576583Z",
+    "updated_at": "2026-12-09T16:51:42.576585Z",
+    "billable": {
+      "fee_eth": "2.569602E-12",
+      "fee_usd": "3.884779485E-9",
+      "row_count": 2
+    }
+  },
+  "session_id": "1a038ecb-04ea-4fa0-a221-db4827531b0f",
+  "operation_ref": "iss27-rest-socket-closed-01dbb9eb-884f-48c2-981a-7110f8be9a89",
+  "engine_log": [
+    {
+      "at": "16:51:31.240",
+      "event": "sessions.stop_released",
+      "message": "a session was already released"
+    },
+    {
+      "at": "16:51:31.245",
+      "event": "sessions.ended",
+      "message": "session ended",
+      "session_id": "1a038ecb-04ea-4fa0-a221-db4827531b0f"
+    }
+  ]
+}

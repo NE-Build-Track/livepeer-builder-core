@@ -9,6 +9,12 @@ description = "Mock commerce fixture: orders, invoices and polled engine changes
 requires-python = ">=3.12"
 dependencies = ["livepeer-builder[server]"]
 
+[project.optional-dependencies]
+test = ["livepeer-builder-example-embedded"]  # the tests sign in with its SSO authenticator
+
+[tool.uv.sources]
+livepeer-builder-example-embedded = { path = "../embedded" }
+
 [tool.hatch.build.targets.wheel]
 packages = ["commerce_example"]
 

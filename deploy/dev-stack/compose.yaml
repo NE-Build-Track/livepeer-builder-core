@@ -56,9 +56,9 @@ services:
   # The orchestrators registered in the AI Service Registry on Arbitrum. It shares discovery's network
   # namespace and listens on its loopback, so only discovery reaches it (one Grants entry there).
   onchain-discovery:
-    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/onchain-discovery:df002b5
+    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/onchain-discovery:75a71b5
     build:
-      context: https://github.com/NE-Build-Track/livepeer-onchain-discovery.git#df002b58df9453706747885037e68a4580df3300
+      context: https://github.com/NE-Build-Track/livepeer-onchain-discovery.git#75a71b51cace81d614cca15c9d2b199b4065245c
     network_mode: service:discovery
     environment:  # from .env, kept off the command line (process list, compose file)
       LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL: ${LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL:-}  # unset: it exits, "RPC URL is required"

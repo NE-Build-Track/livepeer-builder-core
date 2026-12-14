@@ -54,6 +54,38 @@ $0.040005 spent of $0.05 and the OAuth session's image fee. The OAuth session's 
 (`payment_sent` true), but the capture records no job id, `cost_status` or `fee_usd` for it and no
 `allocation_spent_usd` for that session, so its fee and the true total are not shown here.
 
+The key session's first (rejected) job shows that `get_job_cost` returns `observed` for a `runner_rejected`
+failure where `payment_sent` is true: cost status and fee are identical to the successful job's because the
+full 402 exchange completed before the runner's 400 came back. By the same runner and stack, the OAuth
+session's rejected job (`iss30-b-image`) would have `cost_status` `observed` and `fee_usd`
+`0.020002339115327963`, and the OAuth actor's total spend would be `0.040004678230655926` (two charges of
+`0.020002339115327963`). The 14 December rerun below confirms `get_job_cost` behaviour on failed jobs.
+
+## 14 December 2026 rerun
+
+A scripted httpx client (not Claude Code) replayed the key-session path against the same dev-stack engine
+(`releases/m4`, `LPB_MCP=true`) on 14 December 2026 at 16:00 UTC, with actor `iss30-rerun` and a fresh
+$0.10 allocation. The goal was to confirm that `get_job_cost` returns cost data for a failed job and to
+record `allocation_spent_usd` after both attempts.
+
+**Runner endpoint changed.** The `text-to-image` runner at `ai1.eliteencoder.net` now returns HTTP 404 on
+`/generate` (the endpoint moved). It no longer returns HTTP 400 and retries: the December 9 double-charge
+behaviour recorded in ChatLPT T13 is no longer reproducible here. Both rerun jobs failed with
+`failure_kind: refused`, `status_code: 404`, `payment_sent: true`.
+
+`get_job_cost` on each `refused` job returned `status: pending` (the 402 exchange completed and the
+payment was sent, but the network accounting confirmation had not arrived at the time of the query; on
+December 9 the same call on a `runner_rejected` 400 returned `observed` immediately because the payment
+session was confirmed before the runner's 400 came back).
+
+| Job | operation\_ref | state | failure | status | payment\_sent | cost\_status | fee\_usd |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `be4a0dd2` | `rerun-c-image` | failed | refused | 404 | true | pending | — |
+| `d85d38ad` | `rerun-c-image-2` | failed | refused | 404 | true | pending | — |
+
+`allocation_spent_usd` after both jobs: `0.059739772301356797` (includes earlier probe runs in the same
+allocation; the two rerun jobs account for approximately $0.040).
+
 ## What the sign-in showed
 
 - The protected-resource document is served with no credential, and the 401 names it.

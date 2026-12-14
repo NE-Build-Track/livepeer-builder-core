@@ -54,30 +54,6 @@ $0.040005 spent of $0.05 and the OAuth session's image fee. The OAuth session's 
 (`payment_sent` true), but the capture records no job id, `cost_status` or `fee_usd` for it and no
 `allocation_spent_usd` for that session, so its fee and the true total are not shown here.
 
-**Reconstruction (not in the capture).** The key session's rejected job (`iss30-a-image`) is the only
-`runner_rejected` job for which `get_job_cost` was called and recorded: it returned `observed` with
-`fee_usd` `0.020002339115327963`. The OAuth session's rejected job (`iss30-b-image`) hit the same runner
-at the same time under the same payment configuration, so the same cost status and fee are the most
-probable values. The job id, `cost_status`, `fee_usd`, and `allocation_spent_usd` for the OAuth session
-were not captured, and the capture file records them as absent.
-
-## 14 December 2026 rerun note
-
-A scripted httpx client replayed the key-session path on 14 December 2026 at 16:00 UTC (actor
-`iss30-rerun`, $0.10 allocation) to check whether the missing OAuth cost data could be collected.
-
-**Runner endpoint changed.** The `text-to-image` runner at `ai1.eliteencoder.net` now returns HTTP 404 on
-`/generate` (endpoint moved). The December 9 HTTP 400 / double-charge pattern is no longer present, so
-the rerun could not reproduce `runner_rejected` conditions. Both jobs failed with `failure_kind: refused`,
-`status_code: 404`, `payment_sent: true`. `get_job_cost` returned `status: pending` for both — a
-different failure kind from `runner_rejected`, and not evidence of what the December 9 OAuth rejected job
-returned.
-
-| Job | operation\_ref | state | failure | status | payment\_sent | cost\_status |
-| --- | --- | --- | --- | --- | --- | --- |
-| `be4a0dd2` | `rerun-c-image` | failed | refused | 404 | true | pending |
-| `d85d38ad` | `rerun-c-image-2` | failed | refused | 404 | true | pending |
-
 ## What the sign-in showed
 
 - The protected-resource document is served with no credential, and the 401 names it.

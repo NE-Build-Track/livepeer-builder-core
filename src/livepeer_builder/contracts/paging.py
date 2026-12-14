@@ -3,7 +3,8 @@
 A list answers at most ``limit`` items, newest first by ``(created_at, id)`` (an actors list by tenant and
 actor). A cursor names the last item of a page and the list it was written for; the next page is the
 items after that one, so two items with the same ``created_at`` are neither skipped nor repeated. Only the
-engine reads a cursor: a client passes it back as it was given, from the ``Link: rel="next"`` header.
+engine reads a cursor: a REST client passes it back as it was given, from the ``Link: rel="next"`` header;
+an embedded caller writes the next one with ``job_cursor(page[-1].id)``, exported from the root.
 ``decode`` raises ``ValueError`` for one the engine did not write or wrote for another list;
 ``services/paging.py`` answers that as ``InvalidCursor``.
 """

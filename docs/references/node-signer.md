@@ -1,6 +1,6 @@
 # livepeer/node signer (as relied on by the engine)
 
-Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4`, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). Since `f970be6` the signer takes the orchestrator's identity from `TicketParams.Recipient` and ignores `OrchestratorInfo.Address`; payment state and the `orch_address` in events are the recipient. Source: `signer/service.go`, `signer/events.go`, `docs/http-api.md`,
+Baseline livepeer/node `7fafb26` (v1.0.13; was `cafa3ce` / v1.0.11, `889d0fa` / v1.0.10, `eee09c4`, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). Since `f970be6` the signer takes the orchestrator's identity from `TicketParams.Recipient` and ignores `OrchestratorInfo.Address`; payment state and the `orch_address` in events are the recipient. Source: `signer/service.go`, `signer/events.go`, `docs/http-api.md`,
 `docs/signer.md`.
 
 - **Authorization webhook:** before signing, the signer POSTs `{headers, state}` to the configured
@@ -8,12 +8,12 @@ Baseline livepeer/node `cafa3ce` (v1.0.11; was `889d0fa` / v1.0.10, `eee09c4`, `
   Bearer lpg_…`. The decision is a JSON `status` (200 approves), with an optional `auth_id` and
   `maxPrice`. A webhook that is unavailable or returns non-200 → 502.
 - **Accounting events: one per signing request, and no payment without an event.** Every signing
-  request emits exactly one `create_signed_ticket` event (`service.go:468`). It is **persisted to a
+  request emits exactly one `create_signed_ticket` event (`service.go:536` at `7fafb26`). It is **persisted to a
   SQLite outbox before the payment is returned**. If it cannot be persisted, the signer withholds the
   payment (503 when the outbox is full or unavailable, 413 when the event is too large). Delivery to
   Kafka is at least once, with stable event IDs.
 - **ManifestID:** an empty `ManifestID` defaults to `OrchestratorInfo.Auth.SessionID`; any other value must
-  equal it, or the signer answers 400 `manifest ID does not match payment params` (`service.go:371`).
+  equal it, or the signer answers 400 `manifest ID does not match payment params` (`service.go:429` at `7fafb26`).
   The caller supplies both, and the signer doesn't verify them against the orchestrator (D20, T13).
 - **Chain observer (node #38 to #43):** the signer keeps the chain state a payment needs
   in memory: the block, the round and its block hash, the ticket validity period, and each known

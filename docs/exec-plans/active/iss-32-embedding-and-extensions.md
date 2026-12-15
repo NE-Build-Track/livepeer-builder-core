@@ -78,7 +78,8 @@ From ISS-32, as amended on 18 November 2026.
   run at that commit passed every job, `examples install the wheel` among them, and the tag's `release`
   run passed. The pin table is [consumer-pins.md](../../references/consumer-pins.md): ChatLPT's `main`
   pins `c180610`; inference-gateway's `main` and the console pin `719378f` (`v0.3.0rc1`), and
-  inference-gateway#24, open, pins `c180610`. The box stays open until both pin the candidate.
+  inference-gateway#24, open, pins `livepeer-builder==0.3.0rc3` from PyPI, the release of `c180610`. The
+  box stays open until both pin the candidate.
 - [x] **Slice 6: the paid clearinghouse proof on the candidate.** The engine server of `deploy/enterprise`,
   on the tag, pays one job through `deploy/clearinghouse`, recorded under `docs/references/evidence/` as
   the 19 November proofs were. The expected spend is stated before it runs.

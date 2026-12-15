@@ -16,24 +16,39 @@ merged. `v0.3.0rc2` (`a326d0d`, 9 December) predates two of them and is not the 
   not `0.3.0rc3`: the code is the tag's, the version string is not.
 - **Release.** The tag's `release` run
   ([49396697616](https://github.com/NE-Build-Track/livepeer-builder-core/actions/runs/49396697616))
-  passed: the wheel built as `0.3.0rc3`, and the publish job succeeded.
+  passed: the wheel built as `0.3.0rc3`, and the publish job put it on PyPI as `livepeer-builder 0.3.0rc3`,
+  the package's only release there.
+
+## How a consumer pins it
+
+`livepeer-builder==0.3.0rc3`, from PyPI, then `uv lock`. The lock holds the wheel the release run built
+and checked against the tag, with its hash. A git URL (`livepeer-builder @ git+…@<commit or tag>`) is
+no longer needed: it was the only way while the engine took the SDK by git commit, which PyPI refuses
+(tech debt T1, closed).
+
+A bare `livepeer-builder` resolves to `0.3.0rc3` today only because it is the sole release, and uv and
+pip take a pre-release when no final release exists. It names no engine, so this table cannot read it,
+and the next `uv lock --upgrade` moves to whatever is newest. A range must name a pre-release
+(`>=0.3.0rc3,<0.4`) to keep accepting one once a final release exists.
 
 ## Pins
 
 | Consumer | Mode | Tag | Commit | Where | Last verified |
 | --- | --- | --- | --- | --- | --- |
 | ChatLPT | embedded | `v0.3.0rc3`, pinned by its commit, not by the tag's name | `c180610` | `pyproject.toml`, `livepeer-builder @ git+…@c180610f…` | 14 December 2026, `main` at `d036ff4` ([chatlpt-sample-enterprise-app#14](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app/pull/14)). [#12](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app/pull/12), open, names the same commit at its head `b0f89e0` |
-| inference-gateway | embedded | none on `main`; `v0.3.0rc3`'s commit in an open pull request | `main`: `719378f` (`v0.3.0rc1`). [inference-gateway#24](https://github.com/NE-Build-Track/inference-gateway/pull/24), open: `c180610` | `pyproject.toml`, `livepeer-builder @ git+…@<commit>` | 14 December 2026, `main` and #24's head `a47e994` |
+| inference-gateway | embedded | none on `main`; `v0.3.0rc3` from PyPI in an open pull request | `main`: `719378f` (`v0.3.0rc1`). [inference-gateway#24](https://github.com/NE-Build-Track/inference-gateway/pull/24), open: `c180610`, as the release `0.3.0rc3` | `pyproject.toml`: on `main`, `livepeer-builder @ git+…@719378fe…`; in #24, `livepeer-builder==0.3.0rc3` | 14 December 2026, `main` and #24's head `f3ad8b6` |
 | Builder console | engine server: the stock `lpb serve` image, built by Compose | none: `v0.3.0rc1` by its commit | `719378f` | `deploy/compose.yaml` and `deploy/keycloak/compose.yaml`, the engine's build context `livepeer-builder-core.git#719378fe…` | 14 December 2026, `main` at `b185242`. No open pull request changes the pin |
 
 To check a row again, read the file at the consumer's `main`:
 
 ```sh
-gh api repos/NE-Build-Track/<repository>/contents/<file> --jq .content | base64 -d | grep -n livepeer-builder-core
+gh api repos/NE-Build-Track/<repository>/contents/<file> --jq .content | base64 -d | grep -n livepeer-builder
 ```
 
 ## What is left
 
-- inference-gateway pins the candidate when #24 merges, by the tag's name rather than its commit.
-- The console builds its engine image from `c180610` (or `v0.3.0rc3`) in both Compose files.
-- ChatLPT names the tag rather than its commit. #12 is to carry that change; at `b0f89e0` it does not yet.
+- inference-gateway is on the candidate when #24 merges.
+- The console builds its engine image from the candidate in both Compose files: the release
+  (`livepeer-builder[server]==0.3.0rc3`) or the tag.
+- ChatLPT takes `livepeer-builder==0.3.0rc3` from PyPI in place of its commit. At `b0f89e0`, #12 still
+  names the commit.

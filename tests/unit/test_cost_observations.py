@@ -127,7 +127,7 @@ async def test_a_late_row_for_a_job_retention_purged_stays_unattributed(
 async def test_an_applied_row_that_states_no_eth_fee_counts_as_zero_eth(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedTransport
 ) -> None:
-    """A1, decided (Q1): Batteries serves ``"[error]"`` for a fee it could not convert. The parser stores the
+    """Decided 8 December 2026: Batteries serves ``"[error]"`` for a fee it could not convert. The parser stores the
     applied row with no ETH fee, and it adds 0 ETH: the job's cost ends ``observed``, with the row's USD fee
     (docs/contracts/payments.md#units)."""
     page: list[dict[str, object]] = []

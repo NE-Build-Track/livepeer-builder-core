@@ -1512,7 +1512,7 @@ Units, on every field:
 
 | Field | Unit |
 | --- | --- |
-| `fee_eth` | ETH, an exact `Decimal` (a JSON string). Always present. An applied row that states no ETH fee (`null`, `""`, `"[error]"`) counts as 0 ETH, and the job's cost can still end `observed` (decided 8 December 2026, A1) |
+| `fee_eth` | ETH, an exact `Decimal` (a JSON string). Always present. An applied row that states no ETH fee (`null`, `""`, `"[error]"`) counts as 0 ETH, and the job's cost can still end `observed` (decided 8 December 2026) |
 | `fee_usd` | USD, an exact `Decimal`. `null` when an applied row lacks a USD price; `0` when there are no rows |
 | `row_count` | Applied Batteries usage rows counted in the fees |
 | `MeasuredUsage.quantities` | The app's own units (`tokens`, `seconds`, ...), integers, per job; never summed across apps |

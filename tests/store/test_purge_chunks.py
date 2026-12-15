@@ -1,4 +1,4 @@
-"""A3: the retention purge holds SQLite's write lock for one chunk of 500 jobs at a time. A16: it deletes a
+"""The retention purge holds SQLite's write lock for one chunk of 500 jobs at a time, and it deletes a
 session job's ``lpb_sessions`` row itself.
 
 One transaction for every expired job held the lock longer than ``busy_timeout`` (5 s), so a job's final
@@ -178,7 +178,7 @@ async def test_the_expired_results_are_deleted_in_chunks(tmp_path: Path, clock: 
 
 
 async def test_purging_a_session_job_leaves_no_session_row(database_url: str, clock: FixedClock) -> None:
-    """A16: the purge deletes ``lpb_sessions`` by table, as it does a job's other rows. ``ON DELETE CASCADE``
+    """The purge deletes ``lpb_sessions`` by table, as it does a job's other rows. ``ON DELETE CASCADE``
     on SQLite depends on the ``foreign_keys`` pragma, which an engine made without ``create_engine`` lacks."""
     store = await SqlStore.connect(database_url)
     job = make_job(clock).model_copy(update={"mode": "session"})

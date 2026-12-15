@@ -148,7 +148,7 @@ async def evidence(store: SqlStore, job_id: UUID) -> tuple[int, str | None]:
 async def test_a_pending_job_is_projected_again_when_its_evidence_changes(
     make_engine: EngineFactory, transport: ScriptedStreamTransport, store: SqlStore
 ) -> None:
-    """A10: a new applied row on a matched session, and a match, each bump the job's evidence version,
+    """A new applied row on a matched session, and a match, each bump the job's evidence version,
     and that is what puts the pending job back in the sync's projection."""
     page: list[dict[str, object]] = []
     engine = await make_engine(supply=EngineSupply(usage_source=batteries(page)))
@@ -171,7 +171,7 @@ async def test_a_pending_job_is_projected_again_when_its_evidence_changes(
 async def test_a_sync_with_no_new_evidence_projects_no_pending_job_again(
     make_engine: EngineFactory, transport: ScriptedStreamTransport, store: SqlStore
 ) -> None:
-    """A10: a pending projection computed from the job's current evidence stands, like any other."""
+    """A pending projection computed from the job's current evidence stands, like any other."""
     page: list[dict[str, object]] = []
     engine = await make_engine(supply=EngineSupply(usage_source=batteries(page)))
     job_id, _ = await pending_with_one_session_matched(engine, transport, page)

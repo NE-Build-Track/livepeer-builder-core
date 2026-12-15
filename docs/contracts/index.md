@@ -20,7 +20,7 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
-## Upgrading to the usage key index (A4)
+## Upgrading to the usage key index
 
 | What | Before | Now |
 | --- | --- | --- |

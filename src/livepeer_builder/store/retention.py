@@ -25,14 +25,14 @@ from livepeer_builder.contracts import PurgeReport
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.rows import CHUNK, chunks
 
-# A job's own rows, deleted by table before the job: on SQLite, ON DELETE CASCADE needs a pragma (A16).
+# A job's own rows, deleted by table before the job: on SQLite, ON DELETE CASCADE needs a pragma.
 _JOB_ROWS = (t.payment_sessions, t.attempts, t.cost_projections, t.job_results, t.job_requests, t.sessions)
 
 
 async def purge(
     engine: AsyncEngine, now: datetime, jobs_days: int | None, usage_days: int | None
 ) -> PurgeReport:
-    """Every step deletes in chunks of 500, each chunk its own transaction (A3): on SQLite a writer waits
+    """Every step deletes in chunks of 500, each chunk its own transaction: on SQLite a writer waits
     for one chunk at most, never for the whole purge. A purge cut off part way leaves every job it did not
     reach whole, and the next purge goes on from there."""
     past_due = t.job_results.c.expires_at.is_not(None) & (t.job_results.c.expires_at <= now)

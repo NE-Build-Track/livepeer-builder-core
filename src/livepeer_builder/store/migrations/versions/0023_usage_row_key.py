@@ -1,4 +1,4 @@
-"""An index on a usage row's key (A4).
+"""An index on a usage row's key.
 
 Revision ID: 0023
 Revises: 0022

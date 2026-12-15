@@ -54,7 +54,7 @@ def _timings(attempt: dict[str, Any]) -> CallTimings | None:
     return CallTimings(**fields) if any(value is not None for value in fields.values()) else None
 
 
-CHUNK = 500  # rows to a transaction where a purge or a scan goes in chunks (A3)
+CHUNK = 500  # rows to a transaction where a purge or a scan goes in chunks
 
 
 def chunks(values: list[str], size: int = CHUNK) -> Iterable[list[str]]:

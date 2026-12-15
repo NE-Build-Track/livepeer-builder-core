@@ -1,4 +1,4 @@
-"""A4: migration 0023, the index on a usage row's key (``allocation_id``, ``manifest_id``). SQLite and
+"""Migration 0023, the index on a usage row's key (``allocation_id``, ``manifest_id``). SQLite and
 PostgreSQL.
 
 ``_match_key`` looks a key up on every sync, inside ``match_sessions``'s write transaction, for each

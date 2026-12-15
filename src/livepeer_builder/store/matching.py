@@ -70,7 +70,7 @@ def jobs_needing_projection(job_ids: Sequence[str]) -> ColumnElement[bool]:
 
     A running job is never projected: it may still pay, and a projection of it would be stale the
     moment it did (#33). Reads compute it live instead (``jobs_not_covered``). A ``pending`` projection
-    from the job's current evidence stands like any other (A10): a new row or a match bumps the version."""
+    from the job's current evidence stands like any other: a new row or a match bumps the version."""
     touched = t.jobs.c.id.in_(job_ids) if job_ids else false()
     missing_attempts = and_(
         t.cost_projections.c.status.in_(("observed", "corrected")),

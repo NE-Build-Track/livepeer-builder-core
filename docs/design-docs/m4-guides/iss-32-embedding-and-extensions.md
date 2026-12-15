@@ -143,6 +143,8 @@ through the facade or REST:
 
 Tag `v0.3.0rc1` when ISS-29 and ISS-30 land; the `examples` job runs against it; ChatLPT and
 inference-gateway pin the tag; the console builds its engine image from it. A table in `docs/references/` (consumer, pin, mode, last verified) is the evidence.
+The candidate became `v0.3.0rc3` (`c180610`, 14 December 2026), and the table is
+[consumer-pins.md](../../references/consumer-pins.md).
 
 ### 5. Remaining refactors (from #25 and the DI review)
 
@@ -197,9 +199,13 @@ Commerce fixture
 [x] the extra endpoint answers 401 without a credential and 200 with one
 [-] the extra MCP tool goes through the same authenticator. The extension is the REST endpoint; the tool hook is built (#269, T55 closed) and tests/unit/test_mcp.py runs a host tool behind the same gate
 Refactors (#25)
-[ ] a bare FastAPI with only the discovery and jobs routers plus install_error_handlers runs a job
-[ ] a failure through that host app is 503 with Retry-After and Livepeer-Job-Id
-[ ] openapi.json regenerates with no diff after the router split
+[-] a bare FastAPI with only the discovery and jobs routers plus install_error_handlers runs a job. Not built: not needed by ISS-32's acceptance, and closes #25 on its own (D76 point 5)
+[-] a failure through that host app is 503 with Retry-After and Livepeer-Job-Id. Not built, as above
+[-] openapi.json regenerates with no diff after the router split. Not built, as above
+Candidate (slices 5 and 6)
+[x] the examples job is green at the candidate's commit (v0.3.0rc3, c180610: ci run 49385842980; the tag's release run built 0.3.0rc3)
+[ ] ChatLPT and inference-gateway pin the candidate, and the console builds its engine from it. ChatLPT's main pins c180610; inference-gateway#24 (open) pins it; the console is on 719378f (docs/references/consumer-pins.md)
+[x] an engine server in its work role, on the candidate, pays one job through a clearinghouse (docs/references/evidence/2026-12-15-iss-32-clearinghouse-proof.md)
 ```
 
 **Definition of done.** Every item `[x]`, `[=]` or `[-]` with a reason; the `AGENTS.md` checks green

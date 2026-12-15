@@ -5,13 +5,14 @@ part of CI. Its engine is in the `both` role, the default: self-hosted payments,
 one listener. A payment clearinghouse and an enterprise that uses it are the two projects beside this
 one ([../README.md](../README.md)); there the upstream program this stack calls `clearinghouse` is the
 service `batteries`, and "payment clearinghouse" means the engine in its `clearinghouse` role. **Orchestrators and runners are assumed to exist on the network**, so the stack runs the
-payment side, node's discovery and the engine:
+payment side, discovery and the engine:
 
 | Service | What it is |
 | --- | --- |
 | `clearinghouse` | Clearinghouse Batteries `3ce0471` (v0.0.3 and three commits: Go 1.27.4 and a klauspost/compress fix): authorization webhook, management API, embedded Kafka, accounting |
-| `signer` | livepeer/node `cafa3ce` remote signer (v1.0.11). It only signs payments |
-| `discovery` | livepeer/node's `livepeer-discovery` from that same commit, static mode, on `127.0.0.1:8939`. The list is `config/discovery.toml`. The engine still only reads `GET /discovery` ([contract](../../docs/contracts/discovery.md)) |
+| `signer` | livepeer/node `7fafb26` remote signer (v1.0.13). It only signs payments |
+| `discovery` | livepeer/node `7fafb26` `livepeer-discovery` (v1.0.13), on `127.0.0.1:8939`. It polls three sources (`config/discovery.toml`): `onchain-discovery` below, `ai.eliteencoder.net:8936`'s discovery (ai1, ai2, hky, xodeapp), and `controlcenter-api.livepeer.live`'s aggregate of orchestrators whose own `/discovery` does not answer. When two sources list one runner, the newer `observed_at` wins. Its `GET /discovery` is all the engine reads ([contract](../../docs/contracts/discovery.md)) |
+| `onchain-discovery` | [livepeer-onchain-discovery](https://github.com/NE-Build-Track/livepeer-onchain-discovery): the active orchestrators registered in the AI Service Registry on Arbitrum, in node's discovery format. It shares `discovery`'s network namespace and listens on its loopback (`127.0.0.1:8941`), so only `discovery` reaches it |
 | `engine` | This repository, built from the checkout and served with `lpb serve` on `127.0.0.1:8080`. It reads runners from discovery (`LPB_DISCOVERY_URL`) |
 
 Upstream sources are built from the pinned commits
@@ -23,13 +24,15 @@ SDK, and opens one `upstream-update` issue per branch and dependency that has mo
 ## Prerequisites
 
 - A **payer keystore** whose account has a funded TicketBroker deposit and reserve on Arbitrum One.
-- An **Arbitrum One RPC URL**. It may contain an API key; it lives only in `secrets/rpc-url`.
-- The orchestrators to use, listed in `config/discovery.toml`. Discovery collects each listed URL:
-  it GETs `<base>/discovery` at startup and every `RefreshInterval`, and it verifies TLS with the
-  system trust store. A runner without `observed_at`, or one stamped more than 30 seconds ahead, is
-  dropped, and a TLS failure never enters the catalog. `/readyz` on the metrics port is ready when
-  the process listens; it does not report an empty inventory. The engine still refuses an untrusted
-  certificate when it calls a runner.
+- An **Arbitrum One RPC URL**. It may contain an API key; it lives only in `secrets/rpc-url`, which
+  the signer reads, and in `.env` as `LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL`, which `onchain-discovery`
+  reads from its environment. The engine loads `.env` too, so its container also receives it.
+- No orchestrator list. `onchain-discovery` reads the chain's registrations hourly (its directory
+  interval) and GETs each registered orchestrator's `/discovery` every 30 seconds (`--refresh-interval`).
+  `discovery` GETs its three sources every 30 seconds (`RefreshInterval`). Both use livepeer/node's
+  collector: TLS is verified with the system trust store, and a runner without `observed_at`, or one
+  stamped more than 30 seconds ahead, is dropped. The combined document was 2.25 MB on 14 December, under
+  node's 3 MiB limit. The engine still refuses an untrusted certificate when it calls a runner.
 
 ## Start
 
@@ -41,14 +44,19 @@ docker compose up -d --build clearinghouse signer
 cp .env.example .env && chmod 600 .env     # fill LPB_BATTERIES_TOKEN (secrets/engine-token),
                                            # LPB_BATTERIES_GRANTS_TOKEN (secrets/grant-desk-token;
                                            #   turns on the tenant desk, which onboards a tenant),
-                                           # LPB_SECRET_KEY
+                                           # LPB_SECRET_KEY, LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL
+                                           #   (the address in secrets/rpc-url)
 docker compose up -d --build engine
-docker compose up -d discovery
+docker compose up -d discovery onchain-discovery
 ```
 
 Check the signer: `docker compose exec clearinghouse curl -s http://127.0.0.1:8938/readyz` (it checks
 chain funds and price policy). Check discovery: `curl -s http://127.0.0.1:8939/discovery` (the runners
-the engine sees). Readiness is on the metrics port, `127.0.0.1:8940/readyz`, which is not published.
+the engine sees; its first entry lists each source that answered). Readiness is on the metrics port,
+`127.0.0.1:8940/readyz`, which is not published. The chain's own count is onchain-discovery's `/readyz`
+on discovery's loopback (`orchestrators` registered, `serving` answered); its image has no shell, so ask
+from a throwaway container in that namespace:
+`docker run --rm --network container:livepeer-builder-dev-discovery-1 curlimages/curl -s http://127.0.0.1:8941/readyz`.
 
 ## Use
 
@@ -128,8 +136,13 @@ and the [tech-debt tracker](../../docs/exec-plans/tech-debt-tracker.md).
   namespace and every payment fails `signer_unavailable`. Recreate it: `docker compose up -d
   --force-recreate --no-build signer` (seen live on 30 October,
   [evidence](../../docs/references/evidence/2026-10-30-m3-live-suite.md)).
-- **The signer container runs as root** (`user: "0:0"`) so bind-mounted secrets stay readable.
-  Discovery and clearinghouse run as their images' own users. This is dev only.
+- **Recreating `discovery` needs `onchain-discovery` recreated.** It runs in discovery's network
+  namespace (`network_mode: service:discovery`), so after discovery is recreated it stays on the old
+  namespace, `http://127.0.0.1:8941` no longer reaches it, and after 6 failed refreshes discovery drops
+  the chain source. Recreate it: `docker compose up -d --force-recreate --no-build onchain-discovery`.
+- **The signer container runs as root** (`user: "0:0"`) so its bind-mounted, owner-only secrets stay
+  readable. Clearinghouse, discovery and onchain-discovery mount no secret and run as their images' own
+  users. This is dev only.
 - **Stacks created before 19 November 2026** have a `grant-desk` credential without `escrow.read`,
   which the wallet report (`GET /v1/clearinghouse/wallet`, #167) reads Batteries' escrow report with.
   Add it to that credential in `secrets/clearinghouse.toml` and recreate `clearinghouse`; until then

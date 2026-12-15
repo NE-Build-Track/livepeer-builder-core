@@ -233,8 +233,9 @@ like a source checkout. Version table: `lpb_alembic_version`.
   release. The upgrade changes no row; a downgrade to 0021 sets that reason to `null`.
 - **0023, the usage key index (A4):** no table, no column, no row. It adds `lpb_usage_rows_key` on
   `lpb_usage_rows` (`allocation_id`, `manifest_id`), the key cost sync looks up for each unmatched and
-  ambiguous session-log entry on every sync. The upgrade builds it over the rows already stored, and
-  writes to the table wait while it does. A downgrade drops it.
+  ambiguous session-log entry on every sync. The upgrade builds it over the rows already stored. On
+  PostgreSQL, writes to the table wait while it does. On SQLite, any other writer gives up after
+  `busy_timeout` (5 seconds), so run `lpb migrate` while no engine is writing. A downgrade drops it.
 
 ## Retention
 

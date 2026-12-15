@@ -3,9 +3,10 @@
 The reader takes the fields the engine stores; it does not validate node's schema. These tests anchor it
 to the node commit ``docs/references/upstream-baseline.md`` records: ``node_discovery_eee09c4.json`` is
 what ``eee09c4`` served at ``/discovery`` for ai1 and xodeapp on 18 November, and
-``node_discovery_cafa3ce.json`` what the pin, ``cafa3ce`` (v1.0.11), served for the same list on 9 December.
-xodeapp did not answer that day, so the older file keeps its runners in the test. When a pin changes
-``discovery/``, capture that file again and keep these tests green.
+``node_discovery_cafa3ce.json`` what ``cafa3ce`` (v1.0.11) served for the same list on 9 December
+(``discovery/`` is unchanged through the v1.0.13 pin). xodeapp did not answer that day, so the older
+file keeps its runners in the test. When a pin changes ``discovery/``, capture that file again and keep
+these tests green.
 """
 
 import json

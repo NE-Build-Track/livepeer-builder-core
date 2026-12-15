@@ -53,6 +53,7 @@ async def test_a_signer_refusal_says_why_is_unpaid_and_does_not_fail_over(
     job = await engine.jobs.get(alice, failed.value.job.id)
     assert job.failure is not None
     assert (job.state, job.failure.kind, job.failure.reason) == ("failed", "payment", reason)
+    assert (job.category, job.recovery) == ("payment", "admin")  # an admin acts first (ISS-28, D83)
     assert len(job.attempts) == 1  # every orchestrator shares the signer: no failover
     assert states(job.attempts[0]) == [("m-1", "unpaid")] and not job.attempts[0].payment_sent
 
@@ -132,6 +133,7 @@ async def test_a_signer_that_fails_before_signing_is_unavailable_and_does_not_fa
     job = await engine.jobs.get(alice, failed.value.job.id)
     assert job.failure is not None
     assert (job.state, job.failure.kind, job.failure.reason) == ("failed", "payment", "signer_unavailable")
+    assert (job.category, job.recovery) == ("payment", "retry")  # nothing was signed (ISS-28)
     assert [(a.outcome, a.payment_sent, a.sessions) for a in job.attempts] == [("payment", False, ())]
     assert "challenge m-1" not in net.log  # no runner was asked to work
 

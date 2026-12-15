@@ -131,6 +131,22 @@ async def test_a_queued_job_and_one_claimed_with_no_attempt_each_run_once_after_
     assert len(after.calls) == 2  # and nothing ran again while the engine stopped
 
 
+async def test_a_queued_job_and_one_claimed_with_no_attempt_read_resume_across_a_restart(
+    database_url: str, clock: FixedClock
+) -> None:
+    """ISS-28: the engine runs both by itself, so the caller has nothing to do (D69 (2))."""
+    async with engine_on(database_url, clock, ScriptedStreamTransport()) as first:
+        await allot(first)
+        waiting = await first.jobs.submit(ALICE, queued(1))
+        claimed = await first.jobs.submit(ALICE, queued(2))
+        assert await first.store.claim_job(claimed.id, clock.now()) is not None  # then the process dies
+
+    async with engine_on(database_url, clock, ScriptedStreamTransport()) as second:
+        await second.jobs.recover_interrupted()  # what start() does before its worker claims anything
+        read = [await second.jobs.get(ALICE, job.id) for job in (waiting, claimed)]
+        assert [(job.state, job.category, job.recovery) for job in read] == [("queued", None, "resume")] * 2
+
+
 async def test_a_job_with_a_paid_attempt_in_flight_is_uncertain_after_a_restart_and_never_run_again(
     database_url: str, clock: FixedClock
 ) -> None:

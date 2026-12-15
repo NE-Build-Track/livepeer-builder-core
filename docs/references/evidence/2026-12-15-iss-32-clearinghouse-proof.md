@@ -20,6 +20,9 @@ not run: the proofs of [26 November](2026-11-26-payment-clearinghouse-proofs.md)
 | Network | real orchestrators on Arbitrum One, and one funded wallet. The dev stack signs with the same wallet; its signer was stopped before the clearinghouse started and started again after the run |
 | Spend | $0.040127 charged to one allocation: two image requests at $0.020063 each, the first refused by the runner |
 
+Dollar amounts on this page are rounded to six decimal places, each on its own. One request cost
+$0.020063430140779057, shown as $0.020063, so two cost $0.040126860281558114, shown as $0.040127.
+
 No address, credential or tenant id is recorded here. Every access credential stayed in a git-ignored
 file, the wallet's files were mounted read-only and never copied, and no allocation's key was printed or
 kept by a command.
@@ -49,10 +52,15 @@ The volumes were created on 19 November 2026; their contents were not inspected.
 ## The paid job
 
 Each request was a fixed job by tenant one's actor on the enterprise's engine: `text-to-image` at
-`/v1/images/generations`, `{"model", "prompt", "n": 1, "size": "512x512"}`, with `max_attempts` 1 so a
-job pays at most once. The enterprise's engine signed each payment at the published signer with the key
-it stored at allotment. The clearinghouse's engine serves no signer path, so nothing else could have
-signed them.
+`/v1/images/generations`, with `max_attempts` 1 so a job pays at most once. The body, with the runner's
+model as above, was:
+
+```json
+{"model": "black-forest-labs/FLUX.2-klein-4B", "prompt": "…", "n": 1, "size": "512x512"}
+```
+
+The enterprise's engine signed each payment at the published signer with the key it stored at allotment.
+The clearinghouse's engine serves no signer path, so nothing else could have signed them.
 
 | Request | Ran | Result | Payment | Cost after sync |
 | --- | --- | --- | --- | --- |

@@ -74,6 +74,7 @@ async def fake(
     data: dict[str, Any] | None = None,
     fails_mid_stream: bool = False,
     paid: bool = False,
+    status: int = 500,  # the runner's own status when it fails: a 4xx is runner_rejected
     error: RunnerError | None = None,
     payment: PaymentReason | None = None,
     content_type: str | None = None,
@@ -81,7 +82,8 @@ async def fake(
 ) -> AsyncIterator[ActorApi]:
     cut = Fails(message="cut", status_code=None)  # a runner error after the first byte, no status of its own
     script: tuple[bytes | Fails, ...] = (*(chunks or ()), *((cut,) if fails_mid_stream else ()))
-    failed = Fails(payment_sent=True, body="trace") if paid else Fails()
+    rejected: FailureKind = "runner_rejected" if status < 500 else "runner_error"
+    failed = Fails(kind=rejected, status_code=status, payment_sent=paid, body="trace" if paid else None)
     if error is not None:
         failed = Fails(kind=FAILURE_KINDS[error[0]], status_code=None, payment_sent=error[1])
     if payment is not None:  # a payment failure as the engine reports it (D58)
@@ -106,6 +108,7 @@ async def real(
     data: dict[str, Any] | None = None,
     fails_mid_stream: bool = False,
     paid: bool = False,
+    status: int = 500,  # the runner's own status when it fails: a 4xx is runner_rejected
     error: RunnerError | None = None,
     payment: PaymentReason | None = None,
     content_type: str | None = None,
@@ -134,7 +137,7 @@ async def real(
         transport = ScriptedStreamTransport(opens=[StreamScript(events=[*chunks, *broken])])
     elif fails:
         error = RunnerCallError(
-            "http", "boom", payment_sent=paid, status_code=500, body="trace" if paid else None
+            "http", "boom", payment_sent=paid, status_code=status, body="trace" if paid else None
         )
         transport = ScriptedTransport([error])
     elif data is not None:  # the SDK parsed the body: data is set and content is its JSON
@@ -545,6 +548,7 @@ async def test_a_failure_mid_stream_raises_job_failed_after_the_earlier_chunks(f
     assert job.state == "uncertain" and job.failure is not None and job.failure.payment_sent
     assert (job.failure.kind, job.failure.status_code) == ("runner_error", None)
     assert (job.attempts[-1].outcome, job.attempts[-1].status_code) == ("http", 200)  # the stream's status
+    assert (job.category, job.recovery) == ("execution", "check")
 
 
 @pytest.mark.parametrize("path", ["run", "../run", "a//b"])
@@ -671,6 +675,7 @@ async def test_closing_a_paid_stream_early_abandons_it(facade_side: Side) -> Non
     assert stream.finished and job.state == "uncertain" and job.result is None  # paid, so not "failed"
     assert job.failure is not None and (job.failure.kind, job.failure.payment_sent) == ("abandoned", True)
     assert job.attempts[-1].outcome == "abandoned"
+    assert (job.category, job.recovery) == ("execution", "check")
 
 
 async def test_usage_can_be_reported_for_a_finished_stream(side: Side) -> None:
@@ -823,3 +828,33 @@ async def test_a_payment_failure_carries_its_reason(side: Side, reason: str, kin
         reason,
     )
     assert len(job.attempts) == 1 and not job.attempts[0].payment_sent  # the signer is every runner's
+
+
+@pytest.mark.parametrize(
+    ("case", "app", "expected"),
+    [
+        ({}, NONE, ("capacity", "retry")),  # no_offering
+        ({"error": ("refused", False)}, APP, ("capacity", "retry")),
+        ({"error": ("unreachable", False)}, APP, ("execution", "check")),
+        ({"error": ("unreachable", True)}, APP, ("execution", "check")),
+        ({"error": ("timeout", False)}, APP, ("execution", "check")),
+        ({"error": ("timeout", True)}, APP, ("execution", "check")),
+        ({"fails": True, "paid": True, "status": 422}, APP, ("validation", "fix_request")),  # a runner 4xx
+        ({"fails": True}, APP, ("execution", "final")),  # a runner 5xx
+        ({"fails": True, "paid": True}, APP, ("execution", "final")),
+        ({"payment": "not_authorized"}, APP, ("payment", "admin")),
+        ({"payment": "allowance_exhausted"}, APP, ("payment", "admin")),
+        ({"payment": "signer_unavailable"}, APP, ("payment", "retry")),
+        ({"payment": "signer_unknown"}, APP, ("payment", "check")),
+    ],
+)
+async def test_a_failed_job_reads_the_same_category_and_recovery_on_every_side(
+    side: Side, case: dict[str, Any], app: str, expected: tuple[str, str]
+) -> None:
+    """ISS-28: ``category`` and ``recovery`` are computed from the job's record, so the fake builds the
+    record the engine does for each failure it can be scripted to."""
+    async with side(**case) as engine:
+        with pytest.raises(JobFailed) as failed:
+            await engine.jobs.run(ALICE, JobRequest(app=app))
+        job = await engine.jobs.get(ALICE, failed.value.job.id)
+    assert (job.category, job.recovery) == expected

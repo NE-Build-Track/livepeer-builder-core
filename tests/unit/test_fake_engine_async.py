@@ -39,6 +39,7 @@ async def test_submit_returns_a_queued_job_that_reads_back(side: Side) -> None:
     async with side() as engine:
         job = await engine.jobs.submit(ALICE, queued())
         assert (job.state, job.mode, job.attempts, job.result) == ("queued", "async", (), None)
+        assert (job.category, job.recovery) == (None, "resume")
         assert (job.started_at, job.completed_at) == (None, None)
         assert await engine.jobs.get(ALICE, job.id) == job
         assert [listed.id for listed in await engine.jobs.list_jobs(ALICE)] == [job.id]
@@ -98,6 +99,7 @@ async def test_a_failed_async_job_is_read_as_its_failure(side: Side) -> None:
         failed = await engine.jobs.get(ALICE, job.id)
         assert failed.failure is not None
         assert (failed.state, failed.failure.kind, failed.result) == ("failed", "runner_error", None)
+        assert (failed.category, failed.recovery) == ("execution", "final")
         with pytest.raises(JobFailed) as raised:
             await engine.jobs.result(ALICE, job.id)
         assert raised.value.job == failed
@@ -149,6 +151,7 @@ async def test_a_queued_job_is_cancelled_once_and_never_runs(side: Side) -> None
             "cancelled",
         )
         assert (cancelled.attempts, cancelled.failure.payment_sent) == ((), False)
+        assert (cancelled.category, cancelled.recovery) == ("execution", "final")
         assert cancelled.completed_at is not None
         assert await engine.jobs.cancel(ALICE, job.id) == cancelled  # again: the same answer
         assert await advance(engine) == 0
@@ -204,6 +207,7 @@ async def test_a_paid_answer_that_was_not_stored_fails_the_job_and_keeps_its_sha
             True,
         )
         assert (failed.failure.status_code, failed.failure.body, failed.failure.reason) == (None, None, None)
+        assert (failed.category, failed.recovery) == ("reporting", "check")
         assert [(a.outcome, a.payment_sent, a.status_code, len(a.sessions)) for a in failed.attempts] == [
             ("succeeded", True, 200, 1)
         ]

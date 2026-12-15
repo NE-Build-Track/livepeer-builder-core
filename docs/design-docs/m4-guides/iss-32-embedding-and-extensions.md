@@ -204,7 +204,8 @@ Refactors (#25)
 [-] openapi.json regenerates with no diff after the router split. Not built, as above
 Candidate (slices 5 and 6)
 [x] the examples job is green at the candidate's commit (v0.3.0rc3, c180610: ci run 49385842980; the tag's release run built 0.3.0rc3)
-[ ] ChatLPT and inference-gateway pin the candidate, and the console builds its engine from it. ChatLPT's main pins c180610; inference-gateway#24 (open) pins it; the console is on 719378f (docs/references/consumer-pins.md)
+[ ] ChatLPT and inference-gateway pin the candidate. ChatLPT's main pins c180610; inference-gateway#24 (open) pins livepeer-builder==0.3.0rc3; both pass their checks on that release (docs/references/consumer-pins.md)
+[-] the console builds its engine from the candidate. Out of scope for now (exec plan decision log, 14 December 2026); it stays on 719378f
 [x] an engine server in its work role, on the candidate, pays one job through a clearinghouse (docs/references/evidence/2026-12-15-iss-32-clearinghouse-proof.md)
 ```
 

@@ -31,6 +31,10 @@ pip take a pre-release when no final release exists. It names no engine, so this
 and the next `uv lock --upgrade` moves to whatever is newest. A range must name a pre-release
 (`>=0.3.0rc3,<0.4`) to keep accepting one once a final release exists.
 
+Both embedded consumers pass their own checks on the release: inference-gateway's 809 tests in #24, and
+ChatLPT's 630 tests, `mypy` and `chatlpt smoke` in a throwaway copy of its `main` (`d036ff4`) with the
+pin swapped to `livepeer-builder==0.3.0rc3`.
+
 ## Pins
 
 | Consumer | Mode | Tag | Commit | Where | Last verified |
@@ -48,7 +52,7 @@ gh api repos/NE-Build-Track/<repository>/contents/<file> --jq .content | base64 
 ## What is left
 
 - inference-gateway is on the candidate when #24 merges.
-- The console builds its engine image from the candidate in both Compose files: the release
-  (`livepeer-builder[server]==0.3.0rc3`) or the tag.
+- Nothing for the console: it is out of scope for ISS-32 for now (the exec plan's decision log). Its
+  row is a record, not a task.
 - ChatLPT takes `livepeer-builder==0.3.0rc3` from PyPI in place of its commit. At `b0f89e0`, #12 still
   names the commit.

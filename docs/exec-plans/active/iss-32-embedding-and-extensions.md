@@ -16,7 +16,8 @@
 - **Branches:** one pull request per slice into `releases/m4`, named `tasks/m4/iss-32-<slice>`.
 - **Progress:** slices 1 to 4 are built (9 December 2026). The candidate `v0.3.0rc3` (`c180610`) is
   tagged and its pins are recorded in [consumer-pins.md](../../references/consumer-pins.md) (14 December);
-  inference-gateway and the console are not on it yet. Slice 6 ran on 15 December (UTC)
+  inference-gateway is on it in #24, not yet merged; the console is out of scope for now. Slice 6 ran on
+  15 December (UTC)
   ([evidence](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md)). M4 ends
   18 December 2026.
 
@@ -78,8 +79,10 @@ From ISS-32, as amended on 18 November 2026.
   run at that commit passed every job, `examples install the wheel` among them, and the tag's `release`
   run passed. The pin table is [consumer-pins.md](../../references/consumer-pins.md): ChatLPT's `main`
   pins `c180610`; inference-gateway's `main` and the console pin `719378f` (`v0.3.0rc1`), and
-  inference-gateway#24, open, pins `livepeer-builder==0.3.0rc3` from PyPI, the release of `c180610`. The
-  box stays open until both pin the candidate.
+  inference-gateway#24, open, pins `livepeer-builder==0.3.0rc3` from PyPI, the release of `c180610`. Both
+  embedded consumers pass their own checks on that release: inference-gateway's 809 tests in #24, and
+  ChatLPT's 630 tests, `mypy` and `chatlpt smoke` in a throwaway copy of its `main` (`d036ff4`) with the
+  pin swapped. The console is out of scope (decision log). The box stays open until #24 merges.
 - [x] **Slice 6: the paid clearinghouse proof on the candidate.** The engine server of `deploy/enterprise`,
   on the tag, pays one job through `deploy/clearinghouse`, recorded under `docs/references/evidence/` as
   the 19 November proofs were. The expected spend is stated before it runs.
@@ -158,3 +161,7 @@ From ISS-32, as amended on 18 November 2026.
   through a clearinghouse; the two tenants, the live job and proof (c) were shown on 26 November on
   `4a5ceba`. Rerunning them on the candidate would spend for what is already shown. Source: proposed on
   the slice 5 branch; needs John's sign-off.
+- **14 December 2026, the console is out of scope for now.** Slice 5 named the console's engine image
+  among the consumers that move to the candidate. builder-core-console is out of scope for this plan and
+  its work for now: it stays on `719378f`, and its row in the pin table is a record, not a task. Source:
+  John.

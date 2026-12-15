@@ -78,7 +78,7 @@ deploy/clearinghouse/, deploy/enterprise/   a payment clearinghouse and an enter
 - **Money is `Decimal`.** Never float, never "missing = 0" (missing cost is `pending`). One
   exception: an applied usage row with no ETH fee counts as 0 ETH, and the job's cost can still be
   `observed` (#256; a USD-only billing source has no ETH amount to report). A missing USD price is
-  never 0: the total stays `pending`.
+  never 0: `fee_usd` is `null`.
 - **Secrets never ride on records.** Payment keys live in a `SecretStore`; records hold a `SecretRef`.
 - **Reserved features fail loudly** with `NotImplementedInMilestone` (HTTP 501), never silently.
 - **Schema change ⇒ migration + `lpb gen-docs`.** `tests/store/test_durability.py` catches drift.

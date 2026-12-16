@@ -7,6 +7,9 @@
 >
 > **Amended on 18 November 2026** by the payment clearinghouse (D82 to D86). See [Amended on 18
 > November 2026](#amended-on-18-november-2026).
+>
+> **Amended on 15 December 2026:** the reference app is ChatLPT, not the builder console. See [Amended on
+> 15 December 2026](#amended-on-15-december-2026).
 
 **Status:** proposal for discussion, 29 October 2026. Nothing here is decided until it is locked; the
 console's locked rules go to its `docs/design-docs/decisions.md`, engine rules to builder-core's decisions.\
@@ -238,6 +241,24 @@ here and says where this flow applies.
   enterprise's own engine in the work half (D87). The `/v1/admin/actors` check moves to the tenant's actor
   list among the clearinghouse routes of the ISS-31 guide.
 - **#126 is replaced.** The design for admins scoped to one application is now D85 and #165.
+
+## Amended on 15 December 2026
+
+**The reference app is ChatLPT** (`NE-Build-Track/chatlpt-sample-enterprise-app`), decided by Mike on 15
+December 2026. The builder console, which this guide names throughout, is being archived, so nothing more
+is built there.
+
+- **What moves.** The sign-in, the second tenant (Q2), the access probe and its evidence (Q3), and the
+  example write-up are ChatLPT's, in its repository. "Current state" above stays as the record of what the
+  console showed on 28 October.
+- **What does not.** Q4 is the engine's and is built here: `LPB_JWT_ROLE_CLAIM`
+  ([access.md](../../contracts/access.md#the-role-claim)), which closes T19. The values are those of 18
+  November, and the client shapes of #51 are in `access.md`.
+- **ChatLPT embeds the engine**, where the console called it as a server, and it serves no engine REST API.
+  The probe's checks name engine routes (`/v1/keys`, the tenant's actor list), so what each one becomes is
+  settled in its repository.
+
+The work and its progress are in [the execution plan](../../exec-plans/active/iss-33-access-flow.md).
 
 ## Delivery slices
 

@@ -164,12 +164,71 @@ async def test_claims_are_mapped_as_configured(make: Make, provider: Provider) -
     assert actor.permissions == frozenset({"costs.read", "discover"})
 
 
-async def test_only_the_admin_scope_makes_an_admin(make: Make, provider: Provider) -> None:
-    authenticator = make(admin_scope="livepeer:admin")
-    admin = await authenticator.authenticate(bearer(provider.token(scope="livepeer:admin")))
-    assert admin is not None and admin.credential_kind == "clearinghouse_admin"
-    actor = await authenticator.authenticate(bearer(provider.token(scope="admin.keys admin.allocations")))
-    assert actor is not None and actor.credential_kind == "actor"  # admin is a kind, never a scope string
+# -- the role claim (ISS-33, D77 point 4) ----------------------------------------------------------------
+
+ROLE = "https://engine.example.com/role"
+ADMIN_ROLES = ["clearinghouse_admin", "tenant_admin", "auditor"]
+
+
+@pytest.mark.parametrize("role", ADMIN_ROLES)
+async def test_the_role_claim_names_the_kind_of_credential(make: Make, provider: Provider, role: str) -> None:
+    authenticator = make(role_claim=ROLE, tenant_claim="org")
+    token = provider.token(org="acme", **{ROLE: role})
+    actor = await authenticator.authenticate(bearer(token))
+    assert actor is not None
+    assert (actor.credential_kind, actor.actor_id, actor.tenant_id) == (role, "alice", "acme")
+    assert actor.permissions == frozenset({"jobs.run", "jobs.read"})  # from the scopes, as for anyone
+
+
+async def test_a_token_without_the_role_claim_is_an_ordinary_actors(make: Make, provider: Provider) -> None:
+    actor = await make(role_claim=ROLE).authenticate(bearer(provider.token()))
+    assert actor is not None and actor.credential_kind == "actor"
+
+
+@pytest.mark.parametrize("role", [*ADMIN_ROLES, "unknown"])
+async def test_with_no_role_claim_configured_no_token_is_an_admin(
+    make: Make, provider: Provider, role: str
+) -> None:
+    """The engine reads no claim it was not told to: one named ``role`` may be the provider's own."""
+    token = provider.token(role=role, **{ROLE: role}, scope="jobs.run")
+    actor = await make().authenticate(bearer(token))
+    assert actor is not None and actor.credential_kind == "actor"
+
+
+@pytest.mark.parametrize("configured", [{}, {"role_claim": ROLE}], ids=["no role claim", "a role claim"])
+async def test_no_scope_makes_an_admin(make: Make, provider: Provider, configured: dict[str, str]) -> None:
+    scope = " ".join(["livepeer:admin", "admin.keys", "admin.allocations", "admin.read", *ADMIN_ROLES])
+    actor = await make(**configured).authenticate(bearer(provider.token(scope=scope)))
+    assert actor is not None
+    assert (actor.credential_kind, actor.permissions) == ("actor", frozenset())
+
+
+@pytest.mark.parametrize(
+    "role",
+    [
+        "operator", "admin", "actor", "service", "", "Auditor", " auditor", "auditor tenant_admin",
+        None, True, 1, [], ["auditor"], ["tenant_admin", "auditor"], {"auditor": True},
+    ],
+    ids=repr,
+)  # fmt: skip
+async def test_a_role_the_engine_does_not_know_refuses_the_token(
+    make: Make, provider: Provider, role: object
+) -> None:
+    """Never an ordinary actor instead: the provider said something about this token that the engine cannot
+    read, and only a token with no such claim is an actor's."""
+    with pytest.raises(NotAuthenticated, match="role") as refused:
+        await make(role_claim=ROLE).authenticate(bearer(provider.token(**{ROLE: role})))
+    assert "clearinghouse_admin, tenant_admin or auditor" in str(refused.value)
+    assert "operator" not in str(refused.value)  # the value is not repeated
+
+
+async def test_a_role_does_not_spare_a_token_any_other_check(make: Make, provider: Provider) -> None:
+    authenticator = make(role_claim=ROLE, tenant_claim="org")
+    admin = {ROLE: "clearinghouse_admin"}
+    with pytest.raises(NotAuthenticated, match="audience"):
+        await authenticator.authenticate(bearer(provider.token(aud="https://other/", org="acme", **admin)))
+    with pytest.raises(NotAuthenticated, match="org"):  # a tenant admin of no tenant is nobody
+        await authenticator.authenticate(bearer(provider.token(**{ROLE: "tenant_admin"})))
 
 
 async def test_actors_assert_and_unknown_scopes_are_never_granted(make: Make, provider: Provider) -> None:
@@ -491,15 +550,6 @@ async def test_a_key_url_that_worked_and_then_fails_is_discovered_again(
     clock.now += 6
     assert await authenticator.authenticate(bearer(provider.token())) is not None
     assert provider.requests[-2:] == [DISCOVERY, JWKS_URL_2]
-
-
-async def test_the_admin_read_scope_makes_an_auditor_and_admin_wins(make: Make, provider: Provider) -> None:
-    """A dashboard's service account gets a read-only credential (#52, D46)."""
-    authenticator = make(admin_scope="livepeer:admin", admin_read_scope="livepeer:read")
-    reader = await authenticator.authenticate(bearer(provider.token(scope="livepeer:read")))
-    assert reader is not None and reader.credential_kind == "auditor"
-    both = await authenticator.authenticate(bearer(provider.token(scope="livepeer:read livepeer:admin")))
-    assert both is not None and both.credential_kind == "clearinghouse_admin"
 
 
 # -- PR #50, John's review (D47) ---------------------------------------------------------------------------
@@ -886,8 +936,8 @@ async def test_a_document_that_trickles_is_cut_off_at_the_deadline(
 
 
 async def test_a_prefixed_operation_scope_is_a_permission_never_admin(make: Make, provider: Provider) -> None:
-    """With LPB_JWT_SCOPE_PREFIX=api:, api:jobs.run is jobs.run; only the configured admin scope is admin."""
-    configured = make(scope_prefix="api:", admin_scope="api:operators")
+    """With LPB_JWT_SCOPE_PREFIX=api:, api:jobs.run is jobs.run; only the role claim makes an admin."""
+    configured = make(scope_prefix="api:", role_claim=ROLE)
     actor = await configured.authenticate(bearer(provider.token(scope="api:jobs.run")))
     assert (
         actor is not None

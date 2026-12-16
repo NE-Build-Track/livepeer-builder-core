@@ -83,6 +83,7 @@ def test_the_engine_loads_with_jwt_beside_its_keys_and_the_mcp_endpoint_on() -> 
     assert settings.auth == ("jwt", "api_keys"), "Keycloak's tokens, and the engine's own lpk_ keys"
     assert settings.mcp and settings.mcp_resource == "http://localhost:8080/mcp"
     assert settings.jwt_tenant_id == "a-grant-id" and settings.jwt_tenant_claim is None
+    assert settings.jwt_role_claim is None, "nobody is an admin by token here, as the README says"
     assert "${LPB_JWT_TENANT_ID:?" in overlay(), "a start without the tenant's id refuses, naming it"
     published = re.search(r'"127\.0\.0\.1:(\d+):8080"', (STACK / "compose.yaml").read_text())
     assert published, "the dev stack publishes the engine on loopback"

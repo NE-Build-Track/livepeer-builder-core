@@ -17,7 +17,7 @@ from pydantic import (
 )
 
 from livepeer_builder.contracts import Contract, Currency, Role
-from livepeer_builder.contracts.access import reserved_scope, resource_refusal
+from livepeer_builder.contracts.access import resource_refusal, role_claim_refusal
 from livepeer_builder.contracts.common import GrantId, without_input
 
 ENV_PREFIX = "LPB_"
@@ -36,11 +36,8 @@ ASYMMETRIC_ALGORITHMS = frozenset(
     {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
 )
 
-# What a refused admin scope is, in the refusal's words. No refusal repeats the value it was given.
-_ORDINARY_SCOPE = (
-    "a scope ordinary tokens carry (an operation's name or a standard scope, as written or after "
-    "LPB_JWT_SCOPE_PREFIX)"
-)
+# What named an admin before the role claim (D77). With jwt, an engine still set with one does not start.
+_REMOVED_ADMIN_SCOPES = ("LPB_JWT_ADMIN_SCOPE", "LPB_JWT_ADMIN_READ_SCOPE")
 # What an engine asked to start without LPB_DISCOVERY_URL is told (#154).
 DISCOVERY_URL_REQUIRED = (
     "LPB_DISCOVERY_URL is required to start the engine: it reads its runners from that address, as "
@@ -150,8 +147,8 @@ class EngineSettings(Contract):
     jwt_tenant_id: str | None = Field(default=None, min_length=1, max_length=200)
     jwt_scope_claim: str = Field(default="scope", min_length=1)
     jwt_scope_prefix: str = ""  # stripped before scopes are matched to operations
-    jwt_admin_scope: str | None = None  # None: no token is an admin credential
-    jwt_admin_read_scope: str | None = None  # an auditor: a read-only admin (D46); the admin scope wins
+    # The claim that says clearinghouse_admin, tenant_admin or auditor (D77); None: no token is an admin
+    jwt_role_claim: str | None = Field(default=None, min_length=1)
     jwt_leeway_s: float = Field(default=30.0, ge=0)
     # RFC 9068 access tokens only; add "jwt" for a provider that cannot send at+jwt (weaker, D47)
     jwt_token_types: tuple[str, ...] = ("at+jwt", "application/at+jwt")
@@ -414,6 +411,8 @@ class EngineSettings(Contract):
         if "jwt" in self.auth and missing:
             raise ValueError(f"LPB_{missing.upper()} is required when LPB_AUTH includes jwt")
         why = self.mcp_resource and resource_refusal(self.mcp_resource, self.mcp_path, self.jwt_allow_http)
+        others = (self.jwt_scope_claim, self.jwt_actor_claim, self.jwt_tenant_claim, self.jwt_name_claim)
+        why = why or role_claim_refusal(self.jwt_role_claim, others)  # an admin's claim is its own (#296)
         if why:  # the resource is published in RFC 9728's document and in every 401 (Cursor, #237)
             raise ValueError(why)
         if self.mcp_resource is not None and self.mcp_resource in self.jwt_audience:  # D73 point 2, one each
@@ -423,20 +422,11 @@ class EngineSettings(Contract):
             raise ValueError(
                 f"LPB_{plain[0].upper()} must be https (LPB_JWT_ALLOW_HTTP=true for local development)"
             )
-        if self.jwt_admin_scope is not None and reserved_scope(self.jwt_admin_scope, self.jwt_scope_prefix):
-            raise ValueError(f"jwt_admin_scope is {_ORDINARY_SCOPE}, so every user would be an admin")
-        read = self.jwt_admin_read_scope
-        if read is not None and (reserved_scope(read, self.jwt_scope_prefix) or read == self.jwt_admin_scope):
-            raise ValueError(
-                f"jwt_admin_read_scope is {_ORDINARY_SCOPE}, or the admin scope, so it would not mark a "
-                "read-only admin"
-            )
         return self
 
     @model_validator(mode="after")
     def _jwt_names_one_tenant_source(self) -> "EngineSettings":
-        """An engine still set with a variable the rename retired reads none of the two, and with a default
-        it put every token in one tenant: users of different organisations shared it (#163 review)."""
+        """No default: it would put the users of different organisations in one tenant (#163 review)."""
         if "jwt" not in self.auth:
             return self
         named = (self.jwt_tenant_claim is not None) + (self.jwt_tenant_id is not None)
@@ -477,14 +467,22 @@ class EngineSettings(Contract):
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "EngineSettings":
         """Build settings from ``LPB_<FIELD>`` variables; unset variables keep their defaults, and an
-        empty variable is unset."""
+        empty variable is unset. With ``jwt``, a removed admin scope variable is refused by name."""
         source = os.environ if env is None else env
         values: dict[str, Any] = {}
         for name in cls.model_fields:
             raw = source.get(ENV_PREFIX + name.upper())
             if raw is not None and raw != "":
                 values[name] = raw
-        return cls.model_validate(_runner_list_by_default(values))
+        settings = cls.model_validate(_runner_list_by_default(values))
+        removed = [name for name in _REMOVED_ADMIN_SCOPES if source.get(name)]
+        if removed and "jwt" in settings.auth:
+            raise ValueError(
+                f"{', '.join(removed)} no longer exists: no scope makes a token an admin's. Set "
+                "LPB_JWT_ROLE_CLAIM to the claim that names the role (clearinghouse_admin, tenant_admin or "
+                "auditor), have the identity provider issue it, and remove the old variable"
+            )
+        return settings
 
     @classmethod
     def database_url_from_env(cls, env: Mapping[str, str] | None = None) -> str:

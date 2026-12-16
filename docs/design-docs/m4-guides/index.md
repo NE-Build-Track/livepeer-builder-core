@@ -34,7 +34,8 @@ domain language. The ISS-31 guide is rewritten, and every other guide carries an
   admin reads goes; the grant funding route becomes the nested top-up route.
 - **ISS-32:** the two examples are an embedded engine and an engine server, and one pays through a
   clearinghouse.
-- **ISS-33:** the kinds and the tenant claim. Identity providers stay at the enterprise's own engine.
+- **ISS-33:** the kinds and the tenant claim. Identity providers stay at the enterprise's own engine. Since
+  15 December 2026 its reference app is ChatLPT, not the builder console.
 - **ISS-34:** the reference app allots an allocation for each user.
 - **ISS-35:** tenant isolation at the clearinghouse, and its private listener.
 - **ISS-36:** the second configuration in the matrix.

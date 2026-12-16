@@ -444,25 +444,6 @@ RULE_REFUSALS: dict[str, list[Refused]] = {
             {"jwt_issuer": f"http://idp.invalid/{CREDENTIAL}"},
             value_error(None, "LPB_JWT_ISSUER must be https (LPB_JWT_ALLOW_HTTP=true for local development)"),
         ),
-        Refused(
-            "an admin scope ordinary tokens carry",
-            {"jwt_scope_prefix": f"{CREDENTIAL}:", "jwt_admin_scope": f"{CREDENTIAL}:openid"},
-            value_error(
-                None,
-                "jwt_admin_scope is a scope ordinary tokens carry (an operation's name or a standard "
-                "scope, as written or after LPB_JWT_SCOPE_PREFIX), so every user would be an admin",
-            ),
-        ),
-        Refused(
-            "a read-only admin scope that is the admin scope",
-            {"jwt_admin_scope": f"admin-{CREDENTIAL}", "jwt_admin_read_scope": f"admin-{CREDENTIAL}"},
-            value_error(
-                None,
-                "jwt_admin_read_scope is a scope ordinary tokens carry (an operation's name or a "
-                "standard scope, as written or after LPB_JWT_SCOPE_PREFIX), or the admin scope, so it "
-                "would not mark a read-only admin",
-            ),
-        ),
     ],
     "_jwt_names_one_tenant_source": [  # #163 review
         Refused(

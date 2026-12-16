@@ -83,7 +83,7 @@ The release is the merge of `releases/m3` into `releases/final`
 | ISS-30 The same journey through MCP | M4 | **Built.** The MCP endpoint, its tools and the protected-resource metadata are on `releases/m4`. Claude Code ran an `lpk_` session and an OAuth session through the dev stack's Keycloak on 9 December 2026, each drawing `text-to-image` and reading its cost ([evidence](../references/evidence/2026-12-09-iss-30-mcp-claude-code.md)). The Keycloak overlay ([#265](https://github.com/NE-Build-Track/livepeer-builder-core/pull/265)) is merged into `releases/m4` |
 | ISS-31 Both payment configurations | M4 | **Built**, merged on 24 November 2026 and closed, with paid proofs on 26 November: self-hosted payments, and a payment clearinghouse in place of Mode B (D82) ([payments.md](../contracts/payments.md#who-answers-what), [the evidence](../references/evidence/2026-11-26-payment-clearinghouse-proofs.md)) |
 | ISS-32 Embedding, service consumption, enterprise extensions | M4 | Protocols and both integration modes |
-| ISS-33 Replace the reference app's access flow | M4 | `Authenticator` / `AccessPolicy` protocols; JWT bearer implemented (D45, #49) |
+| ISS-33 Replace the reference app's access flow | M4 | `Authenticator` / `AccessPolicy` protocols; JWT bearer implemented (D45, #49), with admin by a role claim (D77). The reference app is ChatLPT ([plan](../exec-plans/active/iss-33-access-flow.md)) |
 | ISS-34–36 Reference-app coverage, isolation and replay, funded matrix | M4 | Store and cost tests are the foundation |
 | ISS-37–39 Docs, release artifacts, independent installation | M5 | `docs/`, CI dev builds, `lpb smoke` |
 

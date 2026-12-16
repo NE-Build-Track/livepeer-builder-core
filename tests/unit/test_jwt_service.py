@@ -99,11 +99,10 @@ def test_jwt_settings_come_from_the_environment() -> None:
             "LPB_JWT_AUDIENCE": AUDIENCE,
             "LPB_JWT_TENANT_CLAIM": "org",
             "LPB_JWT_ALGORITHMS": "RS256,PS256",
-            "LPB_JWT_ADMIN_SCOPE": "livepeer:admin",
-            "LPB_JWT_ADMIN_READ_SCOPE": "livepeer:read",
+            "LPB_JWT_ROLE_CLAIM": "lpb_role",
         }
     )
-    assert (settings.jwt_admin_scope, settings.jwt_admin_read_scope) == ("livepeer:admin", "livepeer:read")
+    assert settings.jwt_role_claim == "lpb_role"
     assert settings.auth == ("jwt", "api_keys")
     assert settings.jwt_algorithms == ("RS256", "PS256")
     assert (settings.jwt_actor_claim, settings.jwt_scope_claim, settings.jwt_leeway_s) == (
@@ -200,6 +199,101 @@ def test_an_embedder_s_tenant_id_longer_than_the_store_keeps_is_refused() -> Non
         JwtSettings(issuer="https://idp/", audience="a", tenant_id="a" * 201)
 
 
+# -- admin by token: a role claim, and the scope settings it replaced (ISS-33, D77 point 4) ------------------
+
+JWT_ENVIRONMENT = {
+    "LPB_AUTH": "jwt",
+    "LPB_JWT_ISSUER": "https://idp.example/",
+    "LPB_JWT_AUDIENCE": AUDIENCE,
+    "LPB_JWT_TENANT_CLAIM": "org",
+}
+REMOVED = ["LPB_JWT_ADMIN_SCOPE", "LPB_JWT_ADMIN_READ_SCOPE"]
+
+
+@pytest.mark.parametrize("given", [{}, {"LPB_JWT_ROLE_CLAIM": ""}], ids=["unset", "empty"])
+def test_the_role_claim_has_no_default(given: dict[str, str]) -> None:
+    assert EngineSettings.from_env(JWT_ENVIRONMENT | given).jwt_role_claim is None
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"role_claim": "scope"},
+        {"role_claim": "scp"},
+        {"role_claim": "permissions", "scope_claim": "permissions"},
+        {"role_claim": "scope", "scope_claim": "scp"},  # still the provider's scopes, whichever is read
+        {"role_claim": "sub"},
+        {"role_claim": "email", "actor_claim": "email"},
+        {"role_claim": "org"},
+        {"role_claim": "preferred_username"},  # a person can often choose it
+        {"role_claim": "nickname", "name_claim": "nickname"},
+    ],
+    ids=lambda given: ",".join(f"{name}={value}" for name, value in given.items()),
+)
+def test_the_role_claim_is_a_claim_of_its_own(given: dict[str, str]) -> None:
+    """Read from the scopes, a token with the one scope clearinghouse_admin would be an admin's (#296 review)."""
+    environment = {f"LPB_JWT_{name.upper()}": value for name, value in given.items()}
+    with pytest.raises(ValidationError, match="LPB_JWT_ROLE_CLAIM must name a claim of its own"):
+        EngineSettings.from_env(JWT_ENVIRONMENT | environment)
+    with pytest.raises(ValueError, match="LPB_JWT_ROLE_CLAIM must name a claim of its own"):  # an embedder's
+        JwtSettings(issuer="https://idp/", audience=("a",), tenant_claim="org", **given)
+
+
+@pytest.mark.parametrize("scope_claim", ["scope", "scp", "permissions"])
+def test_a_role_claim_of_its_own_is_taken_beside_any_scope_claim(scope_claim: str) -> None:
+    given = {"LPB_JWT_ROLE_CLAIM": "lpb_role", "LPB_JWT_SCOPE_CLAIM": scope_claim}
+    assert EngineSettings.from_env(JWT_ENVIRONMENT | given).jwt_role_claim == "lpb_role"
+    named = JwtSettings(
+        issuer="https://idp/",
+        audience=("a",),
+        tenant_claim="org",
+        role_claim="lpb_role",
+        scope_claim=scope_claim,
+    )
+    assert named.role_claim == "lpb_role"
+
+
+def test_an_empty_role_claim_given_in_code_is_refused() -> None:
+    with pytest.raises(ValidationError, match="jwt_role_claim"):
+        EngineSettings.model_validate(JWT | {"jwt_tenant_id": "acme", "jwt_role_claim": ""})
+
+
+@pytest.mark.parametrize("auth", ["jwt", "jwt,api_keys"])
+@pytest.mark.parametrize(
+    "role", [{}, {"LPB_JWT_ROLE_CLAIM": "lpb_role"}], ids=["no role claim", "role claim"]
+)
+@pytest.mark.parametrize("removed", [REMOVED[:1], REMOVED[1:], REMOVED], ids=["admin", "read", "both"])
+def test_an_engine_with_jwt_still_set_with_a_removed_admin_scope_refuses_to_start(
+    removed: list[str], role: dict[str, str], auth: str
+) -> None:
+    """Ignored, the variable would turn every operator the deployment has into an ordinary actor, and
+    nothing would say so. The refusal names what is set and what replaced it, and repeats no value."""
+    old = dict.fromkeys(removed, "scope-of-this-deployment")
+    with pytest.raises(ValueError, match="LPB_JWT_ROLE_CLAIM") as refused:
+        EngineSettings.from_env(JWT_ENVIRONMENT | {"LPB_AUTH": auth} | role | old)
+    said = str(refused.value)
+    assert [name for name in REMOVED if name in said.replace(",", " ").split()] == removed
+    assert "scope-of-this-deployment" not in said
+    assert refused.value.__cause__ is None and refused.value.__context__ is None
+
+
+def test_a_removed_admin_scope_is_ignored_where_it_never_had_a_meaning() -> None:
+    """Without ``jwt`` no token was read, so nothing is lost; and an empty variable is unset."""
+    old = dict.fromkeys(REMOVED, "livepeer:admin")
+    assert EngineSettings.from_env(old) == EngineSettings.from_env({})
+    empty = EngineSettings.from_env(JWT_ENVIRONMENT | dict.fromkeys(REMOVED, ""))
+    assert empty == EngineSettings.from_env(JWT_ENVIRONMENT)
+
+
+@pytest.mark.parametrize("name", ["jwt_admin_scope", "jwt_admin_read_scope"])
+def test_a_removed_admin_scope_given_in_code_is_refused(name: str) -> None:
+    with pytest.raises(ValidationError) as refused:
+        EngineSettings.model_validate(JWT | {"jwt_tenant_id": "acme", name: "livepeer:admin"})
+    assert [(error["type"], error["loc"]) for error in refused.value.errors()] == [
+        ("extra_forbidden", (name,))
+    ]
+
+
 # -- the engine -------------------------------------------------------------------------------------
 
 
@@ -247,7 +341,7 @@ async def test_supplied_authenticators_still_win(idp: IdentityProvider) -> None:
 
 
 async def test_the_rest_service_accepts_the_providers_tokens(idp: IdentityProvider) -> None:
-    async with make_engine(**jwt_settings(idp, jwt_admin_scope="livepeer:admin")) as engine:
+    async with make_engine(**jwt_settings(idp, jwt_role_claim="lpb_role")) as engine:
         app = create_app(engine, manage_lifecycle=False)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://engine"
@@ -268,7 +362,10 @@ async def test_the_rest_service_accepts_the_providers_tokens(idp: IdentityProvid
             assert (
                 await client.get("/v1/jobs", headers=bearer(idp.token(scope="discover")))
             ).status_code == 403
-            admin = bearer(idp.token(scope="livepeer:admin"))
+            unknown = await client.get("/v1/me", headers=bearer(idp.token(lpb_role="operator")))
+            assert (unknown.status_code, unknown.json()["code"]) == (401, "not_authenticated")
+            admin = bearer(idp.token(lpb_role="clearinghouse_admin"))
+            assert (await client.get("/v1/me", headers=admin)).json()["kind"] == "clearinghouse_admin"
             assert (
                 await client.get("/v1/costs/reconciliation?tenant_id=default&actor_id=alice", headers=admin)
             ).status_code in (200, 404)
@@ -313,32 +410,11 @@ def test_review_defaults_are_strict() -> None:
     [
         ({"jwt_issuer": "http://idp/"}, "https"),
         ({"jwt_jwks_url": "http://idp/keys"}, "https"),
-        ({"jwt_admin_scope": "jobs.run"}, "admin"),
-        ({"jwt_admin_scope": "openid"}, "admin"),
         ({"jwt_token_types": ""}, "token_types"),
-        ({"jwt_admin_read_scope": "jobs.read"}, "admin_read"),
-        ({"jwt_admin_read_scope": "profile"}, "admin_read"),
-        ({"jwt_admin_scope": "ops", "jwt_admin_read_scope": "ops"}, "admin_read"),
-        ({"jwt_scope_prefix": "api:", "jwt_admin_read_scope": "api:jobs.read"}, "admin_read"),
-        ({"jwt_scope_prefix": "api:", "jwt_admin_scope": "api:jobs.run"}, "admin"),
-        ({"jwt_scope_prefix": "api:", "jwt_admin_scope": "api:openid"}, "admin"),
     ],
-    ids=[
-        "http issuer",
-        "http key URL",
-        "admin scope is an operation",
-        "admin scope is openid",
-        "no token type",
-        "read scope is an operation",
-        "read scope is profile",
-        "read scope is the admin scope",
-        "prefixed read scope is an operation",
-        "prefixed admin scope is an operation",
-        "prefixed admin scope is openid",
-    ],
+    ids=["http issuer", "http key URL", "no token type"],
 )
 def test_risky_jwt_settings_fail_at_startup(values: dict[str, Any], complaint: str) -> None:
-    """An admin scope every user token carries would make every user an admin (#50 review)."""
     base = {
         "auth": "jwt",
         "jwt_issuer": "https://idp/",
@@ -373,7 +449,7 @@ def test_the_dev_override_allows_an_http_issuer() -> None:
 
 async def test_a_builders_first_sign_in_puts_them_on_the_operators_list(idp: IdentityProvider) -> None:
     """Registration on first sign-in (#52, D48): the operator sees alice by name before allotment her."""
-    async with make_engine(**jwt_settings(idp, jwt_admin_scope="livepeer:admin")) as engine:
+    async with make_engine(**jwt_settings(idp, jwt_role_claim="lpb_role")) as engine:
         app = create_app(engine, manage_lifecycle=False)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://engine"
@@ -381,12 +457,15 @@ async def test_a_builders_first_sign_in_puts_them_on_the_operators_list(idp: Ide
             alice = bearer(idp.token(sub="3c446b40-7123", preferred_username="alice"))
             assert (await client.get("/v1/jobs", headers=alice)).status_code == 200
             operator = bearer(
-                idp.token(sub="b715dc36", scope="livepeer:admin", preferred_username="operator")
+                idp.token(sub="b715dc36", lpb_role="clearinghouse_admin", preferred_username="operator")
             )
+            for role in ("tenant_admin", "auditor"):  # signing in with a role registers no actor either
+                reader = bearer(idp.token(sub=f"a-{role}", lpb_role=role))
+                assert (await client.get("/v1/jobs", headers=reader)).status_code == 200
             listed = (await client.get("/v1/clearinghouse/tenants/default/actors", headers=operator)).json()
             assert [(a["actor_id"], a["label"], a["allotted"]) for a in listed] == [
                 ("3c446b40-7123", "alice", False)
-            ]  # the operator signing in is not an actor, so is not listed
+            ]  # nobody who signed in with a role is an actor, so none of them is listed
 
 
 async def test_an_oversized_or_nested_bearer_is_a_401_not_a_500(idp: IdentityProvider) -> None:

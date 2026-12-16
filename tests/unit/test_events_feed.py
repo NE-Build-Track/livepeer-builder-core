@@ -8,7 +8,6 @@ import asyncio
 from collections.abc import AsyncIterator
 from datetime import timedelta
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -121,6 +120,32 @@ async def test_a_quiet_reader_learns_nothing_of_the_others(engine: BuilderEngine
     await ran(engine, ALICE)
     page = await engine.events.after(BOB, 0)
     assert (page.events, page.next_cursor) == ((), 0)
+
+
+async def test_no_cursor_tells_a_reader_how_far_the_log_is(
+    engine: BuilderEngine, client: httpx.AsyncClient
+) -> None:
+    """A search for the first cursor that is refused finds the reader's own last event, whatever the others
+    do meanwhile (#295 review)."""
+    for _ in range(2):  # 1 to 4
+        await ran(engine, BOB)
+    await ran(engine, ALICE)  # 5 and 6
+
+    async def first_refused(reader: ActorContext) -> int:
+        for cursor in range(20):
+            answer = await client.get("/v1/events", params={"after": cursor}, headers=as_actor(reader))
+            if answer.status_code == 410:
+                assert answer.json()["resume_after"] == cursor - 1
+                return cursor
+        raise AssertionError("none was refused")
+
+    nobody = ALICE.model_copy(update={"actor_id": "carol"})
+    before = [await first_refused(reader) for reader in (nobody, BOB, ALICE)]
+    assert before == [1, 5, 7]
+    globex = ALICE.model_copy(update={"tenant_id": "globex"})
+    await allot(engine, globex)
+    await ran(engine, globex)
+    assert [await first_refused(reader) for reader in (nobody, BOB, ALICE)] == before
 
 
 async def test_a_page_is_limited_and_the_next_goes_on(engine: BuilderEngine) -> None:
@@ -293,26 +318,19 @@ async def test_a_synced_cost_is_an_event_and_a_changed_one_a_correction(
 
 
 async def test_events_only_retention_runs_the_loop(
-    make_engine: EngineFactory, transport: ScriptedTransport, clock: FixedClock, tmp_path: Path
+    make_engine: EngineFactory, transport: ScriptedTransport, clock: FixedClock
 ) -> None:
-    """On a file, as a deployment's: in memory every loop of a started engine shares one connection, and one
-    loop's read can roll back another's write."""
     transport.steps = [ScriptedTransport.ok()]
-    store = await SqlStore.connect(f"sqlite+aiosqlite:///{tmp_path / 'engine.db'}")
-    engine = await make_engine(
-        supply=EngineSupply(store=store), retention_events_days=1, retention_results_days=None
-    )
+    engine = await make_engine(retention_events_days=1, retention_results_days=None)
     await allot(engine, ALICE)
     await ran(engine, ALICE)
     clock.advance(timedelta(days=2).total_seconds())
     await engine.start()
     for _ in range(500):
-        found = await store.events_after("default", None, 0, 10)
+        found = await engine.store.events_after("default", None, 0, 10)
         if found.floor == 2:
             break
         await asyncio.sleep(0.01)
-    await engine.stop()
-    await store.close()
     assert (found.floor, found.events) == (2, ())
 
 

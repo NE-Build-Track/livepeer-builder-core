@@ -76,7 +76,8 @@ The engine answers **410** with `code: cursor_expired` (in process, `CursorExpir
 that nothing is missing after the cursor:
 
 - **Events after it were deleted** by `LPB_RETENTION_EVENTS_DAYS` ([retention](#retention)).
-- **The database was restored.** The `epoch` sent is not this log's, or the cursor is past its end.
+- **The database was restored.** The `epoch` sent is not this log's, or the cursor is past the last event you may
+  read.
 
 | Field of the problem | Meaning |
 | --- | --- |
@@ -95,7 +96,10 @@ What changes while you rebuild is after `resume_after`, so step 3 brings it. It 
 read, and replacing it again does no harm.
 
 **Always send `epoch`.** After a restore, sequences are used again for other events. A reader that sends no
-epoch is told only when its cursor is past the log's end, and may otherwise go on and miss events.
+epoch is told only when its cursor is past its last event, and may otherwise go on and miss events.
+
+**A cursor belongs to its reader.** One saved by an auditor may be past an actor's last event, and is then
+refused. The refusal depends on your own events only, so it says nothing of other tenants' activity.
 
 ## Retention
 

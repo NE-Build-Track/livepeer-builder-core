@@ -15,7 +15,6 @@ class LoggedEvents:
 
     events: tuple[EngineEvent, ...]  # in the scope asked for, after the cursor, in order, as stored
     floor: int  # the highest sequence retention has deleted; 0 when it deleted none
-    head: int  # the highest sequence of the whole log, whoever's event it is; never shown to a reader
     scoped_head: int  # the highest sequence in the scope asked for; 0 when the scope holds none
     epoch: str  # names this log: a restored database is another one
 

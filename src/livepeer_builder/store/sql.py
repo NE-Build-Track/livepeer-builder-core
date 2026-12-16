@@ -36,6 +36,7 @@ from livepeer_builder.store.matching import (
     bump_evidence_on_new_rows,
     jobs_needing_projection,
     match_payment_sessions,
+    unsettle_matches,
 )
 from livepeer_builder.store.migrate import upgrade
 from livepeer_builder.store.operations import SqlOperations
@@ -137,7 +138,8 @@ class SqlStore(
     async def apply_usage(self, rows: Sequence[UsageRow], checkpoint: SyncCheckpoint) -> list[UsageRow]:
         """Insert rows not seen before and move the cursor, in one transaction. Returns the new rows.
 
-        A new row on an already matched session bumps that job's evidence version in the same transaction.
+        A new row on an already matched session bumps that job's evidence version in the same transaction,
+        and one of another session on a matched key has the key matched again.
         A row id seen before keeps its stored copy; delivered again with another fee, it is logged (D61).
         Two syncs may write one page at once (the loop and an admin's): each row is new to one of them."""
         new: list[UsageRow] = []
@@ -157,6 +159,7 @@ class SqlStore(
                 if (await conn.execute(insert_once(conn, t.usage_rows).values(values))).rowcount:
                     new.append(row)  # not new when another sync stored it since this one looked
             await bump_evidence_on_new_rows(conn, new)
+            await unsettle_matches(conn, new)
             cursor = {"resume_cursor": checkpoint.resume_cursor, "filters": checkpoint.filters}
             moved = await conn.execute(update(t.cost_cursor).where(t.cost_cursor.c.id == 1).values(cursor))
             if moved.rowcount == 0:  # the first sync; of two at once, one cursor is kept

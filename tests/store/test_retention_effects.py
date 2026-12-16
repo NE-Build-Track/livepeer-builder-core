@@ -21,7 +21,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import delete, insert, select, update
 
-from livepeer_builder.contracts import SignedSession
+from livepeer_builder.contracts import SignedSession, SyncCheckpoint
 from livepeer_builder.store import schema as t
 from livepeer_builder.testing import FixedClock
 from tests.store.books import ALLOCATION, Books, open_books
@@ -182,6 +182,21 @@ async def test_r1_an_entry_matched_before_its_key_was_purged_is_ambiguous_too(bo
     await books.sync()
     assert await books.match(first) == [("ambiguous", None)]
     assert await books.fee(first) == 0
+    assert (await books.reconcile()).balanced is True
+
+
+async def test_r1_a_ledger_row_no_sync_has_matched_yet_is_not_purged(books: Books) -> None:
+    """A second session's row on a matched key was stored and the sync died. The key waits to be matched
+    again, so the purge leaves the row, and the next sync finds both."""
+    first = await books.job("m", state="uncertain")
+    books.ledger.charge("u1", "m", "s1", "1", books.clock.now())
+    await books.sync()
+    second = books.ledger.charge("u2", "m", "s2", "2", books.clock.now())
+    await books.store.apply_usage([second], SyncCheckpoint(resume_cursor="c2"))
+    books.days(40)
+    assert await books.purge(usage=30) == (0, 0)
+    await books.sync()
+    assert await books.match(first) == [("ambiguous", None)]
     assert (await books.reconcile()).balanced is True
 
 

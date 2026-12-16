@@ -73,6 +73,35 @@ async def bump_evidence_on_new_rows(conn: AsyncConnection, rows: Sequence[UsageR
         await bump_evidence(conn, found.scalars())
 
 
+async def unsettle_matches(conn: AsyncConnection, rows: Sequence[UsageRow]) -> None:
+    """A new row of another provider session on a key that is matched already: the match no longer holds. Its
+    entry waits to be matched again, from the transaction that stores the row, so a sync that dies before
+    it matches leaves that to the next one, to which the row is not new (ISS-35)."""
+    sessions: dict[tuple[str, str], set[str]] = {}
+    for row in rows:
+        if row.status == "applied" and row.allocation_id and row.manifest_id and row.payment_session_id:
+            sessions.setdefault((row.allocation_id, row.manifest_id), set()).add(row.payment_session_id)
+    entry, attempt = t.payment_sessions.c, t.attempts.c
+    for chunk in chunks(sorted({manifest_id for _, manifest_id in sessions})):
+        on_attempt = and_(attempt.job_id == entry.job_id, attempt.number == entry.attempt_number)
+        query = (
+            select(
+                entry.job_id, entry.attempt_number, entry.seq, entry.manifest_id, entry.payment_session_id,
+                attempt.allocation_id,
+            )
+            .join(t.attempts, on_attempt)
+            .where(entry.match_status == "matched", entry.manifest_id.in_(chunk))
+        )  # fmt: skip
+        for found in (await conn.execute(query)).mappings().all():
+            new = sessions.get((found["allocation_id"], found["manifest_id"]), set())
+            if new <= {found["payment_session_id"]}:
+                continue
+            mine = (entry.job_id == found["job_id"], entry.attempt_number == found["attempt_number"])
+            again = update(t.payment_sessions).where(*mine, entry.seq == found["seq"])
+            await conn.execute(again.values(match_status="unmatched", payment_session_id=None))
+            await bump_evidence(conn, [found["job_id"]])
+
+
 def jobs_needing_projection(job_ids: Sequence[str]) -> ColumnElement[bool]:
     """Ended jobs whose projection should be recomputed, including observed rows stored with no attempts.
 

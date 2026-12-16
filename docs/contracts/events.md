@@ -59,8 +59,9 @@ users is its own record, and is never in an event.
 2. Apply the page, and store `next_cursor` and `epoch` with what you applied, in one transaction of your own.
 3. Ask again at once while pages have events; wait a little after an empty one.
 
-**Who reads what.** It takes the `events.read` permission, checked before anything else (403,
-`access_denied`). An actor then reads its own events. An auditor, a tenant admin and a clearinghouse admin
+**Who reads what.** It takes the `events.read` permission (403, `access_denied`), which the feed checks before
+anything else. Over REST a query that is not valid is a 422 first, whoever asks. An actor then reads its own
+events. An auditor, a tenant admin and a clearinghouse admin
 read every actor's, of their own tenant. No credential reads two tenants' events. An application that
 bills for all its users reads with an **auditor** key, which can read and do nothing else. An engine API
 key of an actor holds `events.read` only when it was issued with it.

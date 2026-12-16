@@ -239,6 +239,15 @@ def test_the_role_claim_is_a_claim_of_its_own(given: dict[str, str]) -> None:
         JwtSettings(issuer="https://idp/", audience=("a",), tenant_claim="org", **given)
 
 
+def test_settings_given_by_position_stop_before_the_role_claim() -> None:
+    """The role claim stands where the admin scope stood. Taken by position, an embedder's old call would name
+    a claim no token has, and every operator would be an ordinary actor without a word (#296 review)."""
+    through_scope_prefix = ("https://idp/", ("a",), None, ("RS256",), "sub", None, "acme", "scope", "")
+    assert JwtSettings(*through_scope_prefix).role_claim is None
+    with pytest.raises(TypeError, match="positional"):
+        JwtSettings(*through_scope_prefix, "livepeer:admin")  # type: ignore[misc]
+
+
 @pytest.mark.parametrize("scope_claim", ["scope", "scp", "permissions"])
 def test_a_role_claim_of_its_own_is_taken_beside_any_scope_claim(scope_claim: str) -> None:
     given = {"LPB_JWT_ROLE_CLAIM": "lpb_role", "LPB_JWT_SCOPE_CLAIM": scope_claim}

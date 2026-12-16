@@ -40,7 +40,8 @@ class InvalidCursor(InvalidRequest):
 class CursorExpired(EngineError):
     """The events feed cannot go on from this cursor (410, ``cursor_expired``; ISS-46): the events after it
     were deleted by retention, or the database was restored. Rebuild what you hold from the jobs and their
-    costs, then read on from ``resume_after`` with ``epoch`` (docs/contracts/events.md#resync)."""
+    costs, and from the events after ``floor`` for jobs no longer listed, then read on from ``resume_after``
+    with ``epoch`` (docs/contracts/events.md#resync)."""
 
     def __init__(self, message: str, *, floor: int, resume_after: int, epoch: str) -> None:
         super().__init__(message)

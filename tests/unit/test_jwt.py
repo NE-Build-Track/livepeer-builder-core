@@ -764,10 +764,19 @@ async def test_an_identity_longer_than_the_engine_stores_is_a_401(
     tenant claim is refused when the token is checked, not on each write: cutting it would merge
     two people (John, #53 review)."""
     authenticator = make(tenant_claim="tenant")
-    with pytest.raises(NotAuthenticated, match=f"{claim} claim is longer than 200"):
+    with pytest.raises(NotAuthenticated, match=f"{claim} claim is no id a record can keep"):
         await authenticator.authenticate(bearer(provider.token(**{"tenant": "acme", claim: "x" * 201})))
     fits = await authenticator.authenticate(bearer(provider.token(**{"tenant": "acme", claim: "x" * 200})))
     assert fits is not None
+
+
+@pytest.mark.parametrize("claim", ["sub", "tenant"])
+async def test_an_identity_holding_a_nul_is_a_401(make: Make, provider: Provider, claim: str) -> None:
+    """A NUL is text no record keeps (``StoredText``): PostgreSQL refuses it in any text column. It is
+    refused when the token is checked, as a long id is, before anything is written (A14)."""
+    authenticator = make(tenant_claim="tenant")
+    with pytest.raises(NotAuthenticated, match=f"{claim} claim is no id a record can keep"):
+        await authenticator.authenticate(bearer(provider.token(**{"tenant": "acme", claim: "a\x00b"})))
 
 
 # -- PR #50 review, round 2 (D49) ----------------------------------------------------------------------------

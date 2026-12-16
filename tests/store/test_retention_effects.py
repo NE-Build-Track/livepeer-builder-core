@@ -38,52 +38,54 @@ async def books(database_url: str, clock: FixedClock) -> AsyncIterator[Books]:
 
 
 async def test_r1_purging_the_older_job_and_session_leaves_the_newer_job_ambiguous(books: Books) -> None:
-    """Two jobs, two sessions, one key. Both retentions take the older half: the newer half is not a match
-    by that, even though here it happens to be the right one."""
-    books.ledger.page_size = 1  # so that the purged row is not on the page every sync reads again
-    now = books.clock.now
+    """Two jobs on one key, and only the older one's charge arrived. Both retentions take the older half: its
+    job inside the newer's day, and its row once that day is over. One entry and one session are left, and
+    they are no match by that. Inside the day, only the record of the purge says so."""
     await books.job("m")
-    books.ledger.charge("u1", "m", "s1", "1", now())
+    books.ledger.charge("u1", "m", "s1", "1", books.clock.now())
     await books.sync()
-    books.days(20)
+    books.days(29.5)
     newer = await books.job("m")
-    books.ledger.charge("u2", "m", "s2", "2", now())
     await books.sync()
     assert await books.match(newer) == [("ambiguous", None)]
-    books.days(15)
-    assert await books.purge(jobs=30, usage=30) == (1, 1)
+    books.days(0.75)  # the older is past 30 days, and the newer inside its day
+    assert await books.purge(jobs=30, usage=30) == (1, 0)  # the row stays while the newer may still match
     await books.sync()
     assert await books.match(newer) == [("ambiguous", None)]
+    books.days(1)
+    assert await books.purge(jobs=30, usage=30) == (0, 1)
+    await books.sync()
+    assert await books.match(newer) == [("ambiguous", None)]
+    assert await books.fee(newer) == 0
     assert (await books.reconcile()).balanced is True
 
 
 async def test_r1_the_usage_purge_alone_never_credits_another_session_s_fee(books: Books) -> None:
-    """One job, two ledger sessions on its key (the second forged, or another engine's). Deleting the first
-    leaves one of each, and the job would be billed the second's fee."""
-    books.ledger.page_size = 1
-    job = await books.job("m")
-    books.ledger.charge("u1", "m", "s1", "1", books.clock.now())
-    books.days(20)
-    books.ledger.charge("u2", "m", "s2", "7", books.clock.now())
+    """The rows of a session no kept job has (another engine's, or forged) are purged, and a later job signs
+    the same key: a manifest is 32 bits. The purged row comes back with the ledger's last page. The job is
+    inside its day, so only the record of the purge stops it being billed a fee ``purged`` already counts."""
+    books.ledger.charge("u1", "m", "s1", "7", books.clock.now())
     await books.sync()
-    books.days(15)
+    books.days(40)
     assert await books.purge(usage=30) == (0, 1)
+    later = await books.job("m")
     await books.sync()
-    assert await books.match(job) == [("ambiguous", None)]
-    assert await books.fee(job) == 0
+    assert await books.cached() == ["u1"]
+    assert await books.match(later) == [("ambiguous", None)]
+    assert await books.fee(later) == 0
     assert (await books.reconcile()).balanced is True
 
 
 async def test_r1_the_job_purge_alone_never_credits_the_purged_job_s_fee(books: Books) -> None:
     """Two jobs on one key, and only the older one's charge arrived. Purging the older job leaves one entry
-    and one session: the older job's fee would be billed to the newer."""
+    and one session: the older job's fee would be billed to the newer, which is inside its day."""
     await books.job("m")
     books.ledger.charge("u1", "m", "s1", "1", books.clock.now())
-    books.days(29)
+    books.days(29.5)
     newer = await books.job("m")
     await books.sync()
     assert await books.match(newer) == [("ambiguous", None)]
-    books.days(1.5)  # the older is past 30 days; the newer is not two days old
+    books.days(0.75)  # the older is past 30 days, and the newer inside its day
     assert await books.purge(jobs=30) == (1, 0)
     await books.sync()
     assert await books.match(newer) == [("ambiguous", None)]
@@ -330,18 +332,23 @@ async def test_r3_a_charge_that_arrives_after_its_job_was_purged_is_that_job_s_t
 
 
 async def test_r3_two_purges_at_once_count_each_row_once(books: Books) -> None:
-    """Every engine that runs jobs purges on its own clock, so two can be at it together."""
+    """Every engine that runs jobs purges on its own clock, so two can be at it together, and a sync between two
+    rounds caches every purged row again: the whole ledger is its last page. Whichever purge deletes such a
+    row the second time, none adds it to the total again."""
     for number in range(20):
         await books.job(f"m{number}")
         books.ledger.charge(f"u{number}", f"m{number}", f"s{number}", "1", books.clock.now())
         books.ledger.charge(f"x{number}", "x", None, "1", books.clock.now())
     await books.sync()
     books.days(40)
-    counts = await asyncio.gather(*(books.purge(jobs=30, usage=30) for _ in range(3)))
-    assert tuple(map(sum, zip(*counts, strict=True))) == (20, 40)
-    report = await books.reconcile()
-    assert report.purged is not None and report.purged.fee_eth == 40
-    assert report.balanced is True
+    for jobs in (20, 0):
+        counts = await asyncio.gather(*(books.purge(jobs=30, usage=30) for _ in range(3)))
+        assert tuple(map(sum, zip(*counts, strict=True))) == (jobs, 40)
+        report = await books.reconcile()
+        assert report.purged is not None and report.purged.fee_eth == 40
+        assert report.balanced is True
+        await books.sync()
+        assert len(await books.cached()) == 40
 
 
 # -- R4: a kept job's rows stay ---------------------------------------------------------------------------

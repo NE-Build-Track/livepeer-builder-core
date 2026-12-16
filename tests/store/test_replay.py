@@ -19,7 +19,13 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
-from livepeer_builder.contracts import CostVerification, SetAsideUsage, SignedSession, SyncCheckpoint
+from livepeer_builder.contracts import (
+    CostVerification,
+    SetAsideUsage,
+    SignedSession,
+    SyncCheckpoint,
+    UsagePage,
+)
 from livepeer_builder.errors import InvalidRequest, ProviderUnavailable, UnsupportedForBackend
 from livepeer_builder.runtime.cost_verification import verify_books
 from livepeer_builder.store import SqlStore, create_engine, upgrade
@@ -303,6 +309,23 @@ async def test_rows_from_the_engine_s_cursor_on_are_the_ones_not_synced_yet(book
         books.ledger.charge(f"u{number}", "m1", "s1", "1", books.clock.now())
     report = await verified(books)
     assert (report.ok, report.rows_not_synced, report.usage_rows) == (True, 3, 6)
+
+
+async def test_a_row_the_provider_adds_during_the_check_is_in_neither_side(books: Books) -> None:
+    """The whole ledger is read first, and its tail again from the engine's cursor. A row that comes between
+    the two reads would be in one side only, and read as a difference."""
+    await one_job(books)
+    served, added = books.ledger.page, []
+
+    async def and_then_one_more(cursor: str | None, limit: int = 1000) -> UsagePage:
+        page = await served(cursor, limit)
+        if not page.next_cursor and not added:  # the rebuild has read the last page
+            added.append(books.ledger.charge("u4", "m1", "s1", "4", books.clock.now()))
+        return page
+
+    books.ledger.page = and_then_one_more  # type: ignore[method-assign]
+    report = await verified(books)
+    assert added and (report.ok, report.rows_not_synced, report.usage_rows) == (True, 0, 3)
 
 
 async def test_a_cursor_the_provider_refuses_is_read_from_the_start_as_the_next_sync_would(

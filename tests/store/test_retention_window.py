@@ -201,6 +201,9 @@ async def test_a_purge_that_comes_while_a_sync_matches_cannot_commit_in_between(
     await books.sync()
     assert (await books.reconcile()).balanced is True
     assert await books.match(other) == [("matched", "s1")]
+    assert tried, (
+        "the sync no longer reads lpb_purged_keys between its reads of a key and its match: move the hook"
+    )
     [attempt] = tried
     assert isinstance(attempt, DBAPIError)  # it would have waited for the sync
     assert any(word in str(attempt) for word in ("database is locked", "lock timeout"))

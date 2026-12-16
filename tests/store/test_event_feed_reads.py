@@ -38,7 +38,7 @@ async def purge_events(store: SqlStore, clock: FixedClock, days: int = 1) -> int
 
 async def test_an_empty_log_says_where_it_stands(sql: SqlStore) -> None:
     found = await sql.events_after("default", None, 0, 10)
-    assert (found.events, found.floor, found.head, found.scoped_head) == ((), 0, 0, 0)
+    assert (found.events, found.floor, found.scoped_head) == ((), 0, 0)
     assert found.epoch
 
 
@@ -51,13 +51,13 @@ async def test_a_read_is_scoped_ordered_and_limited(sql: SqlStore, clock: FixedC
     found = await sql.events_after("default", "alice", 0, 10)
     assert [event.job_id for event in found.events] == [job.id for job in alices]
     assert [event.sequence for event in found.events] == [1, 2, 5]
-    assert (found.head, found.scoped_head) == (5, 5)
+    assert found.scoped_head == 5
     assert Job.model_validate(found.events[0].payload) == alices[0]
 
     tenant = await sql.events_after("default", None, 1, 2)
     assert [event.sequence for event in tenant.events] == [2, 3]  # every actor's, after the cursor
     bob = await sql.events_after("default", "bob", 3, 10)
-    assert (bob.events, bob.head, bob.scoped_head) == ((), 5, 3)  # nothing new, and where bob's log ends
+    assert (bob.events, bob.scoped_head) == ((), 3)  # nothing new, and where bob's log ends
     nobody = await sql.events_after("default", "carol", 0, 10)
     assert (nobody.events, nobody.scoped_head) == ((), 0)
 
@@ -74,7 +74,7 @@ async def test_retention_deletes_a_prefix_and_raises_the_floor(sql: SqlStore, cl
     assert await purge_events(sql, clock) == 3  # everything up to the last old one, so no hole is left
     found = await sql.events_after("default", None, 0, 10)
     assert [event.job_id for event in found.events] == [kept.id]
-    assert (found.floor, found.head) == (3, 4)
+    assert (found.floor, found.scoped_head) == (3, 4)
     assert await sql.get_job(old.id) is not None  # an event goes without its job
     assert await purge_events(sql, clock) == 0
     assert (await sql.events_after("default", None, 0, 10)).floor == 3

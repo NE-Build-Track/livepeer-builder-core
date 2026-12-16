@@ -13,7 +13,7 @@ from weakref import WeakValueDictionary
 from sqlalchemy import delete, event, func, insert, select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import AsyncAdaptedQueuePool
 
 from livepeer_builder.contracts import (
     ActorAllocation,
@@ -52,7 +52,10 @@ def create_engine(url: str) -> AsyncEngine:
     if parsed.get_backend_name() != "sqlite":
         return create_async_engine(url, pool_pre_ping=True)
     memory = parsed.database in (None, "", ":memory:")
-    engine = create_async_engine(url, poolclass=StaticPool if memory else None)
+    # An in-memory database is its one connection. Its users take turns: two transactions at once on it would
+    # commit or roll back each other's writes.
+    one = {"poolclass": AsyncAdaptedQueuePool, "pool_size": 1, "max_overflow": 0} if memory else {}
+    engine = create_async_engine(url, **one)
 
     @event.listens_for(engine.sync_engine, "connect")
     def _pragmas(dbapi_connection: Any, _: Any) -> None:

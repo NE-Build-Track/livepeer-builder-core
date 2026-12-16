@@ -54,5 +54,9 @@ and cost events, without a Batteries credential, and can pick up where it left o
 - **15 December 2026, events are deleted in chunks.** The guide has one transaction. Every other purge commits
   500 rows at a time so that a writer on SQLite never waits for the whole, and here each chunk raises the
   floor with it, so a reader between two chunks is told the truth.
+- **16 December 2026, two steps were missing from the resync** (#295 review). A restored log issues the same event
+  ids again, so a reader forgets the ids it holds. And when jobs are kept for less time than events, a job can be
+  gone from the list while its events are kept, so a reader takes those from the events after `floor`. The feed
+  itself did not change. `tests/unit/test_events_resync.py` follows the page step by step through both.
 - **15 December 2026, the commerce example still reads the jobs list.** D76 lets it, and changing it is one
   adapter (`examples/commerce/commerce_example/changes.py`). It is not needed for this ticket's acceptance.

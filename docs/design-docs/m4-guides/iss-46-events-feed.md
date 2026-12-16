@@ -228,7 +228,10 @@ The feed holds no secret: requests are never stored, `Failure.body` carries no s
   them, so a consumer must never just advance to `resume_after` without it. A cursor above the global head (`next_sequence - 1`) is also 410: it can only come
   from before a restore. `after` must be ≥ 0 (the route allows negatives today, `http/app.py:261`).
 - **Resync** without a gap: note `resume_after`, rebuild state from the jobs list (`GET /v1/jobs`, paged)
-  and each job's cost (`GET /v1/jobs/{id}/cost`), then continue from `resume_after`. Events applied twice
+  and each job's cost (`GET /v1/jobs/{id}/cost`), then continue from `resume_after`. Two steps were added in
+  the review of #295 ([events.md](../../contracts/events.md#resync)): forget the event ids held, which a
+  restored log issues again, and read the events between `floor` and `resume_after` for jobs the list no
+  longer has. Events applied twice
   are dropped by `id`. An event that commits while the rebuild runs is above `resume_after` and is
   applied on top of a rebuild that may already include it. That converges because payloads are
   snapshots: a consumer replaces the job's or cost's state with each payload, never adds it to a total,

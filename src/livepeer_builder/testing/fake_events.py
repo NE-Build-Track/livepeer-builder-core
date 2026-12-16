@@ -53,8 +53,10 @@ class FakeEventLog:
         self, tenant_id: str, actor_id: str | None, cursor: int, limit: int
     ) -> LoggedEvents:
         scope = [e for e in self._events if e.tenant_id == tenant_id and actor_id in (None, e.actor_id)]
+        page = [event for event in scope if event.sequence > cursor][:limit]
+        # Copies, as a database gives: a payload is a dict, and a test may change the one it was handed.
         return LoggedEvents(
-            events=tuple(event for event in scope if event.sequence > cursor)[:limit],
+            events=tuple(event.model_copy(deep=True) for event in page),
             floor=self._floor,
             scoped_head=scope[-1].sequence if scope else 0,
             epoch=self._epoch,

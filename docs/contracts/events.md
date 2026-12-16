@@ -18,7 +18,7 @@ users is its own record, and is never in an event.
 | Field | Meaning |
 | --- | --- |
 | `sequence` | The cursor; strictly increasing. One reader sees gaps where other readers' events are |
-| `id` | Stable, and written once; consumers drop duplicates by `id` |
+| `id` | Stable, and written once in one `epoch`; consumers drop duplicates by `id`, and forget the ids they hold at a [resync](#resync) |
 | `type` | See below |
 | `schema_version` | Starts at 1; a breaking payload change increments it |
 | `occurred_at` | When the change happened. Order by `sequence`, never by this |
@@ -83,17 +83,22 @@ that nothing is missing after the cursor:
 | --- | --- |
 | `resume_after` | The cursor to go on from **after** a resync. It skips events, so never go on from it without one |
 | `epoch` | The log's name now |
-| `floor` | The highest sequence deleted |
+| `floor` | The highest sequence deleted. Every event after it is still kept |
 
 ### Resync
 
-1. Keep `resume_after` and `epoch` from the 410.
+1. Keep `floor`, `resume_after` and `epoch` from the 410, and forget the event ids you hold. An `id` is unique
+   only within one `epoch`: a restored database issues the same ids again, for events you have not applied.
 2. Read every job (`GET /v1/jobs`, [paged](rest.md)) and each job's cost (`GET /v1/jobs/{job_id}/cost`), and
-   replace what you hold with them. A job the engine's own retention deleted is not in the list: keep yours.
-3. Go on reading from `resume_after`, with the new `epoch`.
+   replace what you hold with them.
+3. Read the events from `floor` up to and including `resume_after`, with the new `epoch`, and apply only those of
+   jobs step 2 did not find. The engine's own retention deleted these jobs, and may have kept their events
+   ([retention](#retention)). A job that is in neither: keep yours.
+4. Go on reading from `resume_after`, with the new `epoch`, and apply every event again.
 
-What changes while you rebuild is after `resume_after`, so step 3 brings it. It may already be in what you
-read, and replacing it again does no harm.
+What changes while you rebuild is after `resume_after`, so step 4 brings it. It may already be in what you
+read, and replacing it again does no harm. A 410 in step 3 or 4 means that more was deleted meanwhile: start again
+at step 1.
 
 **Always send `epoch`.** After a restore, sequences are used again for other events. A reader that sends no
 epoch is told only when its cursor is past its last event, and may otherwise go on and miss events.
@@ -116,7 +121,8 @@ event older than that many days.
 - Any number of days is allowed, whatever job retention is. A reader that is away for longer gets a 410.
 - A reader with nothing new for that long, though it missed nothing, gets one too, and resyncs.
 - **An event outlives its job.** `LPB_RETENTION_JOBS_DAYS` deletes a job and leaves its events, whose payloads
-  hold the job's record (never its request or its result's bytes). To delete both, set both.
+  hold the job's record (never its request or its result's bytes). To delete both, set both. When jobs are kept
+  for less time than events, the events are all that is left of a deleted job, which is why a resync reads them.
 
 ## An engine without a feed
 

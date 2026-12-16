@@ -107,6 +107,16 @@ async def test_the_fakes_costs_come_from_record_cost() -> None:
     assert JobCost.model_validate(events[-1].payload) == await engine.costs.for_job(READER, job.id)
 
 
+async def test_a_changed_payload_does_not_change_the_log_on_any_side(side: Side) -> None:  # noqa: F811
+    async with side() as engine:
+        await engine.jobs.run(READER, REQUEST)
+        kept = (await engine.events.after(READER, 0)).model_copy(deep=True)
+        for event in (await engine.events.after(READER, 0)).events:
+            event.payload["attempts"].append("changed")
+            event.payload.pop("id")
+        assert await engine.events.after(READER, 0) == kept
+
+
 async def test_the_fakes_log_is_purged_and_renamed_as_the_engines() -> None:
     engine = FakeEngine(runners=[runner(APP)], replies={(APP, ""): Reply()})
     await engine.jobs.run(READER, REQUEST)

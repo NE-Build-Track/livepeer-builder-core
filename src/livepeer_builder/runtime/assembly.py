@@ -52,7 +52,7 @@ from livepeer_builder.protocols import (
     UsageSource,
 )
 from livepeer_builder.runtime.payment_defaults import payment_defaults
-from livepeer_builder.runtime.session_parts import built_sessions, checked
+from livepeer_builder.runtime.session_parts import built_events, built_sessions, checked
 from livepeer_builder.services.admission import AdmissionLimiter
 from livepeer_builder.services.async_jobs import AsyncJobWorker, AsyncLimits
 from livepeer_builder.services.costs import CostService, CostSyncWorker
@@ -399,7 +399,7 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         keys=keys,
         runner_list=runner_list,
         admission=admission,
-        events=checked(parts.events, parts.policy),
+        events=built_events(parts, runs_jobs, redaction) or checked(parts.events, parts.policy),
         sessions=session_service or checked(parts.sessions, parts.policy),
         own_authenticators=len(parts.authenticators),
     )

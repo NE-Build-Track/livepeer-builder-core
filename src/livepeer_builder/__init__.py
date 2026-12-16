@@ -81,6 +81,7 @@ from livepeer_builder.contracts.paging import job_cursor
 from livepeer_builder.errors import (
     AccessDenied,
     AlreadyAllotted,
+    CursorExpired,
     CursorMismatch,
     EngineError,
     IdentityUnavailable,
@@ -130,6 +131,7 @@ __all__ = [
     "CallTimings",
     "ClearinghouseApi",
     "CostSummary",
+    "CursorExpired",
     "CursorMismatch",
     "Decorate",
     "DefaultPolicy",

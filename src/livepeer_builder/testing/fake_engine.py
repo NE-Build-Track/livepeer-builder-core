@@ -8,6 +8,7 @@ Like the engine, a run records an attempt on the first runner for the app, a pat
 ``OperationInProgress`` while its stream is open, a new job after a failure that never reached a
 runner, ``OperationExists`` otherwise; a stream that fails part-way leaves the job ``uncertain``; and a
 job's usage is stored once, a repeat answered by its quantities (#115, C20).
+Its events feed is the engine's own, over what the fake stored (ISS-46).
 It does not model the money rules (admission, failover, payment); script those outcomes with
 ``Fails`` and ``Raises``, or use ``make_engine`` when they matter. A contract test runs the same
 actor-API assertions against both.
@@ -43,6 +44,7 @@ from livepeer_builder.contracts import (
 from livepeer_builder.errors import NotFound
 from livepeer_builder.services.cost_window import summary_window
 from livepeer_builder.services.costs import classify, summarize
+from livepeer_builder.services.events import StoreEventFeed
 from livepeer_builder.services.ownership import sees_every_actor
 from livepeer_builder.testing.fake_jobs import FakeJobs, FakeStreaming
 from livepeer_builder.testing.fake_parts import FakeAllowance, FakeDiscovery
@@ -119,9 +121,19 @@ class FakeEngine:
         self.costs = FakeCosts(costs or {}, summary, self.jobs)
         self.payments = FakeAllowance(allowance, self.jobs.policy)
         self.sessions = FakeSessions(self.jobs)  # the app's persistent runners are the discovery's (ISS-27)
+        # the engine's own feed, over the fake's log (ISS-46)
+        self.events = StoreEventFeed(self.jobs.log, self.jobs.policy, self.jobs.redaction)
         self._health = health
         self.started = False
         self.stopped = False
+
+    def record_cost(self, cost: JobCost) -> JobCost:
+        """What a cost sync finds for a job the fake ran: ``costs.for_job`` answers it from now on, and a
+        final cost that says something new writes ``cost.observed``, then ``cost.corrected`` (ISS-46).
+        Returns the cost as labelled."""
+        kept = self.jobs.log.cost_stored(self.jobs.held(cost.job_id), cost)
+        self.costs.costs[cost.job_id] = kept
+        return kept
 
     async def whoami(self, actor: ActorContext) -> Me:  # NOSONAR - async by protocol (ActorApi)
         """As the engine: who is asking (ISS-29)."""

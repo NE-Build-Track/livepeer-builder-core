@@ -10,6 +10,7 @@ lpb revision           show the database revision and the package head
 lpb backup FILE        consistent SQLite backup (online)
 lpb restore FILE       restore a verified backup (engine stopped)
 lpb verify FILE        integrity-check a backup and print its revision
+lpb events new-epoch   after pg_restore: every reader of the events feed resyncs
 lpb purge              apply the configured retention now
 lpb bootstrap-admin    issue the first admin key (one time; printed once)
 lpb gen-secret-key     print a new LPB_SECRET_KEY
@@ -68,6 +69,10 @@ def _parser() -> argparse.ArgumentParser:
     restore_cmd.add_argument("file", type=Path)
     restore_cmd.add_argument("--yes", action="store_true", help="confirm overwriting the database")
     command("verify", _verify, "integrity-check a backup").add_argument("file", type=Path)
+    events = command("events", _new_epoch, "the event log").add_subparsers(required=True, metavar="ACTION")
+    events.add_parser(
+        "new-epoch", help="after pg_restore: make every reader of the events feed resync"
+    ).set_defaults(handler=_new_epoch)
     command("purge", _purge, "apply configured retention now")
     command("bootstrap-admin", _bootstrap, "issue the first admin key").add_argument(
         "--label", default="bootstrap"
@@ -154,6 +159,12 @@ async def _restore(args: argparse.Namespace) -> int:
     await restore(_database_url(), args.file)
     _emit({"restored_from": str(args.file)})
     return 0
+
+
+async def _new_epoch(_: argparse.Namespace) -> None:
+    """``lpb restore`` does this itself; ``pg_restore`` cannot (ISS-46, docs/RELIABILITY.md)."""
+    async with _open_store() as store:
+        _emit({"epoch": await store.new_epoch()})
 
 
 async def _verify(args: argparse.Namespace) -> None:

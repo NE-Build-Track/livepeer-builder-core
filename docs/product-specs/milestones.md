@@ -64,7 +64,7 @@ The release is the merge of `releases/m3` into `releases/final`
 
 | Item | Source | Where it goes |
 | --- | --- | --- |
-| The versioned events feed, held through M3 | D60; [events.md](../contracts/events.md) | ISS-46 ([#51](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/51)); a delivery design is proposed in [#86](https://github.com/NE-Build-Track/livepeer-builder-core/issues/86) |
+| The versioned events feed, held through M3 | D60; [events.md](../contracts/events.md) | Built: ISS-46 ([#51](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/51)); a push delivery design is proposed in [#86](https://github.com/NE-Build-Track/livepeer-builder-core/issues/86) |
 | Josh's code review of the engine | D6; the [streaming](../exec-plans/completed/streaming-jobs.md) and [ISS-10](../exec-plans/completed/iss-10-rates.md) plans | Not assigned to a ticket |
 | The enterprise apps send operation references and branch on a payment failure's `reason` | D57, D58; the [ISS-11/14](../exec-plans/completed/iss-11-14-idempotency.md) and [ISS-12](../exec-plans/completed/iss-12-payment-failures.md) plans | Each app's repository |
 | The console, ChatLPT, the inference gateway and the enterprise UI follow the discovery change: `lpb discovery` is removed, and `Runner` has no `runner_id`, `rate` or `rate_error` | D63, [#96](https://github.com/NE-Build-Track/livepeer-builder-core/pull/96) | Each app's repository |

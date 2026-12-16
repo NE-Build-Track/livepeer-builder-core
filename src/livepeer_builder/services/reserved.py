@@ -1,4 +1,4 @@
-"""Services defined in M2 and implemented later, or held by a decision. They fail loudly, never silently.
+"""What stands in for a feature this engine cannot offer. It fails loudly, never silently.
 
 Each checks the caller's permission before it answers 501 (ISS-29, decision 2), as ``JobService.result``
 did while results were reserved: a caller with no right to the feature learns nothing of its state. The
@@ -23,8 +23,8 @@ from livepeer_builder.protocols import AccessPolicy, ProxiedReply, SessionSocket
 
 
 class ReservedEventFeed:
-    """EventFeed placeholder: versioned events with a retention window and 410 on an expired cursor.
-    Held, with no milestone: the M3 scope decision of 21 October 2026 (item 4), kept for M3 by D60."""
+    """EventFeed placeholder, for an engine that keeps no event log (ISS-46): one that runs no jobs, or whose
+    supplied store has none."""
 
     def __init__(self, policy: AccessPolicy | None = None) -> None:
         self._policy = policy
@@ -32,18 +32,15 @@ class ReservedEventFeed:
     def checked_by(self, policy: AccessPolicy) -> "ReservedEventFeed":
         return ReservedEventFeed(policy)
 
-    async def after(self, actor: ActorContext, cursor: int, limit: int = 500) -> EventPage:
-        del cursor, limit
+    async def after(  # NOSONAR - async by protocol (EventFeed)
+        self, actor: ActorContext, cursor: int, limit: int = 500, epoch: str | None = None
+    ) -> EventPage:
+        del cursor, limit, epoch
         if self._policy is not None:
             self._policy.check(
                 actor, Operation.EVENTS_READ, ResourceRef(kind="job", tenant_id=actor.tenant_id)
             )
-        raise NotImplementedInMilestone(
-            "the engine events feed",
-            "held",
-            "ISS-18",
-            held_by="the M3 scope decision of 21 October 2026 (item 4, D60)",
-        )
+        raise NotImplementedInMilestone("the events feed on this engine", "M4", "ISS-46")
 
 
 class ReservedSessions:

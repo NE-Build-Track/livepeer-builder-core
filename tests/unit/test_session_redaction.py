@@ -6,12 +6,14 @@ credentials that read every actor's records (the admins and an auditor) do, to r
 session job to a caller is covered: the job reads, and the errors that carry the job into a problem body.
 """
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
 
 from livepeer_builder.contracts import ActorContext, Job, JobRequest, SessionRequest
 from livepeer_builder.errors import (
+    CursorExpired,
     JobFailed,
     JobNotFinished,
     JobNotQueued,
@@ -97,6 +99,33 @@ def _traceback_hides(error: BaseException, secret: str, control_url: str | None 
 async def opened(make_engine: EngineFactory, **settings: object) -> tuple[BuilderEngine, object]:
     engine, _ = await session_engine(make_engine, [ScriptedReservation()], **settings)
     return engine, await engine.sessions.open(ALICE, SessionRequest(app=APP, operation_ref="live"))
+
+
+@pytest.mark.parametrize("why", ["the floor", "the epoch"])
+async def test_an_expired_cursor_does_not_carry_the_page_it_was_refused_with(
+    make_engine: EngineFactory, clock: FixedClock, why: str
+) -> None:
+    """The store reads the page and the floor in one statement, so a refusal has read the events, as stored."""
+    engine, session = await opened(make_engine)
+    clock.advance(timedelta(days=2).total_seconds())
+    await engine.sessions.close(ALICE, session.id)  # type: ignore[union-attr, attr-defined]
+    if why == "the floor":
+        assert await engine.store.purge_events(clock.now() - timedelta(days=1)) == 1  # type: ignore[attr-defined]
+    page = await engine.store.events_after("default", "alice", 0, 10)  # type: ignore[attr-defined]
+    assert RAW in repr(page.events)  # what the refusal must not hold
+    reader = ALICE.model_copy(update={"permissions": ALICE.permissions | {"events.read"}})
+    with pytest.raises(CursorExpired) as expired:
+        await engine.events.after(reader, 0, epoch="another" if why == "the epoch" else None)
+    assert expired.value.__traceback__ is not None
+    frame = expired.value.__traceback__.tb_next
+    names = []
+    while frame is not None:
+        names.append(frame.tb_frame.f_code.co_name)
+        assert [name for name, value in frame.tb_frame.f_locals.items() if RAW in repr(value)] == []
+        frame = frame.tb_next
+    assert names == ["after"]
+    assert (expired.value.__context__, expired.value.__cause__) == (None, None)
+    assert RAW not in repr(vars(expired.value))
 
 
 async def test_the_owner_reads_a_keyed_hash_and_an_admin_or_an_auditor_the_manifest(

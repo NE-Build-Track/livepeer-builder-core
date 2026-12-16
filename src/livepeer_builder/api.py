@@ -147,8 +147,8 @@ class AllowanceApi(Protocol):
 
 
 class ActorApi(Protocol):
-    """What an end-user application needs: run jobs, read their results and costs, see the catalog, and
-    hold persistent sessions (ISS-27)."""
+    """What an end-user application needs: run jobs, read their results and costs, follow what changes
+    (ISS-46), see the catalog, and hold persistent sessions (ISS-27)."""
 
     @property
     def jobs(self) -> JobsApi: ...
@@ -156,6 +156,8 @@ class ActorApi(Protocol):
     def sessions(self) -> SessionManager: ...
     @property
     def costs(self) -> CostsApi: ...
+    @property
+    def events(self) -> EventFeed: ...
     @property
     def discovery(self) -> DiscoveryApi: ...
     @property
@@ -224,8 +226,6 @@ class WorkApi(ActorApi, Protocol):
     def keys(self) -> KeysApi | None: ...
     @property
     def authenticator(self) -> Authenticator: ...
-    @property
-    def events(self) -> EventFeed: ...
 
 
 # -- the clearinghouse half ------------------------------------------------------------------------

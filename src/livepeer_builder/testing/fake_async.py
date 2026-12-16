@@ -23,6 +23,7 @@ it is called. The fake has no clock and no time limit: script ``Fails(kind="no_c
 the engine gives a job that waited ``LPB_ASYNC_QUEUE_TTL_S``.
 """
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID, uuid4
@@ -102,6 +103,7 @@ class FakeQueue:
     requests: list[tuple[ActorContext, JobRequest]]
     record: _Recorder
     owned: _Owned
+    keep: Callable[[Job], Job]
     _jobs: dict[UUID, Job]
     _results: dict[UUID, Reply]
     _waiting: dict[UUID, tuple[ActorContext, JobRequest]]
@@ -146,7 +148,7 @@ class FakeQueue:
             created_at=datetime.now(UTC),
             completed_at=None,
         )
-        self._jobs[job.id] = job
+        self.keep(job)
         self._waiting[job.id] = (actor, request)
         if request.operation_ref is not None:
             key = (actor.tenant_id, actor.actor_id, request.operation_ref)
@@ -228,8 +230,7 @@ class FakeQueue:
         ended = job.model_copy(
             update={"state": "failed", "failure": failure, "completed_at": datetime.now(UTC)}
         )
-        self._jobs[job_id] = ended
-        return ended
+        return self.keep(ended)
 
     def queued_stats(self) -> tuple[int, float | None]:
         """How many jobs wait, and for how long the oldest has: what the engine's health reports."""

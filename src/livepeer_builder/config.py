@@ -36,7 +36,6 @@ ASYMMETRIC_ALGORITHMS = frozenset(
     {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
 )
 
-
 # What a refused admin scope is, in the refusal's words. No refusal repeats the value it was given.
 _ORDINARY_SCOPE = (
     "a scope ordinary tokens carry (an operation's name or a standard scope, as written or after "
@@ -79,6 +78,7 @@ class EngineSettings(Contract):
     auto_migrate: bool = True  # production can set False and run `lpb migrate` explicitly
     retention_jobs_days: int | None = Field(default=None, ge=1)  # None keeps completed jobs forever
     retention_usage_days: int | None = Field(default=None, ge=1)  # None keeps cached usage rows forever
+    retention_events_days: int | None = Field(default=None, ge=1)  # None: as long as jobs (ISS-46)
     # a stored async result's bytes go after this many days (D69); None keeps them as long as the job
     retention_results_days: int | None = Field(default=7, ge=1)
     retention_interval_s: float = Field(default=6 * 3600, gt=0)  # how often the retention purge runs

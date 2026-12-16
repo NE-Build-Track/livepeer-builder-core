@@ -859,6 +859,17 @@
       "EventPage": {
         "additionalProperties": false,
         "properties": {
+          "epoch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Epoch"
+          },
           "events": {
             "items": {
               "$ref": "#/components/schemas/EngineEvent"
@@ -5690,6 +5701,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "minimum": 0,
               "title": "After",
               "type": "integer"
             }
@@ -5704,6 +5716,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "epoch",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Epoch"
             }
           }
         ],

@@ -9,7 +9,7 @@ the contract is fixed but the implementation is scheduled later; calling it answ
 | [rest.md](rest.md): every REST operation, its facade call, permission and answers; versioning | ISS-29 | Implemented; kept equal to the served routes by a structure test |
 | [access.md](access.md): actor context, authenticators, policy, credentials | ISS-03 | API key, JWT bearer (D45) and policy implemented; trusted backend defined (M4) |
 | [payments.md](payments.md): allocations, allotment, units, cost classification | ISS-04 | Implemented for self-hosted payments; the payment clearinghouse (D82) is M4 work (ISS-31) |
-| [events.md](events.md): versioned event feed | ISS-02 | Defined; held in M3 (D60) |
+| [events.md](events.md): versioned event feed | ISS-02, ISS-46 | Implemented (D75) |
 | [persistence.md](persistence.md): store, migrations, retention, backup | ISS-06 | Implemented |
 | [mcp.md](mcp.md): MCP tools over Streamable HTTP, beside the work routes, with REST's auth and problems | ISS-30 | Implemented, off by default (`LPB_MCP=true`, the `[mcp]` extra); served where the work routes are, never by an engine in its `clearinghouse` role. With `jwt` and `LPB_MCP_RESOURCE`, it serves RFC 9728 metadata and takes only tokens whose audience is the endpoint's (D73 point 2) |
 | [discovery.md](discovery.md): livepeer/node's `/discovery` contract | ISS-09, #45, D63 | `HttpDiscoverySource` reads `LPB_DISCOVERY_URL`. This repository ships no discovery process; a clearinghouse's engine serves the document it read (#166) |
@@ -20,13 +20,20 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
-## Upgrading to the event log (ISS-46)
+## Upgrading to the events feed (ISS-46)
 
-The engine now records every change to a job, its usage and its final cost. Nothing serves the log yet:
-`GET /v1/events` still answers 501.
+The engine now records every change to a job, its usage and its final cost, and serves them:
+[events.md](events.md).
 
 | What | Before | Now |
 | --- | --- | --- |
+| `GET /v1/events`, `engine.events.after` | 501, `not_implemented` | 200 `EventPage`, which has an `epoch`; takes `epoch` too; a negative `after` is 422; 410 `cursor_expired` (`CursorExpired`) with `floor`, `resume_after` and `epoch` |
+| `events` on the facade | On `WorkApi` alone | On `ActorApi`, so the `FakeEngine` has it; `FakeEngine.record_cost` writes a cost and its event |
+| A supplied `EventFeed` | `after(actor, cursor, limit)` | Is also passed `epoch` (or `None`), as a fourth argument |
+| `EventRepo` (optional for a supplied store) | | `events_after`, `purge_events` and `new_epoch`. Without it the feed answers 501, as before ([persistence.md](persistence.md)) |
+| Settings | | `LPB_RETENTION_EVENTS_DAYS`; unset keeps events as long as jobs (`LPB_RETENTION_JOBS_DAYS`), and for ever when that is unset too |
+| `lpb purge`, `BuilderEngine.purge()` | `jobs_deleted`, `usage_rows_deleted`, `results_deleted` | and `events_deleted` |
+| `lpb restore` | | Also gives the restored log a new epoch, so readers resync. After `pg_restore`, run the new `lpb events new-epoch` |
 | Schema | Revision 0023 | 0024: `lpb_events`, `lpb_event_log`, `lpb_event_floor` and `lpb_cost_projections.revision` ([persistence.md](persistence.md#migrations)) |
 | SQLite | Any version Python ships | 3.35 or newer |
 | A cost's `corrected` | Once the job's total fees differed | Once anything in it differs: its fees, or an attempt's class or fees. A fee that moves between attempts changes `billable` with the total unchanged |

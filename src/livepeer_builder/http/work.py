@@ -1,13 +1,12 @@
 """The work half's routes: the catalog, runners, jobs and their costs, the allowance read, persistent
-sessions, the reserved events, and what an admin of the engine does there (its own access keys,
+sessions, the events feed, and what an admin of the engine does there (its own access keys,
 reconciliation and cost sync).
 
 One unit, mounted by itself or beside the clearinghouse set (D84). It is typed against ``WorkApi``, so it
 cannot call a clearinghouse command. Routes are thin: each authenticates, then makes one engine call, and
-authorization lives in the services' AccessPolicy checks. ``GET /v1/offerings`` is public. The reserved
-events feed answers 501. The result route and the cancel route of an async job are in
-``http/job_handles.py``, and the session routes and their proxy in ``http/sessions.py``, mounted here with
-the rest.
+authorization lives in the services' AccessPolicy checks. ``GET /v1/offerings`` is public. The result route
+and the cancel route of an async job are in ``http/job_handles.py``, and the session routes and their proxy
+in ``http/sessions.py``, mounted here with the rest.
 """
 
 from typing import Annotated
@@ -183,9 +182,12 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
 
     @app.get("/v1/events", response_model=EventPage)
     async def events(
-        actor: Actor, after: int = 0, limit: Annotated[int, Query(ge=1, le=1000)] = 500
+        actor: Actor,
+        after: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+        epoch: QueryId = None,
     ) -> EventPage:
-        return await engine.events.after(actor, after, limit)
+        return await engine.events.after(actor, after, limit, epoch)
 
     add_session_routes(app, engine)  # persistent sessions and their proxy (ISS-27)
 

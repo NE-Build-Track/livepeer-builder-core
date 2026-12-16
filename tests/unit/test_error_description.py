@@ -25,6 +25,7 @@ from livepeer_builder.contracts import ActorAllocation, Attempt, Failure, Failur
 from livepeer_builder.errors import (
     AccessDenied,
     AlreadyAllotted,
+    CursorExpired,
     CursorMismatch,
     EngineError,
     IdentityUnavailable,
@@ -198,6 +199,7 @@ CASES = [
     case(NotFound("gone"), 404, "not_found", **WHO),
     case(InvalidRequest("bad"), 400, "invalid_request", **FIX_IT),
     case(InvalidCursor("list again"), 400, "invalid_cursor", **FIX_IT),
+    case(CursorExpired("old", floor=4, resume_after=9, epoch="e-1"), 410, "cursor_expired", floor=4, resume_after=9, epoch="e-1", **FIX_IT),
     case(NotProvisioned("no allocation"), 402, "not_provisioned", **FOR_AN_ADMIN),
     case(IdentityUnavailable("keys"), 503, "identity_unavailable", retry_after="5", category="access", recovery="retry"),
     case(ProviderUnavailable("away"), 503, "provider_unavailable", retry_after="5", category="payment", recovery="retry"),

@@ -37,6 +37,19 @@ class InvalidCursor(InvalidRequest):
     in the caller's list (400, ``invalid_cursor``; ISS-29). List again from the first page."""
 
 
+class CursorExpired(EngineError):
+    """The events feed cannot go on from this cursor (410, ``cursor_expired``; ISS-46): the events after it
+    were deleted by retention, or the database was restored. Rebuild what you hold from the jobs and their
+    costs, and from the events after ``floor`` for jobs no longer listed, then read on from ``resume_after``
+    with ``epoch`` (docs/contracts/events.md#resync)."""
+
+    def __init__(self, message: str, *, floor: int, resume_after: int, epoch: str) -> None:
+        super().__init__(message)
+        self.floor = floor
+        self.resume_after = resume_after
+        self.epoch = epoch
+
+
 class OperationExists(EngineError):
     """This (tenant, actor, operation_ref) already dispatched a job with the same request (409).
 

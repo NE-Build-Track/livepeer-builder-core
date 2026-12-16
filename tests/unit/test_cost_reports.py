@@ -24,7 +24,6 @@ from livepeer_builder.errors import (
     InvalidRequest,
     JobFailed,
     NotFound,
-    NotImplementedInMilestone,
     ProviderUnavailable,
     RunnerCallError,
 )
@@ -271,34 +270,3 @@ async def test_rest_returns_by_app_and_the_schema_declares_it(
     }
     per_class = schema["properties"]["by_app"]["additionalProperties"]
     assert per_class["additionalProperties"] == {"$ref": "#/components/schemas/Fees"}
-
-
-async def test_the_events_feed_answers_501_naming_the_hold(
-    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext
-) -> None:  # the feed stays held in M3 (decision of 21 October, item 4; D60)
-    engine = await make_engine()
-    reader = alice.model_copy(update={"permissions": alice.permissions | {"events.read"}})
-    with pytest.raises(NotImplementedInMilestone) as held:
-        await engine.events.after(reader, 0)
-    assert held.value.milestone == "held" and held.value.ticket == "ISS-18"
-    with pytest.raises(AccessDenied):  # the permission first (ISS-29): an actor key holds no events.read
-        await engine.events.after(alice, 0)
-    key = await engine.keys.issue(
-        admin,
-        kind="actor",
-        actor_id="alice",
-        operation_ref="issue-events",
-        permissions=frozenset({"events.read"}),
-    )
-    app = create_app(engine, manage_lifecycle=False)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
-        answer = await client.get("/v1/events", headers={"Authorization": f"Bearer {key.token}"})
-    assert answer.status_code == 501
-    held = answer.json()
-    assert {name: held[name] for name in ("detail", "milestone", "ticket", "code")} == {
-        "code": "not_implemented",
-        "detail": "the engine events feed is defined but held by the M3 scope decision of 21 October 2026 "
-        "(item 4, D60); see ISS-18",
-        "milestone": "held",
-        "ticket": "ISS-18",
-    }

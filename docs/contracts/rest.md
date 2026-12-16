@@ -66,7 +66,7 @@ Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITE
 | `GET /v1/costs/reconciliation` | `costs.reconcile` | `admin.read` | 200 `Reconciliation`. An unreachable spent read is still 200, with `provider_spent` null | `not_found`, `provider_unavailable`, `provider_error`, `provider_rejected` |
 | `POST /v1/costs/sync` | `costs.sync_now` | `admin.costs` | 200 `SyncReport` | `provider_unavailable`, `provider_error`, `cursor_mismatch` |
 | `GET /v1/allowance` | `payments.allowance` | `costs.read` | 200 `Allowance` | `not_found`, `provider_unavailable`, `provider_rejected`, `provider_error` |
-| `GET /v1/events` | `events.after` | `events.read` | 200 `EventPage` (ISS-46) | `not_implemented` until ISS-46 |
+| `GET /v1/events` | `events.after` | `events.read` | 200 `EventPage` ([events.md](events.md), ISS-46) | `cursor_expired` (410); `not_implemented` over a supplied store that keeps no event log |
 | `POST /v1/sessions` | `sessions.open` | `jobs.run` | 201 `Session`; 200 with `Idempotent-Replayed` for a repeat (ISS-27) | `job_failed`, `operation_conflict`, `no_capacity`, `invalid_request` |
 | `GET /v1/sessions` | `sessions.list_sessions` | `jobs.read` | 200 `Session[]`, newest first; *paged* | `invalid_cursor` |
 | `GET /v1/sessions/{session_id}` | `sessions.get` | `jobs.read` | 200 `Session` | `not_found` |

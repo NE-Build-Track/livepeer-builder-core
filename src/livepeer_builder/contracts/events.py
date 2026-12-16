@@ -11,7 +11,9 @@ EventType = Literal["job.created", "job.finished", "usage.reported", "cost.obser
 
 class EngineEvent(Contract):
     sequence: int  # the cursor; strictly increasing
-    id: str  # stable; consumers drop duplicates on it
+    # Stable, and unique within one epoch: consumers drop duplicates on it, and forget the ids they hold when
+    # they resync, because a restored database issues the same ids again.
+    id: str
     type: EventType
     schema_version: int
     occurred_at: datetime
@@ -24,4 +26,7 @@ class EngineEvent(Contract):
 
 class EventPage(Contract):
     events: tuple[EngineEvent, ...]
-    next_cursor: int
+    next_cursor: int  # send it as the next ``after``; unchanged when the page is empty
+    # Names the log these events are from; send it back as ``epoch``. It changes when a database is restored,
+    # and the reader is then told to resync. None from a supplied feed that has none.
+    epoch: str | None = None

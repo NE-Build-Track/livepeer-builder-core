@@ -995,7 +995,7 @@ by a rule of the engine's own. One conditional write ends the
 job `failed`, with kind `abandoned` and reason `cancelled`: nothing was dispatched or paid, and its cost
 is `none`. Cancelling a cancelled job again answers with it, 200, and writes nothing. A job a worker has
 claimed, or one that ended another way, is not cancelled: `JobNotQueued`, 409, `code: job_not_queued`,
-the job in the body. A cancelled job's result is 410. When the events feed is built (ISS-46) it reports a
+the job in the body. A cancelled job's result is 410. The [events feed](events.md) reports a
 cancel as `job.finished` with reason `cancelled`.
 
 ### A repeated submit

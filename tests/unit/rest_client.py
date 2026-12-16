@@ -24,6 +24,7 @@ from livepeer_builder.contracts import (
     Allowance,
     AuthRequest,
     CostSummary,
+    EventPage,
     Job,
     JobCost,
     JobRequest,
@@ -35,6 +36,7 @@ from livepeer_builder.contracts import (
 from livepeer_builder.contracts.http import OCTET_STREAM
 from livepeer_builder.errors import (
     AccessDenied,
+    CursorExpired,
     EngineError,
     IdentityUnavailable,
     InvalidCursor,
@@ -113,6 +115,9 @@ PROBLEM_ERRORS: dict[str, Callable[[dict[str, Any]], EngineError]] = {
         "; ".join(str(e["msg"]) for e in body.get("errors", ()))
     ),
     "invalid_cursor": lambda body: InvalidCursor(body["detail"]),
+    "cursor_expired": lambda body: CursorExpired(
+        body["detail"], floor=body["floor"], resume_after=body["resume_after"], epoch=body["epoch"]
+    ),
     "job_failed": lambda body: JobFailed(_job(body)),
     "operation_exists": lambda body: OperationExists(_job(body)),
     "operation_in_progress": lambda body: OperationInProgress(_job(body), _wait(body, 1)),
@@ -312,6 +317,18 @@ class RestSessions:
         return Session.model_validate(answer.json())
 
 
+class RestEvents:
+    def __init__(self, rest: "RestEngine") -> None:
+        self._rest = rest
+
+    async def after(
+        self, actor: ActorContext, cursor: int, limit: int = 500, epoch: str | None = None
+    ) -> EventPage:
+        query = {"after": str(cursor), "limit": str(limit), **({} if epoch is None else {"epoch": epoch})}
+        answer = await self._rest.send(actor, "GET", "/v1/events", params=query)
+        return EventPage.model_validate(answer.json())
+
+
 class RestEngine:
     """The REST side of an engine: the members a case calls over HTTP, the rest left to the engine."""
 
@@ -322,6 +339,7 @@ class RestEngine:
         self.costs = RestCosts(self)
         self.payments = RestAllowance(self)
         self.sessions = RestSessions(self)
+        self.events = RestEvents(self)
         self.discovery = engine.discovery  # synchronous members: the facade's own
 
     async def whoami(self, actor: ActorContext) -> Me:

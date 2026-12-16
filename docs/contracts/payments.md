@@ -34,14 +34,17 @@ network-accounting ledger. The engine projects cost per job and never keeps a se
 ## Who answers what
 
 A payment refusal is decided by Batteries, passed on by the signer, and reported by the engine as
-`Failure.reason` (D58; [engine.md](engine.md#failures)). Verified at livepeer/node `406b248` (the pin on 29 October; `f45d83f` since D63) and
-`e75e5b6` and Batteries `ca09e47`.
+`Failure.reason` (D58; [engine.md](engine.md#failures)). Read again on 16 December 2026 at the pins,
+livepeer/node `7fafb26` (v1.0.13) and Batteries `3ce0471`, whose refusals since v0.0.3 are the fourth and
+fifth rows (T28).
 
 | Batteries decides (`internal/store/auth.go`) | The signer answers (`signer/auth.go`) | The engine reports | REST |
 | --- | --- | --- | --- |
 | 401: invalid or revoked key | 401, "signer auth rejected request with status 401" | `payment` / `not_authorized` | 403 |
 | 403: grant or allocation inactive (paused included), outside its window, or a session binding mismatch | 403 | `payment` / `not_authorized` | 403 |
 | 402: allocation exhausted, or no balance left | 402 | `payment` / `allowance_exhausted` | 402 |
+| 402: the fee of this payment is more than the balance, though some is left | 402 | the same: `payment` / `allowance_exhausted`. A cheaper job may still be paid | 402 |
+| 503: its accounting is behind by `--max-kafka-lag` (60 s by default) or more, or it cannot tell, as when it starts | 503, "Service Unavailable Error" | `payment_unknown` / `signer_unknown`: the job is `uncertain` ([below](#a-503-from-the-signer)) | 503 |
 | (Batteries unreachable, or its answer invalid) | 502 | while signing: `payment_unknown` / `signer_unknown`; at `/sign-orchestrator-info`: `payment` / `signer_unavailable` | 503 |
 | (no answer) | connection refused, or no such host | `payment` / `signer_unavailable`: nothing was signed | 503 + `Retry-After: 10` |
 | (no answer) | a timeout or a dropped connection while signing | `payment_unknown` / `signer_unknown`: it may have charged | 503 |
@@ -70,6 +73,19 @@ signer's or Batteries' own text:
 - the engine refuses to start with an `LPB_SIGNER_URL` that has userinfo, a query or a fragment, so
   the URL it logs holds no secret; a refused setting is never echoed, in any form of the refusal
   ([SECURITY.md](../SECURITY.md#secrets)).
+
+### A 503 from the signer
+
+Batteries refuses before the signer signs, so nothing was charged. The engine still says it may have been,
+and has to: the signer writes the same body, "Service Unavailable Error", for every 503 (`signerError`,
+`signer/service.go`), and one of them can follow a charge. It stores the accounting event and then reads the
+outbox's counters; when that read fails it answers 503, and the stored event is charged all the same
+(`signer/outbox.go`, `enqueue`). Read as a refusal, that job would be sent again and paid twice.
+
+**What an operator does.** Batteries answers this way from its start until it has read its accounting topic, and
+whenever accounting falls behind. Let it catch up before the engine takes jobs. Jobs that ran into it stay
+`uncertain`, with a `pending` cost that no usage row will settle. `authorization_decisions_total` at Batteries
+names the reason, `kafka_lag_unavailable` or `kafka_lag_exceeded`.
 
 ## Allocation modes
 
@@ -1292,7 +1308,17 @@ entry shares the key, the entry is `ambiguous` and those rows stay `unattributed
 signed session makes the attempt `uncertain` once nothing on that attempt is still waiting for
 usage; a sibling session that already matched keeps its fee on the attempt.
 Reconciliation still balances. A later sync can turn a `matched` entry into `ambiguous`, and every
-sync checks `ambiguous` keys again: when the signer refuses one of the entries, the one left matches.
+sync checks `ambiguous` keys again for a day after their attempt: when the signer refuses one of the
+entries, the one left matches.
+
+**What a purge leaves over is never a match (ISS-35, D79).** One session and one entry prove a match only
+while nothing was taken away. Once retention deleted a usage row or a log entry of a key, every entry left
+on it is `ambiguous`, one that was matched included, and so is any that comes later. After its day an `ambiguous` entry stays so for good, which
+also covers what an earlier release purged without a record of it. The day is inclusive: at exactly a day
+after its attempt a refusal still lets the other entry match. Usage retention leaves a key's rows for that
+day, so it never stops a match a refusal allows, and a purge and cost sync take turns, so no sync matches a
+key that a purge recorded while it was looking at it
+([persistence.md](persistence.md#what-a-purge-keeps-of-the-books)).
 
 `manifest_id` is the lookup, not the cost key. The 7 October run showed a client can put any string
 there ([evidence](../references/evidence/2026-10-07-arbitrum-run.md)). A manifest on another
@@ -1353,9 +1379,11 @@ the engine does not read (`unreadable_fee`, above), or whose digits are longer t
 table can keep is recorded under `sha256:` and a digest of its content, so such a row whose content
 differs on every read (a field the provider fills in as it serves the row) is recorded once per read.
 A row is recorded, counted and logged once, however often its page is read again; the first record of
-an id is kept. The row's content goes only to the log: one WARNING `costs.usage_set_aside` with the id,
-the reason, the fees and up to 2000 characters of the row as received (for a row another `UsageSource`
-delivered as a `UsageRow` and the store cannot keep, the row as that source read it).
+an id is kept. The record also keeps up to 2000 characters of the row as received, in `content`, written in
+its own transaction (ISS-35; for a row another `UsageSource` delivered as a `UsageRow` and the store
+cannot keep, the row as that source read it). A character no text column takes is kept as U+FFFD, and a
+record from before migration 0026 has no content. One WARNING `costs.usage_set_aside` says the same, after
+the record is written.
 `SyncReport.rows_set_aside` counts the rows a sync recorded, and `EngineHealth.cost_sync_set_aside`
 (`GET /readyz`) the rows left out in all, as of the last sync, including one that failed after it set
 rows aside.
@@ -1378,7 +1406,7 @@ would be had the rule always been applied:
 - The row's content goes to the log, as for any row set aside: one WARNING `costs.usage_set_aside`
   for each row, with every column as it was stored, in the line's `raw` field and in its message.
   `lpb migrate` configures no log format, so the message is what it prints (on standard error). That
-  output is the only copy: keep it.
+  output is the only copy: keep it. (That migration runs before the one that adds `content`.)
 - The projection of each job that had a payment session matched to such an `applied` row is deleted,
   and logged (WARNING `costs.projection_removed`, with what it held). Every cost read computes a job
   that has no projection from its rows, and the next cost sync stores it again, so the job's cost,
@@ -1415,8 +1443,8 @@ store has it. A supplied store without it still syncs: such a row is left out an
 process, `rows_set_aside` still counts it, and `cost_sync_set_aside` stays `null`.
 
 A set-aside row is in no job's cost and not in `unattributed`: if it was a charge, reconciliation is
-not `balanced` until an operator accounts for it. Nothing reads the table yet; `lpb costs verify`
-(ISS-35) will name these rows ([T29](../exec-plans/tech-debt-tracker.md)). A usage page whose item is
+not `balanced` until an operator accounts for it. `lpb costs verify` names each of them with its content
+([below](#checking-the-books)). A usage page whose item is
 not a JSON object still fails the page, and so does a page that is not JSON or whose own envelope
 (`items`, `next_cursor`) the engine cannot read: only an item is ever set aside.
 
@@ -1427,7 +1455,7 @@ delivered, while its allocation was debited for both (D52). Both are final once 
 `observed` or `corrected`.
 
 **Reconciliation:** provider `spent` = `delivered` + `failed_after_payment` + `uncertain` +
-`pending` (fees matched to jobs still running) + `unattributed`. `GET /v1/costs/reconciliation?tenant_id=...` returns each class and `balanced`; the tenant is required (#163 review). Each
+`pending` (fees matched to jobs still running) + `unattributed` + `purged`. `GET /v1/costs/reconciliation?tenant_id=...` returns each class and `balanced`; the tenant is required (#163 review). Each
 actor has its own allocation, so it balances exactly per user.
 
 **One allocation at a time (#115, C9).** The provider reports `spent` per allocation, and an actor
@@ -1435,6 +1463,16 @@ revoked and allotted again has a new one. The engine side therefore counts only 
 reconciled allocation paid (each attempt records its allocation when it starts), plus the unattributed
 rows on that allocation. Before, it counted every job the actor ever ran against the current
 allocation, so after a second allotment reconciliation never balanced again.
+
+**`purged`** is what [retention](persistence.md#what-a-purge-keeps-of-the-books) removed from the books
+(ISS-35): the fees of usage rows it deleted, and of purged jobs whose rows are still cached. A purged job's
+cached rows count there only when one of its log entries was matched with their provider session when the
+job was purged, since only then does the engine know whose they are. The rows of a job purged before any
+sync matched them (one whose key was `ambiguous`, or whose usage had not arrived) read `unattributed`
+until usage retention deletes them, and then they are in `purged` too. The engine no longer says what
+they were for, and the provider still counts them as spent, so reconciliation balances after any purge. It
+is zero until a retention setting removes something, and `null` when a supplied store cannot say. Before,
+a purged job's fees read `unattributed`, and once its rows were purged too they were counted nowhere.
 
 - **The default** is the actor's current allocation (`allocation_id` in the answer).
 - **An earlier allocation** is reconciled by naming it: `costs.reconcile(admin, tenant_id,
@@ -1491,13 +1529,61 @@ meanwhile can never make it count a usage row twice or nowhere.
 
 Sync commits usage rows, then session matches, then projections, one transaction each, and two syncs
 can run at once (the loop and `POST /v1/costs/sync`). Each job has an evidence version: a new
-usage row on a matched session, a changed match or a late session report increments it in the same
+usage row on a matched session, one of a second session on a matched key (the entry then waits to be
+matched again), a changed match or a late session report increments it in the same
 transaction. A projection records the version it was computed from, read before the job's evidence,
 and stands for the job only while that version is current; a save never replaces a projection computed
 from newer evidence. Two syncs that store a job's first projection at the same moment both end: one row
 is kept, from the newer evidence of the two (#158). Reads compute an out-of-date job live, and the next sync stores it again, even
 when a sync stopped (a crash, an error) before it reached that job, or a concurrent sync saved an older
 classification. A state between two of sync's commits therefore still counts every row once.
+
+### Checking the books
+
+`lpb costs verify` (ISS-35, D79) derives every cost again from nothing and says what differs. Two things
+decide a cost: the engine's records (jobs, attempts, the session log with what the signer answered) and
+the provider's ledger. Everything else is derived from them, a page at a time, over the life of the
+deployment: the cached usage rows, the sync cursor, each entry's match and the stored costs.
+
+1. It copies the tables that decide a cost into two SQLite files of its own, in one snapshot. The
+   engine's database is opened so that it refuses a write, and the engine can keep running. No payment
+   key, access key, request or result is copied, and both files are deleted at the end. A SQLite database
+   is opened as the engine opens it, and SQLite removes its `-wal` and `-shm` files again when the check
+   closes it, so nothing is left beside a stopped engine's database. That needs the right to write the
+   file: run the check as the user the engine runs as, or it refuses (exit 2). If the engine stopped
+   without closing its database, its log is still in the `-wal`; the check, closing last, folds it into
+   the file as the engine's next start would, and what the database holds does not change.
+2. In one copy it deletes everything derived and reads the provider's whole ledger again, with this
+   release's own cost sync.
+3. The other stays as the engine left it, and is synced from its own cursor, as the engine's next sync
+   would be: from the page that sync reads again, or from the first page when the provider refuses the
+   cursor. What it takes up is `rows_not_synced`, and is no difference, nor is a sync that died part way.
+   A row before the cursor that the engine no longer holds is: no sync reads it again. This side is given
+   only the rows the whole read listed, so a row the provider adds meanwhile is in neither.
+4. It compares the two.
+
+| Compared | Reported as |
+| --- | --- |
+| Each ended job's cost: its fees, and each attempt's class and fees | `job_cost` |
+| Each session-log entry's match and payment session, unless the signer refused it | `match` |
+| For each allocation, the fees no kept job's cost has: `unattributed` and `purged` together | `allocation` |
+| Each cached usage row against the provider's: status, keys and fees. A row the provider changed under the same id (T6), or does not list | `usage_row` |
+
+**Left out**, because they say how a cost came about and not what it is: its `status` (`corrected` depends
+on what it was before), `revision` and timestamps. A row missing from the cache is judged by what it
+cost, since retention may have deleted it. The provider's `spent` is not read: that is
+[reconciliation](#cost-classification)'s question. Set-aside rows are named, in `set_aside`, and are no
+difference: both sides leave them out. The event log is a record and is neither rebuilt nor compared.
+
+Exit 0 says nothing differs and 1 that something does. 2 says the check could not be made: settings it
+refuses, a database at another revision (it migrates nothing), a provider that is away.
+
+A difference stays until somebody resolves it: the command repairs nothing. Two come from releases
+before this one, with retention on. A fee credited to the wrong job after a purge is a `match`, a
+`job_cost` and an `allocation`. Charges whose job and rows were both purged before migration 0025
+are an `allocation` whose stored side is lower. One comes from a signer whose refusal was recorded more
+than a day before the next sync that worked: the other entry on that key stays `ambiguous`, and a rebuild
+matches it.
 
 ### A persistent session's cost
 

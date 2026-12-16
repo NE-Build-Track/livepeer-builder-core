@@ -30,6 +30,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.types import TypeDecorator
 
+from livepeer_builder.contracts.costs import SET_ASIDE_RAW_LIMIT
 from livepeer_builder.utils import utc
 
 
@@ -251,8 +252,8 @@ operations = Table(
 
 # -- 0012: usage rows cost sync set aside (#114, C13) ----------------------------------------------------
 
-# A provider usage row the sync could not read or store, left out of every cost: its id, why, and the fee
-# it stated. The row's content is in the log (``costs.usage_set_aside``), never here. No purge.
+# A provider usage row the sync could not read or store, left out of every cost: its id, why, the fee it
+# stated and what it held (``lpb costs verify`` names it). No purge.
 usage_set_aside = Table(
     "lpb_usage_set_aside",
     metadata,
@@ -262,6 +263,8 @@ usage_set_aside = Table(
     Column("computed_fee_eth", String(AMOUNT), nullable=True),
     Column("computed_fee_usd", String(AMOUNT), nullable=True),
     Column("set_aside_at", UTCDateTime, nullable=False),
+    # 0026: up to 2000 characters of the row as received; null for a record from before that revision
+    Column("content", String(SET_ASIDE_RAW_LIMIT), nullable=True),
 )
 
 # -- 0016: async jobs (D69, ISS-26) -----------------------------------------------------------------------
@@ -357,5 +360,31 @@ event_floor = Table(
     Column("id", Integer, primary_key=True, autoincrement=False),
     Column("floor", BigInteger, nullable=False),  # the highest sequence deleted; 0: none was
 )
+
+# -- 0025: what retention removed from the books (ISS-35, D79) ---------------------------------------------
+# Written by a purge, in the transaction of each chunk it deletes (store/purged.py). Never purged.
+
+# The running total of the fees of deleted usage rows, for each allocation.
+purged_fees = Table(
+    "lpb_purged_fees",
+    metadata,
+    Column("allocation_id", String(ID), primary_key=True),
+    Column("fee_eth", String(AMOUNT), nullable=False),
+    Column("fee_usd", String(AMOUNT), nullable=True),  # null once any of them had no USD price
+    Column("row_count", BigInteger, nullable=False),
+)
+# The provider's id of each deleted usage row: one that is cached again is in the total already.
+purged_usage = Table("lpb_purged_usage", metadata, Column("id", String(ID), primary_key=True))
+# Each key that lost a ledger row or a log entry: what is left of it can no longer be told apart, so it is
+# never matched again. ``payment_session_id`` is the provider's session of a purged job's matched entry: its
+# rows, still cached or still to come, are that job's fees.
+purged_keys = Table(
+    "lpb_purged_keys",
+    metadata,
+    Column("allocation_id", String(ID), primary_key=True),
+    Column("manifest_id", String(ID), primary_key=True),
+    Column("payment_session_id", String(ID), nullable=True),
+)
+Index("lpb_purged_keys_session", purged_keys.c.payment_session_id)
 
 VERSION_TABLE = "lpb_alembic_version"

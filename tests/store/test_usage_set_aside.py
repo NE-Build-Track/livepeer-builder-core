@@ -6,12 +6,13 @@ in CI, on PostgreSQL, where one such row used to fail its page on every pass.
 """
 
 import asyncio
+import json
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any, get_args
 
 import pytest
-from sqlalchemy import String, inspect, select
+from sqlalchemy import String, column, insert, inspect, select, table
 
 from livepeer_builder.contracts import SetAsideReason, SetAsideUsage, SyncCheckpoint, UsageRow
 from livepeer_builder.contracts.costs import USAGE_ROW_LIMITS as LIMITS
@@ -89,9 +90,59 @@ async def test_a_set_aside_row_is_recorded_once_with_its_reason_and_fee(database
         ("u-1", "unknown_status", "3.9E-8", "0.0001"),
     ]
     assert await store.count_set_aside_usage() == 2
-    async with store.engine.connect() as conn:  # the raw content is in the log, never in the table
-        columns = {column["name"] for column in await conn.run_sync(lambda sync: inspect(sync).get_columns("lpb_usage_set_aside"))}  # fmt: skip
-    assert columns == {"id", "reason", "computed_fee_eth", "computed_fee_usd", "set_aside_at"}
+    assert await contents(store) == {
+        "sha256:" + "0" * 64: "",
+        "u-1": '{"id": "u-1", "status": "mystery"}',  # the first record's
+    }
+    await store.close()
+
+
+async def contents(store: SqlStore) -> dict[str, str | None]:
+    async with store.engine.connect() as conn:
+        found = await conn.execute(select(t.usage_set_aside.c.id, t.usage_set_aside.c.content))
+        return {row.id: row.content for row in found}
+
+
+async def test_the_content_is_kept_though_the_engine_dies_before_its_log_line(
+    database_url: str, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T29: the record committed first and the WARNING, the content's one copy, came after."""
+    store = await SqlStore.connect(database_url)
+
+    def killed(*_: object, **__: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("livepeer_builder.services.costs._LOG.warning", killed)
+    source = FakeUsageSource([usage_row(clock, "long", manifest_id="m" * 201)])
+    with pytest.raises(KeyboardInterrupt):
+        await CostSyncWorker(source, store).sync_once()
+    kept = (await contents(store))["long"]
+    assert kept is not None and json.loads(kept)["manifest_id"] == "m" * 201
+    await store.close()
+
+
+async def test_any_content_is_kept_up_to_2000_characters(database_url: str) -> None:
+    """A source's own text may hold what no text column takes: it must not stop the record (#114)."""
+    store = await SqlStore.connect(database_url)
+    odd = SetAsideUsage(id="odd", reason="unreadable_row", raw="a\x00b\ud800c")
+    long = SetAsideUsage(id="long", reason="unreadable_row", raw="x" * 5000)
+    assert await store.set_aside_usage([odd, long]) == [odd, long]
+    assert await contents(store) == {"odd": "a\ufffdb\ufffdc", "long": "x" * 2000}
+    await store.close()
+
+
+async def test_records_from_before_the_content_was_kept_say_so(database_url: str) -> None:
+    engine = create_engine(database_url)
+    await upgrade(engine, "0025")
+    old = {"id": "old", "reason": "missing_id", "set_aside_at": FixedClock().now()}
+    async with engine.begin() as conn:
+        before_0026 = table("lpb_usage_set_aside", *(column(n, t.usage_set_aside.c[n].type) for n in old))
+        await conn.execute(insert(before_0026).values(old))
+    await upgrade(engine)
+    store = SqlStore(engine)
+    assert await contents(store) == {"old": None}
+    await downgrade(engine, "0025")
+    assert await store.count_set_aside_usage() == 1
     await store.close()
 
 

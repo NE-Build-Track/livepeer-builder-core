@@ -67,7 +67,7 @@ The release is the merge of `releases/m3` into `releases/final`
 | The versioned events feed, held through M3 | D60; [events.md](../contracts/events.md) | Built: ISS-46 ([#51](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/51)); a push delivery design is proposed in [#86](https://github.com/NE-Build-Track/livepeer-builder-core/issues/86) |
 | Josh's code review of the engine | D6; the [streaming](../exec-plans/completed/streaming-jobs.md) and [ISS-10](../exec-plans/completed/iss-10-rates.md) plans | Not assigned to a ticket |
 | The enterprise apps send operation references and branch on a payment failure's `reason` | D57, D58; the [ISS-11/14](../exec-plans/completed/iss-11-14-idempotency.md) and [ISS-12](../exec-plans/completed/iss-12-payment-failures.md) plans | Each app's repository |
-| The console, ChatLPT, the inference gateway and the enterprise UI follow the discovery change: `lpb discovery` is removed, and `Runner` has no `runner_id`, `rate` or `rate_error` | D63, [#96](https://github.com/NE-Build-Track/livepeer-builder-core/pull/96) | Each app's repository |
+| The console, ChatLPT and the inference gateway follow the discovery change: `lpb discovery` is removed, and `Runner` has no `runner_id`, `rate` or `rate_error` | D63, [#96](https://github.com/NE-Build-Track/livepeer-builder-core/pull/96) | Each app's repository |
 | Paid requests wait on sequential chain calls in the signer and the orchestrator. The engine records each step's time ([#90](https://github.com/NE-Build-Track/livepeer-builder-core/pull/90)) | [#89](https://github.com/NE-Build-Track/livepeer-builder-core/issues/89) | #89 |
 | Metered payment renewals and refreshes follow redirects (accepted risk, 10 November) | T27 | Revisit on an SDK release that refuses them |
 | Every other open shortcut and known gap | [tech-debt-tracker.md](../exec-plans/tech-debt-tracker.md) | Per row |
@@ -84,7 +84,9 @@ The release is the merge of `releases/m3` into `releases/final`
 | ISS-31 Both payment configurations | M4 | **Built**, merged on 24 November 2026 and closed, with paid proofs on 26 November: self-hosted payments, and a payment clearinghouse in place of Mode B (D82) ([payments.md](../contracts/payments.md#who-answers-what), [the evidence](../references/evidence/2026-11-26-payment-clearinghouse-proofs.md)) |
 | ISS-32 Embedding, service consumption, enterprise extensions | M4 | Protocols and both integration modes |
 | ISS-33 Replace the reference app's access flow | M4 | `Authenticator` / `AccessPolicy` protocols; JWT bearer implemented (D45, #49), with admin by a role claim (D77). The reference app is ChatLPT ([plan](../exec-plans/active/iss-33-access-flow.md)) |
-| ISS-34–36 Reference-app coverage, isolation and replay, funded matrix | M4 | Store and cost tests are the foundation |
+| ISS-34 Reference-app coverage | M4 | Store and cost tests are the foundation |
+| ISS-35 Isolation, recovery and accounting replay | M4 | Built: `lpb costs verify`, books that balance after a purge, and the checks in [m4-traceability.md](m4-traceability.md). The observed runs wait for Mike |
+| ISS-36 Funded acceptance matrix | M4 | **Prepared, no paid run yet** (15 December 2026): the evidence collector (`scripts/collect_evidence.py`), its tests and the runbook. Mike approved the seven rows, without the builder console, on 16 December ([the exec plan](../exec-plans/active/iss-36-funded-matrix.md)) |
 | ISS-37–39 Docs, release artifacts, independent installation | M5 | `docs/`, CI dev builds, `lpb smoke` |
 
 ## Upstream interfaces (H1–H6)

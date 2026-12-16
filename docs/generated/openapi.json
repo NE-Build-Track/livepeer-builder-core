@@ -2124,7 +2124,7 @@
       },
       "Reconciliation": {
         "additionalProperties": false,
-        "description": "Batteries spent = delivered + failed_after_payment + uncertain + unattributed (per allocation).",
+        "description": "Batteries spent = delivered + failed_after_payment + uncertain + pending + unattributed + purged (per\nallocation).",
         "properties": {
           "actor_id": {
             "anyOf": [
@@ -2204,6 +2204,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Money-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purged": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Fees"
               },
               {
                 "type": "null"

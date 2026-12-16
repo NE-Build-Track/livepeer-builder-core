@@ -386,7 +386,7 @@ async def test_health_counts_the_rows_a_failed_sync_set_aside(
 async def test_health_counts_the_rows_set_aside_when_a_later_step_of_the_sync_fails(
     make_engine: EngineFactory, store: SqlStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def no_match(rows: Sequence[UsageRow]) -> set[Any]:
+    async def no_match(rows: Sequence[UsageRow], **_: object) -> set[Any]:
         raise RuntimeError("the store is away")
 
     monkeypatch.setattr(store, "match_sessions", no_match)
@@ -408,9 +408,9 @@ async def test_a_count_that_cannot_be_read_fails_no_sync(
     matched: list[list[str]] = []
     match = store.match_sessions
 
-    async def recording(rows: Sequence[UsageRow]) -> set[Any]:
+    async def recording(rows: Sequence[UsageRow], **asked: Any) -> set[Any]:
         matched.append([row.id for row in rows])
-        return await match(rows)
+        return await match(rows, **asked)
 
     async def no_count() -> int:
         raise RuntimeError("the store is away")

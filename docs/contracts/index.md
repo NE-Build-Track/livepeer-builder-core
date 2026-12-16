@@ -20,6 +20,29 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to keys only at a clearinghouse
+
+| What | Before | Now |
+| --- | --- | --- |
+| `LPB_AUTH` with `jwt` on an engine with `LPB_ROLE=clearinghouse` | Accepted | The engine does not start (D85 point 2): set `LPB_AUTH=api_keys` and give each tenant its admin key ([access.md](access.md#jwt-bearer)). The roles `both` and `work` take tokens as before |
+
+## Upgrading to books that balance after a purge (ISS-35)
+
+Apart from the set-aside rows, only a deployment with a retention setting on sees a difference
+([persistence.md](persistence.md#what-a-purge-keeps-of-the-books)).
+
+| What | Before | Now |
+| --- | --- | --- |
+| Schema | Revision 0024 | 0025: `lpb_purged_fees`, `lpb_purged_usage` and `lpb_purged_keys`. 0026: `lpb_usage_set_aside.content` |
+| A usage row cost sync set aside | Its content was in one log line only | Also in its record, up to 2000 characters, written in the same transaction (every deployment) |
+| `Reconciliation` | A purged job's fees read `unattributed`, and were counted nowhere once its usage rows were purged | Also `purged`, part of the sum `balanced` checks. A reader that adds up the classes itself adds it too |
+| `LPB_RETENTION_USAGE_DAYS` | Deleted every usage row past the cutoff | Leaves the rows a kept job's cost needs, so more rows stay when jobs are kept longer than usage, or for ever. Their cost is never computed again from fewer rows |
+| An `ambiguous` key after a purge | Became `matched` when one session and one entry were left, whoever they were | Stays `ambiguous`. So does any key still `ambiguous` a day after its attempt |
+| `lpb costs verify` | | Rebuilds every cost in a copy and prints what differs ([payments.md](payments.md#checking-the-books)); `runtime.verify_costs(settings)` returns the same report (`CostVerification`) |
+| A sync that died after it stored a second payment session's row for a matched key | The entry stayed matched for good | The next sync finds it `ambiguous` |
+| `CostRepo.match_sessions` (a supplied store) | `(rows)` | Also `now`, a keyword the engine always passes |
+| A supplied store | | Optional `PurgedFeesSnapshot.purged_fees(allocation_id)` on its cost snapshot (`purged` is `null` without it) |
+
 ## Upgrading to the events feed (ISS-46)
 
 The engine now records every change to a job, its usage and its final cost, and serves them:

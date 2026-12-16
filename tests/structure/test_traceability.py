@@ -25,6 +25,18 @@ def test_a_cited_file_that_does_not_exist_is_reported() -> None:
     ]
 
 
+def test_every_m4_row_is_tagged_injected_or_observed() -> None:
+    """ISS-35: a failure a test makes and one seen on real components are different evidence. A row that does
+    not say which it is reads as the stronger."""
+    text = (SCRIPT.parents[1] / "docs" / "product-specs" / "m4-traceability.md").read_text()
+    rows = [line for line in text.splitlines() if line.startswith("| ") and line.count(" | ") >= 2]
+    rows = [row for row in rows if not row.startswith(("| Behavior |", "| --- |"))]
+    assert len(rows) > 30
+    tags = ("injected", "observed", "observed, **to do**")
+    untagged = [row[:80] for row in rows if row.rstrip(" |").rsplit(" | ", 1)[-1] not in tags]
+    assert not untagged, f"end each row with one of {tags}: {untagged}"
+
+
 def test_existing_tests_pass_whether_async_or_parametrized() -> None:
     text = (
         "`tests/unit/test_admin_route_sweep.py::"

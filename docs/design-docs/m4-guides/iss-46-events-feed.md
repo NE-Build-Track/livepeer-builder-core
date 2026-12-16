@@ -369,9 +369,9 @@ collector raises lag in health; it never blocks a job or another tenant's delive
 **Levels.**
 - Store contract tests on **SQLite and PostgreSQL** (`tests/store/`, `LPB_TEST_POSTGRES_URL`) for
   append, ids, ordering, the floor and purge. **Every race test lives here**, on a SQLite file and on
-  PostgreSQL. `make_engine` uses in-memory SQLite with `StaticPool` (`testing/engine.py:26`,
-  `store/sql.py:57`), one shared connection, so concurrent transactions there interleave instead of
-  racing.
+  PostgreSQL. `make_engine` uses in-memory SQLite (`testing/engine.py`), which is one connection whose
+  users take turns (`store/sql.py`, `create_engine`), so concurrent transactions there wait for each other
+  instead of racing.
 - Service tests through `make_engine` with the real `SqlStore` and the scripted transport
   (`tests/unit/test_events_feed.py`), for everything that is not a race.
 - One HTTP test per answer.

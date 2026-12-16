@@ -23,6 +23,7 @@ from livepeer_builder.contracts import (
     SyncCheckpoint,
     UsageRow,
 )
+from livepeer_builder.contracts.costs import storable_content
 from livepeer_builder.store import actors, cost_reads
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.event_log import SqlEvents
@@ -34,7 +35,9 @@ from livepeer_builder.store.matching import (
     bump_evidence,
     bump_evidence_on_new_rows,
     jobs_needing_projection,
+    lock_books,
     match_payment_sessions,
+    unsettle_matches,
 )
 from livepeer_builder.store.migrate import upgrade
 from livepeer_builder.store.operations import SqlOperations
@@ -139,13 +142,15 @@ class SqlStore(
     async def apply_usage(self, rows: Sequence[UsageRow], checkpoint: SyncCheckpoint) -> list[UsageRow]:
         """Insert rows not seen before and move the cursor, in one transaction. Returns the new rows.
 
-        A new row on an already matched session bumps that job's evidence version in the same transaction.
+        A new row on an already matched session bumps that job's evidence version in the same transaction,
+        and one of another session on a matched key has the key matched again.
         A row id seen before keeps its stored copy; delivered again with another fee, it is logged (D61).
         Two syncs may write one page at once (the loop and an admin's): each row is new to one of them."""
         new: list[UsageRow] = []
         synced_at = datetime.now(UTC)
         fees = (t.usage_rows.c.id, t.usage_rows.c.computed_fee_eth, t.usage_rows.c.computed_fee_usd)
         async with self.engine.begin() as conn:
+            await lock_books(conn)  # it may unsettle a match: no purge or match commits meanwhile
             stored: dict[str, tuple[str | None, str | None]] = {}
             for chunk in chunks([row.id for row in rows]):
                 found = await conn.execute(select(*fees).where(t.usage_rows.c.id.in_(chunk)))
@@ -159,6 +164,7 @@ class SqlStore(
                 if (await conn.execute(insert_once(conn, t.usage_rows).values(values))).rowcount:
                     new.append(row)  # not new when another sync stored it since this one looked
             await bump_evidence_on_new_rows(conn, new)
+            await unsettle_matches(conn, new)
             cursor = {"resume_cursor": checkpoint.resume_cursor, "filters": checkpoint.filters}
             moved = await conn.execute(update(t.cost_cursor).where(t.cost_cursor.c.id == 1).values(cursor))
             if moved.rowcount == 0:  # the first sync; of two at once, one cursor is kept
@@ -167,7 +173,8 @@ class SqlStore(
 
     async def set_aside_usage(self, rows: Sequence[SetAsideUsage]) -> list[SetAsideUsage]:
         """Record rows cost sync left out, once per id (#114, C13). Returns the ones not recorded before;
-        the first record of an id is kept, also when two syncs record it at once. ``raw`` is not stored."""
+        the first record of an id is kept, also when two syncs record it at once. Its content is stored in the
+        same transaction, so it does not depend on the log line written after it (#158)."""
         new: list[SetAsideUsage] = []
         table, at = t.usage_set_aside, datetime.now(UTC)
         async with self.engine.begin() as conn:
@@ -179,6 +186,7 @@ class SqlStore(
                 fees = _fee_text(row)
                 values = {"id": row.id, "reason": row.reason, "set_aside_at": at}
                 values |= {"computed_fee_eth": fees[0], "computed_fee_usd": fees[1]}
+                values["content"] = storable_content(row.raw)
                 # Another sync may have recorded it since this one looked: then nothing is written.
                 if (await conn.execute(insert_once(conn, table).values(values))).rowcount:
                     new.append(row)
@@ -188,11 +196,12 @@ class SqlStore(
         async with self.engine.connect() as conn:
             return int((await conn.execute(select(func.count()).select_from(t.usage_set_aside))).scalar_one())
 
-    async def match_sessions(self, rows: Sequence[UsageRow]) -> set[UUID]:
+    async def match_sessions(self, rows: Sequence[UsageRow], *, now: datetime | None = None) -> set[UUID]:
         """Resolve session-log entries on (allocation, manifest). Returns jobs to recompute, and bumps their
         evidence versions in the same transaction."""
         async with self.engine.begin() as conn:
-            changed = await match_payment_sessions(conn, rows)
+            await lock_books(conn)  # before the first read: no purge commits between a read and its match
+            changed = await match_payment_sessions(conn, rows, now)
             await bump_evidence(conn, (str(job_id) for job_id in changed))
             return changed
 

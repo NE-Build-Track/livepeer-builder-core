@@ -81,7 +81,7 @@ builder-core is MIT (`LICENSE`, "Copyright (c) 2026 Mike Zupper"; `license = "MI
 code in `adapters/runner_call.py` carries the SDK's MIT notice (lines 1–25). The SDK and livepeer/node are
 MIT. **clearinghouse-batteries publishes no license** (no `LICENSE` at `ca09e47` or at `origin/main`
 `4b32940`; GitHub reports none). Nor does the prototype `eliteprox/livepeer-core`, the starting point for
-this repository (D4). The enterprise desk (`enterprise-ui`) has no license either. `upstream-baseline.md#licenses`
+this repository (D4). `upstream-baseline.md#licenses`
 records the first two facts. H5 was marked done in M2 with "nothing private reused".
 
 ### Comparison: livepeer/node `release.yml` (`a4b68ed`)
@@ -217,7 +217,6 @@ by someone other than its author (it feeds ISS-37's fresh-reviewer check).
 | --- | --- |
 | Console | Re-pin to the tag commit. The pretend-version build argument makes its footer show the real version. Its own image is the companion artifact |
 | ChatLPT, inference-gateway | Re-pin from three different commits to the release |
-| Enterprise desk | None; it consumes REST. It needs a license before it is referenced as a delivered artifact |
 
 ## Alternatives considered
 

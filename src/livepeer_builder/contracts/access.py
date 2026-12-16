@@ -1,5 +1,6 @@
 """Access contracts: the validated actor, operations, and engine-issued keys (docs/contracts/access.md)."""
 
+from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 from typing import Literal
@@ -131,6 +132,21 @@ CLEARINGHOUSE_TAKES_KEYS = (
     "LPB_ROLE=clearinghouse takes engine keys only, so LPB_AUTH cannot include jwt: an identity provider "
     "signs people in at their enterprise's own engine"
 )
+
+
+def role_claim_refusal(role: str | None, others: Iterable[str | None]) -> str | None:
+    """Why ``role`` cannot be the claim that names an admin (``LPB_JWT_ROLE_CLAIM``), or ``None``.
+
+    It is a claim of its own (D77 point 4). Read from the scopes, a token with the one scope
+    ``clearinghouse_admin`` would be an admin's, and a client can ask for a scope; a person can often choose
+    their display name. ``others`` are the claims the engine reads for something else. ``scope`` and ``scp``
+    hold a provider's scopes whichever of them the engine reads. The words name no value."""
+    if role is None or role not in {"scope", "scp", *others}:
+        return None
+    return (
+        "LPB_JWT_ROLE_CLAIM must name a claim of its own: not scope or scp, and not the claim that "
+        "LPB_JWT_SCOPE_CLAIM, LPB_JWT_ACTOR_CLAIM, LPB_JWT_TENANT_CLAIM or LPB_JWT_NAME_CLAIM names"
+    )
 
 
 def resource_refusal(url: str, endpoint_path: str, allow_http: bool) -> str | None:

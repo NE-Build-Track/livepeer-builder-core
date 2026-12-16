@@ -151,6 +151,20 @@ erDiagram
         string match_status
         string payment_state
     }
+    lpb_purged_fees {
+        string allocation_id PK
+        string fee_eth
+        string fee_usd
+        biginteger row_count
+    }
+    lpb_purged_keys {
+        string allocation_id PK
+        string manifest_id PK
+        string payment_session_id
+    }
+    lpb_purged_usage {
+        string id PK
+    }
     lpb_secrets {
         string ref PK
         text ciphertext
@@ -194,6 +208,7 @@ erDiagram
         string computed_fee_eth
         string computed_fee_usd
         datetime set_aside_at
+        string content
     }
     lpb_attempts ||--o{ lpb_payment_sessions : "attempt_number, job_id"
     lpb_jobs ||--o{ lpb_attempts : "job_id"
@@ -416,6 +431,33 @@ Indexes:
 - `lpb_payment_sessions_manifest` (manifest_id)
 - `lpb_payment_sessions_session` (payment_session_id)
 
+## `lpb_purged_fees`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `allocation_id` | VARCHAR(200) | no | PK |
+| `fee_eth` | VARCHAR(64) | no |  |
+| `fee_usd` | VARCHAR(64) | yes |  |
+| `row_count` | BIGINT | no |  |
+
+## `lpb_purged_keys`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `allocation_id` | VARCHAR(200) | no | PK |
+| `manifest_id` | VARCHAR(200) | no | PK |
+| `payment_session_id` | VARCHAR(200) | yes |  |
+
+Indexes:
+
+- `lpb_purged_keys_session` (payment_session_id)
+
+## `lpb_purged_usage`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `id` | VARCHAR(200) | no | PK |
+
 ## `lpb_secrets`
 
 | Column | Type | Null | Key |
@@ -482,3 +524,4 @@ Indexes:
 | `computed_fee_eth` | VARCHAR(64) | yes |  |
 | `computed_fee_usd` | VARCHAR(64) | yes |  |
 | `set_aside_at` | DATETIME | no |  |
+| `content` | VARCHAR(2000) | yes |  |

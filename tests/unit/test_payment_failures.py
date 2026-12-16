@@ -157,11 +157,15 @@ async def test_a_signer_that_refuses_the_payment_connection_is_unavailable_and_t
     assert (await engine.costs.for_job(alice, job.id)).status == "none"  # never pending: nothing was signed
 
 
-@pytest.mark.parametrize("step", [502, "drop", "malformed"])
+@pytest.mark.parametrize("step", [502, 503, "drop", "malformed"])
 async def test_a_signer_that_gives_no_answer_while_signing_is_unknown(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, step: int | str
 ) -> None:
-    """D54 unchanged: it was asked and may have charged, so the job is ``uncertain`` and pays no one else."""
+    """D54 unchanged: it was asked and may have charged, so the job is ``uncertain`` and pays no one else.
+
+    A 503 is also what the signer passes on when Batteries refuses because its accounting is behind, before
+    anything is signed (T28). The signer gives every 503 the same text, and one can follow a charge, so the
+    engine cannot take it for a refusal (docs/contracts/payments.md#a-503-from-the-signer)."""
     engine, _ = await paid_engine(make_engine, admin, net)
     net.sign = [step]
     with pytest.raises(JobFailed) as failed:
@@ -185,6 +189,7 @@ async def test_a_signer_that_gives_no_answer_while_signing_is_unknown(
         (502, "ok", "the signer is unavailable (HTTP 502); nothing was signed"),
         ("drop", "ok", "the signer is unavailable: it could not be reached; nothing was signed"),
         ("ok", 502, "the signer gave no answer while signing (HTTP 502); it may have charged"),
+        ("ok", 503, "the signer gave no answer while signing (HTTP 503); it may have charged"),
         ("ok", "drop", "the signer gave no answer while signing; it may have charged"),
         ("ok", "malformed", "the signer gave no answer while signing; it may have charged"),
         ("malformed", "ok", "the signer's answer was not valid"),  # payment, no reason: nothing signed

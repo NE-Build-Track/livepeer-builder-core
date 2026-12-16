@@ -109,6 +109,7 @@ from livepeer_builder.contracts.payments import (
     WalletReport,
 )
 from livepeer_builder.contracts.problems import ProblemBody
+from livepeer_builder.contracts.replay import CostDifference, CostVerification, SetAsideRecord
 from livepeer_builder.contracts.sessions import (
     ProxiedRequest,
     Session,
@@ -138,8 +139,10 @@ __all__ = [
     "CallTimings",
     "Contract",
     "CostClass",
+    "CostDifference",
     "CostStatus",
     "CostSummary",
+    "CostVerification",
     "CredentialCustody",
     "CredentialKind",
     "Currency",
@@ -208,6 +211,7 @@ __all__ = [
     "SessionRequest",
     "SessionState",
     "SetAsideReason",
+    "SetAsideRecord",
     "SetAsideUsage",
     "SignedSession",
     "SignerNotReady",

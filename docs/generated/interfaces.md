@@ -238,6 +238,15 @@ classDiagram
         +async unattributed_usage(allocation_id) UsageRow[]
         +async usage_for_payment_sessions(payment_session_ids) UsageRow[]
     }
+    class PurgedFeesSnapshot {
+        <<interface>>
+        +async job_with_projection(job_id) tuple~Job JobCost?~?
+        +async projections_and_unprojected(tenant_id, actor_id, start, end) tuple~tuple~str JobCost~[] Job[]~
+        +async purged_fees(allocation_id) Fees
+        +async recent_with_projections(tenant_id, actor_id, limit, after) tuple~Job JobCost?~[]
+        +async unattributed_usage(allocation_id) UsageRow[]
+        +async usage_for_payment_sessions(payment_session_ids) UsageRow[]
+    }
     class Clock {
         <<interface>>
         +now() datetime
@@ -328,6 +337,7 @@ classDiagram
     CostSnapshot <|.. SqlCostSnapshot
     AllocationCostSnapshot <|.. SqlCostSnapshot
     PendingCostSnapshot <|.. SqlCostSnapshot
+    PurgedFeesSnapshot <|.. SqlCostSnapshot
     Clock <|.. SystemClock
     EventFeed <|.. StoreEventFeed
     EventFeed <|.. ReservedEventFeed
@@ -383,6 +393,7 @@ classDiagram
 | `CostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `AllocationCostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `PendingCostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
+| `PurgedFeesSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `Clock` | `SystemClock` | `livepeer_builder.adapters.clock` |
 | `EventFeed` | `StoreEventFeed` | `livepeer_builder.services.events` |
 | `EventFeed` | `ReservedEventFeed` | `livepeer_builder.services.reserved` |

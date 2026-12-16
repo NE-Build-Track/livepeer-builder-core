@@ -196,7 +196,7 @@ authority and process for sign-off.
 
 The console is the reference app the reviewer installs: its artifacts and its journey guide must be at
 the matching tag (ISS-34, ISS-38). ChatLPT can serve as the embedded example only if ISS-36's matrix
-names it. The enterprise desk is not involved.
+names it.
 
 ## Alternatives considered
 

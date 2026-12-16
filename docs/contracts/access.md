@@ -395,7 +395,10 @@ mode, with no code:
 - an `http` issuer or key URL without the development override;
 - an admin scope variable this release no longer has, when `jwt` is in `LPB_AUTH`
   ([upgrade note](index.md#upgrading-to-admin-by-a-role-claim-iss-33));
-- an empty `LPB_JWT_TOKEN_TYPES`.
+- an empty `LPB_JWT_TOKEN_TYPES`;
+- `jwt` in `LPB_AUTH` with `LPB_ROLE=clearinghouse` (D85 point 2). Whoever runs the identity provider could
+  otherwise make themselves an admin of every tenant and its funding. People sign in at their enterprise's
+  own engine. An authenticator supplied in code is the deployment's own choice, and is not judged here.
 
 **Verification** (`JwtBearerAuthenticator`, `adapters/jwt.py`):
 - **Algorithms:** only `LPB_JWT_ALGORITHMS`, which takes asymmetric algorithms only (`RS256,ES256` by

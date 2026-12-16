@@ -6,7 +6,9 @@ Baseline livepeer/node `7fafb26` (v1.0.13; was `cafa3ce` / v1.0.11, `889d0fa` / 
 - **Authorization webhook:** before signing, the signer POSTs `{headers, state}` to the configured
   webhook (Batteries). The request carries the client's headers, including the nested `Authorization:
   Bearer lpg_…`. The decision is a JSON `status` (200 approves), with an optional `auth_id` and
-  `maxPrice`. A webhook that is unavailable or returns non-200 → 502.
+  `maxPrice`. A webhook that is unavailable, or whose own HTTP status is not 200, → 502. A
+  refusal is not that: it is an HTTP 200 whose body carries a `status` of 400 to 599, and the signer answers
+  with that status.
 - **Accounting events: one per signing request, and no payment without an event.** Every signing
   request emits exactly one `create_signed_ticket` event (`service.go:536` at `7fafb26`). It is **persisted to a
   SQLite outbox before the payment is returned**. If it cannot be persisted, the signer withholds the

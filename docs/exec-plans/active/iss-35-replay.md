@@ -67,7 +67,7 @@ Marked **for Mike** where the locked answers left a choice.
   and its description says both. A purged job's fees are in it at once, while its rows are still cached,
   when one of its entries was matched; one purged before any match has its rows `unattributed` until usage
   retention deletes them (corrected on 16 December).
-- **15 December 2026, the window is a day (for Mike).** An `ambiguous` key may still become a match for a day
+- **15 December 2026, the window is a day (confirmed by Mike, 16 December 2026).** An `ambiguous` key may still become a match for a day
   after its attempt ended. The answer said a window and no length. The one thing that resolves a key is the
   signer's refusal, which comes within the attempt, and a day is the shortest retention the settings take.
   (That second reason did not hold, and the purge now leaves such a key's rows: 16 December, below.)

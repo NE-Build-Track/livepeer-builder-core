@@ -1527,9 +1527,11 @@ deployment: the cached usage rows, the sync cursor, each entry's match and the s
    key, access key, request or result is copied, and both files are deleted at the end.
 2. In one copy it deletes everything derived and reads the provider's whole ledger again, with this
    release's own cost sync.
-3. The other stays as the engine left it, and is given only the rows the provider lists after the last
-   one the engine has (`rows_not_synced`): what the next sync would do. Those are no difference, and
-   neither is a sync that died part way.
+3. The other stays as the engine left it, and is synced from its own cursor, as the engine's next sync
+   would be: from the page that sync reads again, or from the first page when the provider refuses the
+   cursor. What it takes up is `rows_not_synced`, and is no difference, nor is a sync that died part way.
+   A row before the cursor that the engine no longer holds is: no sync reads it again. This side is given
+   only the rows the whole read listed, so a row the provider adds meanwhile is in neither.
 4. It compares the two.
 
 | Compared | Reported as |

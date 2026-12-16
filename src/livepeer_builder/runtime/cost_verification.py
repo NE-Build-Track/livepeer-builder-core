@@ -3,12 +3,15 @@
 ``lpb costs verify`` prints what this returns. It copies the books twice (``store/replay.py``), runs this
 release's own cost sync over both, and compares them:
 
-- **stored**: the copy as the engine left it, given only the rows the provider listed after the last one
-  the engine has. That is what the engine's next sync would make of its database.
 - **rebuilt**: the copy with everything derived deleted, given the whole ledger from its first page.
+- **stored**: the copy as the engine left it, synced from its own cursor, as the engine's next sync would be.
+  What that sync takes up is "not synced yet" (``rows_not_synced``). A row before the cursor that the engine
+  no longer holds is not: no sync reads it again, so it shows in what it cost. A cursor the provider
+  refuses starts that sync over from the first page, as it would the engine's.
 
-The ledger is read once, page by page, so both sides see the same one. No row is written to the live
-database, and the provider is only asked to list its usage.
+The stored copy is given only the rows the whole read listed, so both sides see the same ledger: a row the
+provider added between the two reads is in neither. No row is written to the live database, and the
+provider is only asked to list its usage.
 """
 
 import contextlib
@@ -64,9 +67,9 @@ async def verify_books(database_url: str, source: UsageSource, clock: Clock) -> 
             await replay.copy_books(stored.engine, rebuilt.engine)
             await replay.reset_derived(rebuilt.engine)
 
-            ledger = _Ledger(source, stored)
-            await _sync(rebuilt, ledger, clock)
-            newer = await _sync(stored, _Pages(ledger.newer), clock)
+            whole = _Whole(source)
+            await _sync(rebuilt, whole, clock)
+            newer = await _sync(stored, _Listed(source, whole.listed), clock)
             differences = await replay.compare(stored.engine, rebuilt.engine)
             return CostVerification(
                 ok=not differences,
@@ -96,47 +99,31 @@ async def _sync(store: "SqlStore", source: UsageSource, clock: Clock) -> int:
     return (await costs.sync_once()).rows_new
 
 
-class _Ledger:
-    """The provider's pages as they come, remembering the rows after the last one the engine has taken up.
+class _Whole:
+    """The provider's pages as they come, remembering every row they list."""
 
-    A row the engine does not have **before** one it has is not new: the sync's cursor passed it, so no
-    later sync reads it. It is left to show as a difference in what it cost."""
-
-    def __init__(self, source: UsageSource, stored: "SqlStore") -> None:
-        self._source, self._stored = source, stored
-        self.newer: list[UsagePage] = []
+    def __init__(self, source: UsageSource) -> None:
+        self._source = source
+        self.listed: set[str] = set()
 
     async def page(self, cursor: str | None, limit: int = 1000) -> UsagePage:
-        from livepeer_builder.store.replay import known_usage
-
         page = await self._source.page(cursor, limit)
-        if cursor is None:  # the first page, or the first again after a cursor the provider refused
-            self.newer = []
-        known = await known_usage(
-            self._stored.engine, [*(row.id for row in page.items), *(row.id for row in page.set_aside)]
-        )
-        taken = [place for place, row in enumerate(page.items, start=1) if row.id in known]
-        if taken:
-            self.newer = []
-        items = page.items[taken[-1] :] if taken else page.items
-        aside = tuple(row for row in page.set_aside if row.id not in known)
-        if items or aside:
-            self.newer.append(UsagePage(items=items, set_aside=aside))
+        self.listed.update(row.id for row in page.items)
+        self.listed.update(row.id for row in page.set_aside)
         return page
 
 
-class _Pages:
-    """The pages given, in order, whatever cursor the first is asked with."""
+class _Listed:
+    """The provider's pages from any cursor, less the rows the whole read did not list."""
 
-    def __init__(self, pages: list[UsagePage]) -> None:
-        self._pages = pages or [UsagePage(items=())]
-        self._served = 0
+    def __init__(self, source: UsageSource, listed: set[str]) -> None:
+        self._source, self._listed = source, listed
 
-    async def page(  # NOSONAR - async by protocol (UsageSource); nothing to await here
-        self, cursor: str | None, limit: int = 1000
-    ) -> UsagePage:
-        del cursor, limit
-        page = self._pages[self._served]
-        self._served += 1
-        more = f"page-{self._served}" if self._served < len(self._pages) else ""
-        return page.model_copy(update={"next_cursor": more})
+    async def page(self, cursor: str | None, limit: int = 1000) -> UsagePage:
+        page = await self._source.page(cursor, limit)
+        return page.model_copy(
+            update={
+                "items": tuple(row for row in page.items if row.id in self._listed),
+                "set_aside": tuple(row for row in page.set_aside if row.id in self._listed),
+            }
+        )

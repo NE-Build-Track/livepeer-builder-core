@@ -15,7 +15,7 @@ Left out of the comparison, because they say how a cost came about and not what 
 ``unpaid`` entry's match, which no cost reads.
 """
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 from urllib.parse import quote
@@ -31,7 +31,7 @@ from livepeer_builder.store import schema as t
 from livepeer_builder.store.backup import sqlite_path
 from livepeer_builder.store.cost_reads import consistent_reads
 from livepeer_builder.store.migrate import current_revision, head_revision
-from livepeer_builder.store.rows import chunks, projection
+from livepeer_builder.store.rows import projection
 
 COPIED: tuple[Table, ...] = (  # a job before its rows
     t.jobs, t.attempts, t.payment_sessions, t.cost_projections, t.usage_rows, t.cost_cursor,
@@ -84,16 +84,6 @@ async def reset_derived(copy: AsyncEngine) -> None:
         await conn.execute(
             update(t.payment_sessions).values(match_status="unmatched", payment_session_id=None)
         )
-
-
-async def known_usage(copy: AsyncEngine, row_ids: Sequence[str]) -> set[str]:
-    """Which of these provider rows the engine has taken up: stored, set aside, or purged since."""
-    known: set[str] = set()
-    async with copy.connect() as conn:
-        for table in (t.usage_rows, t.usage_set_aside, t.purged_usage):
-            for chunk in chunks(list(row_ids)):
-                known.update((await conn.execute(select(table.c.id).where(table.c.id.in_(chunk)))).scalars())
-    return known
 
 
 async def count(copy: AsyncEngine, table: Table) -> int:

@@ -8,9 +8,10 @@ import json
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import delete, update
 
 from livepeer_builder import cli
 from livepeer_builder.contracts import SyncCheckpoint
@@ -18,7 +19,7 @@ from livepeer_builder.store import SqlStore
 from livepeer_builder.store import schema as t
 from livepeer_builder.testing import FixedClock
 from tests.store.books import Books, Ledger
-from tests.unit.test_payments_check import SECRETS, Recorder, clearinghouse, self_hosted
+from tests.unit.test_payments_check import SECRETS, Answer, Recorder, clearinghouse, self_hosted
 from tests.unit.test_payments_check import server as server  # a fixture
 from tests.unit.test_usage_set_aside import item
 
@@ -86,6 +87,88 @@ def test_a_difference_is_printed_and_exits_1(
     assert (code, report["ok"]) == (1, False)
     assert {(found["kind"], found["stored"]["fees"]["fee_eth"], found["rebuilt"]["fees"]["fee_eth"])
             for found in report["differences"] if found["kind"] == "job_cost"} == {("job_cost", "0.5", "0.75")}  # fmt: skip
+
+
+def rows_of(*row_ids: str) -> list[dict[str, Any]]:
+    return [
+        item(row_id, manifest_id="m1", payment_session_id="s1", allocation_id="alloc") for row_id in row_ids
+    ]
+
+
+async def synced_on_two_pages(books: Books) -> None:
+    """Three rows on two pages of two: the cursor stays at the second page, which the next sync reads again."""
+    await books.job("m1")
+    for row_id in ("u1", "u2", "u3"):
+        books.ledger.charge(row_id, "m1", "s1", "0.5", books.clock.now(), usd="0.25", allocation="alloc")
+    await books.sync()
+
+
+async def purged_by_an_earlier_release(books: Books) -> None:
+    """That release deleted the job and its rows and kept no record of either."""
+    await synced_on_two_pages(books)
+    async with books.store.engine.begin() as conn:
+        for table in (t.payment_sessions, t.cost_projections, t.attempts, t.jobs, t.usage_rows):
+            await conn.execute(delete(table))
+
+
+def paged(recorder: Recorder, items: list[dict[str, Any]], *, cursors: str = "c") -> None:
+    """Batteries pages ``items`` two at a time, as ``Ledger`` does: ``c2`` starts at the third. With other
+    ``cursors`` it hands out cursors of another form, and refuses the ones it handed out before."""
+
+    def answer(method: str, target: str, headers: dict[str, str]) -> Answer:
+        recorder.seen.append((method, target, headers))
+        cursor = parse_qs(urlsplit(target).query).get("cursor", [f"{cursors}0"])[0]
+        if not cursor.startswith(cursors):
+            return 400, {"error": "invalid cursor"}
+        start = int(cursor[len(cursors) :])
+        following = f"{cursors}{start + 2}" if start + 2 < len(items) else ""
+        return 200, {"items": items[start : start + 2], "next_cursor": following}
+
+    recorder.answer = answer  # type: ignore[method-assign]
+
+
+def test_rows_the_cursor_passed_and_the_engine_no_longer_holds_exit_1(
+    batteries: tuple[Path, Recorder], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing newer was synced since, and no sync reads the first page again: a difference."""
+    database, recorder = batteries
+    seed(database, purged_by_an_earlier_release)
+    paged(recorder, rows_of("u1", "u2", "u3"))
+    code, report, _ = verify(capsys)
+    assert (code, report["ok"], report["rows_not_synced"]) == (1, False, 1)
+    [found] = report["differences"]
+    assert (found["kind"], found["stored"]["fee_eth"], found["rebuilt"]["fee_eth"]) == (
+        "allocation",
+        "0.5",
+        "1.5",
+    )
+    assert recorder.methods == {"GET"}
+
+
+def test_an_engine_behind_its_provider_exits_0(
+    batteries: tuple[Path, Recorder], capsys: pytest.CaptureFixture[str]
+) -> None:
+    database, recorder = batteries
+    seed(database, synced_on_two_pages)
+    paged(recorder, rows_of("u1", "u2", "u3", "u4", "u5"))
+    code, report, _ = verify(capsys)
+    assert (code, report["ok"], report["rows_not_synced"], report["usage_rows"]) == (0, True, 2, 5)
+    assert recorder.methods == {"GET"}
+
+
+def test_a_cursor_the_provider_refuses_is_read_from_the_start_and_exits_0(
+    batteries: tuple[Path, Recorder], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The engine's next sync would start over and take up every row it lacks, so those are no difference."""
+    database, recorder = batteries
+    seed(database, purged_by_an_earlier_release)
+    before = database.read_bytes()
+    paged(recorder, rows_of("u1", "u2", "u3"), cursors="v2-")
+    code, report, _ = verify(capsys)
+    assert (code, report["ok"], report["rows_not_synced"]) == (0, True, 3)
+    assert any("cursor=c2" in target for target in recorder.targets)  # asked, and refused
+    assert recorder.methods == {"GET"}
+    assert database.read_bytes() == before
 
 
 def test_a_set_aside_row_is_named_with_its_content_and_exits_0(

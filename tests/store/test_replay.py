@@ -274,14 +274,48 @@ async def test_a_wrong_total_of_purged_fees_is_found(books: Books) -> None:
 
 
 async def test_what_an_earlier_release_purged_without_a_record_is_found(books: Books) -> None:
-    """R3 as that release left it: the charge is counted nowhere, and no later purge can bring it back."""
+    """R3 as that release left it: the charge is counted nowhere, and no later purge can bring it back. The
+    sync's cursor is past the first page, so no sync reads those rows again: they are no row "not synced
+    yet", whether or not a newer row was synced since."""
     await one_job(books)
     for table in (t.payment_sessions, t.cost_projections, t.attempts, t.jobs, t.usage_rows):
         await change(books, delete(table))
+    report = await verified(books)
+    found = [each for each in report.differences if each.kind == "allocation"]
+    assert [each.id for each in found] == [ALLOCATION]
+    assert found[0].stored is not None and found[0].rebuilt is not None
+    assert (found[0].stored["fee_eth"], found[0].rebuilt["fee_eth"]) == ("3", "6")  # u3 is on the last page
+    assert (report.ok, report.rows_not_synced) == (False, 1)
     books.ledger.charge("u4", None, None, "1", books.clock.now())
     await books.sync()
     found = [each for each in (await verified(books)).differences if each.kind == "allocation"]
     assert [each.id for each in found] == [ALLOCATION]
+
+
+async def test_rows_from_the_engine_s_cursor_on_are_the_ones_not_synced_yet(books: Books) -> None:
+    """An engine behind its provider, with its cursor part way along the ledger: what the next sync would
+    read from there is no difference."""
+    await one_job(books)
+    await books.sync()  # the cursor is now on the second page, of two rows each
+    for number in (4, 5, 6):
+        books.ledger.charge(f"u{number}", "m1", "s1", "1", books.clock.now())
+    report = await verified(books)
+    assert (report.ok, report.rows_not_synced, report.usage_rows) == (True, 3, 6)
+
+
+async def test_a_cursor_the_provider_refuses_is_read_from_the_start_as_the_next_sync_would(
+    books: Books,
+) -> None:
+    """The next sync reads the whole ledger again, so every row the engine lacks is one it would take up,
+    even one an earlier release purged."""
+    await one_job(books)
+    for table in (t.payment_sessions, t.cost_projections, t.attempts, t.jobs, t.usage_rows):
+        await change(books, delete(table))
+    await change(books, update(t.cost_cursor).values(resume_cursor="no longer taken"))
+    before = await everything(books)
+    report = await verified(books)
+    assert (report.ok, report.rows_not_synced) == (True, 3)
+    assert await everything(books) == before
 
 
 async def test_each_set_aside_row_is_named_with_its_content_and_is_no_difference(books: Books) -> None:

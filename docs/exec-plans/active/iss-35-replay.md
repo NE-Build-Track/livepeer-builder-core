@@ -87,7 +87,8 @@ Marked **for Mike** where the locked answers left a choice.
   not. The live SQLite file is opened read-only, so not a byte of it changes.
 - **15 December 2026, rows newer than the last sync.** The provider is always ahead, so a plain comparison
   would report a difference on every live engine. Both sides are given those rows, and the report counts them.
-  A row the sync's cursor has passed is not one of them: it shows in what it cost.
+  A row the sync's cursor has passed is not one of them: it shows in what it cost. (How they are found was
+  changed on 16 December, below.)
 - **15 December 2026, exit 2.** The locked answer is exit 1 on any difference. A check that could not be made
   exits 2, so that a provider that is away never reads as wrong books.
 - **15 December 2026, `match_sessions` takes the time (for Mike).** The window needs a clock, and the store has
@@ -100,3 +101,9 @@ Marked **for Mike** where the locked answers left a choice.
 - **15 December 2026, the guide's `testing/` additions are not shipped.** The fault injection and the fixture
   are in `tests/`. Nothing outside this repository has asked for them, and what the package ships it has to
   keep.
+- **16 December 2026, "not synced yet" is what the engine's next sync would take up (review finding 1).**
+  The check used to give the stored copy every provider row after the last one the copy held, so rows an
+  earlier release purged, with nothing synced since, read as not synced yet and the check said `ok`. The
+  stored copy now runs the sync from its own cursor, and from the first page when the provider refuses that
+  cursor, as the engine would. That reads the ledger's tail twice, both times with `GET`. The stored copy is
+  given only rows the whole read listed, so a row added between the two reads is in neither side.

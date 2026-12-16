@@ -32,7 +32,6 @@ class SqlEvents:
         scoped_head = select(func.max(log.sequence)).where(*scope).scalar_subquery()
         state = (
             t.event_floor.c.floor.label("log_floor"),
-            t.event_log.c.next_sequence.label("log_next"),
             t.event_log.c.epoch.label("log_epoch"),
             scoped_head.label("log_scoped_head"),
         )
@@ -50,7 +49,6 @@ class SqlEvents:
                 if row["sequence"] is not None
             ),
             floor=first["log_floor"],
-            head=first["log_next"] - 1,
             scoped_head=first["log_scoped_head"] or 0,
             epoch=first["log_epoch"],
         )

@@ -90,7 +90,7 @@ async def _append(conn: AsyncConnection, new: Sequence[dict[str, Any]]) -> None:
         return
     counter = t.event_log.c.next_sequence
     take = update(t.event_log).values(next_sequence=counter + len(new)).returning(counter)
-    after = (await conn.execute(take)).scalar_one_or_none()  # one statement: an in-memory database is shared
+    after = (await conn.execute(take)).scalar_one_or_none()
     if after is None:
         raise RuntimeError("lpb_event_log has no counter row: the database was not migrated by `lpb migrate`")
     build = postgresql.insert if conn.dialect.name == "postgresql" else sqlite.insert

@@ -56,7 +56,6 @@ class FakeEventLog:
         return LoggedEvents(
             events=tuple(event for event in scope if event.sequence > cursor)[:limit],
             floor=self._floor,
-            head=self._head,
             scoped_head=scope[-1].sequence if scope else 0,
             epoch=self._epoch,
         )

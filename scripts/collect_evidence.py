@@ -32,6 +32,7 @@ import re
 import sqlite3
 import sys
 import tempfile
+import traceback
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -225,6 +226,8 @@ class Provider:
     reader: Reader
     path: str
     filters: bool  # Batteries filters by allocation; the clearinghouse's route serves the whole tenant
+    # On the pages last read. The clearinghouse serves the whole tenant's rows whatever the allocation, so
+    # every read counts the same ones: they are not added up.
     set_aside: int = 0
 
     async def rows(self, allocation_id: str) -> list[ProviderRow]:
@@ -327,10 +330,10 @@ def dollars(fee: Decimal | None) -> str:
 def check_usage(
     found: Collected, jobs: Sequence[Mapping[str, Any]], costs: Sequence[Mapping[str, Any]],
     provided: Mapping[str, Sequence[ProviderRow]],
-) -> tuple[list[ProviderRow], int]:  # fmt: skip
+) -> tuple[list[ProviderRow], list[ProviderRow]]:  # fmt: skip
     """Every provider row from the first listed job on belongs to a session of a listed job, and each
-    attempt's rows add up to what the engine says it cost. Returns the matched rows and how many older
-    rows the allocations hold."""
+    attempt's rows add up to what the engine says it cost. Returns the matched rows, and the older rows the
+    allocations hold: an earlier pass's, which the cap counts too."""
     matched: dict[str, ProviderRow] = {}
     for job, cost in zip(jobs, costs, strict=True):
         by_number = {item["attempt_number"]: engine_fees(item["fees"]) for item in cost["attempts"]}
@@ -348,10 +351,10 @@ def check_usage(
                 )
     first = min(datetime.fromisoformat(job["created_at"]) for job in jobs)
     manifests = {s["manifest_id"] for job in jobs for a in job["attempts"] for s in a["sessions"]}
-    earlier = 0
+    earlier: list[ProviderRow] = []
     for row in (row for rows in provided.values() for row in rows if row.id not in matched):
         if row.created_at < first and row.manifest not in manifests:
-            earlier += 1
+            earlier.append(row)
             continue
         found.failures.append(
             f"usage row {row.id} ({dollars(row.fee_usd)}, {row.created_at:%Y-%m-%d %H:%M:%S} UTC) has no "
@@ -468,8 +471,9 @@ def discovered(
             observed = datetime.fromisoformat(item["observed_at"])
             discover.append({key: item[key] for key in OFFERED} | {"orchestrators": sorted(hosts)})
             if item["rate_status"] != "available":
-                found.failures.append(f"{app} is offered with no rate the engine can pay")
-                continue
+                continue  # an app's runners with no rate are one more group, beside those it can pay
+            if item["stale"]:
+                found.limits.append(f"the catalog's rate of {app} was stale when it was read")
             if observed > first:
                 found.limits.append(
                     f"the rate of {app} was read after the job: save the catalog before it (--catalog)"
@@ -480,6 +484,8 @@ def discovered(
                     "known_before_the_job": observed <= first, "age_s": (first - observed).total_seconds(),
                 }
             )  # fmt: skip
+        if items and not any(item["rate_status"] == "available" for item in items):
+            found.failures.append(f"{app} is offered with no rate the engine can pay")
     return discover, rates
 
 
@@ -606,7 +612,8 @@ async def collect(
     if house is not None and await house.auditor("LPB_EVIDENCE_CLEARINGHOUSE_TOKEN") != tenant:
         raise Stop("LPB_EVIDENCE_CLEARINGHOUSE_TOKEN is another tenant's than the engine's credential")
     jobs = [await engine.get(f"/v1/jobs/{job}") for job in run.jobs]
-    costs = [await engine.get(f"/v1/jobs/{job}/cost") for job in run.jobs]
+    jobs.sort(key=lambda job: datetime.fromisoformat(job["created_at"]))  # however --job listed them
+    costs = [await engine.get(f"/v1/jobs/{job['id']}/cost") for job in jobs]
     for job, cost in zip(jobs, costs, strict=True):
         check_job(found, row, tenant, job, cost)
     if len({job["actor_id"] for job in jobs}) > 1:
@@ -659,7 +666,7 @@ async def collect(
                 "attempts": attempts(found, jobs),
             },
             "7_usage_and_charge": charged(found, rows, costs)
-            | {"earlier_rows_on_the_allocation": earlier, "reconciliation": reconciled},
+            | {"earlier_rows_on_the_allocation": plain(total(earlier)), "reconciliation": reconciled},
         },
         "spent_usd": amount(total(rows)["fee_usd"]),
         "limitations": found.limits,
@@ -830,15 +837,19 @@ async def _collected(
         token = {"Livepeer-Clearinghouse-Token": settings.batteries_token}
         usage = Provider(Reader("Batteries", batteries, token), "/v1/usage", filters=True)
     if row.integration == "embedded" and house is not None and settings.database is not None:
-        served = await stack.enter_async_context(embedded_engine(settings.database, house, settings))
+        try:
+            served = await stack.enter_async_context(embedded_engine(settings.database, house, settings))
+        except ValueError as error:  # the settings of the copy's engine
+            raise Stop(f"the embedded engine's copy cannot be opened ({type(error).__name__})") from None
         reader = Reader("the embedded engine", served)
     else:
         bearer = {"Authorization": f"Bearer {settings.engine_token}"}
         reader = Reader("the engine", await client(engine, settings.engine_url), bearer)
     try:
         return await collect(asked, settings, reader, usage, house)
-    except (KeyError, TypeError, ValueError) as error:
-        raise Stop(f"an answer is not what the contract says ({type(error).__name__}: {error})") from None
+    except (KeyError, TypeError, ValueError, ArithmeticError) as error:  # its words can quote the answer
+        where = traceback.extract_tb(error.__traceback__)[-1].name
+        raise Stop(f"an answer is not what the contract says ({type(error).__name__} in {where})") from None
 
 
 def report(asked: Run, failures: Sequence[str]) -> int:

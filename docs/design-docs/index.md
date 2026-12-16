@@ -8,6 +8,7 @@
 | [m3-guides/](m3-guides/index.md) | One implementation guide per remaining M3 engine change (architecture, code areas, test plan, open questions) | Built or superseded; M3 closed 9 November 2026. Kept as the proposals the decisions came from (verified against `releases/m3` `d3df806`) |
 | [m4-guides/](m4-guides/index.md) | One implementation guide per M4 tracker (ISS-26 to ISS-36, and ISS-46) | Proposals, verified against `releases/m3` `d3df806` (ISS-46 against `1514212`) |
 | [m5-guides/](m5-guides/index.md) | One implementation guide per M5 tracker (ISS-37 to ISS-39) | Proposals, verified against `releases/m3` `d3df806` |
+| [2026-12-16-cost-by-payment-id.md](2026-12-16-cost-by-payment-id.md) | Proposal: record each payment's id at Batteries when it is signed, look costs up by it, and ask for them only while a job waits | Proposed, not built. Read at livepeer/node `7fafb26`, Batteries `3ce0471`, and #294 to #301 |
 | [2026-10-29-media-work-plan.md](2026-10-29-media-work-plan.md) | Map of the media and session requests (#73, #68, Mux, media runners) onto the M3/M4 guides; what still needs a ticket | Yes, against `d3df806`, node `406b248`, Batteries `ca09e47` |
 | [m2-decisions.md](m2-decisions.md) | Accepted 12 October 2026 | Yes. Each decision names where it lives |
 | [m2-review-2026-10-12.md](m2-review-2026-10-12.md) | Record of the 12 October review: findings, prototype defects and their guards | Yes |

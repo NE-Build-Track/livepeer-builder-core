@@ -11,8 +11,8 @@
   answers and D80 in [m4-decisions.md](../../design-docs/m4-decisions.md) stand: seven rows, a $3 cap for
   dry and final runs together, evidence in this repository, the agent runs and Mike watches.
 - **Current state:** the unpaid part is built: the evidence collector, its tests and the
-  [runbook](#runbook) below. **No paid job has run.** The [rows](#the-rows-old-and-proposed) are a proposal
-  that Mike has not locked.
+  [runbook](#runbook) below. **No paid job has run.** Mike approved the [seven rows](#the-rows) on 16
+  December 2026.
 - **Depends on:** ISS-33, ISS-34 and ISS-35, which are in progress; the final run is on merged code.
 
 ## Goal
@@ -31,14 +31,14 @@ From ISS-36, as amended on 18 November 2026.
 - [ ] Retain reproducible commands, results and correlation evidence with explicit limitations. There is
   no obligation to test every combination; final artifacts are rechecked in ISS-39.
 
-## The rows, old and proposed
+## The rows
 
-**A proposal for Mike, not a decision.** Rows A to D were to run through the builder console. On 15 December
+**Approved by Mike on 16 December 2026, all seven.** They replace D80's. Rows A to D were to run through the builder console. On 15 December
 2026 Mike decided that ChatLPT is the reference app, and the console is being archived. ChatLPT embeds the
 engine, so it cannot show REST against an engine server. The smallest change is to keep each row's job and
 drive rows A to D with a documented `curl` against the dev stack's engine server. Bold is what changes.
 
-| Row | As locked (D80) | Proposed |
+| Row | As first locked (D80, 13 November) | Approved, 16 December |
 | --- | --- | --- |
 | A | Chat, streamed; immediate; REST (console); service; engine key; configuration 1 | Chat, streamed; immediate; REST (**`curl`**); service; engine key; configuration 1 |
 | B | Image, FLUX schnell; immediate; REST (console); service; enterprise sign-in through the console; configuration 1 | Image, **FLUX.2 klein**; immediate; REST (**`curl`**); service; enterprise sign-in (**an access token from the dev stack's Keycloak**); configuration 1 |
@@ -72,12 +72,12 @@ Why the other changes:
 - **Row B.** The realm's REST client is a service account, so the row shows a token of the enterprise's
   identity provider and not a person at a browser. Row E has the person.
 
-For Mike to decide:
+What Mike was asked, and approved as it is written above:
 
-1. The seven rows above.
-2. Whether row D should move to ChatLPT's voice call instead. It would show a real client and spoken turns,
-   and would stop showing a session over REST. The values would still all be covered.
-3. Whether row D, as proposed, needs a spoken turn. That needs a WebSocket client, which is not written.
+1. **Row D speaks no turn.** It shows a session over REST that is opened, paid for, reconciled and closed.
+   It stays on REST and does not move to ChatLPT's voice call, so no WebSocket client is needed. Spoken
+   calls have evidence of their own.
+2. **Row F uses an engine key** and not a token. Sign-in through MCP is row E's.
 
 ## What stands in the way
 
@@ -431,7 +431,8 @@ settings or secrets. It works for an engine in its `work` role on SQLite, which 
   engines. Batteries is a mock of its usage route. Nothing was paid.
 - [x] **15 December 2026.** This plan: the proposed rows, the obstacles, the costs and the runbook. Its
   commands have not been run against a stack.
-- [ ] Mike locks the rows. `ROWS` in the collector and the table above change together.
+- [x] **16 December 2026.** Mike approved the seven rows as proposed. `ROWS` in the collector and the table
+  above say the same, and change together if they ever do.
 - [ ] The dry run of every row, and what it fixes.
 - [ ] The final run on merged code, the seven records and the evidence page.
 - [ ] Mike's review, then John's. The plan moves to `completed/`.
@@ -452,3 +453,6 @@ settings or secrets. It works for an engine in its `work` role on SQLite, which 
   handle on it, and at 32 bits a hash could be undone, so a record says `<manifest-1>` beside Batteries'
   payment session id, as the captures of 9 December do. The tenant is `<tenant>`. Source: the agent, for
   Mike's review.
+- **16 December 2026, the rows are approved.** All seven, as proposed on 15 December, with row D speaking no
+  turn and row F under an engine key. They amend D80's rows; its cap, its evidence and who runs and watches
+  stand. Source: Mike.

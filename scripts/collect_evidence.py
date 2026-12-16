@@ -66,7 +66,7 @@ class Row:
     configuration: int
 
 
-# The seven rows as PROPOSED in the exec plan, for Mike to lock: this table and that one change together.
+# The seven rows Mike approved on 16 December 2026 (the exec plan): this table and that one change together.
 ROWS = {
     "A": Row("chat, streamed", "immediate", "REST", "service", "key", 1),
     "B": Row("image", "immediate", "REST", "service", "sign-in", 1),

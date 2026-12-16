@@ -31,17 +31,24 @@ from livepeer_builder.store.rows import chunks, load_jobs, projection, usage_row
 
 @contextlib.asynccontextmanager
 async def snapshot(engine: AsyncEngine) -> AsyncIterator["SqlCostSnapshot"]:
+    async with consistent_reads(engine) as conn:
+        yield SqlCostSnapshot(conn)
+
+
+@contextlib.asynccontextmanager
+async def consistent_reads(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
+    """A connection whose every read sees the same moment of the database."""
     async with engine.connect() as conn:
         if conn.dialect.name == "postgresql":
             conn = await conn.execution_options(isolation_level="REPEATABLE READ")
             async with conn.begin():
-                yield SqlCostSnapshot(conn)
+                yield conn
         elif isinstance(engine.sync_engine.pool, StaticPool):
-            yield SqlCostSnapshot(conn)  # in-memory: one shared connection, no separate snapshot
+            yield conn  # in-memory: one shared connection, no separate snapshot
         else:
             await conn.exec_driver_sql("BEGIN")  # the snapshot is taken at the first read
             try:
-                yield SqlCostSnapshot(conn)
+                yield conn
             finally:
                 await conn.exec_driver_sql("ROLLBACK")  # read only
 

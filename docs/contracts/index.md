@@ -32,6 +32,7 @@ Apart from the set-aside rows, only a deployment with a retention setting on see
 | `Reconciliation` | A purged job's fees read `unattributed`, and were counted nowhere once its usage rows were purged | Also `purged`, part of the sum `balanced` checks. A reader that adds up the classes itself adds it too |
 | `LPB_RETENTION_USAGE_DAYS` | Deleted every usage row past the cutoff | Leaves the rows a kept job's cost needs, so more rows stay when jobs are kept longer than usage, or for ever. Their cost is never computed again from fewer rows |
 | An `ambiguous` key after a purge | Became `matched` when one session and one entry were left, whoever they were | Stays `ambiguous`. So does any key still `ambiguous` a day after its attempt |
+| `lpb costs verify` | | Rebuilds every cost in a copy and prints what differs ([payments.md](payments.md#checking-the-books)); `runtime.verify_costs(settings)` returns the same report (`CostVerification`) |
 | `CostRepo.match_sessions` (a supplied store) | `(rows)` | Also `now`, a keyword the engine always passes |
 | A supplied store | | Optional `PurgedFeesSnapshot.purged_fees(allocation_id)` on its cost snapshot (`purged` is `null` without it) |
 

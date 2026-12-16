@@ -1297,7 +1297,7 @@ entries, the one left matches.
 
 **What a purge leaves over is never a match (ISS-35, D79).** One session and one entry prove a match only
 while nothing was taken away. Once retention deleted a usage row or a log entry of a key, every entry left
-on it, and any that comes later, is `ambiguous`. After its day an `ambiguous` entry stays so for good, which
+on it is `ambiguous`, one that was matched included, and so is any that comes later. After its day an `ambiguous` entry stays so for good, which
 also covers what an earlier release purged without a record of it.
 
 `manifest_id` is the lookup, not the cost key. The 7 October run showed a client can put any string
@@ -1423,8 +1423,8 @@ store has it. A supplied store without it still syncs: such a row is left out an
 process, `rows_set_aside` still counts it, and `cost_sync_set_aside` stays `null`.
 
 A set-aside row is in no job's cost and not in `unattributed`: if it was a charge, reconciliation is
-not `balanced` until an operator accounts for it. Nothing reads the table yet; `lpb costs verify`
-(ISS-35) will name these rows ([T29](../exec-plans/tech-debt-tracker.md)). A usage page whose item is
+not `balanced` until an operator accounts for it. `lpb costs verify` names each of them with its content
+([below](#checking-the-books)). A usage page whose item is
 not a JSON object still fails the page, and so does a page that is not JSON or whose own envelope
 (`items`, `next_cursor`) the engine cannot read: only an item is ever set aside.
 
@@ -1506,13 +1506,54 @@ meanwhile can never make it count a usage row twice or nowhere.
 
 Sync commits usage rows, then session matches, then projections, one transaction each, and two syncs
 can run at once (the loop and `POST /v1/costs/sync`). Each job has an evidence version: a new
-usage row on a matched session, a changed match or a late session report increments it in the same
+usage row on a matched session, one of a second session on a matched key (the entry then waits to be
+matched again), a changed match or a late session report increments it in the same
 transaction. A projection records the version it was computed from, read before the job's evidence,
 and stands for the job only while that version is current; a save never replaces a projection computed
 from newer evidence. Two syncs that store a job's first projection at the same moment both end: one row
 is kept, from the newer evidence of the two (#158). Reads compute an out-of-date job live, and the next sync stores it again, even
 when a sync stopped (a crash, an error) before it reached that job, or a concurrent sync saved an older
 classification. A state between two of sync's commits therefore still counts every row once.
+
+### Checking the books
+
+`lpb costs verify` (ISS-35, D79) derives every cost again from nothing and says what differs. Two things
+decide a cost: the engine's records (jobs, attempts, the session log with what the signer answered) and
+the provider's ledger. Everything else is derived from them, a page at a time, over the life of the
+deployment: the cached usage rows, the sync cursor, each entry's match and the stored costs.
+
+1. It copies the tables that decide a cost into two SQLite files of its own, in one snapshot. The
+   engine's database is opened so that it refuses a write, and the engine can keep running. No payment
+   key, access key, request or result is copied, and both files are deleted at the end.
+2. In one copy it deletes everything derived and reads the provider's whole ledger again, with this
+   release's own cost sync.
+3. The other stays as the engine left it, and is given only the rows the provider lists after the last
+   one the engine has (`rows_not_synced`): what the next sync would do. Those are no difference, and
+   neither is a sync that died part way.
+4. It compares the two.
+
+| Compared | Reported as |
+| --- | --- |
+| Each ended job's cost: its fees, and each attempt's class and fees | `job_cost` |
+| Each session-log entry's match and payment session, unless the signer refused it | `match` |
+| For each allocation, the fees no kept job's cost has: `unattributed` and `purged` together | `allocation` |
+| Each cached usage row against the provider's: status, keys and fees. A row the provider changed under the same id (T6), or does not list | `usage_row` |
+
+**Left out**, because they say how a cost came about and not what it is: its `status` (`corrected` depends
+on what it was before), `revision` and timestamps. A row missing from the cache is judged by what it
+cost, since retention may have deleted it. The provider's `spent` is not read: that is
+[reconciliation](#cost-classification)'s question. Set-aside rows are named, in `set_aside`, and are no
+difference: both sides leave them out. The event log is a record and is neither rebuilt nor compared.
+
+Exit 0 says nothing differs and 1 that something does. 2 says the check could not be made: settings it
+refuses, a database at another revision (it migrates nothing), a provider that is away.
+
+A difference stays until somebody resolves it: the command repairs nothing. Two come from releases
+before this one, with retention on. A fee credited to the wrong job after a purge is a `match`, a
+`job_cost` and an `allocation`. Charges whose job and rows were both purged before migration 0025
+are an `allocation` whose stored side is lower. One comes from a signer whose refusal was recorded more
+than a day before the next sync that worked: the other entry on that key stays `ambiguous`, and a rebuild
+matches it.
 
 ### A persistent session's cost
 

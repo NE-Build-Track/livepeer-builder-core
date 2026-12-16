@@ -39,7 +39,11 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        # Docker's official image via its ECR Public mirror: service containers are pulled before any
+        # step runs, so this is the only way to dodge the runner's pre-baked Docker Hub credentials
+        # (GitHub-hosted runners authenticate to Docker Hub, and a bad shared credential turns every
+        # pull into a 401 - even for public images).
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_USER: lpb
           POSTGRES_PASSWORD: lpb
@@ -67,6 +71,8 @@ jobs:
         with:
           fetch-depth: 0  # hatch-vcs reads the version from .git inside the image
           persist-credentials: false  # .git is copied into the build; keep the token out of it
+      - name: Drop the runner's Docker Hub credentials (anonymous pulls work; a bad shared credential is a 401)
+        run: docker logout docker.io && rm -f ~/.docker/config.json
       - name: Build the engine image (deploy/dev-stack/engine/Dockerfile)
         run: docker build -f deploy/dev-stack/engine/Dockerfile -t livepeer-builder-engine:ci .
       - name: Runs as a non-root user

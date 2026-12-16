@@ -23,6 +23,7 @@ from livepeer_builder.contracts import (
     SyncCheckpoint,
     UsageRow,
 )
+from livepeer_builder.contracts.costs import storable_content
 from livepeer_builder.store import actors, cost_reads
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.event_log import SqlEvents
@@ -164,7 +165,8 @@ class SqlStore(
 
     async def set_aside_usage(self, rows: Sequence[SetAsideUsage]) -> list[SetAsideUsage]:
         """Record rows cost sync left out, once per id (#114, C13). Returns the ones not recorded before;
-        the first record of an id is kept, also when two syncs record it at once. ``raw`` is not stored."""
+        the first record of an id is kept, also when two syncs record it at once. Its content is stored in the
+        same transaction, so it does not depend on the log line written after it (#158)."""
         new: list[SetAsideUsage] = []
         table, at = t.usage_set_aside, datetime.now(UTC)
         async with self.engine.begin() as conn:
@@ -176,6 +178,7 @@ class SqlStore(
                 fees = _fee_text(row)
                 values = {"id": row.id, "reason": row.reason, "set_aside_at": at}
                 values |= {"computed_fee_eth": fees[0], "computed_fee_usd": fees[1]}
+                values["content"] = storable_content(row.raw)
                 # Another sync may have recorded it since this one looked: then nothing is written.
                 if (await conn.execute(insert_once(conn, table).values(values))).rowcount:
                     new.append(row)

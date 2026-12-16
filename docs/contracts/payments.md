@@ -1359,9 +1359,11 @@ the engine does not read (`unreadable_fee`, above), or whose digits are longer t
 table can keep is recorded under `sha256:` and a digest of its content, so such a row whose content
 differs on every read (a field the provider fills in as it serves the row) is recorded once per read.
 A row is recorded, counted and logged once, however often its page is read again; the first record of
-an id is kept. The row's content goes only to the log: one WARNING `costs.usage_set_aside` with the id,
-the reason, the fees and up to 2000 characters of the row as received (for a row another `UsageSource`
-delivered as a `UsageRow` and the store cannot keep, the row as that source read it).
+an id is kept. The record also keeps up to 2000 characters of the row as received, in `content`, written in
+its own transaction (ISS-35; for a row another `UsageSource` delivered as a `UsageRow` and the store
+cannot keep, the row as that source read it). A character no text column takes is kept as U+FFFD, and a
+record from before migration 0026 has no content. One WARNING `costs.usage_set_aside` says the same, after
+the record is written.
 `SyncReport.rows_set_aside` counts the rows a sync recorded, and `EngineHealth.cost_sync_set_aside`
 (`GET /readyz`) the rows left out in all, as of the last sync, including one that failed after it set
 rows aside.
@@ -1384,7 +1386,7 @@ would be had the rule always been applied:
 - The row's content goes to the log, as for any row set aside: one WARNING `costs.usage_set_aside`
   for each row, with every column as it was stored, in the line's `raw` field and in its message.
   `lpb migrate` configures no log format, so the message is what it prints (on standard error). That
-  output is the only copy: keep it.
+  output is the only copy: keep it. (That migration runs before the one that adds `content`.)
 - The projection of each job that had a payment session matched to such an `applied` row is deleted,
   and logged (WARNING `costs.projection_removed`, with what it held). Every cost read computes a job
   that has no projection from its rows, and the next cost sync stores it again, so the job's cost,

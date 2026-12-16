@@ -208,6 +208,7 @@ erDiagram
         string computed_fee_eth
         string computed_fee_usd
         datetime set_aside_at
+        string content
     }
     lpb_attempts ||--o{ lpb_payment_sessions : "attempt_number, job_id"
     lpb_jobs ||--o{ lpb_attempts : "job_id"
@@ -523,3 +524,4 @@ Indexes:
 | `computed_fee_eth` | VARCHAR(64) | yes |  |
 | `computed_fee_usd` | VARCHAR(64) | yes |  |
 | `set_aside_at` | DATETIME | no |  |
+| `content` | VARCHAR(2000) | yes |  |

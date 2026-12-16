@@ -137,7 +137,7 @@ class CostSyncWorker:
 
     async def _set_aside(self, rows: Sequence[SetAsideUsage]) -> int:
         """Record the rows left out (#114, C13). A row is recorded, counted and logged once, however often
-        its page is read again; its content goes to the log only."""
+        its page is read again, and its content is in both."""
         recorded = await self._aside.record(rows) if rows else []
         for row in recorded:
             _LOG.warning(

@@ -22,12 +22,13 @@ public and its private listener's routes in one document, each tagged with its l
 
 ## Upgrading to books that balance after a purge (ISS-35)
 
-Only a deployment with a retention setting on sees a difference
+Apart from the set-aside rows, only a deployment with a retention setting on sees a difference
 ([persistence.md](persistence.md#what-a-purge-keeps-of-the-books)).
 
 | What | Before | Now |
 | --- | --- | --- |
-| Schema | Revision 0024 | 0025: `lpb_purged_fees`, `lpb_purged_usage` and `lpb_purged_keys` |
+| Schema | Revision 0024 | 0025: `lpb_purged_fees`, `lpb_purged_usage` and `lpb_purged_keys`. 0026: `lpb_usage_set_aside.content` |
+| A usage row cost sync set aside | Its content was in one log line only | Also in its record, up to 2000 characters, written in the same transaction (every deployment) |
 | `Reconciliation` | A purged job's fees read `unattributed`, and were counted nowhere once its usage rows were purged | Also `purged`, part of the sum `balanced` checks. A reader that adds up the classes itself adds it too |
 | `LPB_RETENTION_USAGE_DAYS` | Deleted every usage row past the cutoff | Leaves the rows a kept job's cost needs, so more rows stay when jobs are kept longer than usage, or for ever. Their cost is never computed again from fewer rows |
 | An `ambiguous` key after a purge | Became `matched` when one session and one entry were left, whoever they were | Stays `ambiguous`. So does any key still `ambiguous` a day after its attempt |

@@ -30,6 +30,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.types import TypeDecorator
 
+from livepeer_builder.contracts.costs import SET_ASIDE_RAW_LIMIT
 from livepeer_builder.utils import utc
 
 
@@ -251,8 +252,8 @@ operations = Table(
 
 # -- 0012: usage rows cost sync set aside (#114, C13) ----------------------------------------------------
 
-# A provider usage row the sync could not read or store, left out of every cost: its id, why, and the fee
-# it stated. The row's content is in the log (``costs.usage_set_aside``), never here. No purge.
+# A provider usage row the sync could not read or store, left out of every cost: its id, why, the fee it
+# stated and what it held (``lpb costs verify`` names it). No purge.
 usage_set_aside = Table(
     "lpb_usage_set_aside",
     metadata,
@@ -262,6 +263,8 @@ usage_set_aside = Table(
     Column("computed_fee_eth", String(AMOUNT), nullable=True),
     Column("computed_fee_usd", String(AMOUNT), nullable=True),
     Column("set_aside_at", UTCDateTime, nullable=False),
+    # 0026: up to 2000 characters of the row as received; null for a record from before that revision
+    Column("content", String(SET_ASIDE_RAW_LIMIT), nullable=True),
 )
 
 # -- 0016: async jobs (D69, ISS-26) -----------------------------------------------------------------------

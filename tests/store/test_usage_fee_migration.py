@@ -29,7 +29,8 @@ from typing import Any
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import column, delete, func, insert, select, update
+from sqlalchemy import table as sa_table
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from livepeer_builder import BuilderEngine, EngineSupply
@@ -145,8 +146,8 @@ async def as_the_earlier_release_left_it(engine: AsyncEngine, clock: FixedClock)
 
 async def table(engine: AsyncEngine, of: Any, *columns: Any) -> list[tuple[Any, ...]]:
     async with engine.connect() as conn:
-        # without 0024's ``revision``: this reads the tables before and after it
-        every = columns or [column for column in of.c if column.name != "revision"]
+        # without 0024's ``revision`` and 0026's ``content``: this reads the tables before and after them
+        every = columns or [column for column in of.c if column.name not in ("revision", "content")]
         found = await conn.execute(select(*every).order_by(*of.primary_key.columns))
         return [tuple(row) for row in found]
 
@@ -207,7 +208,10 @@ async def test_each_such_row_is_set_aside_once_and_an_ordinary_row_and_its_proje
     job, ordinary = await as_the_earlier_release_left_it(database, clock)
     # A sync of this release read the page again before the migration ran, and recorded one row.
     replayed = SetAsideUsage(id="u2", reason="unstorable_computed_fee_eth")
-    assert await SqlStore(database).set_aside_usage([replayed]) == [replayed]
+    record = {"id": "u2", "reason": replayed.reason, "set_aside_at": clock.now()}
+    async with database.begin() as conn:  # as that release's sync wrote it: no ``content`` yet (0026)
+        columns = [t.usage_set_aside.c[name] for name in record]
+        await conn.execute(insert(sa_table("lpb_usage_set_aside", *(column(c.name, c.type) for c in columns))).values(record))  # fmt: skip
     recorded_at = await table(database, t.usage_set_aside, t.usage_set_aside.c.set_aside_at)
     before = await table(database, t.usage_rows)
     untouched = await projection_row(database, ordinary), await table(database, t.jobs)
@@ -216,7 +220,7 @@ async def test_each_such_row_is_set_aside_once_and_an_ordinary_row_and_its_proje
     with caplog.at_level(logging.WARNING):
         await upgrade(database)
 
-    assert await current_revision(database) == head_revision() == "0025"
+    assert await current_revision(database) == head_revision() == "0026"
     assert await table(database, t.usage_rows) == [row for row in before if row[0] in ("u3", "u7")]
     assert await set_aside(database) == REFUSED  # one record each, the replayed one included
     kept_record = await table(database, t.usage_set_aside, t.usage_set_aside.c.id, t.usage_set_aside.c.set_aside_at)  # fmt: skip
@@ -501,7 +505,7 @@ def test_lpb_migrate_prints_the_content_of_each_row_it_removes(tmp_path: Path) -
     done = subprocess.run(  # noqa: S603 - this interpreter, a module of this repository
         command, env=os.environ | {"LPB_DATABASE_URL": url}, capture_output=True, text=True, check=True
     )
-    assert json.loads(done.stdout) == {"revision": "0025"}
+    assert json.loads(done.stdout) == {"revision": "0026"}
     printed = [line.split(": ", 2)[2] for line in done.stderr.splitlines() if "set aside and deleted" in line]
     assert [json.loads(content)["id"] for content in printed] == ["u1", "u2"]
     assert json.loads(printed[0]) | {"synced_at": None} == {

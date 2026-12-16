@@ -61,8 +61,8 @@ class UsageRow(Contract):
 class SetAsideUsage(Contract):
     """A provider usage row the cost sync could not read or store, left out of every cost (#114, C13).
 
-    Kept so reconciliation can name what is missing. ``raw`` is the row as received, for the log only: the
-    store never holds it.
+    Kept so reconciliation can name what is missing. ``raw`` is the row as received, up to 2000 characters of
+    which the store keeps with the record (ISS-35).
     """
 
     # the provider's row id; "sha256:" and a digest of the content when it has none the store can keep
@@ -73,7 +73,7 @@ class SetAsideUsage(Contract):
     raw: str = ""
 
 
-SET_ASIDE_RAW_LIMIT = 2000  # how much of a set-aside row's content the log line keeps
+SET_ASIDE_RAW_LIMIT = 2000  # how much of a set-aside row's content its record and its log line keep
 # PostgreSQL takes no NUL in text; no database takes a lone surrogate, which is not Unicode text.
 _UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
 
@@ -81,6 +81,12 @@ _UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
 def storable_text(value: str, limit: int = 200) -> bool:
     """Whether a text column of ``limit`` characters keeps ``value`` on SQLite and on PostgreSQL."""
     return len(value) <= limit and _UNSTORABLE.search(value) is None
+
+
+def storable_content(raw: str) -> str:
+    """What the record of a set-aside row keeps of its content: any text, so that no content stops the row
+    being recorded. What no text column takes is written as U+FFFD."""
+    return _UNSTORABLE.sub("\ufffd", raw[:SET_ASIDE_RAW_LIMIT])
 
 
 # The longest text ``lpb_usage_rows`` keeps in each column (``store/schema.py``): ids are ``ID``, fees

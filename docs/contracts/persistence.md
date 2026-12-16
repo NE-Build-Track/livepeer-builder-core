@@ -255,6 +255,8 @@ like a source checkout. Version table: `lpb_alembic_version`.
   left no record: an allocation whose job and usage rows are both gone already stays unbalanced. A job
   that release kept while it deleted its usage rows still has its stored cost, and that is what a later
   purge of the job counts. A downgrade drops the three tables and the totals in them.
+- **0026, the content of a set-aside usage row (ISS-35, #158):** it adds `lpb_usage_set_aside.content`, null
+  for every record already there. A downgrade drops the column.
 
 ## Retention
 
@@ -267,7 +269,7 @@ like a source checkout. Version table: `lpb_alembic_version`.
 
 Neither setting deletes from `lpb_operations` (the operation ledger) or from `lpb_usage_set_aside`,
 the record of usage rows cost sync left out (#114, C13; migration 0012;
-[payments.md](payments.md#cost-classification)): each row there is an id, a reason and two fees.
+[payments.md](payments.md#cost-classification)): each row there is an id, a reason, two fees and up to 2000 characters of the row's content.
 
 The purge runs every `LPB_RETENTION_INTERVAL_S` (default 21600 s, 6 h) in every engine that runs jobs,
 whether or not a retention setting is on, or on demand with `lpb purge` (it prints a `PurgeReport`: `jobs_deleted`, `usage_rows_deleted` and,

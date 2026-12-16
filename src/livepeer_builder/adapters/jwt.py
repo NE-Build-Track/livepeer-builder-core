@@ -30,6 +30,7 @@ from livepeer_builder.adapters import jwt_claims
 from livepeer_builder.adapters.auth import bearer_token
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import ActorContext, AuthProvenance, AuthRequest, Operation
+from livepeer_builder.contracts.access import role_claim_refusal
 from livepeer_builder.errors import IdentityUnavailable, NotAuthenticated
 
 _LOG = logging.getLogger(__name__)
@@ -66,6 +67,9 @@ class JwtSettings:
             raise ValueError("the JWT tenant id is longer than 200 characters")
         if self.mcp_resource is not None and self.mcp_resource in self.audience:  # as EngineSettings refuses
             raise ValueError("mcp_resource is one of the REST audiences: REST would take MCP's tokens")
+        others = (self.scope_claim, self.actor_claim, self.tenant_claim, self.name_claim)
+        if why := role_claim_refusal(self.role_claim, others):  # as EngineSettings refuses (#296 review)
+            raise ValueError(why)
 
     def tenant(self, claims: dict[str, Any]) -> str:
         """The token's tenant: its claim's value, or the one tenant every token is in."""

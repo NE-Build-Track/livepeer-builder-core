@@ -215,6 +215,44 @@ def test_the_role_claim_has_no_default(given: dict[str, str]) -> None:
     assert EngineSettings.from_env(JWT_ENVIRONMENT | given).jwt_role_claim is None
 
 
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"role_claim": "scope"},
+        {"role_claim": "scp"},
+        {"role_claim": "permissions", "scope_claim": "permissions"},
+        {"role_claim": "scope", "scope_claim": "scp"},  # still the provider's scopes, whichever is read
+        {"role_claim": "sub"},
+        {"role_claim": "email", "actor_claim": "email"},
+        {"role_claim": "org"},
+        {"role_claim": "preferred_username"},  # a person can often choose it
+        {"role_claim": "nickname", "name_claim": "nickname"},
+    ],
+    ids=lambda given: ",".join(f"{name}={value}" for name, value in given.items()),
+)
+def test_the_role_claim_is_a_claim_of_its_own(given: dict[str, str]) -> None:
+    """Read from the scopes, a token with the one scope clearinghouse_admin would be an admin's (#296 review)."""
+    environment = {f"LPB_JWT_{name.upper()}": value for name, value in given.items()}
+    with pytest.raises(ValidationError, match="LPB_JWT_ROLE_CLAIM must name a claim of its own"):
+        EngineSettings.from_env(JWT_ENVIRONMENT | environment)
+    with pytest.raises(ValueError, match="LPB_JWT_ROLE_CLAIM must name a claim of its own"):  # an embedder's
+        JwtSettings(issuer="https://idp/", audience=("a",), tenant_claim="org", **given)
+
+
+@pytest.mark.parametrize("scope_claim", ["scope", "scp", "permissions"])
+def test_a_role_claim_of_its_own_is_taken_beside_any_scope_claim(scope_claim: str) -> None:
+    given = {"LPB_JWT_ROLE_CLAIM": "lpb_role", "LPB_JWT_SCOPE_CLAIM": scope_claim}
+    assert EngineSettings.from_env(JWT_ENVIRONMENT | given).jwt_role_claim == "lpb_role"
+    named = JwtSettings(
+        issuer="https://idp/",
+        audience=("a",),
+        tenant_claim="org",
+        role_claim="lpb_role",
+        scope_claim=scope_claim,
+    )
+    assert named.role_claim == "lpb_role"
+
+
 def test_an_empty_role_claim_given_in_code_is_refused() -> None:
     with pytest.raises(ValidationError, match="jwt_role_claim"):
         EngineSettings.model_validate(JWT | {"jwt_tenant_id": "acme", "jwt_role_claim": ""})

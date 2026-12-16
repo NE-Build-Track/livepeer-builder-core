@@ -84,7 +84,7 @@ Marked **for Mike** where the locked answers left a choice.
 - **15 December 2026, the check copies tables and not the file (for Mike).** The guide says to copy the database
   with the backup API. `lpb costs verify` copies the tables that decide a cost into SQLite files of its own.
   No payment key or stored result leaves the database, and it works on PostgreSQL, which the backup API does
-  not. The live SQLite file is opened read-only, so not a byte of it changes.
+  not. The live SQLite file is opened so that it refuses every write (changed on 16 December, below).
 - **15 December 2026, rows newer than the last sync.** The provider is always ahead, so a plain comparison
   would report a difference on every live engine. Both sides are given those rows, and the report counts them.
   A row the sync's cursor has passed is not one of them: it shows in what it cost. (How they are found was
@@ -107,3 +107,13 @@ Marked **for Mike** where the locked answers left a choice.
   stored copy now runs the sync from its own cursor, and from the first page when the provider refuses that
   cursor, as the engine would. That reads the ledger's tail twice, both times with `GET`. The stored copy is
   given only rows the whole read listed, so a row added between the two reads is in neither side.
+- **16 December 2026, the live SQLite file is opened as the engine opens it, with every write refused (review
+  finding 4; for Mike).** Opened read-only, SQLite made a `-wal` and a `-shm` beside a stopped engine's
+  database and could not remove them, and an engine run as another user then failed to start. Opened to
+  write with `query_only` on, SQLite removes them when the check closes last, and an engine that starts
+  meanwhile shares them under SQLite's own locks, so this is safe while one may be starting. Two costs: the
+  check needs the right to write the file, and refuses (exit 2) a user without it, since that user could not
+  remove the files either; and when an engine stopped without closing its database, the check, closing last,
+  folds the log the engine left into the file, as the engine's next start would. What the database holds
+  does not change. The alternative, `immutable`, makes no files but reads past the log of an engine that is
+  running, so it was not taken.

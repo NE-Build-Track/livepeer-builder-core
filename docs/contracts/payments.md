@@ -1524,7 +1524,12 @@ deployment: the cached usage rows, the sync cursor, each entry's match and the s
 
 1. It copies the tables that decide a cost into two SQLite files of its own, in one snapshot. The
    engine's database is opened so that it refuses a write, and the engine can keep running. No payment
-   key, access key, request or result is copied, and both files are deleted at the end.
+   key, access key, request or result is copied, and both files are deleted at the end. A SQLite database
+   is opened as the engine opens it, and SQLite removes its `-wal` and `-shm` files again when the check
+   closes it, so nothing is left beside a stopped engine's database. That needs the right to write the
+   file: run the check as the user the engine runs as, or it refuses (exit 2). If the engine stopped
+   without closing its database, its log is still in the `-wal`; the check, closing last, folds it into
+   the file as the engine's next start would, and what the database holds does not change.
 2. In one copy it deletes everything derived and reads the provider's whole ledger again, with this
    release's own cost sync.
 3. The other stays as the engine left it, and is synced from its own cursor, as the engine's next sync

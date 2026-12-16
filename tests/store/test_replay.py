@@ -6,6 +6,8 @@ matches, the cached rows and the stored costs are derived from the two, a page a
 check derives them again in a copy, in one pass, and compares. It never writes to the live database.
 """
 
+import contextlib
+import os
 import sqlite3
 from collections.abc import AsyncIterator
 from decimal import Decimal
@@ -408,17 +410,41 @@ async def test_there_must_be_a_database_file(tmp_path: Path, clock: FixedClock) 
         await verify_books("sqlite+aiosqlite:///:memory:", None, clock)  # type: ignore[arg-type]
 
 
+def beside(directory: Path) -> dict[str, bytes]:
+    """Every file in the database's directory, by name, with its bytes: SQLite's ``-wal`` and ``-shm`` too."""
+    return {path.name: path.read_bytes() for path in sorted(directory.iterdir())}
+
+
 async def test_the_database_file_of_a_stopped_engine_stays_as_it_is(
     tmp_path: Path, clock: FixedClock
 ) -> None:
-    """Not a byte: opening a SQLite file to write and closing it again folds its log into it."""
+    """Not a byte, and no file beside it. A ``-shm`` left by another user is one the engine cannot write, and
+    it then fails to start."""
     url = f"sqlite+aiosqlite:///{tmp_path / 'an engine #1.db'}"
     async with open_books(url, clock) as books:
         await one_job(books)
         ledger = books.ledger
     path = Path(str(make_url(url).database))
-    with sqlite3.connect(path) as conn:
+    with contextlib.closing(sqlite3.connect(path)) as conn:  # the last to close removes its -wal and -shm
         assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-    before = path.read_bytes()  # noqa: ASYNC240 - a test's own small file
+    before = beside(tmp_path)
+    assert list(before) == ["an engine #1.db"]
     assert (await verify_books(url, ledger, clock)).ok
-    assert path.read_bytes() == before  # noqa: ASYNC240
+    assert beside(tmp_path) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes any file")
+async def test_a_database_file_this_user_cannot_write_is_refused_and_nothing_is_left_beside_it(
+    tmp_path: Path, clock: FixedClock
+) -> None:
+    """A reader that cannot write the file cannot remove the ``-wal`` and ``-shm`` it makes either, and the
+    engine's own user could not write them. Run as the engine's user, the check leaves nothing."""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'engine.db'}"
+    async with open_books(url, clock) as books:
+        await one_job(books)
+        ledger = books.ledger
+    (tmp_path / "engine.db").chmod(0o444)
+    before = beside(tmp_path)
+    with pytest.raises(InvalidRequest, match="as the user the engine runs as"):
+        await verify_books(url, ledger, clock)
+    assert beside(tmp_path) == before

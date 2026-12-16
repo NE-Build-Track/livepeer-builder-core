@@ -33,6 +33,16 @@ class StoreEventFeed:
             raise InvalidRequest("after is 0, or the next_cursor of an earlier page")
         if not 1 <= limit <= MAX_LIMIT:
             raise InvalidRequest(f"limit is from 1 to {MAX_LIMIT}")
+        answer = await self._read(actor, target, cursor, limit, epoch)
+        if isinstance(answer, CursorExpired):
+            raise answer  # raised here, where no frame of its traceback holds the events as stored
+        return answer
+
+    async def _read(
+        self, actor: ActorContext, target: str | None, cursor: int, limit: int, epoch: str | None
+    ) -> EventPage | CursorExpired:
+        """The page, or why there is none. The refusal is returned and not raised: the store reads the events
+        with the floor, and a session job's are redacted only in a page that is shown (#295 review)."""
         found = await self._store.events_after(actor.tenant_id, target, min(cursor, _BIGGEST), limit)
         # A cursor of this reader's is the number of an event it was shown, or a resume_after. So it is never
         # past this, and the refusal does not say where the log ends (#295 review). The floor is one for
@@ -46,7 +56,7 @@ class StoreEventFeed:
         elif cursor > resume_after:  # only a log that was restored can be behind its readers
             refused = "it is past your last event: the database was restored"
         if refused is not None:
-            raise CursorExpired(
+            return CursorExpired(
                 f"the cursor cannot be continued from: {refused}; resync, then read on from resume_after",
                 floor=found.floor,
                 resume_after=resume_after,

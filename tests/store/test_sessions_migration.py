@@ -77,7 +77,7 @@ async def test_the_downgrade_reads_a_session_job_as_immediate_and_resolves_a_run
     engine = create_engine(database_url)
     try:
         await upgrade(engine)
-        assert await current_revision(engine) == head_revision() == "0024"
+        assert await current_revision(engine) == head_revision() == "0026"
         store = SqlStore(engine)
         running = make_job(clock, state="running").model_copy(update={"mode": "session"})
         ended = make_job(clock, state="succeeded").model_copy(update={"mode": "session"})

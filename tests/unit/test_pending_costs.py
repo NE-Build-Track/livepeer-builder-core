@@ -11,10 +11,12 @@ import logging
 from uuid import UUID
 
 import pytest
+from sqlalchemy import delete
 
 from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext, JobRequest
 from livepeer_builder.store import SqlStore
+from livepeer_builder.store import schema as t
 from livepeer_builder.testing import FixedClock, ScriptedStreamTransport
 from tests.conftest import EngineFactory, allot
 from tests.unit.test_usage_set_aside import batteries, item
@@ -67,11 +69,11 @@ async def test_usage_that_arrives_takes_a_job_off_the_count(
 
 
 async def test_usage_retention_does_not_put_an_observed_cost_back_on_the_count(
-    make_engine: EngineFactory, transport: ScriptedStreamTransport, clock: FixedClock
+    make_engine: EngineFactory, transport: ScriptedStreamTransport, clock: FixedClock, store: SqlStore
 ) -> None:
-    """``LPB_RETENTION_USAGE_DAYS`` deletes usage rows and keeps the job. Its stored projection still
-    stands for it, and classification reads that, so the cost stays ``observed``: the count and the
-    reconciliation list agree with it (#231 review)."""
+    """A release before ISS-35 deleted a kept job's usage rows. Its stored projection still stands for it,
+    and classification reads that, so the cost stays ``observed``: the count and the reconciliation
+    list agree with it (#231 review). This release's purge leaves such rows (R4)."""
     page: list[dict[str, object]] = []
     supply = EngineSupply(usage_source=batteries(page))
     engine = await make_engine(supply=supply, cost_pending_alert_s=60, retention_usage_days=1)
@@ -85,7 +87,9 @@ async def test_usage_retention_does_not_put_an_observed_cost_back_on_the_count(
 
     clock.advance(3 * 86400)
     report = await engine.purge()
-    assert (report.jobs_deleted, report.usage_rows_deleted) == (0, 1)
+    assert (report.jobs_deleted, report.usage_rows_deleted) == (0, 0)
+    async with store.engine.begin() as conn:
+        await conn.execute(delete(t.usage_rows))
     await engine.costs.sync_once()
     assert (await engine.costs.for_job(ALICE, done.id)).status == "observed"
     assert (engine.health().costs_pending_too_long, engine.health().oldest_pending_cost_s) == (0, None)

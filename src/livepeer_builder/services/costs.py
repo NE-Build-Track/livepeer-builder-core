@@ -59,6 +59,7 @@ from livepeer_builder.protocols import (
     JobRepo,
     PendingCostReads,
     PendingCostSnapshot,
+    PurgedFeesSnapshot,
     UsageSource,
 )
 from livepeer_builder.services.cost_classes import ENDED as _ENDED
@@ -136,7 +137,7 @@ class CostSyncWorker:
 
     async def _set_aside(self, rows: Sequence[SetAsideUsage]) -> int:
         """Record the rows left out (#114, C13). A row is recorded, counted and logged once, however often
-        its page is read again; its content goes to the log only."""
+        its page is read again, and its content is in both."""
         recorded = await self._aside.record(rows) if rows else []
         for row in recorded:
             _LOG.warning(
@@ -202,7 +203,7 @@ class CostService:
             self.set_aside_rows = await count_set_aside(self._store, self.set_aside_rows)
             raise
         self.set_aside_rows = await count_set_aside(self._store, self.set_aside_rows)  # before a later step
-        affected = await self._store.match_sessions(new_rows)
+        affected = await self._store.match_sessions(new_rows, now=self._clock.now())
         jobs = await self._store.jobs_for_projection(list(affected))
         for job in jobs:
             found = await self._store.job_for_projection(job.id)  # reloaded with its evidence version
@@ -314,13 +315,14 @@ class CostService:
     async def reconcile(
         self, admin: ActorContext, tenant_id: str, actor_id: str | None, allocation_id: str | None = None
     ) -> Reconciliation:
-        """provider spent == delivered + failed_after_payment + uncertain + pending + unattributed, for one
-        allocation: the actor's current one, or an earlier one named by ``allocation_id`` (#115, C9). Only
-        the attempts that allocation paid are counted.
+        """provider spent == delivered + failed_after_payment + uncertain + pending + unattributed + purged,
+        for one allocation: the actor's current one, or an earlier one named by ``allocation_id`` (#115, C9).
+        Only the attempts that allocation paid are counted, and ``purged`` is what retention removed of them.
 
-        The engine side (the classes and the unattributed rows) comes from one snapshot, so a sync running
-        alongside can never count a row twice or nowhere. ``spent`` is read from the provider afterwards
-        and can be ahead of usage the engine has not synced yet; ``balanced`` is then ``False`` until it is.
+        The engine side (the classes, the unattributed rows and the purged fees) comes from one snapshot,
+        so a sync running alongside can never count a row twice or nowhere. ``spent`` is read from the
+        provider afterwards and can be ahead of usage the engine has not synced yet; ``balanced`` is then
+        ``False`` until it is.
         """
         self._policy.check(admin, Operation.ADMIN_READ, _resource(tenant_id, actor_id))
         if self._allowances is None:
@@ -335,6 +337,7 @@ class CostService:
             allocation_id = paid.reconciled(current, allocation_id)
             costs = await _rollup(reads, tenant_id, actor_id, _EPOCH, _FAR_FUTURE)
             unattributed = fees_of(await reads.unattributed_usage(allocation_id))
+            purged = await reads.purged_fees(allocation_id) if isinstance(reads, PurgedFeesSnapshot) else None
             if isinstance(reads, PendingCostSnapshot):  # Q4: the allocation's own, beside its classes
                 count, overdue = await reads.pending_costs_for(allocation_id, cutoff, tenant_id, actor_id)
         for _, cost in costs:
@@ -354,7 +357,8 @@ class CostService:
             provider_spent=spent,
             by_class=by_class,
             unattributed=unattributed,
-            balanced=_balanced(spent, [*by_class.values(), unattributed]),
+            purged=purged,
+            balanced=_balanced(spent, [*by_class.values(), unattributed, purged or Fees()]),
             pending_too_long=None
             if overdue is None
             else tuple(PendingTooLong(job_id=j, ended_at=at) for j, at in overdue),

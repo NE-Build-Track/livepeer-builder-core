@@ -33,6 +33,7 @@ from livepeer_builder.contracts import (
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.http import create_app
 from livepeer_builder.mcp_server.metadata import protected_resource
+from livepeer_builder.store import purge
 from livepeer_builder.testing import (
     FakeAllocationManager,
     FakeUsageSource,
@@ -517,6 +518,44 @@ async def test_rows_from_before_the_row_s_first_job_are_counted_and_not_blamed(s
         "rows": 1,
     }
     assert record["spent_usd"] == str(USD)
+
+
+async def test_fees_of_purged_jobs_are_in_the_reconciliation(
+    stack: Stack, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ISS-35: retention took an earlier job of the allocation, and the provider still counts its fee."""
+    await stack.image("manifest-aa11")
+    await stack.charge("manifest-aa11")
+    stack.clock.advance(3 * 86400)
+    purged = await purge(stack.engine.store.engine, stack.clock.now(), jobs_days=1, usage_days=1)  # type: ignore[attr-defined]
+    assert (purged.jobs_deleted, purged.usage_rows_deleted) == (1, 1)
+    listed = await stack.image("manifest-bb22")
+    await stack.charge("manifest-bb22")
+    code, record = await stack.collect(listed)
+    assert code == 0
+    [reconciled] = record["outcomes"]["7_usage_and_charge"]["reconciliation"]
+    assert reconciled["balanced"] is True
+    assert (reconciled["purged"]["fee_usd"], reconciled["purged"]["rows"]) == (str(USD), 1)
+
+    (stack.tmp_path / "records" / "A.json").unlink()  # a record is never written over
+    stack.manager.allocations[stack.allocation].spent += Decimal("0.5")
+    assert (await stack.collect(listed))[0] == 1
+    assert "the engine accounts for $0.040126860281558114" in capsys.readouterr().out  # both jobs' fees
+
+
+async def test_an_engine_that_cannot_say_what_was_purged_is_read_as_before(stack: Stack) -> None:
+    """``null`` from a supplied store, and no such field from an engine before ISS-35."""
+    job = await stack.image()
+    await stack.charge("manifest-aa11")
+    for change in (
+        lambda body: body | {"purged": None},
+        lambda body: {name: value for name, value in body.items() if name != "purged"},
+    ):
+        stack.wire.change["/v1/costs/reconciliation"] = change
+        code, record = await stack.collect(job)
+        [reconciled] = record["outcomes"]["7_usage_and_charge"]["reconciliation"]
+        assert (code, reconciled["purged"]) == (0, None)
+        (stack.tmp_path / "records" / "A.json").unlink()
 
 
 async def test_a_row_of_the_listed_manifest_on_another_payment_session_fails(

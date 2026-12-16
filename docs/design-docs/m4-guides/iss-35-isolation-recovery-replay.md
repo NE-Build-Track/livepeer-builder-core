@@ -161,35 +161,42 @@ tests; observed runs outside CI.
 **Seams.** `decorate` for fault injection, `FixedClock`, `FakeUsageSource`/recorded feed, the loopback
 network (`tests/unit/livepeer_net.py`) for signer behavior. Never mock the store's SQL.
 
+Marked on 15 December 2026: what holds each line is in
+[m4-traceability.md](../../product-specs/m4-traceability.md), and the observed runs are still to do. Three
+lines are met in other words than these: a purged job's fees read `purged` and not `unattributed` (R2) once
+they were matched with it, or once their rows are purged too, an
+open session that paid ends `uncertain` and only a free one `failed`, and the sweep is three tables and not
+one ([plan](../../exec-plans/active/iss-35-replay.md#decision-log)).
+
 **Starter test:** rebuild equivalence on the smallest case: one delivered job, one row. It forces the
 `replay.py` interface.
 
 ```text
 Replay
-[ ] rebuild of one delivered job equals the incremental projection
-[ ] rebuild equals incremental for failover, ambiguous, refused, unknown-confirmed, late-row jobs
-[ ] corrected rebuilds as observed; the comparison treats them as equal
-[ ] re-feeding every page twice changes nothing
-[ ] a crash after apply_usage, then a sync: same result as no crash
-[ ] property: any split, duplication, crash point → the clean-pass state
-[ ] R1 pinned, then fixed: usage purge with an ambiguous key does not turn it matched
-[ ] R2 pinned: job purge moves fees to unattributed; reconciliation still balances
-[ ] R3 pinned: after a job and its usage rows are both purged, does reconciliation still balance? (decides Q3)
+[x] rebuild of one delivered job equals the incremental projection
+[x] rebuild equals incremental for failover, ambiguous, refused, unknown-confirmed, late-row jobs
+[x] corrected rebuilds as observed; the comparison treats them as equal
+[x] re-feeding every page twice changes nothing
+[x] a crash after apply_usage, then a sync: same result as no crash
+[x] property: any split, duplication, crash point → the clean-pass state
+[x] R1 pinned, then fixed: usage purge with an ambiguous key does not turn it matched
+[x] R2 pinned: job purge moves fees to unattributed; reconciliation still balances
+[x] R3 pinned: after a job and its usage rows are both purged, does reconciliation still balance? (decides Q3)
 Recovery
-[ ] finish_job fails once → restart → uncertain (maybe paid) or failed; no second dispatch
-[ ] each mode × crash point leaves cost pending, never none, when a session may have paid
-[ ] queued async job survives restart and runs once                                  [?] ISS-26
-[ ] open session at restart ends failed; its cost is kept                            [?] ISS-27
+[x] finish_job fails once → restart → uncertain (maybe paid) or failed; no second dispatch
+[x] each mode × crash point leaves cost pending, never none, when a session may have paid
+[x] queued async job survives restart and runs once
+[x] open session at restart ends failed; its cost is kept
 Isolation
-[ ] sweep over every route × principal × auth mode matches the table
-[ ] the same sweep over MCP tools and facade methods                                  [?] ISS-30
-[ ] admin of application A is global; auditor of A cannot read B                    [=] D46
+[x] sweep over every route × principal × auth mode matches the table
+[x] the same sweep over MCP tools and facade methods
+[x] admin of application A is global; auditor of A cannot read B                    [=] D46
 Restore
-[ ] integrated fixture survives upgrade from every revision
-[ ] backup during a sync, restore, start: reads equal
-[ ] restore then sync applies newer rows once
-[ ] wrong LPB_SECRET_KEY: the first paid job fails clearly, nothing is signed
-[ ] restore writes a new event epoch; a cursor with the old epoch gets 410 (ISS-46 Q9)
+[x] integrated fixture survives upgrade from every revision
+[x] backup during a sync, restore, start: reads equal
+[x] restore then sync applies newer rows once
+[x] wrong LPB_SECRET_KEY: the first paid job fails clearly, nothing is signed
+[x] restore writes a new event epoch; a cursor with the old epoch gets 410 (ISS-46 Q9)
 Observed (recorded once)
 [ ] engine killed mid paid job; Batteries down during sync; lpb costs verify clean afterwards
 ```

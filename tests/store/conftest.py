@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.sql.expression import TableClause
 
 from livepeer_builder.contracts import Attempt, Job, SignedSession
-from livepeer_builder.store import events
+from livepeer_builder.store import events, matching
 from livepeer_builder.testing import FixedClock
 
 
@@ -166,3 +166,17 @@ def before_the_event_log() -> Iterator[None]:
         yield
     finally:
         events._append = written
+
+
+@contextlib.contextmanager
+def before_purges_were_recorded() -> Iterator[None]:
+    """Match through this release's store on a database that has no ``lpb_purged_keys`` yet (before 0025)."""
+
+    async def never(*_: object) -> bool:
+        return False
+
+    asked, matching.key_was_purged = matching.key_was_purged, never
+    try:
+        yield
+    finally:
+        matching.key_was_purged = asked

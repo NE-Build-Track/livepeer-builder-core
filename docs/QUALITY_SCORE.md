@@ -13,7 +13,7 @@ Update this file in the same change that moves a grade.
 | Jobs (async) | B | `test_async_jobs.py`, `test_async_results.py`, `test_async_repeats.py`, `test_async_http.py`, `test_async_paying.py`, `test_async_roles.py`, `test_async_retention.py`, `test_async_client_gone.py`, `test_async_settings.py`, `test_async_one_owner.py`, `test_async_ends.py`, `test_async_waiting.py`, `test_async_deadline.py`, `test_admission_lane.py`; store tests `test_job_queue.py`, `test_claim_fence.py`, `test_async_restart.py`, `test_async_migration.py` on SQLite and PostgreSQL; the `FakeEngine` (`test_fake_engine_async.py`) | No worker lease (T44); the queue limit is checked before the insert (T45); results live in the database (T46); no events feed yet (ISS-46) |
 | Jobs (persistent sessions) | C | Contracts and 501 tests | M4 (ISS-27) |
 | Payments | A | `test_payments.py`: explicit allotment, idempotency, custody, rotation | Mode B (M4) |
-| Costs | A | `test_costs.py`: classification, corrected, reconciliation, cursor | — |
+| Costs | A | `test_costs.py`: classification, corrected, reconciliation, cursor. `test_replay_properties.py`: any order of syncs, crashes and purges ends in one clean pass's costs | — |
 | Events | C | Contract and 501 test | Held in M3 (D60) |
 | Store | A | Store suite on SQLite and PostgreSQL; migrations, drift, restart, backup, retention | — |
 | HTTP | B | `test_http.py` | Metrics endpoint (T4) |

@@ -1041,7 +1041,7 @@
       },
       "SetAsideUsage": {
         "additionalProperties": false,
-        "description": "A provider usage row the cost sync could not read or store, left out of every cost (#114, C13).\n\nKept so reconciliation can name what is missing. ``raw`` is the row as received, for the log only: the\nstore never holds it.",
+        "description": "A provider usage row the cost sync could not read or store, left out of every cost (#114, C13).\n\nKept so reconciliation can name what is missing. ``raw`` is the row as received, up to 2000 characters of\nwhich the store keeps with the record (ISS-35).",
         "properties": {
           "computed_fee_eth": {
             "anyOf": [

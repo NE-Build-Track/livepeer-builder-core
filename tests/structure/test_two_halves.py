@@ -200,6 +200,7 @@ NOT_PAYMENTS = {
     "CostSnapshot",
     "AllocationCostSnapshot",
     "PendingCostSnapshot",
+    "PurgedFeesSnapshot",
     "StoreMaintenance",
     "EventFeed",
     "EventRepo",

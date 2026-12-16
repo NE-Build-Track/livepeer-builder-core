@@ -185,11 +185,11 @@ class SqlStore(
         async with self.engine.connect() as conn:
             return int((await conn.execute(select(func.count()).select_from(t.usage_set_aside))).scalar_one())
 
-    async def match_sessions(self, rows: Sequence[UsageRow]) -> set[UUID]:
+    async def match_sessions(self, rows: Sequence[UsageRow], *, now: datetime | None = None) -> set[UUID]:
         """Resolve session-log entries on (allocation, manifest). Returns jobs to recompute, and bumps their
         evidence versions in the same transaction."""
         async with self.engine.begin() as conn:
-            changed = await match_payment_sessions(conn, rows)
+            changed = await match_payment_sessions(conn, rows, now)
             await bump_evidence(conn, (str(job_id) for job_id in changed))
             return changed
 

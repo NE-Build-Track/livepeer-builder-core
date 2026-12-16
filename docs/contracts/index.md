@@ -20,6 +20,20 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to books that balance after a purge (ISS-35)
+
+Only a deployment with a retention setting on sees a difference
+([persistence.md](persistence.md#what-a-purge-keeps-of-the-books)).
+
+| What | Before | Now |
+| --- | --- | --- |
+| Schema | Revision 0024 | 0025: `lpb_purged_fees`, `lpb_purged_usage` and `lpb_purged_keys` |
+| `Reconciliation` | A purged job's fees read `unattributed`, and were counted nowhere once its usage rows were purged | Also `purged`, part of the sum `balanced` checks. A reader that adds up the classes itself adds it too |
+| `LPB_RETENTION_USAGE_DAYS` | Deleted every usage row past the cutoff | Leaves the rows a kept job's cost needs, so more rows stay when jobs are kept longer than usage, or for ever. Their cost is never computed again from fewer rows |
+| An `ambiguous` key after a purge | Became `matched` when one session and one entry were left, whoever they were | Stays `ambiguous`. So does any key still `ambiguous` a day after its attempt |
+| `CostRepo.match_sessions` (a supplied store) | `(rows)` | Also `now`, a keyword the engine always passes |
+| A supplied store | | Optional `PurgedFeesSnapshot.purged_fees(allocation_id)` on its cost snapshot (`purged` is `null` without it) |
+
 ## Upgrading to the events feed (ISS-46)
 
 The engine now records every change to a job, its usage and its final cost, and serves them:

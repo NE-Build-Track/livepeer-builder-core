@@ -358,4 +358,30 @@ event_floor = Table(
     Column("floor", BigInteger, nullable=False),  # the highest sequence deleted; 0: none was
 )
 
+# -- 0025: what retention removed from the books (ISS-35, D79) ---------------------------------------------
+# Written by a purge, in the transaction of each chunk it deletes (store/purged.py). Never purged.
+
+# The running total of the fees of deleted usage rows, for each allocation.
+purged_fees = Table(
+    "lpb_purged_fees",
+    metadata,
+    Column("allocation_id", String(ID), primary_key=True),
+    Column("fee_eth", String(AMOUNT), nullable=False),
+    Column("fee_usd", String(AMOUNT), nullable=True),  # null once any of them had no USD price
+    Column("row_count", BigInteger, nullable=False),
+)
+# The provider's id of each deleted usage row: one that is cached again is in the total already.
+purged_usage = Table("lpb_purged_usage", metadata, Column("id", String(ID), primary_key=True))
+# Each key that lost a ledger row or a log entry: what is left of it can no longer be told apart, so it is
+# never matched again. ``payment_session_id`` is the provider's session of a purged job's matched entry: its
+# rows, still cached or still to come, are that job's fees.
+purged_keys = Table(
+    "lpb_purged_keys",
+    metadata,
+    Column("allocation_id", String(ID), primary_key=True),
+    Column("manifest_id", String(ID), primary_key=True),
+    Column("payment_session_id", String(ID), nullable=True),
+)
+Index("lpb_purged_keys_session", purged_keys.c.payment_session_id)
+
 VERSION_TABLE = "lpb_alembic_version"

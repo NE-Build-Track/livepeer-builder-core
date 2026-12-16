@@ -1292,7 +1292,13 @@ entry shares the key, the entry is `ambiguous` and those rows stay `unattributed
 signed session makes the attempt `uncertain` once nothing on that attempt is still waiting for
 usage; a sibling session that already matched keeps its fee on the attempt.
 Reconciliation still balances. A later sync can turn a `matched` entry into `ambiguous`, and every
-sync checks `ambiguous` keys again: when the signer refuses one of the entries, the one left matches.
+sync checks `ambiguous` keys again for a day after their attempt: when the signer refuses one of the
+entries, the one left matches.
+
+**What a purge leaves over is never a match (ISS-35, D79).** One session and one entry prove a match only
+while nothing was taken away. Once retention deleted a usage row or a log entry of a key, every entry left
+on it, and any that comes later, is `ambiguous`. After its day an `ambiguous` entry stays so for good, which
+also covers what an earlier release purged without a record of it.
 
 `manifest_id` is the lookup, not the cost key. The 7 October run showed a client can put any string
 there ([evidence](../references/evidence/2026-10-07-arbitrum-run.md)). A manifest on another
@@ -1427,7 +1433,7 @@ delivered, while its allocation was debited for both (D52). Both are final once 
 `observed` or `corrected`.
 
 **Reconciliation:** provider `spent` = `delivered` + `failed_after_payment` + `uncertain` +
-`pending` (fees matched to jobs still running) + `unattributed`. `GET /v1/costs/reconciliation?tenant_id=...` returns each class and `balanced`; the tenant is required (#163 review). Each
+`pending` (fees matched to jobs still running) + `unattributed` + `purged`. `GET /v1/costs/reconciliation?tenant_id=...` returns each class and `balanced`; the tenant is required (#163 review). Each
 actor has its own allocation, so it balances exactly per user.
 
 **One allocation at a time (#115, C9).** The provider reports `spent` per allocation, and an actor
@@ -1435,6 +1441,13 @@ revoked and allotted again has a new one. The engine side therefore counts only 
 reconciled allocation paid (each attempt records its allocation when it starts), plus the unattributed
 rows on that allocation. Before, it counted every job the actor ever ran against the current
 allocation, so after a second allotment reconciliation never balanced again.
+
+**`purged`** is what [retention](persistence.md#what-a-purge-keeps-of-the-books) removed from the books
+(ISS-35): the fees of purged jobs, whether their usage rows are still cached or not, and of rows that
+matched no job and were deleted by age. The engine no longer says what they were for, and the provider
+still counts them as spent, so reconciliation balances after any purge. It is zero until a retention
+setting removes something, and `null` when a supplied store cannot say. Before, a purged job's fees read
+`unattributed`, and once its rows were purged too they were counted nowhere.
 
 - **The default** is the actor's current allocation (`allocation_id` in the answer).
 - **An earlier allocation** is reconciled by naming it: `costs.reconcile(admin, tenant_id,

@@ -259,7 +259,8 @@ class PendingTooLong(Contract):
 
 
 class Reconciliation(Contract):
-    """Batteries spent = delivered + failed_after_payment + uncertain + unattributed (per allocation)."""
+    """Batteries spent = delivered + failed_after_payment + uncertain + pending + unattributed + purged (per
+    allocation)."""
 
     tenant_id: str
     actor_id: str | None
@@ -270,6 +271,10 @@ class Reconciliation(Contract):
     provider_spent: Money | None
     by_class: dict[CostClass, Fees]
     unattributed: Fees
+    # The fees of purged jobs, and of unattributed usage rows a purge deleted (ISS-35, D79): the engine
+    # no longer says what they were for. Zero until a retention setting removes something. ``None`` when a
+    # supplied store's snapshot cannot read it: unknown, and then not in the sum.
+    purged: Fees | None = None
     balanced: bool | None  # None when the provider figure is unavailable
     # The reconciled allocation's ended jobs whose cost has stayed pending past LPB_COST_PENDING_ALERT_S
     # (ISS-28, D71 Q4): those whose waiting payment session is on an attempt it paid, read in the same

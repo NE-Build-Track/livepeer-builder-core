@@ -2,22 +2,30 @@
 
 A key is (allocation_id, manifest_id). One Batteries payment session and one log entry match.
 Anything else is ambiguous: the entries keep no payment_session_id, and the rows stay unattributed.
-Every sync checks unmatched and ambiguous keys again, since a refusal (D54) can leave one entry.
+Every sync checks unmatched keys again, and ambiguous ones for a day after their attempt, since a refusal
+(D54) can leave one entry.
+
+**A purge never makes a match (ISS-35, D79).** Counting one session and one entry proves something only
+while nothing was taken away. A key that lost a ledger row or a log entry to retention
+(``lpb_purged_keys``) is ambiguous from then on, and so is one that was ambiguous when its day ended: what
+an earlier release purged left no record, and by then no refusal is still to come.
 """
 
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import and_, case, false, func, or_, select, update
+from sqlalchemy import and_, case, exists, false, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
 from livepeer_builder.contracts import UsageRow
 from livepeer_builder.store import schema as t
+from livepeer_builder.store.purged import key_was_purged
 from livepeer_builder.store.rows import chunks
 
 ENDED = ("succeeded", "failed", "uncertain")  # a job in one of these states can no longer pay
+AMBIGUOUS_WINDOW = timedelta(days=1)  # how long after its attempt an ambiguous key may still become a match
 
 
 def projection_current() -> ColumnElement[bool]:
@@ -101,8 +109,46 @@ def jobs_not_covered() -> ColumnElement[bool]:
     return or_(t.jobs.c.state.not_in(ENDED), projection_out_of_date())
 
 
-async def match_payment_sessions(conn: AsyncConnection, rows: Sequence[UsageRow]) -> set[UUID]:
-    """Returns every job whose match changed, or that received a new row on a matched session."""
+def settled(now: datetime | None) -> ColumnElement[bool]:
+    """The entry is ambiguous for good: its attempt ended more than the window before ``now``. One a crash
+    left open ended with its job."""
+    if now is None:
+        return false()
+    ended = func.coalesce(t.attempts.c.ended_at, t.jobs.c.completed_at)
+    past = func.coalesce(ended < now - AMBIGUOUS_WINDOW, false())  # null: it has not ended
+    return and_(t.payment_sessions.c.match_status == "ambiguous", past)
+
+
+async def keys_were_purged(conn: AsyncConnection, keys: Sequence[tuple[str, str]]) -> None:
+    """A purge took a ledger row or a log entry of each of these (allocation, manifest) keys: every entry that
+    is left on one is ambiguous. One that was matched is too. A key loses something while it has a match
+    only when no cost sync looked at it between, and a sync would have found more than one of either."""
+    manifests: dict[str, list[str]] = {}
+    for allocation_id, manifest_id in keys:
+        manifests.setdefault(allocation_id, []).append(manifest_id)
+    entry, attempt = t.payment_sessions.c, t.attempts.c
+    for allocation_id, mine in manifests.items():
+        paid_by = exists().where(
+            attempt.job_id == entry.job_id,
+            attempt.number == entry.attempt_number,
+            attempt.allocation_id == allocation_id,
+        )
+        for chunk in chunks(mine):
+            left = update(t.payment_sessions).where(
+                entry.manifest_id.in_(chunk),
+                entry.match_status != "ambiguous",
+                entry.payment_state != "unpaid",
+                paid_by,
+            )
+            given_up = left.values(match_status="ambiguous", payment_session_id=None).returning(entry.job_id)
+            await bump_evidence(conn, list((await conn.execute(given_up)).scalars()))
+
+
+async def match_payment_sessions(
+    conn: AsyncConnection, rows: Sequence[UsageRow], now: datetime | None = None
+) -> set[UUID]:
+    """Returns every job whose match changed, or that received a new row on a matched session. Without
+    ``now`` an ambiguous key is looked at again whatever its age."""
     keys = {
         (row.allocation_id, row.manifest_id)
         for row in rows
@@ -117,18 +163,20 @@ async def match_payment_sessions(conn: AsyncConnection, rows: Sequence[UsageRow]
                 t.attempts.c.number == t.payment_sessions.c.attempt_number,
             ),
         )
+        .join(t.jobs, t.jobs.c.id == t.attempts.c.job_id)
         .where(
             # ambiguous too: a refusal can leave one entry for its key, and no new usage may come (D54)
             t.payment_sessions.c.match_status.in_(("unmatched", "ambiguous")),
             t.payment_sessions.c.payment_state != "unpaid",  # a refused manifest is never matched (D54)
             t.attempts.c.allocation_id.is_not(None),
+            ~settled(now),
         )
         .distinct()
     )
     keys.update((allocation, manifest) for allocation, manifest in pending if allocation and manifest)
     changed: set[UUID] = set()
     for allocation_id, manifest_id in sorted(keys):  # one lock order for every sync
-        changed.update(await _match_key(conn, allocation_id, manifest_id))
+        changed.update(await _match_key(conn, allocation_id, manifest_id, now))
     touched = [row.payment_session_id for row in rows if row.status == "applied" and row.payment_session_id]
     for chunk in chunks(touched):
         found = await conn.execute(
@@ -141,7 +189,9 @@ async def match_payment_sessions(conn: AsyncConnection, rows: Sequence[UsageRow]
     return changed
 
 
-async def _match_key(conn: AsyncConnection, allocation_id: str, manifest_id: str) -> set[UUID]:
+async def _match_key(
+    conn: AsyncConnection, allocation_id: str, manifest_id: str, now: datetime | None
+) -> set[UUID]:
     """An empty Batteries set leaves the log entries as they are. An ``unpaid`` manifest takes no part,
     and a unique match confirms an ``unknown`` one as ``paid``: usage proves the signer charged (D54)."""
     found = await conn.execute(
@@ -155,8 +205,6 @@ async def _match_key(conn: AsyncConnection, allocation_id: str, manifest_id: str
         .distinct()
     )
     session_ids = list(found.scalars())
-    if not session_ids:
-        return set()
     entries = (
         (
             await conn.execute(
@@ -167,6 +215,7 @@ async def _match_key(conn: AsyncConnection, allocation_id: str, manifest_id: str
                     t.payment_sessions.c.match_status,
                     t.payment_sessions.c.payment_session_id,
                     t.payment_sessions.c.payment_state,
+                    settled(now).label("settled"),
                 )
                 .join(
                     t.attempts,
@@ -175,6 +224,7 @@ async def _match_key(conn: AsyncConnection, allocation_id: str, manifest_id: str
                         t.attempts.c.number == t.payment_sessions.c.attempt_number,
                     ),
                 )
+                .join(t.jobs, t.jobs.c.id == t.attempts.c.job_id)
                 .where(
                     t.attempts.c.allocation_id == allocation_id,
                     t.payment_sessions.c.manifest_id == manifest_id,
@@ -185,7 +235,12 @@ async def _match_key(conn: AsyncConnection, allocation_id: str, manifest_id: str
         .mappings()
         .all()
     )
-    if len(session_ids) == 1 and len(entries) == 1:
+    # Last of the three reads: one that saw what a purge left also sees the record the purge made of it.
+    purged = bool(entries) and await key_was_purged(conn, allocation_id, manifest_id)
+    if not session_ids and not purged:
+        return set()
+    whole = not purged and not any(entry["settled"] for entry in entries)
+    if whole and len(session_ids) == 1 and len(entries) == 1:
         status, session_id = "matched", session_ids[0]
     else:
         status, session_id = "ambiguous", None

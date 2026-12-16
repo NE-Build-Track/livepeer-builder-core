@@ -21,7 +21,6 @@ import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator
-from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
@@ -30,7 +29,7 @@ from typing import Any
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from livepeer_builder import BuilderEngine, EngineSupply
@@ -45,11 +44,11 @@ from livepeer_builder.contracts import (
 )
 from livepeer_builder.contracts.costs import USAGE_ROW_LIMITS, storable_fee, unstorable_field
 from livepeer_builder.services.cost_classes import classify
-from livepeer_builder.store import SqlStore, create_engine, current_revision, head_revision, purge, upgrade
+from livepeer_builder.store import SqlStore, create_engine, current_revision, head_revision, upgrade
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import MIGRATIONS_DIR, downgrade
 from livepeer_builder.testing import FakeUsageSource, FixedClock, make_engine
-from tests.store.conftest import before_the_event_log, make_attempt, make_job
+from tests.store.conftest import before_purges_were_recorded, before_the_event_log, make_attempt, make_job
 from tests.store.test_domain_language_names import interrupted
 
 ALLOCATION = "alloc_1"  # the first allocation the fake provider allots
@@ -136,7 +135,8 @@ async def as_the_earlier_release_left_it(engine: AsyncEngine, clock: FixedClock)
     job, ordinary = await paid_job(sql, clock, "m-1"), await paid_job(sql, clock, "m-2")
     first = [ON_THE_JOB[0], *ORDINARY, NO_CHARGE]
     await sql.apply_usage(first, SyncCheckpoint(resume_cursor=None))  # the sync reads its page again
-    assert await sql.match_sessions(first) == {job.id, ordinary.id}
+    with before_purges_were_recorded():
+        assert await sql.match_sessions(first) == {job.id, ordinary.id}
     await project(sql, job, clock)  # one such fee is a number: the projection was stored
     await project(sql, ordinary, clock)
     await sql.apply_usage([ON_THE_JOB[1], *UNCLAIMED], SyncCheckpoint(resume_cursor=None))
@@ -216,7 +216,7 @@ async def test_each_such_row_is_set_aside_once_and_an_ordinary_row_and_its_proje
     with caplog.at_level(logging.WARNING):
         await upgrade(database)
 
-    assert await current_revision(database) == head_revision() == "0024"
+    assert await current_revision(database) == head_revision() == "0025"
     assert await table(database, t.usage_rows) == [row for row in before if row[0] in ("u3", "u7")]
     assert await set_aside(database) == REFUSED  # one record each, the replayed one included
     kept_record = await table(database, t.usage_set_aside, t.usage_set_aside.c.id, t.usage_set_aside.c.set_aside_at)  # fmt: skip
@@ -334,7 +334,8 @@ async def projected_from(sql: SqlStore, clock: FixedClock, n: int, *fees: str) -
     job = await paid_job(sql, clock, f"m-{n}")
     rows = [usage_row(f"p{n}-{i}", f"ps-{n}", fee, manifest_id=f"m-{n}") for i, fee in enumerate(fees)]
     await sql.apply_usage(rows, SyncCheckpoint(resume_cursor=None))
-    assert await sql.match_sessions(rows) == {job.id}
+    with before_purges_were_recorded():
+        assert await sql.match_sessions(rows) == {job.id}
     await project(sql, job, clock)
     return job
 
@@ -366,8 +367,8 @@ async def after_retention_took_the_usage_rows(engine: AsyncEngine, clock: FixedC
         for name, values in rewritten.items():
             mine = t.cost_projections.c.job_id == str(jobs[name].id)
             await conn.execute(update(t.cost_projections).where(mine).values(values))
-    report = await purge(engine, clock.now() + timedelta(days=1), None, 0)
-    assert report.usage_rows_deleted == 5 and await table(engine, t.usage_rows) == []
+    async with engine.begin() as conn:  # that release's purge: a kept job's rows too (ISS-35, R4)
+        assert (await conn.execute(delete(t.usage_rows))).rowcount == 5
     return jobs
 
 
@@ -500,7 +501,7 @@ def test_lpb_migrate_prints_the_content_of_each_row_it_removes(tmp_path: Path) -
     done = subprocess.run(  # noqa: S603 - this interpreter, a module of this repository
         command, env=os.environ | {"LPB_DATABASE_URL": url}, capture_output=True, text=True, check=True
     )
-    assert json.loads(done.stdout) == {"revision": "0024"}
+    assert json.loads(done.stdout) == {"revision": "0025"}
     printed = [line.split(": ", 2)[2] for line in done.stderr.splitlines() if "set aside and deleted" in line]
     assert [json.loads(content)["id"] for content in printed] == ["u1", "u2"]
     assert json.loads(printed[0]) | {"synced_at": None} == {

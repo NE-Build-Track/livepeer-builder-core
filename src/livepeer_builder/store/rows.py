@@ -62,12 +62,17 @@ def chunks(values: list[str], size: int = CHUNK) -> Iterable[list[str]]:
         yield values[start : start + size]
 
 
+def dialect_insert(conn: AsyncConnection, table: Table) -> Any:
+    """An insert in the connection's dialect, which both give ``ON CONFLICT``."""
+    return postgresql.insert(table) if conn.dialect.name == "postgresql" else sqlite.insert(table)
+
+
 def insert_once(conn: AsyncConnection, table: Table) -> Any:
     """An insert that leaves a row with the same primary key as it is (``ON CONFLICT DO NOTHING``), in
     the connection's dialect. Its ``rowcount`` is 0 for a row another transaction stored first, where a
     plain insert fails on the key: two writers that both looked and saw no row."""
-    build = postgresql.insert if conn.dialect.name == "postgresql" else sqlite.insert
-    return build(table).on_conflict_do_nothing(index_elements=list(table.primary_key.columns))
+    write = dialect_insert(conn, table)
+    return write.on_conflict_do_nothing(index_elements=list(table.primary_key.columns))
 
 
 async def load_jobs(conn: AsyncConnection, rows: Sequence[Any]) -> list[Job]:

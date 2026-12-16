@@ -103,6 +103,7 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "CostSnapshot": (SqlCostSnapshot,),
     "AllocationCostSnapshot": (SqlCostSnapshot,),
     "PendingCostSnapshot": (SqlCostSnapshot,),
+    "PurgedFeesSnapshot": (SqlCostSnapshot,),
     "Clock": (SystemClock,),
     "EventFeed": (StoreEventFeed, ReservedEventFeed),
     "SessionManager": (ReservedSessions,),

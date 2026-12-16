@@ -18,6 +18,7 @@ from livepeer_builder.contracts import (
     ActorContext,
     Attempt,
     Failure,
+    Fees,
     Job,
     JobCost,
     JobRequest,
@@ -358,7 +359,12 @@ class CostRepo(Protocol):
 
     async def apply_usage(self, rows: Sequence[UsageRow], checkpoint: SyncCheckpoint) -> list[UsageRow]: ...
 
-    async def match_sessions(self, rows: Sequence[UsageRow]) -> set[UUID]: ...
+    async def match_sessions(self, rows: Sequence[UsageRow], *, now: datetime | None = None) -> set[UUID]:
+        """Resolve session-log entries against the cached usage. Returns the jobs whose match changed, and
+        those ``rows`` added a charge to. One entry and one provider session for a key match; a key that is
+        ambiguous becomes a match only within a day of its attempt, as of ``now``, and never once a purge
+        deleted a row or an entry of it (ISS-35, D79): what a purge leaves over proves nothing."""
+        ...
 
     async def jobs_for_projection(self, job_ids: Sequence[UUID]) -> list[Job]: ...
 
@@ -435,6 +441,18 @@ class AllocationCostSnapshot(CostSnapshot, Protocol):
     async def attempt_allocations(self, tenant_id: str, actor_id: str | None) -> dict[tuple[UUID, int], str]:
         """(job id, attempt number) -> allocation, for each attempt of the actor's jobs (or, with no actor,
         the tenant's) that records one."""
+        ...
+
+
+@runtime_checkable
+class PurgedFeesSnapshot(CostSnapshot, Protocol):
+    """Optional for a cost snapshot: the fees retention removed from the books (ISS-35, D79). The packaged
+    SQL store has it. Without it a reconciliation's ``purged`` is ``null``, and an allocation whose jobs
+    and rows the store purged no longer balances."""
+
+    async def purged_fees(self, allocation_id: str) -> Fees:
+        """The allocation's fees of jobs a purge deleted and of usage rows a purge deleted, each row
+        counted once, and none of them in ``unattributed_usage``."""
         ...
 
 

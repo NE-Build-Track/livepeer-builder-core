@@ -16,11 +16,12 @@ from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import exists, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlalchemy.pool import StaticPool
 
-from livepeer_builder.contracts import Job, JobCost, UsageRow
+from livepeer_builder.contracts import Fees, Job, JobCost, UsageRow
+from livepeer_builder.store import purged
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.matching import in_window, jobs_not_covered, projection_current
 from livepeer_builder.store.paging import after_job, newest_first
@@ -129,6 +130,9 @@ class SqlCostSnapshot:
     async def unattributed_usage(self, allocation_id: str) -> list[UsageRow]:
         return await unattributed_usage(self._conn, allocation_id)
 
+    async def purged_fees(self, allocation_id: str) -> Fees:
+        return await purged.purged_fees(self._conn, allocation_id)
+
 
 async def get_projection(conn: AsyncConnection, job_id: UUID, *, fresh: bool = False) -> JobCost | None:
     """The stored projection. ``fresh`` leaves out one computed from older evidence than the job's."""
@@ -150,11 +154,12 @@ async def usage_for_payment_sessions(
 
 
 async def unattributed_usage(conn: AsyncConnection, allocation_id: str) -> list[UsageRow]:
-    attributed = exists().where(
-        t.payment_sessions.c.payment_session_id == t.usage_rows.c.payment_session_id,
-        t.payment_sessions.c.match_status == "matched",
-    )
+    """Applied rows no job claims, kept or purged (``store/purged.py`` says where each row is counted)."""
     query = select(t.usage_rows).where(
-        t.usage_rows.c.allocation_id == allocation_id, t.usage_rows.c.status == "applied", ~attributed
+        t.usage_rows.c.allocation_id == allocation_id,
+        t.usage_rows.c.status == "applied",
+        ~purged.attributed(),
+        ~purged.counted(),
+        ~purged.of_purged_job(),
     )
     return [usage_row(row) for row in (await conn.execute(query)).mappings()]

@@ -48,7 +48,7 @@ The engine now records every change to a job, its usage and its final cost, and 
 | `events` on the facade | On `WorkApi` alone | On `ActorApi`, so the `FakeEngine` has it; `FakeEngine.record_cost` writes a cost and its event |
 | A supplied `EventFeed` | `after(actor, cursor, limit)` | Is also passed `epoch` (or `None`), as a fourth argument |
 | `EventRepo` (optional for a supplied store) | | `events_after`, `purge_events` and `new_epoch`. Without it the feed answers 501, as before ([persistence.md](persistence.md)) |
-| Settings | | `LPB_RETENTION_EVENTS_DAYS`; unset keeps every event |
+| Settings | | `LPB_RETENTION_EVENTS_DAYS`; unset keeps events as long as jobs (`LPB_RETENTION_JOBS_DAYS`), and for ever when that is unset too |
 | `lpb purge`, `BuilderEngine.purge()` | `jobs_deleted`, `usage_rows_deleted`, `results_deleted` | and `events_deleted` |
 | `lpb restore` | | Also gives the restored log a new epoch, so readers resync. After `pg_restore`, run the new `lpb events new-epoch` |
 | Schema | Revision 0023 | 0024: `lpb_events`, `lpb_event_log`, `lpb_event_floor` and `lpb_cost_projections.revision` ([persistence.md](persistence.md#migrations)) |

@@ -210,7 +210,6 @@ The docs at the release candidate tag pass the same checks.
 | --- | --- |
 | Console | `m3-journey.md` becomes the reference-app instructions (after ISS-34), linked by tag. It drops the ChatLPT secrets dependency for an outside reader |
 | ChatLPT, inference-gateway | Their READMEs link builder-core's guides at the tag they pin |
-| Enterprise desk | None |
 
 ## Alternatives considered
 

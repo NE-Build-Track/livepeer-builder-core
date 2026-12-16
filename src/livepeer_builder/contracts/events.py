@@ -11,7 +11,9 @@ EventType = Literal["job.created", "job.finished", "usage.reported", "cost.obser
 
 class EngineEvent(Contract):
     sequence: int  # the cursor; strictly increasing
-    id: str  # stable; consumers drop duplicates on it
+    # Stable, and unique within one epoch: consumers drop duplicates on it, and forget the ids they hold when
+    # they resync, because a restored database issues the same ids again.
+    id: str
     type: EventType
     schema_version: int
     occurred_at: datetime

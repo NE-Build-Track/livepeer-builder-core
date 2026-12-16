@@ -33,7 +33,8 @@ class EventRepo(Protocol):
 
     async def purge_events(self, before: datetime) -> int:
         """Delete the oldest part of the log, up to the last event from before ``before``, and raise the floor
-        to it. Returns how many went. Asked for only when ``LPB_RETENTION_EVENTS_DAYS`` is set."""
+        to it. Returns how many went. Asked for only when ``LPB_RETENTION_EVENTS_DAYS`` or
+        ``LPB_RETENTION_JOBS_DAYS`` is set."""
         ...
 
     async def new_epoch(self) -> str:

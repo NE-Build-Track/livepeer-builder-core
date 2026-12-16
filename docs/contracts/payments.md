@@ -1449,11 +1449,14 @@ rows on that allocation. Before, it counted every job the actor ever ran against
 allocation, so after a second allotment reconciliation never balanced again.
 
 **`purged`** is what [retention](persistence.md#what-a-purge-keeps-of-the-books) removed from the books
-(ISS-35): the fees of purged jobs, whether their usage rows are still cached or not, and of rows that
-matched no job and were deleted by age. The engine no longer says what they were for, and the provider
-still counts them as spent, so reconciliation balances after any purge. It is zero until a retention
-setting removes something, and `null` when a supplied store cannot say. Before, a purged job's fees read
-`unattributed`, and once its rows were purged too they were counted nowhere.
+(ISS-35): the fees of usage rows it deleted, and of purged jobs whose rows are still cached. A purged job's
+cached rows count there only when one of its log entries was matched with their provider session when the
+job was purged, since only then does the engine know whose they are. The rows of a job purged before any
+sync matched them (one whose key was `ambiguous`, or whose usage had not arrived) read `unattributed`
+until usage retention deletes them, and then they are in `purged` too. The engine no longer says what
+they were for, and the provider still counts them as spent, so reconciliation balances after any purge. It
+is zero until a retention setting removes something, and `null` when a supplied store cannot say. Before,
+a purged job's fees read `unattributed`, and once its rows were purged too they were counted nowhere.
 
 - **The default** is the actor's current allocation (`allocation_id` in the answer).
 - **An earlier allocation** is reconciled by naming it: `costs.reconcile(admin, tenant_id,

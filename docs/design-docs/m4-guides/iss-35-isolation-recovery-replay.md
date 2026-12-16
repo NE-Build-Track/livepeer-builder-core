@@ -163,7 +163,8 @@ network (`tests/unit/livepeer_net.py`) for signer behavior. Never mock the store
 
 Marked on 15 December 2026: what holds each line is in
 [m4-traceability.md](../../product-specs/m4-traceability.md), and the observed runs are still to do. Three
-lines are met in other words than these: a purged job's fees read `purged` and not `unattributed` (R2), an
+lines are met in other words than these: a purged job's fees read `purged` and not `unattributed` (R2) once
+they were matched with it, or once their rows are purged too, an
 open session that paid ends `uncertain` and only a free one `failed`, and the sweep is three tables and not
 one ([plan](../../exec-plans/active/iss-35-replay.md#decision-log)).
 

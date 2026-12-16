@@ -44,6 +44,9 @@ of every other's reach, on every surface.
 - [x] **15 December 2026, isolation.** `tests/unit/test_isolation_sweep.py` adds what the existing sweeps
   left out: the sessions, the facade, the MCP tools, the lists, and dead credentials under each `LPB_AUTH`.
 - [x] **15 December 2026, the evidence collector.** `scripts/collect_evidence.py` (ISS-36) counts `purged`.
+- [x] **16 December 2026, the independent review's six findings.** Each code defect failed first in a test, on
+  SQLite and PostgreSQL where the store is concerned, and each rule a test names was removed in turn to see
+  that test fail. Decisions below.
 - [ ] **Observed runs.** [Four, with exact steps](../../product-specs/m4-traceability.md#observed-runs-still-to-do),
   about $0.06 to $0.12 in all. Record them in `docs/references/evidence/`.
 - [ ] **Close-out.** Mike's review; the evidence linked here and from the ticket; this plan moved to
@@ -61,7 +64,9 @@ Marked **for Mike** where the locked answers left a choice.
   row that arrives late with an old date.
 - **15 December 2026, one figure, `purged` (for Mike).** The locked name is "fees of purged jobs". The total also
   takes the fees of unattributed rows deleted by age, which the books need as much, so the field is `purged`
-  and its description says both. A purged job's fees are in it at once, while its rows are still cached.
+  and its description says both. A purged job's fees are in it at once, while its rows are still cached,
+  when one of its entries was matched; one purged before any match has its rows `unattributed` until usage
+  retention deletes them (corrected on 16 December).
 - **15 December 2026, the window is a day (for Mike).** An `ambiguous` key may still become a match for a day
   after its attempt ended. The answer said a window and no length. The one thing that resolves a key is the
   signer's refusal, which comes within the attempt, and a day is the shortest retention the settings take.
@@ -150,3 +155,16 @@ Marked **for Mike** where the locked answers left a choice.
   before any other lock, and one waiting for it holds nothing. Cost sync's page write bumps jobs before it
   puts a matched entry back to waiting, but a writer never locks a matched entry: a match makes it `paid`,
   and a writer only changes an entry that is not.
+- **16 December 2026, what each retention test pins (review finding 5).** A test that names a rule fails
+  when that rule alone is taken out. The R1 tests purge inside the day of the entry that is left, where only
+  the record of the purge says the key is ambiguous; the day itself has tests of its own, its edge included;
+  and the test of two purges at once runs them again after a sync cached every purged row again. Two tests
+  rest on a seam as well as on their rule: the race test hooks the sync's read of `lpb_purged_keys`, and
+  the chunk tests of the purge hook its first write, which is now the books lock. Each fails loudly if its
+  seam goes.
+- **16 December 2026, the documents the review corrected (finding 6).** The traceability page now cites the
+  disconnect checks that "restart and disconnect" rests on; says that the property test's refusal comes at
+  the attempt's own time, after a sync saw both entries, and that a refusal later in the day is tested
+  apart; and says what the check changes. `payments.md` no longer says that `purged` holds every purged
+  job's fees: a job purged before any of its entries matched has its cached rows `unattributed` until
+  usage retention takes them.

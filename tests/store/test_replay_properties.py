@@ -64,7 +64,8 @@ class Sync:
 
 @dataclass(frozen=True)
 class Refusal:
-    """The signer answers late that it refused one manifest. Cost sync runs within the day."""
+    """The signer's refusal of one manifest is recorded after a sync has seen the key, at the attempt's own
+    time, and a sync follows. A refusal later in the day is in ``test_retention_window.py``."""
 
 
 @dataclass(frozen=True)

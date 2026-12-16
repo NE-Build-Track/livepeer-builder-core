@@ -13,8 +13,10 @@ tables keep what reconciliation and matching need of them (``store/purged.py``):
 - ``lpb_purged_keys``: each (allocation, manifest) that lost a ledger row or a log entry to a purge, which
   is never matched again, and the provider's session when it was a purged job's.
 
-Nothing is filled in: what an earlier release purged left no trace, so an allocation it unbalanced stays
-so. A downgrade drops the three tables, and the fees they hold are then counted nowhere, as they were
+**The sync cursor is cleared, so the next cost sync reads the provider's ledger once from its first page.** An
+earlier release deleted usage rows and kept no record of them. They are cached again: a kept job has all of
+its rows, and the fees of a purged one are counted again, as unattributed. No stored cost is deleted. A
+downgrade drops the three tables, and the fees they hold are then counted nowhere, as they were
 at 0024.
 """
 
@@ -45,6 +47,7 @@ def upgrade() -> None:
         sa.Column("payment_session_id", sa.String(200), nullable=True),
     )
     op.create_index("lpb_purged_keys_session", "lpb_purged_keys", ["payment_session_id"])
+    op.execute("UPDATE lpb_cost_cursor SET resume_cursor = NULL")
 
 
 def downgrade() -> None:

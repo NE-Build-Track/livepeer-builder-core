@@ -71,13 +71,15 @@ async def verify_books(database_url: str, source: UsageSource, clock: Clock) -> 
             await _sync(rebuilt, whole, clock)
             newer = await _sync(stored, _Listed(source, whole.listed), clock)
             differences = await replay.compare(stored.engine, rebuilt.engine)
+            # the engine's own record of a row first; only the rebuild meets one that is behind the cursor
+            aside = {row.id: row for side in (rebuilt, stored) for row in await replay.set_aside(side.engine)}
             return CostVerification(
                 ok=not differences,
                 jobs=await replay.count(rebuilt.engine, t.cost_projections),
                 usage_rows=await replay.count(rebuilt.engine, t.usage_rows),
                 rows_not_synced=newer,
                 differences=tuple(differences),
-                set_aside=tuple(await replay.set_aside(stored.engine)),
+                set_aside=tuple(sorted(aside.values(), key=lambda row: (row.set_aside_at, row.id))),
             )
 
 

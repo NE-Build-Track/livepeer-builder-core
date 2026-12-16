@@ -33,7 +33,7 @@ Apart from the set-aside rows, only a deployment with a retention setting on see
 
 | What | Before | Now |
 | --- | --- | --- |
-| Schema | Revision 0024 | 0025: `lpb_purged_fees`, `lpb_purged_usage` and `lpb_purged_keys`. 0026: `lpb_usage_set_aside.content` |
+| Schema | Revision 0024 | 0025: `lpb_purged_fees`, `lpb_purged_usage` and `lpb_purged_keys`, and the first cost sync reads the provider's whole ledger once, which brings back what an earlier release's purge left out of the books. 0026: `lpb_usage_set_aside.content` |
 | A usage row cost sync set aside | Its content was in one log line only | Also in its record, up to 2000 characters, written in the same transaction (every deployment) |
 | `Reconciliation` | A purged job's fees read `unattributed`, and were counted nowhere once its usage rows were purged | Also `purged`, part of the sum `balanced` checks. A reader that adds up the classes itself adds it too |
 | `LPB_RETENTION_USAGE_DAYS` | Deleted every usage row past the cutoff | Leaves the rows a kept job's cost needs, so more rows stay when jobs are kept longer than usage, or for ever. Their cost is never computed again from fewer rows |

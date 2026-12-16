@@ -25,6 +25,7 @@ Left out of the comparison, because they say how a cost came about and not what 
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -236,10 +237,17 @@ async def _unclaimed(conn: AsyncConnection, *also: ColumnElement[bool]) -> dict[
 
 
 def _fees(fees: Fees) -> Row:
-    """As text, in one form for one amount: ``1.50`` is ``1.5``, and ``1E-18`` is written out."""
     usd = fees.fee_usd
     return {
-        "fee_eth": f"{fees.fee_eth.normalize():f}",
-        "fee_usd": None if usd is None else f"{usd.normalize():f}",
+        "fee_eth": _amount(fees.fee_eth),
+        "fee_usd": None if usd is None else _amount(usd),
         "row_count": fees.row_count,
     }
+
+
+def _amount(amount: Decimal) -> str:
+    """As text, every digit of it, in one form: ``1.50`` is ``1.5``, and ``1E-18`` is written out.
+    ``Decimal.normalize`` would round it to 28 digits first (#298 review)."""
+    text = f"{amount:f}"
+    text = text.rstrip("0").rstrip(".") if "." in text else text
+    return "0" if text == "-0" else text

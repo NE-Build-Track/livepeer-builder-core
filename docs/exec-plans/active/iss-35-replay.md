@@ -87,6 +87,9 @@ Marked **for Mike** where the locked answers left a choice.
 - **15 December 2026, what an earlier release purged.** A kept job whose rows that release deleted still has its
   stored cost. The purge of the job counts that cost, or the books of every such deployment would stop
   balancing as those jobs age out. Charges whose job and rows are both gone already cannot be brought back.
+  **Replaced on 16 December (#298 review):** when the provider refused the cursor, the rows came back and were
+  counted beside that cost. Migration 0025 clears the cursor instead, so the ledger is read again once. Every
+  row is back, also those of jobs that are gone, and no purge has to guess.
 - **15 December 2026, the check copies tables and not the file (for Mike).** The guide says to copy the database
   with the backup API. `lpb costs verify` copies the tables that decide a cost into SQLite files of its own.
   No payment key or stored result leaves the database, and it works on PostgreSQL, which the backup API does

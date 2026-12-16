@@ -22,11 +22,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, exists, func, select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
-from livepeer_builder.contracts import AttemptCost, Fees, add_fees
+from livepeer_builder.contracts import Fees, add_fees
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.rows import CHUNK, chunks, dialect_insert, insert_once
 
@@ -101,17 +101,14 @@ async def usage_deleted(conn: AsyncConnection, rows: Sequence[Row]) -> list[Key]
 
 async def jobs_deleted(
     conn: AsyncConnection,
-    jobs: Mapping[str, int],
     attempts: Sequence[Row],
     sessions: Sequence[Row],
-    costs: Sequence[Row],
 ) -> list[Key]:
-    """A purge deleted these jobs (id and evidence version) with the rows given, in this transaction. The
-    sessions they were matched with stay known as purged jobs'. Returns the keys that have lost an entry."""
+    """A purge deleted jobs with these rows, in this transaction. The sessions they were matched with stay
+    known as purged jobs'. Returns the keys that have lost an entry."""
     allocation = {(row["job_id"], row["number"]): row["allocation_id"] for row in attempts}
     paid = [row for row in sessions if row["payment_state"] != "unpaid"]  # a refused one took no part
-    matched = [row for row in paid if row["match_status"] == "matched" and row["payment_session_id"]]
-    keys = await _remember_keys(
+    return await _remember_keys(
         conn,
         (
             (
@@ -122,43 +119,6 @@ async def jobs_deleted(
             for row in paid
         ),
     )
-    said = {
-        (row["job_id"], attempt.attempt_number): attempt.fees
-        for row in costs
-        if row["evidence_version"] >= jobs.get(row["job_id"], 0)  # the stored cost stands for the job
-        for attempt in (AttemptCost.model_validate(each) for each in row["attempts"])
-    }
-    await _add_what_no_row_says(conn, allocation, matched, said)
-    return keys
-
-
-async def _add_what_no_row_says(
-    conn: AsyncConnection,
-    allocation: Mapping[tuple[str, int], str | None],
-    matched: Sequence[Row],
-    said: Mapping[tuple[str, int], Fees],
-) -> None:
-    """A release before this one deleted a kept job's usage rows and left its stored cost, which is then the
-    only figure of them. The part no cached row accounts for goes to the total with the job. Since this
-    release a kept job's rows are never deleted, so there is nothing left over."""
-    by_attempt: dict[tuple[str, int], list[str]] = {key: [] for key, fees in said.items() if fees.row_count}
-    for row in matched:
-        by_attempt.get((row["job_id"], row["attempt_number"]), []).append(row["payment_session_id"])
-    usage = t.usage_rows.c
-    cached: dict[str, int] = {}
-    for chunk in chunks(sorted({session for found in by_attempt.values() for session in found})):
-        mine = and_(usage.payment_session_id.in_(chunk), usage.status == "applied")
-        query = select(usage.payment_session_id, func.count()).where(mine).group_by(usage.payment_session_id)
-        cached.update((session, count) for session, count in await conn.execute(query))
-    missing: dict[str, list[Fees]] = {}
-    for key, sessions in by_attempt.items():
-        left, whose = sum(cached.get(session, 0) for session in sessions), allocation.get(key)
-        if whose is None or said[key].row_count <= left:
-            continue
-        mine = and_(usage.payment_session_id.in_(sessions), usage.status == "applied")
-        rows = await conn.execute(select(usage.computed_fee_eth, usage.computed_fee_usd).where(mine))
-        missing.setdefault(whose, []).append(_less(said[key], add_fees(fee_of(r) for r in rows.mappings())))
-    await _add(conn, missing)
 
 
 async def _remember_keys(
@@ -211,12 +171,3 @@ def fee_of(row: Row) -> Fees:
     """One applied row's fee, as cost classification reads it: no ETH fee is 0, no USD price is unknown."""
     eth, usd = row["computed_fee_eth"], row["computed_fee_usd"]
     return Fees(fee_eth=Decimal(eth or 0), fee_usd=None if usd is None else Decimal(usd), row_count=1)
-
-
-def _less(whole: Fees, part: Fees) -> Fees:
-    known = whole.fee_usd is not None and part.fee_usd is not None
-    return Fees(
-        fee_eth=whole.fee_eth - part.fee_eth,
-        fee_usd=(whole.fee_usd or Decimal(0)) - (part.fee_usd or Decimal(0)) if known else None,
-        row_count=whole.row_count - part.row_count,
-    )

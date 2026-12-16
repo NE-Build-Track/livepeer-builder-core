@@ -71,7 +71,8 @@ async def test_every_record_survives_the_upgrade_from_each_older_revision(
     database_url: str, world: World
 ) -> None:
     """The database is stepped back to each revision in turn, which leaves what that release could hold, and
-    upgraded from there. Every column the two have in common still says what it said."""
+    upgraded from there. Every column the two have in common still says what it said, but for the sync cursor,
+    which 0025 clears."""
     store = await filled(database_url, world)
     for revision in revisions():
         await downgrade(store.engine, revision)
@@ -82,6 +83,11 @@ async def test_every_record_survives_the_upgrade_from_each_older_revision(
             if not rows:
                 continue
             now = after[table]
+            if (
+                table == "lpb_cost_cursor" and revision < "0025"
+            ):  # cleared: the ledger is read again once (#298)
+                assert [row["resume_cursor"] for row in now] == [None]
+                rows = [row | {"resume_cursor": None} for row in rows]
             assert len(now) == len(rows), (revision, table)
             shared = [
                 (old, RENAMED.get(old, old))

@@ -261,6 +261,15 @@ async def test_a_row_the_provider_changed_after_it_was_synced_is_found(books: Bo
     ]
 
 
+async def test_a_difference_in_the_last_digit_of_a_long_amount_is_found(books: Books) -> None:
+    await one_job(books)
+    changed = {"computed_fee_eth": Decimal("1.0000000000000000000000000001")}  # 29 digits
+    books.ledger.rows[0] = books.ledger.rows[0].model_copy(update=changed)
+    [found] = [each for each in (await verified(books)).differences if each.kind == "usage_row"]
+    assert found.stored is not None and found.rebuilt is not None
+    assert (found.stored["fee_eth"], found.rebuilt["fee_eth"]) == ("1", "1.0000000000000000000000000001")
+
+
 async def test_a_cached_row_the_provider_does_not_list_is_found(books: Books) -> None:
     await one_job(books)
     books.ledger.rows.pop(0)
@@ -282,9 +291,9 @@ async def test_a_wrong_total_of_purged_fees_is_found(books: Books) -> None:
 
 
 async def test_what_an_earlier_release_purged_without_a_record_is_found(books: Books) -> None:
-    """R3 as that release left it: the charge is counted nowhere, and no later purge can bring it back. The
-    sync's cursor is past the first page, so no sync reads those rows again: they are no row "not synced
-    yet", whether or not a newer row was synced since."""
+    """R3 as that release left it: the charge is counted nowhere, and no later purge can bring it back, only a
+    sync from the first page, as after the upgrade to 0025. The cursor is past that page, so no other sync reads
+    those rows again: they are no row "not synced yet", whether or not a newer row was synced since."""
     await one_job(books)
     for table in (t.payment_sessions, t.cost_projections, t.attempts, t.jobs, t.usage_rows):
         await change(books, delete(table))
@@ -354,6 +363,22 @@ async def test_each_set_aside_row_is_named_with_its_content_and_is_no_difference
     assert (named.id, named.reason, named.computed_fee_eth, named.content) == (
         "odd", "unknown_status", Decimal("0.3"), content,
     )  # fmt: skip
+
+
+async def test_a_set_aside_row_behind_the_cursor_is_named_too(
+    books: Books, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The engine has no record of it and never reads it again, so only the rebuild meets it."""
+    await one_job(books)
+    page, odd = books.ledger.page, SetAsideUsage(id="odd", reason="unknown_status", raw="{}")
+
+    async def first_page_has_one(cursor: str | None, limit: int = 1000) -> UsagePage:
+        found = await page(cursor, limit)
+        return found.model_copy(update={"set_aside": (odd,)}) if cursor is None else found
+
+    monkeypatch.setattr(books.ledger, "page", first_page_has_one)
+    report = await verified(books)
+    assert (report.ok, [row.id for row in report.set_aside]) == (True, ["odd"])
 
 
 async def test_a_row_set_aside_once_and_readable_now_is_found(books: Books) -> None:

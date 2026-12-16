@@ -72,5 +72,6 @@ left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m
 | ISS-32 Package embedding, service consumption and enterprise extensions | [active/iss-32-embedding-and-extensions.md](exec-plans/active/iss-32-embedding-and-extensions.md) | John (Mike reviews) |
 | ISS-46 The integration events feed | [active/iss-46-events-feed.md](exec-plans/active/iss-46-events-feed.md) | Mike |
 | ISS-33 Company sign-in in the reference app, and admin by a role claim | [active/iss-33-access-flow.md](exec-plans/active/iss-33-access-flow.md) | Mike |
+| ISS-36 Funded journeys across the acceptance matrix | [active/iss-36-funded-matrix.md](exec-plans/active/iss-36-funded-matrix.md) | Mike (John reviews the evidence) |
 
 Nothing closes without Mike's review. Josh reviews engine code.

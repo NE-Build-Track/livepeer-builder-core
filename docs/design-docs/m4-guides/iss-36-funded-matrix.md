@@ -7,6 +7,9 @@
 >
 > **Amended on 18 November 2026** by the payment clearinghouse (D82 to D86). See [Amended on 18
 > November 2026](#amended-on-18-november-2026).
+>
+> **The reference app changed on 15 December 2026**: ChatLPT, not the builder console. See [The reference
+> app, 15 December 2026](#the-reference-app-15-december-2026).
 
 **Status:** proposal for discussion, 29 October 2026. Nothing here is decided until it is locked.\
 **Tracker:** ISS-36 ([Network-Engineering-SPE#50](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/50)),
@@ -240,6 +243,15 @@ configuration 2. The matrix keeps its seven rows.
   clearinghouse. It is built with the remote adapters (#168).
 - **The cost sync route** in the runbook is `POST /v1/costs/sync`, in the work half (#164, D87). A
   clearinghouse admin credential of the engine that runs the jobs calls it.
+
+## The reference app, 15 December 2026
+
+Mike decided on 15 December 2026 that ChatLPT is the reference app. The builder console, which this guide
+names for rows A to D, is being archived. ChatLPT embeds the engine, so those rows need another client to
+show REST against an engine server. Mike approved the seven rows that replace the ones above on
+16 December 2026; the other locked answers stand. The rows, the obstacles found since and the runbook that
+replaces the one above are in [the exec plan](../../exec-plans/active/iss-36-funded-matrix.md). The
+collector is built: `scripts/collect_evidence.py`.
 
 ## Delivery slices
 

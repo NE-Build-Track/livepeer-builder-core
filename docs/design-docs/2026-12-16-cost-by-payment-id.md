@@ -82,9 +82,14 @@ its first charge, and then corrected as the others come.
 | Nothing is waiting | Not at all, but for a slow check (proposed: every hour) |
 | The engine starts | Once |
 
-The slow check finds what nobody waits for: a charge with no job, or one that came after its job was settled. A job
-that still waits after `LPB_COST_PENDING_ALERT_S` (an hour) raises the alert it raises today, and is left to the
-slow check. What waits is read from the database, so a restart forgets nothing.
+Whoever it asks for, the engine reads every new charge after its cursor, and works out the cost of each job that got
+one. So the slow check also finds what nobody waits for: a charge with no job, or one that came after its job was
+settled.
+
+A job that still waits after `LPB_COST_PENDING_ALERT_S` (an hour) raises the alert it raises today, and from then on
+only the slow check asks for it. Its cost stays `pending`, because a charge is known to be missing and the cost would
+be too low. When the charge comes, the cost is said. What waits is read from the database, so a restart forgets
+nothing.
 
 ### 4. What an application sees
 
@@ -95,9 +100,9 @@ The same events and the same routes. `cost.observed` comes sooner, and `cost.cor
 | Case | What happens |
 | --- | --- |
 | **The first answer is lost,** or is a 503 that followed a charge (#302) | There is no id. The job is `uncertain`, as now, and its cost is `uncertain` at once. If Batteries did charge, the charge is `unattributed` and the totals balance. [Below](#a-lost-first-answer) |
-| **A later answer is lost,** or the call ends while a signing is under way | The engine knows that it asked and got no answer, so there may be one charge more than it counted. The cost is said when the counted charges are there. The engine looks again after a minute, and a late charge is a `cost.corrected` |
+| **A later answer is lost,** or the call ends while a signing is under way | The engine knows that it asked and got no answer, so there may be one charge more than it counted. The cost stays `pending` until the counted charges are there and a look a minute after the call ended found no other: the first figure an application bills should include it. A minute is how far Batteries lets its accounting fall behind before it refuses payments. A charge that comes later still is a `cost.corrected` |
 | **The signer refuses** | Nothing was signed, as now |
-| **Batteries sets a charge aside** (quarantine) | It is never applied, so the job waits until the alert, as now |
+| **Batteries sets a charge aside** (quarantine) | It is never applied. The cost stays `pending`, with the alert, until an operator has dealt with it at Batteries, as now |
 | **`AuthID` is missing or unreadable** | The job runs. Its cost is `uncertain`, an error is logged and health reports it. It is never a silent `pending` |
 | **The engine stops during a long call** | The id is stored, but not the number of signings. Waiting a few quiet minutes proves nothing, because Batteries may be behind. The cost stays `pending` until `LPB_COST_PENDING_ALERT_S` has passed, and is then said with what has arrived. The attempt was cut off, so its class is `uncertain` and nothing of it is billed. A later charge is a `cost.corrected` |
 | **Batteries is down or behind** | The job keeps waiting, and the cursor continues where it stopped |
@@ -182,7 +187,9 @@ Push matters most for an engine that shuts down completely when idle, because so
 
 - [ ] Two jobs on one allocation with the same `manifest_id` each get their own cost.
 - [ ] A long call with several payments is final once, with every charge. One signing of many tickets is one charge.
-- [ ] A call that ends while a signing is under way: the late charge corrects the cost.
+- [ ] A call that ends while a signing is under way: the cost is said once, with the charge that came within the
+      minute. One that comes later corrects it.
+- [ ] A charge that comes after the alert: the slow check finds it, and the cost is said.
 - [ ] A lost first answer, and a 503 that followed a charge: `uncertain` at once, the charge `unattributed`, nothing
       billed, the totals balanced.
 - [ ] An engine killed during a long call while Batteries is behind: no final cost before the time is up.

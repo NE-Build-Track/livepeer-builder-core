@@ -85,7 +85,7 @@ The release is the merge of `releases/m3` into `releases/final`
 | ISS-32 Embedding, service consumption, enterprise extensions | M4 | Protocols and both integration modes |
 | ISS-33 Replace the reference app's access flow | M4 | `Authenticator` / `AccessPolicy` protocols; JWT bearer implemented (D45, #49), with admin by a role claim (D77). The reference app is ChatLPT ([plan](../exec-plans/active/iss-33-access-flow.md)) |
 | ISS-34, ISS-35 Reference-app coverage, isolation and replay | M4 | Store and cost tests are the foundation |
-| ISS-36 Funded acceptance matrix | M4 | **Prepared, no paid run yet** (15 December 2026): the evidence collector (`scripts/collect_evidence.py`), its tests and the runbook. The seven rows are proposed again without the builder console, for Mike to lock ([the exec plan](../exec-plans/active/iss-36-funded-matrix.md)) |
+| ISS-36 Funded acceptance matrix | M4 | **Prepared, no paid run yet** (15 December 2026): the evidence collector (`scripts/collect_evidence.py`), its tests and the runbook. Mike approved the seven rows, without the builder console, on 16 December ([the exec plan](../exec-plans/active/iss-36-funded-matrix.md)) |
 | ISS-37–39 Docs, release artifacts, independent installation | M5 | `docs/`, CI dev builds, `lpb smoke` |
 
 ## Upstream interfaces (H1–H6)

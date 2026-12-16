@@ -248,8 +248,8 @@ configuration 2. The matrix keeps its seven rows.
 
 Mike decided on 15 December 2026 that ChatLPT is the reference app. The builder console, which this guide
 names for rows A to D, is being archived. ChatLPT embeds the engine, so those rows need another client to
-show REST against an engine server. Nothing above is changed, and the locked answers stand until Mike
-locks others. The proposed rows, beside the locked ones, the obstacles found since and the runbook that
+show REST against an engine server. Mike approved the seven rows that replace the ones above on
+16 December 2026; the other locked answers stand. The rows, the obstacles found since and the runbook that
 replaces the one above are in [the exec plan](../../exec-plans/active/iss-36-funded-matrix.md). The
 collector is built: `scripts/collect_evidence.py`.
 

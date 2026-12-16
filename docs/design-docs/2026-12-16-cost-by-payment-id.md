@@ -88,8 +88,9 @@ settled.
 
 A job that still waits after `LPB_COST_PENDING_ALERT_S` (an hour) raises the alert it raises today, and from then on
 only the slow check asks for it. Its cost stays `pending`, because a charge is known to be missing and the cost would
-be too low. When the charge comes, the cost is said. What waits is read from the database, so a restart forgets
-nothing.
+be too low. When the charge comes, the cost is said. That is for a job whose number of signings is known. Where it
+never will be, because the engine stopped during the call, the cost is closed at the alert
+([below](#when-something-goes-wrong)). What waits is read from the database, so a restart forgets nothing.
 
 ### 4. What an application sees
 
@@ -100,7 +101,7 @@ The same events and the same routes. `cost.observed` comes sooner, and `cost.cor
 | Case | What happens |
 | --- | --- |
 | **The first answer is lost,** or is a 503 that followed a charge (#302) | There is no id. The job is `uncertain`, as now, and its cost is `uncertain` at once. If Batteries did charge, the charge is `unattributed` and the totals balance. [Below](#a-lost-first-answer) |
-| **A later answer is lost,** or the call ends while a signing is under way | The engine knows that it asked and got no answer, so there may be one charge more than it counted. The cost stays `pending` until the counted charges are there and a look a minute after the call ended found no other: the first figure an application bills should include it. A minute is how far Batteries lets its accounting fall behind before it refuses payments. A charge that comes later still is a `cost.corrected` |
+| **A later answer is lost,** or the call ends while a signing is under way | The engine knows that it asked and got no answer, so there may be one charge more than it counted. The cost stays `pending` until the counted charges are there, and for at least a minute after the call ended: the first figure an application bills should include the extra one. A minute is how far Batteries lets its accounting fall behind before it refuses payments. Whenever the cost is said, it includes every charge stored for the session by then. Only one that comes after that is a `cost.corrected` |
 | **The signer refuses** | Nothing was signed, as now |
 | **Batteries sets a charge aside** (quarantine) | It is never applied. The cost stays `pending`, with the alert, until an operator has dealt with it at Batteries, as now |
 | **`AuthID` is missing or unreadable** | The job runs. Its cost is `uncertain`, an error is logged and health reports it. It is never a silent `pending` |
@@ -143,10 +144,14 @@ That has to be shown on PostgreSQL before the lock is removed.
 
 Records made before the upgrade have no id unless they were matched.
 
-**Proposed: settle first, then upgrade.** The operator stops new jobs and waits until no cost has been `pending` for
-less than `LPB_COST_PENDING_ALERT_S` (an hour), so the wait has an end. Costs that are older than that may never
-settle and hold nothing up. The migration keeps every match already made, and gives every other record the rule for a
-lost first answer. The old code is then deleted in the same release.
+**Proposed: settle first, then upgrade.** The operator stops new jobs, and waits until every payment the signer
+confirmed (`paid`) has its match. **The migration refuses to run while one has none, and lists them.** Its job may have
+been delivered, and without its charge it would never be billed. An operator who has settled one by hand can tell the
+migration to go on without it.
+
+A payment whose outcome is `unknown` holds nothing up: it may never have been charged, and is not billed either way. It
+gets the rule for a lost first answer. An `unpaid` one is left as it is. Every match already made is kept. The old code
+is then deleted in the same release.
 
 The other way is to keep the old matching for old records until a later release. Nothing is marked `uncertain`, but
 both ways run side by side for that time.
@@ -187,8 +192,8 @@ Push matters most for an engine that shuts down completely when idle, because so
 
 - [ ] Two jobs on one allocation with the same `manifest_id` each get their own cost.
 - [ ] A long call with several payments is final once, with every charge. One signing of many tickets is one charge.
-- [ ] A call that ends while a signing is under way: the cost is said once, with the charge that came within the
-      minute. One that comes later corrects it.
+- [ ] A call that ends while a signing is under way: the cost is said once, with every charge stored by
+      then, also one that came after the minute and before the last counted one. One that comes later corrects it.
 - [ ] A charge that comes after the alert: the slow check finds it, and the cost is said.
 - [ ] A lost first answer, and a 503 that followed a charge: `uncertain` at once, the charge `unattributed`, nothing
       billed, the totals balanced.
@@ -197,7 +202,8 @@ Push matters most for an engine that shuts down completely when idle, because so
 - [ ] No usage request in a day without jobs, but for the slow check.
 - [ ] A restart while a job waits: it is settled.
 - [ ] A purge and a sync at once on PostgreSQL, without the lock: no charge is lost or counted twice.
-- [ ] The migration with costs that never settle: it runs, and they are `uncertain`.
+- [ ] The migration with a payment of unknown outcome: it runs, and the cost is `uncertain`. With a confirmed payment
+      that has no match: it refuses, and names it.
 - [ ] The pinned signer and SDK: both fields are there, with these names.
 - [ ] One paid run: each job's cost against Batteries' own figure.
 

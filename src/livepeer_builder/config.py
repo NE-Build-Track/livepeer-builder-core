@@ -17,7 +17,7 @@ from pydantic import (
 )
 
 from livepeer_builder.contracts import Contract, Currency, Role
-from livepeer_builder.contracts.access import CLEARINGHOUSE_TAKES_KEYS, resource_refusal
+from livepeer_builder.contracts.access import CLEARINGHOUSE_TAKES_KEYS, resource_refusal, role_claim_refusal
 from livepeer_builder.contracts.common import GrantId, without_input
 
 ENV_PREFIX = "LPB_"
@@ -36,8 +36,7 @@ ASYMMETRIC_ALGORITHMS = frozenset(
     {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
 )
 
-# What named an admin by token before the role claim (D77 point 4). With jwt, an engine still set with one
-# does not start: ignored, it would make every operator an ordinary actor without a word.
+# What named an admin before the role claim (D77). With jwt, an engine still set with one does not start.
 _REMOVED_ADMIN_SCOPES = ("LPB_JWT_ADMIN_SCOPE", "LPB_JWT_ADMIN_READ_SCOPE")
 # What an engine asked to start without LPB_DISCOVERY_URL is told (#154).
 DISCOVERY_URL_REQUIRED = (
@@ -76,7 +75,7 @@ class EngineSettings(Contract):
     auto_migrate: bool = True  # production can set False and run `lpb migrate` explicitly
     retention_jobs_days: int | None = Field(default=None, ge=1)  # None keeps completed jobs forever
     retention_usage_days: int | None = Field(default=None, ge=1)  # None keeps cached usage rows forever
-    retention_events_days: int | None = Field(default=None, ge=1)  # None keeps every event (ISS-46)
+    retention_events_days: int | None = Field(default=None, ge=1)  # None: as long as jobs (ISS-46)
     # a stored async result's bytes go after this many days (D69); None keeps them as long as the job
     retention_results_days: int | None = Field(default=7, ge=1)
     retention_interval_s: float = Field(default=6 * 3600, gt=0)  # how often the retention purge runs
@@ -414,6 +413,8 @@ class EngineSettings(Contract):
         if "jwt" in self.auth and missing:
             raise ValueError(f"LPB_{missing.upper()} is required when LPB_AUTH includes jwt")
         why = self.mcp_resource and resource_refusal(self.mcp_resource, self.mcp_path, self.jwt_allow_http)
+        others = (self.jwt_scope_claim, self.jwt_actor_claim, self.jwt_tenant_claim, self.jwt_name_claim)
+        why = why or role_claim_refusal(self.jwt_role_claim, others)  # an admin's claim is its own (#296)
         if why:  # the resource is published in RFC 9728's document and in every 401 (Cursor, #237)
             raise ValueError(why)
         if self.mcp_resource is not None and self.mcp_resource in self.jwt_audience:  # D73 point 2, one each
@@ -427,8 +428,7 @@ class EngineSettings(Contract):
 
     @model_validator(mode="after")
     def _jwt_names_one_tenant_source(self) -> "EngineSettings":
-        """An engine still set with a variable the rename retired reads none of the two, and with a default
-        it put every token in one tenant: users of different organisations shared it (#163 review)."""
+        """No default: it would put the users of different organisations in one tenant (#163 review)."""
         if "jwt" not in self.auth:
             return self
         named = (self.jwt_tenant_claim is not None) + (self.jwt_tenant_id is not None)

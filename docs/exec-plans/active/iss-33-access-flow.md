@@ -77,3 +77,7 @@ From D77 point 4, the engine's half.
   would change meaning. The role claim is optional, so nothing else would stop an engine that still names
   an admin scope, and its operators would become ordinary actors. With `jwt` in `LPB_AUTH`,
   `EngineSettings.from_env` refuses either variable by name. Without `jwt` both are ignored, as they were.
+- **16 December 2026, the role claim is a claim of its own** (John, #296 review). With
+  `LPB_JWT_ROLE_CLAIM=scope`, a token whose one scope was `clearinghouse_admin` was an admin of every tenant. The
+  engine now refuses `scope`, `scp` and every claim it reads for something else, the display name among them, since
+  a person can often choose theirs.

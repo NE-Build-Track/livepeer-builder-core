@@ -25,9 +25,10 @@ class FakeEventLog:
 
     def stored(self, before: Job | None, job: Job) -> None:
         """``job`` was stored over ``before``: write what changed."""
-        if before is None:  # the engine stores a job before it runs, so it is created open
-            opened = {"state": "running", "attempts": (), "failure": None, "result": None}
-            created = job if job.state in _OPEN else job.model_copy(update={**opened, "completed_at": None})
+        if before is None:  # the engine stores a job before it runs: it is created open, with no attempt
+            opened = {"attempts": (), "failure": None, "result": None, "completed_at": None}
+            state = job.state if job.state in _OPEN else "running"
+            created = job.model_copy(update={**opened, "state": state})
             self._of_job("job.created", "created", created, job.created_at)
         was_open = before is None or before.state in _OPEN
         if was_open and job.state not in _OPEN and job.completed_at is not None:
@@ -53,8 +54,10 @@ class FakeEventLog:
         self, tenant_id: str, actor_id: str | None, cursor: int, limit: int
     ) -> LoggedEvents:
         scope = [e for e in self._events if e.tenant_id == tenant_id and actor_id in (None, e.actor_id)]
+        page = [event for event in scope if event.sequence > cursor][:limit]
+        # Copies, as a database gives: a payload is a dict, and a test may change the one it was handed.
         return LoggedEvents(
-            events=tuple(event for event in scope if event.sequence > cursor)[:limit],
+            events=tuple(event.model_copy(deep=True) for event in page),
             floor=self._floor,
             scoped_head=scope[-1].sequence if scope else 0,
             epoch=self._epoch,

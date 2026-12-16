@@ -195,7 +195,9 @@ class BuilderEngine:
 
     async def purge(self) -> PurgeReport:
         now, settings = self.clock.now(), self.settings
-        maintenance, events_days = self.store.maintenance, settings.retention_events_days
+        maintenance = self.store.maintenance
+        # Unset, events go when jobs do: deleting jobs must not leave their records in the log (#295 review).
+        events_days = settings.retention_events_days or settings.retention_jobs_days
         report = PurgeReport(jobs_deleted=0, usage_rows_deleted=0)
         if maintenance is not None:
             report = await maintenance.purge(now, settings.retention_jobs_days, settings.retention_usage_days)

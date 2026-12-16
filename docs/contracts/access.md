@@ -479,6 +479,10 @@ mode, with no code:
 Admin by token comes from one claim and never from a scope (D77 point 4, ISS-33). `LPB_JWT_ROLE_CLAIM`
 names it. It is a claim at the top level of the token, read by its exact name.
 
+It must be a claim of its own. The engine does not start when it is `scope` or `scp`, or the claim that
+`LPB_JWT_SCOPE_CLAIM`, `LPB_JWT_ACTOR_CLAIM`, `LPB_JWT_TENANT_CLAIM` or `LPB_JWT_NAME_CLAIM` names, and
+`JwtSettings` refuses the same. Otherwise a token whose one scope is `clearinghouse_admin` would be an admin's.
+
 | The token | The credential |
 | --- | --- |
 | The claim says `clearinghouse_admin` | An admin of every tenant of this engine |

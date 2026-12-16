@@ -43,7 +43,7 @@ async def make_engine(
     An async job (``jobs.submit``) therefore stays ``queued`` until the test steps the worker:
     ``await engine.jobs.worker.run_once()`` claims queued jobs, oldest first, and returns when they have
     ended. Here it runs one job a step (``async_workers=1``, where the engine's default is 4), because
-    the in-memory store is one connection and two jobs writing at once would share a transaction. To
+    the in-memory store is one connection, so two jobs at once would only wait for each other. To
     run several at once, pass ``async_workers`` and a ``database_url`` that names a file.
     """
     values: dict[str, Any] = {

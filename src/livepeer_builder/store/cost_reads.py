@@ -7,8 +7,7 @@ Sync bumps a job's evidence version in the transaction that changes its evidence
 a projection computed from an older version, so even a state between two of sync's commits, or after
 a concurrent sync saved an older classification, counts every row once.
 ``SqlCostSnapshot`` runs every query on one connection inside one transaction that sees a single state:
-``REPEATABLE READ`` on PostgreSQL, a read transaction on a SQLite file (WAL). In-memory SQLite has one
-connection for everything, so it reads plainly.
+``REPEATABLE READ`` on PostgreSQL, a read transaction on SQLite.
 """
 
 import contextlib
@@ -18,7 +17,6 @@ from uuid import UUID
 
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from sqlalchemy.pool import StaticPool
 
 from livepeer_builder.contracts import Job, JobCost, UsageRow
 from livepeer_builder.store import schema as t
@@ -35,8 +33,6 @@ async def snapshot(engine: AsyncEngine) -> AsyncIterator["SqlCostSnapshot"]:
             conn = await conn.execution_options(isolation_level="REPEATABLE READ")
             async with conn.begin():
                 yield SqlCostSnapshot(conn)
-        elif isinstance(engine.sync_engine.pool, StaticPool):
-            yield SqlCostSnapshot(conn)  # in-memory: one shared connection, no separate snapshot
         else:
             await conn.exec_driver_sql("BEGIN")  # the snapshot is taken at the first read
             try:

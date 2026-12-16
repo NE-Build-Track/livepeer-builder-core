@@ -255,7 +255,8 @@ collect B allot-$SUBJECT --job $(sent $EV/B1) --job $(sent $EV/B2)      # leave 
 
 The subject is the same in both passes. In the final run `fund` is a repeat of one reference and adds
 nothing: top the allocation up instead, at `.../allocation/top-up` with the same body and the reference
-`topup-$SUBJECT-final`, and give that reference to `collect`. The dry run's charges are then counted as earlier rows.
+`topup-$SUBJECT-final`, and give that reference to `collect`. The dry run's charges are then in the final record's
+`earlier_rows_on_the_allocation`, with their sum.
 
 See: `1_credential` names the issuer and the subject, and the actor holds no engine key.
 
@@ -374,7 +375,9 @@ See: the reply arrives in pieces in the browser, and ChatLPT's admin page shows 
 
 ### 10. Afterwards
 
-- Add up `spent_usd` of every record and of any job outside them, and compare with the cap.
+- Add up `spent_usd` of every record, both passes', and of any job outside them, and compare with the cap.
+  Where a pass went on with an earlier one's allocation (row B), its `earlier_rows_on_the_allocation` is what
+  that one cost: a check, and not an amount to add again.
 - Remove the `evidence` credential from `secrets/clearinghouse.toml`, revoke the auditor keys, drop the two
   override files, run `claude mcp remove` for each server, and stop both stacks.
 - Write `docs/references/evidence/<date>-m4-matrix.md` the same day, in the style of

@@ -435,6 +435,71 @@ async def test_a_paid_job_left_out_of_the_row_fails(stack: Stack, capsys: pytest
     assert "usage row row-1" in capsys.readouterr().out
 
 
+async def test_an_app_with_one_unpriced_runner_beside_a_paid_one_passes(stack: Stack) -> None:
+    """The catalog lists the unpriced runners as a group of their own (#297 review)."""
+    job = await stack.image()
+    await stack.charge("manifest-aa11")
+
+    def with_an_unpriced_group(offerings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        unpriced = {"rate_status": "missing", "rate_low": None, "rate_high": None, "stale": True}
+        return [*offerings, offerings[0] | unpriced]
+
+    stack.wire.change["/v1/offerings"] = with_an_unpriced_group
+    code, record = await stack.collect(job)
+    assert code == 0
+    assert (len(record["outcomes"]["2_discover"]), len(record["outcomes"]["3_rate"])) == (2, 1)
+    assert not [limit for limit in record["limitations"] if "stale" in limit]
+
+
+async def test_an_app_with_no_rate_at_all_fails(stack: Stack, capsys: pytest.CaptureFixture[str]) -> None:
+    job = await stack.image()
+    await stack.charge("manifest-aa11")
+    stack.wire.change["/v1/offerings"] = lambda listed: [listed[0] | {"rate_status": "missing"}]
+    assert (await stack.collect(job))[0] == 1
+    assert f"{APP} is offered with no rate the engine can pay" in capsys.readouterr().out
+
+
+async def test_a_stale_rate_is_a_limitation(stack: Stack) -> None:
+    job = await stack.image()
+    await stack.charge("manifest-aa11")
+    stack.wire.change["/v1/offerings"] = lambda listed: [item | {"stale": True} for item in listed]
+    code, record = await stack.collect(job)
+    assert code == 0 and f"the catalog's rate of {APP} was stale when it was read" in record["limitations"]
+
+
+async def test_the_order_the_jobs_are_named_in_changes_nothing(stack: Stack) -> None:
+    """The key is the one held at the first job, which is not always the first ``--job``."""
+    first = await stack.image("manifest-aa11")
+    await stack.charge("manifest-aa11")
+    stack.clock.advance(60)
+    assert stack.engine.keys is not None
+    await stack.engine.keys.issue(
+        stack.admin, kind="actor", actor_id="alice", tenant_id="default", operation_ref="key-alice-2"
+    )
+    stack.clock.advance(60)
+    second = await stack.image("manifest-bb22")
+    await stack.charge("manifest-bb22")
+    outcomes = []
+    for order in ((first, second), (second, first)):
+        code, record = await stack.collect(*order)
+        assert code == 0
+        outcomes.append(record["outcomes"])
+        (stack.tmp_path / "records" / "A.json").unlink()
+    assert outcomes[0] == outcomes[1]
+    assert len(outcomes[0]["1_credential"]["key_ids"]) == 1
+
+
+async def test_a_malformed_answer_is_not_repeated(stack: Stack, capsys: pytest.CaptureFixture[str]) -> None:
+    job = await stack.image()
+    await stack.charge("manifest-aa11")
+    address = "https://orch.internal/secret-path"
+    stack.wire.change["/v1/offerings"] = lambda listed: [item | {"observed_at": address} for item in listed]
+    assert (await stack.collect(job))[0] == 1
+    said = capsys.readouterr().out
+    assert "an answer is not what the contract says (ValueError in discovered)" in said
+    assert "orch.internal" not in said and "secret-path" not in said
+
+
 async def test_rows_from_before_the_row_s_first_job_are_counted_and_not_blamed(stack: Stack) -> None:
     """A dry run on the same allocation is in the count, so a final run can be read on its own."""
     await stack.image("manifest-aa11")
@@ -446,7 +511,11 @@ async def test_rows_from_before_the_row_s_first_job_are_counted_and_not_blamed(s
     assert code == 0
     charge = record["outcomes"]["7_usage_and_charge"]
     assert [row["id"] for row in charge["usage_rows"]] == ["row-2"]
-    assert charge["earlier_rows_on_the_allocation"] == 1
+    assert charge["earlier_rows_on_the_allocation"] == {
+        "fee_eth": "0.000000000012",
+        "fee_usd": str(USD),
+        "rows": 1,
+    }
     assert record["spent_usd"] == str(USD)
 
 
@@ -865,6 +934,21 @@ async def test_row_g_refuses_a_database_of_another_release(
     assert await _collect_g(second, tmp_path / "nothing.db", tmp_path / "out") == 1
     assert "cannot be read" in capsys.readouterr().out
     assert not (tmp_path / "nothing.db").exists()
+
+
+async def test_row_g_says_in_words_that_its_copy_cannot_be_opened(
+    embedded: tuple[Second, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Settings the copy's engine refuses end the run as any check does, and are not repeated."""
+    second, path = embedded
+    url = "http://house.invalid/secret-path"
+    where = SCRIPT["Settings"](database=path, clearinghouse_url=url, clearinghouse_token=second.house_auditor)
+    run = SCRIPT["Run"](row="G", jobs=(UUID(second.job),), out=tmp_path / "out")
+    async with httpx.AsyncClient(base_url=second.house.public.url) as house:
+        assert await SCRIPT["run"](run, where, provider=house) == 1
+    said = capsys.readouterr().out
+    assert "the embedded engine's copy cannot be opened (ValidationError)" in said
+    assert "secret-path" not in said and second.house_auditor not in said
 
 
 def test_times_are_read_in_both_shapes() -> None:

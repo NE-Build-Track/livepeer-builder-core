@@ -251,10 +251,10 @@ like a source checkout. Version table: `lpb_alembic_version`.
   is a correction. A downgrade drops all of it, and an upgrade after that starts a new log with another
   epoch.
 - **0025, what retention removed (ISS-35, D79):** it adds `lpb_purged_fees`, `lpb_purged_usage` and
-  `lpb_purged_keys` ([below](#what-a-purge-keeps-of-the-books)), all empty. What an earlier release purged
-  left no record: an allocation whose job and usage rows are both gone already stays unbalanced. A job
-  that release kept while it deleted its usage rows still has its stored cost, and that is what a later
-  purge of the job counts. A downgrade drops the three tables and the totals in them.
+  `lpb_purged_keys` ([below](#what-a-purge-keeps-of-the-books)), all empty. It also clears the sync
+  cursor, so **the first cost sync after the upgrade reads the provider's whole ledger once**. An earlier release
+  purged usage rows and left no record of them: they are cached again, so a kept job has all of its rows,
+  and the fees of a purged job are in `unattributed` and no longer missing. A downgrade drops the three tables and the totals in them.
 - **0026, the content of a set-aside usage row (ISS-35, #158):** it adds `lpb_usage_set_aside.content`, null
   for every record already there. A downgrade drops the column.
 

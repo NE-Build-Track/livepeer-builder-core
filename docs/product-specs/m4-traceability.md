@@ -44,7 +44,7 @@ does not exist, and `tests/structure/test_traceability.py` when a row has neithe
 | The engine dies at any of six points of a paid job, in each of the four modes (immediate, streamed, async, session), and the next one starts on its database: nothing that may have reached a runner runs again, the job ends `uncertain` when the signer may have charged, its cost is `pending` and never `none`, and the charge that arrives later is its own | `tests/store/test_recovery_points.py::test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_waits` | injected |
 | An async job that was never dispatched runs once after the restart | the `before-dispatch` row of the same test, `tests/store/test_async_restart.py::test_a_queued_job_and_one_claimed_with_no_attempt_each_run_once_after_a_restart` | injected |
 | The write of a job's end fails once: no second run, `final_save_failed`, the cost `pending` | `tests/store/test_recovery_points.py::test_an_end_the_store_refused_once_is_never_a_second_run`, `tests/unit/test_async_ends.py::test_an_end_the_store_refused_is_written_by_a_later_step` | injected |
-| A session open at a restart is stopped from its stored address and ends `interrupted`, its cost kept | `tests/unit/test_sessions.py::test_a_restart_stops_what_it_finds_open_from_the_stored_address` | injected |
+| A session open at a restart is stopped from its stored address and ends `interrupted`, its cost kept | `tests/unit/test_sessions.py::test_a_restart_stops_what_it_finds_open_from_the_stored_address`; its cost: the `session` cases of `tests/store/test_recovery_points.py::test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_waits` | injected |
 | Every failure says what it is about and what is safe next, whatever the mode | `tests/unit/test_recovery.py::test_each_failure_reads_its_category_and_recovery`, `tests/unit/test_stream_recovery.py::test_each_stream_end_reads_its_category_and_recovery`, `tests/unit/test_session_recovery.py::test_a_session_a_restart_found_is_checked_never_resumed` | injected |
 | A client that disconnects from a streamed job ends it `uncertain` (`abandoned`), its runner stream closed and its slot freed, before the headers or after them; one that disconnects as the runner finishes still gets `succeeded` | `tests/unit/test_stream_http.py::test_a_client_disconnect_ends_the_job_and_frees_the_slot`, `tests/unit/test_stream_http.py::test_a_disconnect_before_the_headers_settles_like_any_other`, `tests/unit/test_stream_http.py::test_a_client_that_disconnects_as_the_runner_finishes_still_succeeds` | injected |
 | On real components: the engine is killed during a paid job | [run 1](#run-1-the-engine-is-killed-during-a-paid-job) | observed, **to do** |
@@ -159,8 +159,8 @@ record before
 
 ### Run 4: the costs rebuild from the real ledger
 
-1. `docker compose exec -T engine lpb costs verify | tee "$EV/verify.json"; echo $?`. **Expect:** 0, with
-   every job of the runs above in `jobs`, and `set_aside` empty. If it is not empty, each row is named: add
+1. `docker compose exec -T engine lpb costs verify > "$EV/verify.json"; echo $?; cat "$EV/verify.json"` (not
+   through `tee`, whose own status `$?` would be). **Expect:** 0, with every job of the runs above in `jobs`, and `set_aside` empty. If it is not empty, each row is named: add
    them to the evidence.
 2. Back up, restore and check again, with the engine stopped for the restore:
    `docker compose exec -T engine lpb backup /data/iss35.db`, `docker compose stop engine`,

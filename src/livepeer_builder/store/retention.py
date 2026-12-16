@@ -34,7 +34,7 @@ from livepeer_builder.store.rows import CHUNK, chunks
 
 # A job's own rows, deleted by table before the job: on SQLite, ON DELETE CASCADE needs a pragma.
 _JOB_ROWS = (t.payment_sessions, t.attempts, t.cost_projections, t.job_results, t.job_requests, t.sessions)
-_IN_THE_BOOKS = (t.attempts, t.payment_sessions, t.cost_projections)
+_IN_THE_BOOKS = (t.attempts, t.payment_sessions)
 _COUNTED = (
     t.usage_rows.c.id,
     t.usage_rows.c.status,
@@ -84,13 +84,9 @@ async def _purge_jobs(engine: AsyncEngine, cutoff: datetime) -> int:
                     gone[table.name] = (await conn.execute(rows.returning(table))).mappings().all()
                 else:
                     await conn.execute(rows)
-            jobs = (
-                delete(t.jobs).where(t.jobs.c.id.in_(chunk)).returning(t.jobs.c.id, t.jobs.c.evidence_version)
-            )
-            versions: dict[str, int] = {job_id: version for job_id, version in await conn.execute(jobs)}
-            keys = await purged.jobs_deleted(conn, versions, *(gone[table.name] for table in _IN_THE_BOOKS))
+            deleted += (await conn.execute(delete(t.jobs).where(t.jobs.c.id.in_(chunk)))).rowcount
+            keys = await purged.jobs_deleted(conn, *(gone[table.name] for table in _IN_THE_BOOKS))
             await keys_were_purged(conn, keys)
-            deleted += len(versions)
     return deleted
 
 

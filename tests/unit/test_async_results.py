@@ -245,6 +245,7 @@ async def test_a_reply_too_large_to_store_fails_the_job_and_is_never_billed_as_d
     job = failed.value.job
     assert job.failure is not None
     assert (job.state, job.failure.kind, job.failure.payment_sent) == ("failed", "result_not_stored", True)
+    assert (job.category, job.recovery) == ("reporting", "check")  # read the job first (ISS-28)
     assert "65 bytes" in job.failure.message and "64" in job.failure.message
     assert [(a.outcome, a.payment_sent, a.status_code) for a in job.attempts] == [("succeeded", True, 200)]
     assert job.result == ResultRef(  # what is left of it: its shape, and nowhere to read it

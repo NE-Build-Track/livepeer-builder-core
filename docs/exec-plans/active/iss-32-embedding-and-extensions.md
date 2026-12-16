@@ -12,10 +12,14 @@
 - **Decisions:** D76 in [m4-decisions.md](../../design-docs/m4-decisions.md), the guide's amendment of
   18 November 2026, and this plan's decision log.
 - **Depends on:** ISS-07 (done), ISS-29 and ISS-30 (built; their plans and evidence are in #259, #265 and
-  #266). The candidate tag waits for those to merge; slices 1 to 4 do not.
+  #266). All three merged by 14 December 2026; the candidate is `v0.3.0rc3`.
 - **Branches:** one pull request per slice into `releases/m4`, named `tasks/m4/iss-32-<slice>`.
-- **Progress:** slices 1 to 4 are built (9 December 2026). The candidate tag waits on #259, #265 and
-  #266, which are still open. M4 ends 18 December 2026.
+- **Progress:** slices 1 to 4 are built (9 December 2026). The candidate `v0.3.0rc3` (`c180610`) is
+  tagged and its pins are recorded in [consumer-pins.md](../../references/consumer-pins.md) (14 December);
+  inference-gateway is on it in #24, not yet merged; the console is out of scope for now. Slice 6 ran on
+  15 December (UTC)
+  ([evidence](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md)). M4 ends
+  18 December 2026.
 
 ## Goal
 
@@ -68,12 +72,56 @@ From ISS-32, as amended on 18 November 2026.
   failed refresh is retried. A settled line is never read again, also in a new process on the same file. `GET /v1/corp/invoice/{order}` is mounted with `extend` and
   `actor_dependency` (401 without a credential, 200 with one). A test checks the package imports nothing
   from `livepeer_builder.store` and names no engine database URL.
-- [ ] **Slice 5: the candidate.** After #259, #265 and #266 merge: tag `v0.3.0rc2` on `releases/m4`; the
+- [ ] **Slice 5: the candidate.** After #259, #265 and #266 merge: tag the candidate on `releases/m4`; the
   `examples` job is green on the tag; ChatLPT and inference-gateway pin it, and the console builds its
   engine image from it; a pin table (consumer, tag, commit, mode, last verified) in `docs/references/`.
-- [ ] **Slice 6: the paid clearinghouse proof on the candidate.** The engine server of `deploy/enterprise`,
+  **14 December 2026:** `v0.3.0rc3` is `c180610`, the `releases/m4` tip after the three merged. The `ci`
+  run at that commit passed every job, `examples install the wheel` among them, and the tag's `release`
+  run passed. The pin table is [consumer-pins.md](../../references/consumer-pins.md): ChatLPT's `main`
+  pins `c180610`; inference-gateway's `main` and the console pin `719378f` (`v0.3.0rc1`), and
+  inference-gateway#24, open, pins `livepeer-builder==0.3.0rc3` from PyPI, the release of `c180610`. Both
+  embedded consumers pass their own checks on that release: inference-gateway's 809 tests in #24, and
+  ChatLPT's 630 tests, `mypy` and `chatlpt smoke` in a throwaway copy of its `main` (`d036ff4`) with the
+  pin swapped. The console is out of scope (decision log). The box stays open until #24 merges.
+- [x] **Slice 6: the paid clearinghouse proof on the candidate.** The engine server of `deploy/enterprise`,
   on the tag, pays one job through `deploy/clearinghouse`, recorded under `docs/references/evidence/` as
   the 19 November proofs were. The expected spend is stated before it runs.
+  **15 December 2026 (UTC), run** ([the evidence](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md)): both engines built from
+  the tag answered `0.3.0rc3`; the enterprise's engine server paid one `text-to-image` job through the
+  clearinghouse. The runner refused the first request and drew the one resubmit, so the spend was
+  $0.040127 of the $0.05 allotment; reconciliation is `balanced`.
+  **The procedure (14 December 2026).** The proof runbook of
+  [deploy/README.md](../../../deploy/README.md#proof-runbook), steps 0 to 4, with one tenant:
+  - **At the tag.** A clone of the repository at `v0.3.0rc3`, so `deploy/` and the engine image are the
+    candidate's. A git worktree does not do: its `.git` is a file that names a folder outside the build
+    context, and hatch-vcs reads the version from `.git`. `lpb --version` in each engine says `0.3.0rc3`.
+  - **Inputs.** The wallet's key folder, key file, password file and address as the 19 November run named
+    them; the RPC address; a `config/discovery.toml` that lists the orchestrator whose discovery serves
+    `text-to-image`. `GRANT=0.10`, `ALLOT=0.05`.
+  - **Step 0** removes the five exited containers of the default project names and their three volumes
+    (`lpb-clearinghouse_engine-data`, `lpb-clearinghouse_paid-state`, `lpb-enterprise_engine-data`).
+    The volumes were created on 19 November 2026 and their containers last ran 4 to 6 days before this
+    plan; their contents were not inspected. The runbook says a database of an earlier design cannot be
+    used again. No other stack may sign with the wallet meanwhile: the dev stack signs with the same
+    one.
+  - **Steps 1 to 3,** with tenant one only: the clearinghouse, its checks and the wallet report; onboarding
+    on the private listener; the enterprise's engine, its checks, alice's key, the allotment, and the
+    `stored` checks on both sides. No second enterprise, no top-up and no allotment by tenant two.
+  - **Step 4, the paid job.** `text-to-image` (FLUX.2 klein 4B, profile `openai.images.v1`, a fixed $0.02 a
+    request) at `/v1/images/generations` with `{"model": <the runner's model.name>, "prompt": …, "n": 1,
+    "size": "512x512"}` and `max_attempts` 1, so a job pays at most once. If the runner refuses it, one
+    resubmit by hand, no more. Before it, a free gate: `GET /v1/offerings?app=text-to-image` lists it,
+    not stale, at $0.02. Then cost sync, the job's cost, alice's allowance, tenant one's usage and the
+    tenant list.
+  - **Not run:** the live job (step 5), the empty allocation (step 6), tenant two's job (step 7) and proof
+    (c) (step 8). The proofs of 26 November cover them on `4a5ceba`.
+  - **Spend.** $0.02 if the first request draws. $0.04 is likely: this runner refused a paid request on
+    19 November, and in both sessions of 9 December it refused the first and drew the next; a refused
+    request is charged. The allotment of $0.05 is the hard cap: the signer signs nothing past it. Onboarding and
+    allotment are ledger entries and move nothing on chain.
+  - **Recorded** as [2026-12-15-iss-32-clearinghouse-proof.md](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md), in the shape of the
+    19 November proofs: a component table, the checks before the job, the job, the checks after it, and
+    what the run found. No address, credential or tenant id.
 - [ ] **Close-out.** The guide's test plan marked; this plan moved to `completed/` after Mike's review; an
   evidence comment on #46.
 
@@ -104,3 +152,16 @@ From ISS-32, as amended on 18 November 2026.
   `settings()` moved to `tests/conftest.py`; the unit tests that served an engine imported it from the
   old example module. The paid clearinghouse proof is one image job, expected about $0.02, the cost of
   the ISS-30 `text-to-image` run. It waits for the `v0.3.0rc2` tag. Source: John.
+- **14 December 2026, the candidate is `v0.3.0rc3`.** `v0.3.0rc2` (`a326d0d`, 9 December) was tagged
+  before #259 and #266 merged, so the candidate is `v0.3.0rc3` (`c180610`). `ci.yml` has no tag trigger:
+  "the `examples` job is green on the tag" is read as the `ci` run of the `releases/m4` push at the tag's
+  commit, plus the tag's `release` run, which builds the wheel as `0.3.0rc3`. Source: proposed on the
+  slice 5 branch; needs John's sign-off.
+- **14 December 2026, slice 6 is one tenant and one job.** The acceptance asks for one example that pays
+  through a clearinghouse; the two tenants, the live job and proof (c) were shown on 26 November on
+  `4a5ceba`. Rerunning them on the candidate would spend for what is already shown. Source: proposed on
+  the slice 5 branch; needs John's sign-off.
+- **14 December 2026, the console is out of scope for now.** Slice 5 named the console's engine image
+  among the consumers that move to the candidate. builder-core-console is out of scope for this plan and
+  its work for now: it stays on `719378f`, and its row in the pin table is a record, not a task. Source:
+  John.

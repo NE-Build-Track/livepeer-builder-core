@@ -1156,7 +1156,8 @@ framing, `Set-Cookie`, `Set-Cookie2`, `Server` and any that may name an address 
 `Proxy-Authenticate`; P2), and its body as it arrives, an event stream included; nothing is decompressed
 and no redirect is followed. An answer the app breaks off ends without its closing chunk, so the caller
 sees a cut transfer and not a short complete body, as with a job stream. The engine answers for itself
-only before the app does: 404 for a session that is not the caller's or not open, 400 for a path that is
+only before the app does: 404 for a session that is not the caller's own (an admin's credential included:
+[access.md](access.md)) or not open, 400 for a path that is
 not normal or a target that cannot be sent as written, 502 `session_app_unavailable` for an app it cannot
 connect to (the session stays open). Traffic restarts the idle timer, and no idle ending comes
 while an answer streams: the timer counts from the end of the last one. When the session ends, an answer

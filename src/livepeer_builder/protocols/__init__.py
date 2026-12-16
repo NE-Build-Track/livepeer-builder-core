@@ -397,12 +397,13 @@ class SessionManager(Protocol):
 
     async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> "ProxiedReply":
         """One request to an open session's app, its answer streamed back. The traffic restarts the idle
-        timer, and a session that is not open is ``NotFound``."""
+        timer, and a session that is not open is ``NotFound``, as it is to anybody but its own actor."""
         ...
 
     async def connect(
         self, actor: ActorContext, session_id: UUID, request: ProxiedRequest
     ) -> "SessionSocket":
         """A WebSocket to an open session's app, at ``request``'s path and query with its headers (its
-        method and body are not used). No idle ending while it is open; it closes when the session ends."""
+        method and body are not used). No idle ending while it is open; it closes when the session ends.
+        For the session's own actor only, as ``forward`` is."""
         ...

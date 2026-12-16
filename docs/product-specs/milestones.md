@@ -84,7 +84,8 @@ The release is the merge of `releases/m3` into `releases/final`
 | ISS-31 Both payment configurations | M4 | **Built**, merged on 24 November 2026 and closed, with paid proofs on 26 November: self-hosted payments, and a payment clearinghouse in place of Mode B (D82) ([payments.md](../contracts/payments.md#who-answers-what), [the evidence](../references/evidence/2026-11-26-payment-clearinghouse-proofs.md)) |
 | ISS-32 Embedding, service consumption, enterprise extensions | M4 | Protocols and both integration modes |
 | ISS-33 Replace the reference app's access flow | M4 | `Authenticator` / `AccessPolicy` protocols; JWT bearer implemented (D45, #49), with admin by a role claim (D77). The reference app is ChatLPT ([plan](../exec-plans/active/iss-33-access-flow.md)) |
-| ISS-34–36 Reference-app coverage, isolation and replay, funded matrix | M4 | Store and cost tests are the foundation |
+| ISS-34, ISS-35 Reference-app coverage, isolation and replay | M4 | Store and cost tests are the foundation |
+| ISS-36 Funded acceptance matrix | M4 | **Prepared, no paid run yet** (15 December 2026): the evidence collector (`scripts/collect_evidence.py`), its tests and the runbook. The seven rows are proposed again without the builder console, for Mike to lock ([the exec plan](../exec-plans/active/iss-36-funded-matrix.md)) |
 | ISS-37–39 Docs, release artifacts, independent installation | M5 | `docs/`, CI dev builds, `lpb smoke` |
 
 ## Upstream interfaces (H1–H6)

@@ -14,7 +14,7 @@ from sqlalchemy import event, inspect
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from livepeer_builder.contracts import SyncCheckpoint, UsageRow
-from livepeer_builder.store import SqlStore, create_engine, current_revision, head_revision, upgrade
+from livepeer_builder.store import SqlStore, create_engine, current_revision, upgrade
 from livepeer_builder.store.migrate import downgrade
 from livepeer_builder.testing import FixedClock
 
@@ -30,8 +30,8 @@ async def usage_indexes(engine: AsyncEngine) -> dict[str, list[str]]:
 async def test_the_key_index_is_there_after_0023_and_gone_after_its_downgrade(database_url: str) -> None:
     engine = create_engine(database_url)
     try:
-        await upgrade(engine)
-        assert await current_revision(engine) == head_revision() == "0023"
+        await upgrade(engine, "0023")
+        assert await current_revision(engine) == "0023"
         assert (await usage_indexes(engine))[INDEX] == ["allocation_id", "manifest_id"]
 
         await downgrade(engine, "0022")

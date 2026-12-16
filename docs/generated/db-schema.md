@@ -69,6 +69,28 @@ erDiagram
         datetime first_observed_at
         datetime updated_at
         integer evidence_version
+        integer revision
+    }
+    lpb_event_floor {
+        integer id PK
+        biginteger floor
+    }
+    lpb_event_log {
+        integer id PK
+        biginteger next_sequence
+        string epoch
+    }
+    lpb_events {
+        biginteger sequence PK
+        string id
+        string type
+        integer schema_version
+        datetime occurred_at
+        string tenant_id
+        string actor_id
+        string job_id
+        string operation_ref
+        json payload
     }
     lpb_job_requests {
         string job_id PK
@@ -268,6 +290,42 @@ the cost service (a matched `payment_session_id` joins a session-log entry to us
 | `first_observed_at` | DATETIME | yes |  |
 | `updated_at` | DATETIME | no |  |
 | `evidence_version` | INTEGER | no |  |
+| `revision` | INTEGER | no |  |
+
+## `lpb_event_floor`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `id` | INTEGER | no | PK |
+| `floor` | BIGINT | no |  |
+
+## `lpb_event_log`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `id` | INTEGER | no | PK |
+| `next_sequence` | BIGINT | no |  |
+| `epoch` | VARCHAR(36) | no |  |
+
+## `lpb_events`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `sequence` | BIGINT | no | PK |
+| `id` | VARCHAR(200) | no | unique |
+| `type` | VARCHAR(32) | no |  |
+| `schema_version` | INTEGER | no |  |
+| `occurred_at` | DATETIME | no |  |
+| `tenant_id` | VARCHAR(200) | no |  |
+| `actor_id` | VARCHAR(200) | no |  |
+| `job_id` | VARCHAR(36) | no |  |
+| `operation_ref` | VARCHAR(200) | yes |  |
+| `payload` | JSON | no |  |
+
+Indexes:
+
+- `lpb_events_actor` (tenant_id, actor_id, sequence)
+- `lpb_events_tenant` (tenant_id, sequence)
 
 ## `lpb_job_requests`
 

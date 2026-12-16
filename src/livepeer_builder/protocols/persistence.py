@@ -377,9 +377,16 @@ class CostRepo(Protocol):
         queries can never make it count a row twice or nowhere."""
         ...
 
-    async def save_projection(self, cost: JobCost, *, evidence_version: int) -> None:
+    async def save_projection(self, cost: JobCost, *, evidence_version: int) -> JobCost:
         """Store a cost computed from the job at ``evidence_version``; never over one from newer evidence.
-        Two syncs may save a job's first projection at once: neither save fails, and one is kept."""
+        Two syncs may save a job's first projection at once: neither save fails, and one is kept.
+
+        Returns the cost now stored. The store gives a final cost its label (ISS-46, D75 point 8):
+        ``observed`` the first time, ``corrected`` once its content (the job's fees, each attempt's class and
+        fees) differs from what it was last said to be, and the label it had when nothing changed.
+
+        When the job was purged meanwhile nothing is stored, and the cost given is returned as it was.
+        """
         ...
 
 

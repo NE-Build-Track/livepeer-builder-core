@@ -45,7 +45,7 @@ async def test_the_downgrade_reads_not_connected_as_unreachable_and_clears_the_r
     engine = create_engine(database_url)
     try:
         await upgrade(engine)
-        assert await current_revision(engine) == head_revision() == "0023"
+        assert await current_revision(engine) == head_revision() == "0024"
         store = SqlStore(engine)
         job = make_job(clock, ref="order-1", state="running")
         await store.create_job(job, None)

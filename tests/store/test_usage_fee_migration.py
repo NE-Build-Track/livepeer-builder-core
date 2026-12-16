@@ -49,7 +49,7 @@ from livepeer_builder.store import SqlStore, create_engine, current_revision, he
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import MIGRATIONS_DIR, downgrade
 from livepeer_builder.testing import FakeUsageSource, FixedClock, make_engine
-from tests.store.conftest import make_attempt, make_job
+from tests.store.conftest import before_the_event_log, make_attempt, make_job
 from tests.store.test_domain_language_names import interrupted
 
 ALLOCATION = "alloc_1"  # the first allocation the fake provider allots
@@ -92,10 +92,15 @@ REFUSED = {
 }
 
 
+# what a projection was at 0016 and still is at 0017: 0024 adds ``revision``
+PROJECTION_COLUMNS = [name for name in t.cost_projections.c.keys() if name != "revision"]  # noqa: SIM118
+
+
 async def paid_job(sql: SqlStore, clock: FixedClock, manifest: str) -> Job:
     """A job that ended, whose one attempt signed for ``manifest``."""
     job = make_job(clock)
-    await sql.create_job(job, None)
+    with before_the_event_log():
+        await sql.create_job(job, None)
     await sql.start_attempt(make_attempt(job.id, clock))
     await sql.finish_attempt(make_attempt(job.id, clock, manifest_ids=(manifest,), allocation_id=ALLOCATION))
     return job
@@ -108,8 +113,19 @@ async def project(sql: SqlStore, job: Job, clock: FixedClock) -> None:
     loaded, version = found
     sessions = [s.payment_session_id for a in loaded.attempts for s in a.sessions if s.payment_session_id]
     cost = classify(loaded, await sql.usage_for_payment_sessions(sessions))
-    observed = cost.model_copy(update={"first_observed_at": clock.now(), "updated_at": clock.now()})
-    await sql.save_projection(observed, evidence_version=version)
+    row = {  # as the release at 0016 stored it: the table has no ``revision`` yet
+        "job_id": str(job.id),
+        "status": cost.status,
+        "fee_eth": str(cost.fees.fee_eth),
+        "fee_usd": None if cost.fees.fee_usd is None else str(cost.fees.fee_usd),
+        "row_count": cost.fees.row_count,
+        "attempts": [attempt.model_dump(mode="json") for attempt in cost.attempts],
+        "first_observed_at": clock.now(),
+        "updated_at": clock.now(),
+        "evidence_version": version,
+    }
+    async with sql.engine.begin() as conn:
+        await conn.execute(insert(t.cost_projections).values(row))
 
 
 async def as_the_earlier_release_left_it(engine: AsyncEngine, clock: FixedClock) -> tuple[Job, Job]:
@@ -129,7 +145,9 @@ async def as_the_earlier_release_left_it(engine: AsyncEngine, clock: FixedClock)
 
 async def table(engine: AsyncEngine, of: Any, *columns: Any) -> list[tuple[Any, ...]]:
     async with engine.connect() as conn:
-        found = await conn.execute(select(*(columns or (of,))).order_by(*of.primary_key.columns))
+        # without 0024's ``revision``: this reads the tables before and after it
+        every = columns or [column for column in of.c if column.name != "revision"]
+        found = await conn.execute(select(*every).order_by(*of.primary_key.columns))
         return [tuple(row) for row in found]
 
 
@@ -198,7 +216,7 @@ async def test_each_such_row_is_set_aside_once_and_an_ordinary_row_and_its_proje
     with caplog.at_level(logging.WARNING):
         await upgrade(database)
 
-    assert await current_revision(database) == head_revision() == "0023"
+    assert await current_revision(database) == head_revision() == "0024"
     assert await table(database, t.usage_rows) == [row for row in before if row[0] in ("u3", "u7")]
     assert await set_aside(database) == REFUSED  # one record each, the replayed one included
     kept_record = await table(database, t.usage_set_aside, t.usage_set_aside.c.id, t.usage_set_aside.c.set_aside_at)  # fmt: skip
@@ -223,7 +241,7 @@ async def test_each_such_row_is_set_aside_once_and_an_ordinary_row_and_its_proje
         "delivered",
     )
     assert held["fee_eth"].endswith("E+999999") and held["first_observed_at"] == str(clock.now())
-    assert sorted(held) == sorted(t.cost_projections.c.keys())
+    assert sorted(held) == sorted(PROJECTION_COLUMNS)
 
 
 async def test_a_sync_that_reads_the_page_again_after_the_upgrade_changes_nothing_the_migration_did(
@@ -401,7 +419,7 @@ async def test_a_projection_that_outlived_its_usage_rows_with_such_a_fee_is_dele
     lines = {record.job_id: record for record in caplog.records if getattr(record, "event", "") == PROJECTED}
     assert sorted(lines) == sorted(str(jobs[name].id) for name in gone)
     for name in gone:  # every column of what was deleted, in the message too: nothing else keeps it
-        line, columns = lines[str(jobs[name].id)], t.cost_projections.c.keys()
+        line, columns = lines[str(jobs[name].id)], PROJECTION_COLUMNS
         assert json.loads(line.raw) == json.loads(json.dumps(dict(zip(columns, held[name], strict=True)), default=str))  # type: ignore[arg-type]  # fmt: skip
         assert line.raw in line.getMessage() and line.levelno == logging.WARNING
         # The line says what a read does in each case, since it is all that is left of these projections.
@@ -482,7 +500,7 @@ def test_lpb_migrate_prints_the_content_of_each_row_it_removes(tmp_path: Path) -
     done = subprocess.run(  # noqa: S603 - this interpreter, a module of this repository
         command, env=os.environ | {"LPB_DATABASE_URL": url}, capture_output=True, text=True, check=True
     )
-    assert json.loads(done.stdout) == {"revision": "0023"}
+    assert json.loads(done.stdout) == {"revision": "0024"}
     printed = [line.split(": ", 2)[2] for line in done.stderr.splitlines() if "set aside and deleted" in line]
     assert [json.loads(content)["id"] for content in printed] == ["u1", "u2"]
     assert json.loads(printed[0]) | {"synced_at": None} == {

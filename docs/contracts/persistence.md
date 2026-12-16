@@ -14,6 +14,12 @@ implements it with SQLAlchemy Core (async) for **SQLite (default)** and **Postgr
 - **Tables** are prefixed `lpb_`, so they can share a database with application tables.
   Applications never write them.
 - **Money and fees** are exact decimal strings, summed in Python.
+- **Every change to a job, its usage or its final cost writes an event** (`lpb_events`, ISS-46, migration
+  0024), in the same transaction and as its last write, so neither is ever there without the other. The
+  number comes from the one row of `lpb_event_log`, whose lock is held until the commit: events become
+  visible in the order of their numbers. Event-writing transactions therefore wait for each other for the
+  length of a commit. `lpb_events.job_id` has no foreign key: an event outlives its job.
+- **SQLite 3.35 or newer** (March 2021), for `UPDATE ... RETURNING`.
 - **Timestamps** are UTC. Lists that are queried (payment sessions) live in child tables.
 - **Payment keys** are not stored. `lpb_actors.secret_ref` holds a `SecretRef`: opaque text of any
   length, in an unbounded `text` column (migration 0013, #115; it was `varchar(200)`, which PostgreSQL
@@ -237,6 +243,12 @@ like a source checkout. Version table: `lpb_alembic_version`.
   ambiguous session-log entry on every sync. The upgrade builds it over the rows already stored. On
   PostgreSQL, writes to the table wait while it does. On SQLite, any other writer gives up after
   `busy_timeout` (5 seconds), so run `lpb migrate` while no engine is writing. A downgrade drops it.
+- **0024, the event log (ISS-46, D75):** it adds `lpb_events`, the one-row tables `lpb_event_log` (the next
+  sequence number and the log's epoch) and `lpb_event_floor`, and `lpb_cost_projections.revision`. It sets
+  `revision` to 1 on every cost that is already final and changes no other row: there is no backfill, so a
+  job stored before it gets events only for what happens to it afterwards, and a final cost's next change
+  is a correction. A downgrade drops all of it, and an upgrade after that starts a new log with another
+  epoch.
 
 ## Retention
 

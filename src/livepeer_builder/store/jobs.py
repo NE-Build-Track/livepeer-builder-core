@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 from weakref import WeakValueDictionary
 
-from sqlalchemy import String, and_, cast, insert, or_, select, update
+from sqlalchemy import ColumnElement, String, and_, cast, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -22,6 +22,7 @@ from livepeer_builder.contracts import (
     ResultRef,
 )
 from livepeer_builder.errors import NoCapacity, OperationConflict, OperationExists
+from livepeer_builder.store import events
 from livepeer_builder.store import job_queue as queue
 from livepeer_builder.store import operation_refs as refs
 from livepeer_builder.store import schema as t
@@ -81,6 +82,7 @@ class SqlJobs:
                 await conn.execute(insert(t.jobs).values(values))
                 if waiting is not None:
                     await conn.execute(insert(t.job_requests).values(waiting))
+                await events.jobs_created(conn, [str(job.id)])
         except NoCapacity as full:
             raise await self._full_or_held(job, fingerprint, retry_of, full) from None
         except (IntegrityError, refs.Superseded):
@@ -200,24 +202,33 @@ class SqlJobs:
         while that claim holds the job. The request stored for an async job goes in the same
         transaction."""
         async with self.engine.begin() as conn:
-            return await queue.end_running(conn, job_id, state, failure, result, completed_at, claim)
+            if not await queue.end_running(conn, job_id, state, failure, result, completed_at, claim):
+                return False
+            await events.jobs_finished(conn, [str(job_id)])
+        return True
 
     async def set_usage(self, job_id: UUID, usage: MeasuredUsage) -> None:
-        async with self.engine.begin() as conn:
-            await conn.execute(
-                update(t.jobs).where(t.jobs.c.id == str(job_id)).values(usage=usage.model_dump(mode="json"))
-            )
+        """Nothing is written for a job that has usage already, or that is gone."""
+        await self._store_usage(job_id, usage)
 
     async def set_usage_once(self, job_id: UUID, usage: MeasuredUsage) -> bool:
         """Store ``usage`` only where the job has none and is ``succeeded``, in one statement (#115, C20):
-        of two reports at the same moment, one is stored. A job without usage holds a JSON ``null``."""
+        of two reports at the same moment, one is stored."""
+        return await self._store_usage(job_id, usage, t.jobs.c.state == "succeeded")
+
+    async def _store_usage(self, job_id: UUID, usage: MeasuredUsage, *only: ColumnElement[bool]) -> bool:
+        """Once, with its event: a second report would leave the job and its one event saying different
+        things. A job without usage holds a JSON ``null``."""
         none = or_(t.jobs.c.usage.is_(None), cast(t.jobs.c.usage, String) == "null")
-        free = and_(t.jobs.c.id == str(job_id), t.jobs.c.state == "succeeded", none)
+        free = and_(t.jobs.c.id == str(job_id), none, *only)
         async with self.engine.begin() as conn:
             stored = await conn.execute(
                 update(t.jobs).where(free).values(usage=usage.model_dump(mode="json"))
             )
-        return stored.rowcount == 1
+            if stored.rowcount != 1:
+                return False
+            await events.usage_reported(conn, str(job_id))
+        return True
 
 
 def _paid(attempt: Attempt) -> Any:

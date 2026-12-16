@@ -12,6 +12,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -224,6 +225,8 @@ cost_projections = Table(
     Column("first_observed_at", UTCDateTime, nullable=True),
     Column("updated_at", UTCDateTime, nullable=False),
     Column("evidence_version", Integer, nullable=False, server_default=text("0")),  # the job's, when computed
+    # 0024: how many times this cost was said final, and the last cost event's: 0 until the first
+    Column("revision", Integer, nullable=False, server_default=text("0")),
 )
 
 # -- 0010: the operation ledger (D57, ISS-11) ----------------------------------------------------------
@@ -315,5 +318,44 @@ sessions = Table(
 )
 Index("lpb_sessions_owner", sessions.c.tenant_id, sessions.c.actor_id, sessions.c.created_at)
 Index("lpb_sessions_state", sessions.c.state)
+
+# -- 0024: the event log (ISS-46, D75) --------------------------------------------------------------------
+
+# One row per change to a job, its usage or its final cost, written in the change's own transaction
+# (store/events.py) and never updated. No foreign key on ``job_id``: an event outlives its job.
+events = Table(
+    "lpb_events",
+    metadata,
+    Column(
+        "sequence", BigInteger, primary_key=True, autoincrement=False
+    ),  # from lpb_event_log, not an identity
+    Column("id", String(ID), nullable=False, unique=True),
+    Column("type", String(32), nullable=False),
+    Column("schema_version", Integer, nullable=False),
+    Column("occurred_at", UTCDateTime, nullable=False),
+    Column("tenant_id", String(ID), nullable=False),
+    Column("actor_id", String(ID), nullable=False),
+    Column("job_id", String(36), nullable=False),
+    Column("operation_ref", String(ID), nullable=True),
+    Column("payload", JSON, nullable=False),
+)
+Index("lpb_events_tenant", events.c.tenant_id, events.c.sequence)
+Index("lpb_events_actor", events.c.tenant_id, events.c.actor_id, events.c.sequence)
+
+# One row each, which the migration inserts. ``epoch`` names this log: a restored database is another one.
+event_log = Table(
+    "lpb_event_log",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("next_sequence", BigInteger, nullable=False),
+    Column("epoch", String(36), nullable=False),
+)
+# Apart from the counter, so deleting old events never makes a writer wait.
+event_floor = Table(
+    "lpb_event_floor",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("floor", BigInteger, nullable=False),  # the highest sequence deleted; 0: none was
+)
 
 VERSION_TABLE = "lpb_alembic_version"

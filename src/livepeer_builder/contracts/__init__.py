@@ -39,6 +39,7 @@ from livepeer_builder.contracts.discovery import (
     Runner,
     RunnerGPU,
 )
+from livepeer_builder.contracts.events import EngineEvent, EventPage, EventType
 from livepeer_builder.contracts.health import (
     EngineHealth,
     PaymentCheck,
@@ -108,7 +109,6 @@ from livepeer_builder.contracts.payments import (
     WalletReport,
 )
 from livepeer_builder.contracts.problems import ProblemBody
-from livepeer_builder.contracts.reserved import EngineEvent, EventPage
 from livepeer_builder.contracts.sessions import (
     ProxiedRequest,
     Session,
@@ -149,6 +149,7 @@ __all__ = [
     "EngineHealth",
     "EscrowAccount",
     "EventPage",
+    "EventType",
     "ExecutionMode",
     "Failure",
     "FailureCategory",

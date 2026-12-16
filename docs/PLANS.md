@@ -70,5 +70,6 @@ left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m
 | ISS-29 REST coverage across the required execution modes | [completed/iss-29-rest-coverage.md](exec-plans/completed/iss-29-rest-coverage.md) | John (Mike reviews) |
 | ISS-30 The same authorized journey through MCP | [completed/iss-30-mcp.md](exec-plans/completed/iss-30-mcp.md) | John (Mike reviews) |
 | ISS-32 Package embedding, service consumption and enterprise extensions | [active/iss-32-embedding-and-extensions.md](exec-plans/active/iss-32-embedding-and-extensions.md) | John (Mike reviews) |
+| ISS-46 The integration events feed | [active/iss-46-events-feed.md](exec-plans/active/iss-46-events-feed.md) | Mike |
 
 Nothing closes without Mike's review. Josh reviews engine code.

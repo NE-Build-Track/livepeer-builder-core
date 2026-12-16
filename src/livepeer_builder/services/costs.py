@@ -31,7 +31,6 @@ from uuid import UUID
 from livepeer_builder.contracts import (
     ActorContext,
     CostClass,
-    CostStatus,
     CostSummary,
     FailureCode,
     Fees,
@@ -261,21 +260,13 @@ class CostService:
         if job.state not in _ENDED:
             return computed  # it may still pay: never stored, computed on each read instead
         previous = await self._store.get_projection(job.id)
-        status: CostStatus = computed.status
-        if previous is not None and previous.status in ("observed", "corrected") and status == "observed":
-            status = (
-                "corrected"
-                if previous.fees != computed.fees or previous.status == "corrected"
-                else "observed"
-            )
         first = previous.first_observed_at if previous and previous.first_observed_at else None
-        if first is None and status in ("observed", "corrected"):
+        if first is None and computed.status == "observed":
             first = self._clock.now()
-        projection = computed.model_copy(
-            update={"status": status, "first_observed_at": first, "updated_at": self._clock.now()}
-        )
-        await self._store.save_projection(projection, evidence_version=evidence_version)
-        return projection
+        projection = computed.model_copy(update={"first_observed_at": first, "updated_at": self._clock.now()})
+        return await self._store.save_projection(
+            projection, evidence_version=evidence_version
+        )  # it labels it
 
     async def for_job(self, actor: ActorContext, job_id: UUID) -> JobCost:
         self._policy.check(actor, Operation.COSTS_READ)  # before any lookup: 403, then ownership 404 (D44)

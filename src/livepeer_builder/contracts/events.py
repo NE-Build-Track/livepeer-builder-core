@@ -1,0 +1,27 @@
+"""The versioned events feed (ISS-46, D10, D75). See docs/contracts/events.md."""
+
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from livepeer_builder.contracts.common import Contract
+
+EventType = Literal["job.created", "job.finished", "usage.reported", "cost.observed", "cost.corrected"]
+
+
+class EngineEvent(Contract):
+    sequence: int  # the cursor; strictly increasing
+    id: str  # stable; consumers drop duplicates on it
+    type: EventType
+    schema_version: int
+    occurred_at: datetime
+    tenant_id: str
+    actor_id: str
+    job_id: UUID
+    operation_ref: str | None
+    payload: dict[str, Any]  # the Job for job events; the JobCost (with cost classes) for cost events
+
+
+class EventPage(Contract):
+    events: tuple[EngineEvent, ...]
+    next_cursor: int

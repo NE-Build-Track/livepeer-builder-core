@@ -34,7 +34,7 @@ from livepeer_builder.errors import IdentityUnavailable, NotAuthenticated
 
 _LOG = logging.getLogger(__name__)
 
-# What a token's scopes may grant. Admin is a credential kind (LPB_JWT_ADMIN_SCOPE), never a scope string,
+# What a token's scopes may grant. Admin is a credential kind (LPB_JWT_ROLE_CLAIM), never a scope string,
 # and actors.assert belongs to the trusted-backend credential alone (D14).
 GRANTABLE = frozenset(
     {Operation.DISCOVER, Operation.JOBS_RUN, Operation.JOBS_READ, Operation.COSTS_READ, Operation.EVENTS_READ}
@@ -52,8 +52,7 @@ class JwtSettings:
     tenant_id: str | None = None  # or the one tenant of every token, at most 200 characters like a claim
     scope_claim: str = "scope"
     scope_prefix: str = ""
-    admin_scope: str | None = None  # None: no token is an admin credential
-    admin_read_scope: str | None = None  # an auditor, a read-only admin (D46); admin_scope wins
+    role_claim: str | None = None  # the claim naming an admin kind (D77); None: no token is an admin's
     leeway_s: float = 30.0
     realm: str = "livepeer-builder"
     token_types: tuple[str, ...] = ("at+jwt", "application/at+jwt")  # lower case; "jwt" is the opt-out
@@ -420,15 +419,13 @@ class JwtBearerAuthenticator:
             for scope in scopes
             if scope.startswith(settings.scope_prefix)
         }
-        admin = settings.admin_scope is not None and settings.admin_scope in scopes
-        auditor = settings.admin_read_scope is not None and settings.admin_read_scope in scopes
         jti = claims.get("jti")
         name = claims.get(settings.name_claim) if settings.name_claim else None
         return ActorContext(
             actor_id=actor_id,
             tenant_id=tenant_id,
             permissions=frozenset(operation.value for operation in GRANTABLE if operation.value in named),
-            credential_kind="clearinghouse_admin" if admin else "auditor" if auditor else "actor",
+            credential_kind=jwt_claims.role(claims, settings.role_claim) if settings.role_claim else "actor",
             auth=AuthProvenance(
                 method="jwt", issuer=settings.issuer, credential_id=jti if isinstance(jti, str) else None
             ),
@@ -450,8 +447,7 @@ def jwt_authenticator(settings: EngineSettings, *, timeout_s: float = 3.0) -> Jw
         tenant_id=settings.jwt_tenant_id,
         scope_claim=settings.jwt_scope_claim,
         scope_prefix=settings.jwt_scope_prefix,
-        admin_scope=settings.jwt_admin_scope,
-        admin_read_scope=settings.jwt_admin_read_scope,
+        role_claim=settings.jwt_role_claim,
         leeway_s=settings.jwt_leeway_s,
         token_types=settings.jwt_token_types,
         max_lifetime_s=settings.jwt_max_lifetime_s,

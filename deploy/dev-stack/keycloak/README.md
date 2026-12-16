@@ -93,6 +93,8 @@ curl -s -i -X POST -H "Authorization: Bearer $REST" -H 'Accept: application/json
   context, so Keycloak marks the session cookie `Secure`; a browser still sends it there.
 - **Access tokens live 300 seconds**, under the engine's `LPB_JWT_MAX_LIFETIME_S` (3600). Claude Code
   refreshes them.
+- **Nobody is an admin by token here.** The overlay leaves `LPB_JWT_ROLE_CLAIM` unset, so admin commands
+  take the engine's own admin key ([the role claim](../../../docs/contracts/access.md#the-role-claim)).
 - **The `claude-code` client is pre-registered and asks for no consent.** Keycloak publishes a
   registration endpoint, but its default Trusted Hosts policy refuses anonymous registration (403),
   so an MCP host cannot register itself. A deployment registers each MCP host with its identity

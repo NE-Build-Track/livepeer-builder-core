@@ -462,8 +462,8 @@ class KindFromHeader:
 
 
 async def test_the_rule_is_by_the_kind_of_credential_whatever_verified_it(make_engine: EngineFactory) -> None:
-    """A token an identity provider issued with the admin scope is a clearinghouse admin credential too
-    (``LPB_JWT_ADMIN_SCOPE``), and so is one a deployment's own authenticator makes. The listener, and
+    """A token whose role claim says ``clearinghouse_admin`` is a clearinghouse admin credential too
+    (``LPB_JWT_ROLE_CLAIM``), and so is one a deployment's own authenticator makes. The listener, and
     each form of a tenant's routes, ask the kind, not where the credential came from. A form a listener
     does not serve is 404 there, whoever asks."""
     engine = await make_engine(supply=EngineSupply(api_keys=None, authenticators=(KindFromHeader(),)))

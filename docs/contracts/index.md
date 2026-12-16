@@ -40,6 +40,30 @@ The engine now records every change to a job, its usage and its final cost, and 
 | `CostRepo.save_projection` (a supplied store) | Returned nothing, and stored the label it was given | Returns the cost now stored, and gives a final cost its label: `observed` the first time, `corrected` once its content changes |
 | Two cost syncs that computed one job from the same evidence | The later save was kept | The first is kept. They can differ only by usage stored in between, which makes the next sync compute the job again |
 
+## Upgrading to admin by a role claim (ISS-33)
+
+On 15 December 2026 an admin by token stopped coming from a scope and comes from a claim of its own (D77
+point 4). It breaks an engine that takes tokens and has an admin scope. An engine that uses keys only, or
+that set no admin scope, changes nothing.
+
+| What | Before | Now |
+| --- | --- | --- |
+| An admin of every tenant, by token | A token with the scope `LPB_JWT_ADMIN_SCOPE` names | A token whose claim `LPB_JWT_ROLE_CLAIM` says `clearinghouse_admin` |
+| A read-only admin, by token | A token with the scope `LPB_JWT_ADMIN_READ_SCOPE` names | The same claim says `auditor` |
+| An admin of one tenant, by token | Not possible | The same claim says `tenant_admin`, for the token's own tenant |
+| Any other value in that claim | | 401. A token without the claim is an ordinary actor's ([the role claim](access.md#the-role-claim)) |
+| The startup check on admin scopes | Operation names and standard OpenID scopes are refused | Gone with the settings: no scope makes an admin |
+| `JwtSettings` (embedding the JWT adapter) | `admin_scope`, `admin_read_scope` | `role_claim` |
+
+**Before you start the new release:**
+
+- **Have the identity provider issue the claim** to each person and service account that held an admin
+  scope, as one text. A new claim does nothing on the release before this one, so add it first.
+- **Set `LPB_JWT_ROLE_CLAIM` and remove both old variables.** With `jwt` in `LPB_AUTH`, an engine still
+  set with either refuses to start and names it, whether or not the new one is set. Ignored, it would make
+  every operator an ordinary actor without a word. `EngineSettings(...)` in code refuses the old fields as
+  it refuses any it does not know. Without `jwt` the old variables meant nothing, and are ignored.
+
 ## Upgrading to provider records read by one rule (A11, A12)
 
 | What | Before | Now |
@@ -357,7 +381,8 @@ when it is repeated under the new names: the ledger compares the same fingerprin
 receives the same idempotency key ([repeat-safe commands](payments.md#repeat-safe-commands)).
 
 **What keeps its name.** The failure kind `not_provisioned` (ISS-28 owns the failure table), the
-permission strings `admin.*`, `LPB_JWT_ADMIN_SCOPE` and `LPB_JWT_ADMIN_READ_SCOPE`, `lpb bootstrap-admin`,
+permission strings `admin.*`, `LPB_JWT_ADMIN_SCOPE` and `LPB_JWT_ADMIN_READ_SCOPE` (removed since,
+[above](#upgrading-to-admin-by-a-role-claim-iss-33)), `lpb bootstrap-admin`,
 the `lpk_` prefix, an app ID (`app`), and the words Batteries uses on its own API (`/fund`,
 `grants.fund`).
 

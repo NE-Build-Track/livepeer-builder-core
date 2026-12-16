@@ -95,13 +95,15 @@ class AccessPolicy(Protocol):
     policy as the resource (`ResourceRef.tenant_id`), and a key command passes the key's kind
     (`ResourceRef.credential_kind`). A write that names no tenant is refused to a tenant admin, so a
     command that forgot to name one fails closed.
-  - In this release a tenant admin credential is an engine key of kind `tenant_admin`. Mapping an
-    identity provider's role to it is ISS-33.
+  - A tenant admin credential is an engine key of kind `tenant_admin`, or an identity provider's token
+    whose role claim says `tenant_admin` ([the role claim](#the-role-claim)), for the tenant the token is
+    in. The policy asks the kind, so both are confined the same way
+    (`tests/unit/test_jwt_role_sweep.py`).
 - **An auditor credential** (D46) only reads: `admin.read`, `discover`, `jobs.read`, `costs.read` and
   `events.read`, across every actor of its own tenant. Its tenant's usage and the clearinghouse's runner
   list are `admin.read` (#166). Every write is `AccessDenied`, and so is any
   record of another tenant. It is for a dashboard or an audit reader that must not move money. An
-  engine key can be issued as `auditor`, and a JWT is one with `LPB_JWT_ADMIN_READ_SCOPE`.
+  engine key can be issued as `auditor`, and a JWT is one when its role claim says so.
 - **Everyone else** needs the operation's permission, and may touch only resources owned by their own
   `(tenant_id, actor_id)`.
 - **Another actor's record** reads as missing (404), never 403, so its existence isn't revealed. A
@@ -319,8 +321,8 @@ in one process:
 - **The credential rule is a property of the listener, not of each route.** It is applied where every
   route authenticates (`http/auth.py`), by kind, after the credential is verified. A route added later
   is covered with no check of its own, and so is a route an extension adds with `actor_dependency`
-  ([extending the engine](../design-docs/extending-the-engine.md#service-mode)). A JWT with the admin
-  scope is a clearinghouse admin credential and is treated as one.
+  ([extending the engine](../design-docs/extending-the-engine.md#service-mode)). A JWT whose role
+  claim says `clearinghouse_admin` is a clearinghouse admin credential and is treated as one.
 - **Which group is served by which role and on which listener is one table,** `ROUTE_GROUPS` in
   `http/listeners.py`: each group of routes with its half and which of two listeners serves it
   (`served_on`: `every`, `public` or `private`). A group of routes that is not in it fails a test
@@ -391,18 +393,8 @@ mode, with no code:
 
 **Startup refuses risky settings (D47):**
 - an `http` issuer or key URL without the development override;
-- an `LPB_JWT_ADMIN_SCOPE` that ordinary tokens carry: an operation name (`jobs.run`, ...) or a standard
-  OpenID scope (`openid`, `profile`, `email`, `address`, `phone`, `offline_access`), whether written bare or
-  with `LPB_JWT_SCOPE_PREFIX` (`api:jobs.run` with the prefix `api:`, D49). The admin scope makes an
-  engine-wide admin that skips permission and ownership checks in every tenant, so it must be a scope
-  the provider issues to operators alone;
-  - **This check is a denylist.** It catches the scopes every provider puts on ordinary tokens, not ones
-    a provider invents. Choosing a scope that only operators are ever issued stays the operator's
-    responsibility. A dedicated namespace or a separate admin claim would remove that reliance (a
-    follow-up, not built: [#58](https://github.com/NE-Build-Track/livepeer-builder-core/issues/58), T19);
-- an `LPB_JWT_ADMIN_READ_SCOPE` that ordinary tokens carry (bare or prefixed, D49), or that equals the admin scope (D46): the read
-  scope marks a read-only admin across the tenant, so it too must be issued to operators and dashboards
-  alone;
+- an admin scope variable this release no longer has, when `jwt` is in `LPB_AUTH`
+  ([upgrade note](index.md#upgrading-to-admin-by-a-role-claim-iss-33));
 - an empty `LPB_JWT_TOKEN_TYPES`.
 
 **Verification** (`JwtBearerAuthenticator`, `adapters/jwt.py`):
@@ -465,7 +457,7 @@ mode, with no code:
 | The credential | Answer |
 | --- | --- |
 | Not a JWT (an `lpk_` key, Basic, garbage), or a JWT from another issuer | `None`: the next authenticator gets a turn. A payload that cannot be read, a deeply nested one that makes JSON parsing raise `RecursionError` included, names no issuer (#113, C22) |
-| From this issuer, failing a check | `NotAuthenticated` (401), with the reason: expired, not yet valid, audience, signature, algorithm, token type, lifetime, unknown key, a key the algorithm cannot use or one that is too short, missing claim, or a header PyJWT refuses (an unknown `crit`, a `kid` that is not text) or that cannot be read, a deeply nested one included (`RecursionError`, #113, C22). The issuer is read from the payload before the header, so a bad header cannot make this issuer's token look like another's |
+| From this issuer, failing a check | `NotAuthenticated` (401), with the reason: expired, not yet valid, audience, signature, algorithm, token type, lifetime, a role the engine does not know, unknown key, a key the algorithm cannot use or one that is too short, missing claim, or a header PyJWT refuses (an unknown `crit`, a `kid` that is not text) or that cannot be read, a deeply nested one included (`RecursionError`, #113, C22). The issuer is read from the payload before the header, so a bad header cannot make this issuer's token look like another's |
 | The provider's keys cannot be read, or its discovery document names another issuer | `IdentityUnavailable` (a `ProviderUnavailable`, 503, code `identity_unavailable`) with a fixed message, because no token can be checked. `category` is `access` and `recovery` is `retry`. The details are logged |
 
 **Claims become an `ActorContext`:**
@@ -475,9 +467,35 @@ mode, with no code:
 | `actor_id` | `LPB_JWT_ACTOR_CLAIM` (`sub`). Keep the default: `sub` is the provider's immutable subject, while a username can be renamed or reused, and the engine keys money and history on `actor_id`. A readable name is the actor's `label`, given at allotment (D46). At most 200 characters and no NUL, as every record stores it: a longer claim, or one holding a NUL, is a 401, never cut, before anything is written |
 | `tenant_id` | `LPB_JWT_TENANT_CLAIM`, the claim that names it, or `LPB_JWT_TENANT_ID`, the one tenant every token is in (at most 200 characters: a longer one fails at startup). Exactly one is set: neither has a default, and with neither or both the engine refuses to start (#163 review). A claim over 200 characters, or holding a NUL, is a 401 |
 | `permissions` | The scopes in `LPB_JWT_SCOPE_CLAIM` (`scope`, a space-separated string, or a list such as `scp`) that name an operation after `LPB_JWT_SCOPE_PREFIX` is removed: `discover`, `jobs.run`, `jobs.read`, `costs.read`, `events.read`. Never `actors.assert` (the trusted backend's) and never `admin.*` |
-| `credential_kind` | `clearinghouse_admin` when the token carries `LPB_JWT_ADMIN_SCOPE`; otherwise `auditor` when it carries `LPB_JWT_ADMIN_READ_SCOPE` (a dashboard's service account); otherwise `actor` |
+| `credential_kind` | `LPB_JWT_ROLE_CLAIM`, the claim that names the role: `clearinghouse_admin`, `tenant_admin` or `auditor`. With no such claim in the token, or no such setting, `actor` ([the role claim](#the-role-claim)) |
 | `auth` | `AuthProvenance(method="jwt", issuer, credential_id=jti)`. The token itself is never kept or logged |
 | `display_name` | `LPB_JWT_NAME_CLAIM` (`preferred_username`), when it is text. Only for the operator's actor list (D48): never an identity, never copied onto records |
+
+### The role claim
+
+Admin by token comes from one claim and never from a scope (D77 point 4, ISS-33). `LPB_JWT_ROLE_CLAIM`
+names it. It is a claim at the top level of the token, read by its exact name.
+
+| The token | The credential |
+| --- | --- |
+| The claim says `clearinghouse_admin` | An admin of every tenant of this engine |
+| The claim says `tenant_admin` | An admin of the token's own tenant |
+| The claim says `auditor` | A reader of the token's own tenant, for example a dashboard's service account |
+| No such claim | An ordinary actor, with the permissions its scopes name |
+| The claim says anything else | **Refused, 401.** An unknown word, `actor`, another case, an empty text, `null`, and a list, even of one role. The answer names the claim and the three roles, and does not repeat the value |
+
+- **With the setting unset no token is an admin's,** whatever claims it carries. An engine that takes only
+  tokens (`LPB_AUTH=jwt`) then has no admin at all.
+- **A role the engine does not know is never read as "no role".** The provider said something about this
+  person that the engine cannot read. Taking the token as an ordinary actor's would hide the mistake, and
+  would register an operator as an actor (D48).
+- **A credential carries one kind.** The provider decides which role wins for a person who holds two.
+- **The scopes still give `permissions`,** which the built-in policy does not ask of the three admin kinds.
+- **Only the provider's administrators may set the claim.** The engine trusts what the token says. Do not
+  map it from a profile field a user can edit, or from a scope a client can ask for.
+- **A provider that sends its roles as a list** (a Keycloak realm role mapper, Entra's `roles`) needs a
+  claim of its own for this one. In Keycloak, that is a hardcoded claim mapper in a client scope that only
+  the operator's realm role may hold.
 
 **Registration on first sign-in (D48).** An actor is the provider's `sub`, which an operator cannot
 guess. So the first time a builder's token reaches the engine, the engine records that actor in
@@ -516,6 +534,42 @@ An enterprise backend calls the deployed engine on behalf of many users in one o
   unchecked request field. Service credentials are never issued to browsers.
 
 Both are generic: no enterprise logic lives in the engine.
+
+### The two clients of mode A
+
+A client gets its token from the enterprise's authorization server in one of two shapes (#51). Both end
+with the same kind of access token, and the engine cannot tell which grant produced it.
+
+| | Public client | Confidential client |
+| --- | --- | --- |
+| Examples | A single-page app, a native app, a CLI, an MCP host | An enterprise backend, a backend-for-frontend included |
+| Client authentication at the token endpoint | None: it cannot keep a secret | `client_secret_basic` or `private_key_jwt` |
+| Grant for a person | Authorization code with PKCE `S256` | The same, PKCE included |
+| Grant without a person | Not available | `client_credentials` |
+| `resource` it asks for (RFC 8707) | A value of `LPB_JWT_AUDIENCE`; for an MCP host, `LPB_MCP_RESOURCE` | A value of `LPB_JWT_AUDIENCE` |
+| Who holds the access token | The client, in memory | The backend. The browser never has it |
+| The role claim | Do not issue it | Only to an operator's backend, and to an auditor's |
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Client as Client (public or confidential)
+    participant AS as Authorization server
+    participant Engine as builder-core
+    User->>Client: Open the app
+    Client-->>AS: GET /authorize (PKCE S256, scope, resource), through the browser
+    User-->>AS: Sign in
+    AS-->>Client: Redirect with a code
+    Client->>AS: POST /token (code, verifier, and the client's secret if it has one)
+    AS->>Client: Access token
+    Client->>Engine: The request, with the token as its bearer
+    Engine->>AS: Metadata and signing keys, cached
+    Engine->>Client: The answer, or 401, 403, 503
+```
+
+A client without a person skips to `POST /token` with `grant_type=client_credentials`. Sign-in, consent,
+PKCE and client authentication are the authorization server's: the engine has no authorize or token
+endpoint. What it checks on every token is in [JWT bearer](#jwt-bearer).
 
 ## Boundaries
 

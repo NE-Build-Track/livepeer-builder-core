@@ -22,6 +22,7 @@ from livepeer_builder.contracts import (
     ResultRef,
 )
 from livepeer_builder.errors import NoCapacity, OperationConflict, OperationExists
+from livepeer_builder.store import events
 from livepeer_builder.store import job_queue as queue
 from livepeer_builder.store import operation_refs as refs
 from livepeer_builder.store import schema as t
@@ -81,6 +82,7 @@ class SqlJobs:
                 await conn.execute(insert(t.jobs).values(values))
                 if waiting is not None:
                     await conn.execute(insert(t.job_requests).values(waiting))
+                await events.jobs_created(conn, [str(job.id)])
         except NoCapacity as full:
             raise await self._full_or_held(job, fingerprint, retry_of, full) from None
         except (IntegrityError, refs.Superseded):
@@ -200,13 +202,17 @@ class SqlJobs:
         while that claim holds the job. The request stored for an async job goes in the same
         transaction."""
         async with self.engine.begin() as conn:
-            return await queue.end_running(conn, job_id, state, failure, result, completed_at, claim)
+            if not await queue.end_running(conn, job_id, state, failure, result, completed_at, claim):
+                return False
+            await events.jobs_finished(conn, [str(job_id)])
+        return True
 
     async def set_usage(self, job_id: UUID, usage: MeasuredUsage) -> None:
         async with self.engine.begin() as conn:
             await conn.execute(
                 update(t.jobs).where(t.jobs.c.id == str(job_id)).values(usage=usage.model_dump(mode="json"))
             )
+            await events.usage_reported(conn, str(job_id))
 
     async def set_usage_once(self, job_id: UUID, usage: MeasuredUsage) -> bool:
         """Store ``usage`` only where the job has none and is ``succeeded``, in one statement (#115, C20):
@@ -217,7 +223,10 @@ class SqlJobs:
             stored = await conn.execute(
                 update(t.jobs).where(free).values(usage=usage.model_dump(mode="json"))
             )
-        return stored.rowcount == 1
+            if stored.rowcount != 1:
+                return False
+            await events.usage_reported(conn, str(job_id))
+        return True
 
 
 def _paid(attempt: Attempt) -> Any:

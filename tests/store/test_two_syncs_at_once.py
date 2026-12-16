@@ -117,12 +117,14 @@ def looks_before_the_other_commits(store: SqlStore) -> None:
         return statement, parameters
 
 
-@pytest.mark.parametrize(("slower_s_evidence", "kept"), [(2, "0.75"), (1, "0.75"), (0, "0.5")])
+@pytest.mark.parametrize(("slower_s_evidence", "kept"), [(2, "0.75"), (1, "0.5"), (0, "0.5")])
 async def test_a_first_projection_another_sync_stored_since_this_one_looked_fails_nothing(
     sql: SqlStore, clock: FixedClock, slower_s_evidence: int, kept: str
 ) -> None:
     """The slower sync's insert meets the faster one's row. Nothing fails, and the job keeps one
-    projection: the slower sync's when its evidence is as new or newer, else the faster one's."""
+    projection: the slower sync's when its evidence is newer, else the faster one's. With the same evidence
+    the first stands (D75): the two can differ only by usage stored between their reads, which put the
+    projection out of date, so the next sync computes it again."""
     job = make_job(clock)
     await sql.create_job(job, None)
     await sql.save_projection(projection(job.id, clock, "0.5"), evidence_version=1)  # the faster sync

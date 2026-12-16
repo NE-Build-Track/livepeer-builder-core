@@ -249,10 +249,12 @@ async def test_usage_rows_cursor_projection_and_attribution(sql: SqlStore, clock
         first_observed_at=clock.now(), updated_at=clock.now(),
     )  # fmt: skip
     await sql.save_projection(projection, evidence_version=0)
-    await sql.save_projection(projection.model_copy(update={"status": "corrected"}), evidence_version=0)
     loaded = await sql.get_projection(job.id)
-    assert loaded is not None and loaded.status == "corrected" and loaded.fees.fee_eth == Decimal("1.5")
+    assert loaded is not None and loaded.status == "observed" and loaded.fees.fee_eth == Decimal("1.5")
     assert loaded.attempts == (attempt_cost,)
+    # the label is the store's (ISS-46): the same cost again is no correction, whatever it is called
+    await sql.save_projection(projection.model_copy(update={"status": "corrected"}), evidence_version=0)
+    assert await sql.get_projection(job.id) == loaded
 
 
 async def test_empty_attempt_lists_are_rebuilt_and_recent_reads_are_newest_first(

@@ -20,6 +20,19 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to the event log (ISS-46)
+
+The engine now records every change to a job, its usage and its final cost. Nothing serves the log yet:
+`GET /v1/events` still answers 501.
+
+| What | Before | Now |
+| --- | --- | --- |
+| Schema | Revision 0023 | 0024: `lpb_events`, `lpb_event_log`, `lpb_event_floor` and `lpb_cost_projections.revision` ([persistence.md](persistence.md#migrations)) |
+| SQLite | Any version Python ships | 3.35 or newer |
+| A cost's `corrected` | Once the job's total fees differed | Once anything in it differs: its fees, or an attempt's class or fees. A fee that moves between attempts changes `billable` with the total unchanged |
+| `CostRepo.save_projection` (a supplied store) | Returned nothing, and stored the label it was given | Returns the cost now stored, and gives a final cost its label: `observed` the first time, `corrected` once its content changes |
+| Two cost syncs that computed one job from the same evidence | The later save was kept | The first is kept. They can differ only by usage stored in between, which makes the next sync compute the job again |
+
 ## Upgrading to provider records read by one rule (A11, A12)
 
 | What | Before | Now |

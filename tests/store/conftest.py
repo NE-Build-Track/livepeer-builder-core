@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.sql.expression import TableClause
 
 from livepeer_builder.contracts import Attempt, Job, SignedSession
+from livepeer_builder.store import events
 from livepeer_builder.testing import FixedClock
 
 
@@ -150,3 +151,18 @@ def make_attempt(
         started_at=clock.now(),
         ended_at=clock.now(),
     )
+
+
+@contextlib.contextmanager
+def before_the_event_log() -> Iterator[None]:
+    """Write jobs through this release's store to a database that has no ``lpb_events`` yet (before 0024), as
+    the release that had that schema did: with no event."""
+
+    async def nothing(*_: object) -> None:
+        return None
+
+    written, events._append = events._append, nothing
+    try:
+        yield
+    finally:
+        events._append = written

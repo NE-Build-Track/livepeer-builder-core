@@ -18,7 +18,6 @@ from sqlalchemy.pool import StaticPool
 from livepeer_builder.contracts import (
     ActorAllocation,
     Job,
-    JobCost,
     SeenActor,
     SetAsideUsage,
     SyncCheckpoint,
@@ -39,6 +38,7 @@ from livepeer_builder.store.matching import (
 from livepeer_builder.store.migrate import upgrade
 from livepeer_builder.store.operations import SqlOperations
 from livepeer_builder.store.pending_costs import SqlPendingCosts
+from livepeer_builder.store.projections import SqlProjections
 from livepeer_builder.store.rows import chunks, insert_once, load_jobs
 from livepeer_builder.store.sessions import SqlSessions
 
@@ -66,7 +66,14 @@ def create_engine(url: str) -> AsyncEngine:
 
 
 class SqlStore(
-    SqlJobs, SqlJobQueue, SqlKeys, SqlOperations, SqlSessions, SqlPendingCosts, actors.SqlActorCommands
+    SqlJobs,
+    SqlJobQueue,
+    SqlKeys,
+    SqlOperations,
+    SqlSessions,
+    SqlPendingCosts,
+    SqlProjections,
+    actors.SqlActorCommands,
 ):
     def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine
@@ -215,37 +222,8 @@ class SqlStore(
         async with self.engine.connect() as conn:
             return await cost_reads.unattributed_usage(conn, allocation_id)
 
-    async def get_projection(self, job_id: UUID) -> JobCost | None:
-        async with self.engine.connect() as conn:
-            return await cost_reads.get_projection(conn, job_id)
-
     def cost_snapshot(self) -> AbstractAsyncContextManager[cost_reads.SqlCostSnapshot]:
         return cost_reads.snapshot(self.engine)
-
-    async def save_projection(self, cost: JobCost, *, evidence_version: int) -> None:
-        """Store the cost computed from ``evidence_version``. Never replaces one computed from newer evidence
-        (a slower concurrent sync). Two syncs may store a job's first projection at once: one row is kept,
-        from the newer evidence of the two, and neither write fails."""
-        values = {
-            "status": cost.status,
-            "fee_eth": str(cost.fees.fee_eth),
-            "fee_usd": None if cost.fees.fee_usd is None else str(cost.fees.fee_usd),
-            "row_count": cost.fees.row_count,
-            "attempts": [attempt.model_dump(mode="json") for attempt in cost.attempts],
-            "first_observed_at": cost.first_observed_at,
-            "updated_at": cost.updated_at,
-            "evidence_version": evidence_version,
-        }
-        key = t.cost_projections.c.job_id == str(cost.job_id)
-        not_newer = t.cost_projections.c.evidence_version <= evidence_version
-        over_an_older = update(t.cost_projections).where(key, not_newer).values(values)
-        async with self.engine.begin() as conn:
-            if (await conn.execute(over_an_older)).rowcount:
-                return
-            first = insert_once(conn, t.cost_projections).values(job_id=str(cost.job_id), **values)
-            if not (await conn.execute(first)).rowcount:
-                # A projection is there: a newer one, or one another sync stored since this one looked.
-                await conn.execute(over_an_older)
 
     # -- secrets --------------------------------------------------------------------------------------
 

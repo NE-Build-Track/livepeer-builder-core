@@ -189,6 +189,17 @@ REFUSED_IN_CODE = [
         ),
         id="the role rule: a clearinghouse that is a tenant",
     ),
+    pytest.param(  # D85 point 2, with everything a token needs: only the role refuses it
+        {"role": "clearinghouse", "http_private_port": 8081, "auth": "jwt,api_keys", "jwt_tenant_id": "t"}
+        | {"jwt_issuer": f"https://{CREDENTIAL}.invalid", "jwt_audience": "a", "jwt_role_claim": "role"},
+        (
+            "value_error",
+            (),
+            "Value error, LPB_ROLE=clearinghouse takes engine keys only, so LPB_AUTH cannot include jwt: an "
+            "identity provider signs people in at their enterprise's own engine",
+        ),
+        id="the role rule: a clearinghouse that takes tokens",
+    ),
     pytest.param(  # #169
         {"role": "clearinghouse"},
         (
@@ -545,6 +556,16 @@ RULE_REFUSALS: dict[str, list[Refused]] = {
                 "LPB_ROLE=clearinghouse needs LPB_HTTP_PRIVATE_PORT: what only a clearinghouse admin does "
                 "(onboarding, grant top-ups, tenant status, the wallet) is served on the private "
                 "listener and nowhere else",
+            ),
+        ),
+        Refused(
+            "a clearinghouse that takes tokens",  # D85 point 2
+            {"role": "clearinghouse", "http_private_port": 8081, "auth": "jwt", "jwt_tenant_id": "t"}
+            | {"jwt_issuer": f"https://{CREDENTIAL}.invalid", "jwt_audience": CREDENTIAL},
+            value_error(
+                None,
+                "LPB_ROLE=clearinghouse takes engine keys only, so LPB_AUTH cannot include jwt: an "
+                "identity provider signs people in at their enterprise's own engine",
             ),
         ),
     ],

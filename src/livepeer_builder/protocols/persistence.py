@@ -49,6 +49,16 @@ class ActorRepo(Protocol):
     async def list_sightings(self, tenant_id: str | None = None) -> list[SeenActor]: ...
 
 
+@runtime_checkable
+class ActorByAllocation(Protocol):
+    """Optional for a store: the actor of a tenant that holds one allocation (A12). The packaged SQL store
+    has it, from the allocation id's unique index. An engine that uses a payment clearinghouse reads an
+    allowance through the actor that holds it; with a supplied store without it, the engine finds that
+    actor among every actor of the tenant (``ActorRepo.list_actors``), as before."""
+
+    async def actor_by_allocation(self, tenant_id: str, allocation_id: str) -> ActorAllocation | None: ...
+
+
 class KeyRepo(Protocol):
     async def insert_access_key(
         self, key: AccessKey, token_hash: str, operation: OperationRecord | None = None

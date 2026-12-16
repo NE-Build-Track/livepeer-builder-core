@@ -90,6 +90,7 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "UsageOnceRepo": (SqlStore,),
     "UsageSetAsideRepo": (SqlStore,),
     "PendingCostReads": (SqlStore,),
+    "ActorByAllocation": (SqlStore,),
     "SessionRepo": (SqlStore,),
     "SessionAddresses": (StoredSessionAddresses,),
     "ReservationTransport": (SdkRunnerTransport,),

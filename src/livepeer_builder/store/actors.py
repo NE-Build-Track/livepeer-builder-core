@@ -120,6 +120,16 @@ def _held(tenant_id: str, actor_id: str, allocation_id: str) -> ColumnElement[bo
     )
 
 
+async def actor_by_allocation(
+    conn: AsyncConnection, tenant_id: str, allocation_id: str
+) -> ActorAllocation | None:
+    query = select(t.actors).where(
+        t.actors.c.tenant_id == tenant_id, t.actors.c.allocation_id == allocation_id
+    )
+    row = (await conn.execute(query)).mappings().first()
+    return _actor(row) if row else None
+
+
 async def list_actors(conn: AsyncConnection, tenant_id: str | None) -> list[ActorAllocation]:
     query = select(t.actors).order_by(t.actors.c.tenant_id, t.actors.c.actor_id)
     if tenant_id is not None:

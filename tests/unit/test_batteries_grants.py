@@ -30,6 +30,13 @@ from tests.conftest import EngineFactory
 BASE = "https://batteries.test"
 
 
+NO_CURRENCY_CASES: list[dict[str, Any]] = [
+    {},
+    {"currency": ""},
+    {"currency": "eur"},
+]  # missing, empty, unknown
+
+
 def grant(grant_id: str, total: str, status: str = "active", currency: str = "usd") -> dict[str, Any]:
     return {
         "id": grant_id, "name": f"name of {grant_id}", "sponsor": "s", f"total_{currency}": total,
@@ -82,7 +89,8 @@ class Batteries:
             more = start + 2 < len(items)
             page = {"items": items[start : start + 2], "next_cursor": str(start + 2) if more else ""}
             return httpx.Response(200, content=json.dumps(page).encode())  # as JSON escapes any text
-        found = [item for item in self.grants if item["id"] == path.rsplit("/", 1)[-1]]
+        items = self.grants if path.startswith("/v1/grants/") else self.allocations
+        found = [item for item in items if item["id"] == path.rsplit("/", 1)[-1]]
         if not found:
             return httpx.Response(404, json={"error": "resource not found"})
         return httpx.Response(200, content=json.dumps(found[0]).encode())
@@ -281,6 +289,17 @@ async def test_a_grant_with_such_a_name_is_still_on_a_page_that_is_searched_for_
     assert [found.id for found in page.grants] == ["g1", "g2"]
 
 
+@pytest.mark.parametrize("currency", [*NO_CURRENCY_CASES, {"currency": NOT_TEXT}])
+async def test_a_grant_with_no_usable_currency_is_still_on_a_page_that_is_searched_for_a_tag(
+    currency: dict[str, Any],
+) -> None:
+    """The search reads a grant's tag and no more (#201): one grant's currency, of any tenant, does not
+    fail every resumed onboarding. Every read that reports a grant refuses that currency (A11)."""
+    odd = {key: value for key, value in grant("g1", "5").items() if key != "currency"} | currency
+    page = await Batteries([odd, grant("g2", "5")], []).client().grant_page(None)
+    assert [found.id for found in page.grants] == ["g1", "g2"]
+
+
 async def test_the_rest_service_answers_a_tenant_list_with_such_a_grant_with_502(
     make_engine: EngineFactory,
 ) -> None:
@@ -321,3 +340,41 @@ async def test_the_rest_service_answers_a_tenant_list_with_a_currency_that_is_no
         listed = await client.get("/v1/clearinghouse/tenants")
     assert listed.status_code == 502
     assert "a currency that is not text" in listed.json()["detail"]
+
+
+NO_CURRENCY: dict[str, dict[str, Any]] = {
+    "missing": {},
+    "empty": {"currency": ""},
+    "unknown": {"currency": "eur"},
+}
+
+
+def without_currency(item: dict[str, Any], case: str) -> dict[str, Any]:
+    return {key: value for key, value in item.items() if key != "currency"} | NO_CURRENCY[case]
+
+
+@pytest.mark.parametrize("case", NO_CURRENCY)
+async def test_a_grant_or_allocation_with_no_usable_currency_is_an_answer_the_engine_cannot_read(
+    case: str,
+) -> None:
+    """A grant served as ``{total_usd: "100"}`` and no currency was read as 100 ETH by the tenant list
+    and the wallet report, 100 USD by its allocations' amounts and the grant list, and an allocation
+    with none as ETH: four readers, three defaults (A11). Batteries serves every grant and allocation
+    with its ``usd`` or ``eth``, so any other is a ``ProviderError``, never a currency the engine chose."""
+    odd_grant = without_currency(grant("g1", "100"), case)
+    odd_allocation = without_currency(allocation("a1", "g1", "1"), case)
+    grants, allocations = (
+        Batteries([odd_grant], []).client(),
+        Batteries([grant("g1", "5")], [odd_allocation]).client(),
+    )
+    reads = {
+        "the grant": lambda: grants.read_grant("g1"),
+        "the tenant list": grants.grant_balances,
+        "the grant list": grants.list_grants,
+        "the grant's allocations": lambda: allocations.read_grant("g1"),
+        "an allocation": lambda: allocations.read_allocation("a1"),
+    }
+    for what, read in reads.items():
+        with pytest.raises(ProviderError, match="no usable currency") as refused:
+            await read()
+        assert refused.value.status_code == 200, what

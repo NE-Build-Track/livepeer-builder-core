@@ -39,6 +39,7 @@ from livepeer_builder.protocols.clearinghouse import SignerProbe as SignerProbe
 from livepeer_builder.protocols.clearinghouse import TenantUsageSource as TenantUsageSource
 from livepeer_builder.protocols.conditional_writes import ActorCommandRepo as ActorCommandRepo
 from livepeer_builder.protocols.conditional_writes import UsageOnceRepo as UsageOnceRepo
+from livepeer_builder.protocols.persistence import ActorByAllocation as ActorByAllocation
 from livepeer_builder.protocols.persistence import ActorRepo as ActorRepo
 from livepeer_builder.protocols.persistence import AllocationCostSnapshot as AllocationCostSnapshot
 from livepeer_builder.protocols.persistence import CostRepo as CostRepo

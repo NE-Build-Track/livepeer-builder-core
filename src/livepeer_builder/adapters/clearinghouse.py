@@ -24,8 +24,6 @@ admin is told what replaces the key (``_ActorAllocation._handed``).
 The mapping, member by member, is in docs/contracts/payments.md#the-remote-adapters.
 """
 
-import base64
-import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -60,7 +58,8 @@ from livepeer_builder.errors import (
     ProviderError,
     ProviderUnavailable,
 )
-from livepeer_builder.protocols import ActorRepo, AllocationManager, SecretStore
+from livepeer_builder.protocols import ActorByAllocation, ActorRepo, AllocationManager, SecretStore
+from livepeer_builder.utils import digest_key
 
 _LISTS_EVERY_TENANT = "lists every tenant"  # what three members of the port would do, and may not
 
@@ -267,7 +266,7 @@ class _ActorAllocation(ClearinghouseAllocations):
         repeat of one reference is the repeat of one command."""
         if self._operation_ref is None:
             return idempotency_key
-        return _digest(idempotency_key, self._operation_ref)
+        return digest_key(idempotency_key, self._operation_ref)
 
     async def top_up_allocation(self, allocation_id: str, amount: Money, idempotency_key: str) -> None:
         await self._held(allocation_id)
@@ -404,12 +403,19 @@ class ClearinghouseAllowances:
 
     async def read_allowance(self, allocation_id: str) -> Allowance:
         """The clearinghouse reads an actor's allocation, so the actor is found first, among the
-        tenant's actors this engine has allotted."""
+        tenant's actors this engine has allotted: by the allocation where the store can look it up
+        (``ActorByAllocation``), and among every actor of the tenant where it cannot."""
         tenant_id = self._wire.tenant_id
-        for actor in await self._actors.list_actors(tenant_id):
-            if actor.allocation_id == allocation_id:
-                return await read_allowance(self._wire, tenant_id, actor.actor_id, allocation_id)
-        raise ProviderError(404, f"no actor of tenant {tenant_id!r} holds allocation {allocation_id!r} now")
+        if isinstance(self._actors, ActorByAllocation):
+            holder = await self._actors.actor_by_allocation(tenant_id, allocation_id)
+        else:
+            listed = await self._actors.list_actors(tenant_id)
+            holder = next((actor for actor in listed if actor.allocation_id == allocation_id), None)
+        if holder is None:
+            raise ProviderError(
+                404, f"no actor of tenant {tenant_id!r} holds allocation {allocation_id!r} now"
+            )
+        return await read_allowance(self._wire, tenant_id, holder.actor_id, allocation_id)
 
 
 class ClearinghouseUsage:
@@ -456,9 +462,3 @@ async def read_allowance(wire: TenantWire, tenant_id: str, actor_id: str, alloca
     if read.allowance is None:
         raise ProviderUnavailable("the clearinghouse could not read the allowance at its payment provider")
     return read.allowance
-
-
-def _digest(*parts: str) -> str:
-    """base64url(sha256(parts joined by ``:``)): 43 characters, as the engine's idempotency keys are."""
-    digest = hashlib.sha256(":".join(parts).encode()).digest()
-    return base64.urlsafe_b64encode(digest).decode().rstrip("=")

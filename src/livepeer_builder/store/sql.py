@@ -97,6 +97,10 @@ class SqlStore(
         async with self.engine.connect() as conn:
             return await actors.list_actors(conn, tenant_id)
 
+    async def actor_by_allocation(self, tenant_id: str, allocation_id: str) -> ActorAllocation | None:
+        async with self.engine.connect() as conn:
+            return await actors.actor_by_allocation(conn, tenant_id, allocation_id)
+
     async def save_sighting(self, seen: SeenActor) -> None:
         async with self.engine.begin() as conn:
             await actors.save_sighting(conn, seen)

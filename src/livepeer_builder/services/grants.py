@@ -7,24 +7,20 @@ A grant is a tenant's prepaid budget, and its id is the tenant's id (D83). ``ten
 admin does to a tenant; ``payments.py`` allots and tops up one actor's allocation from the grant.
 """
 
-import base64
-import hashlib
-
 from livepeer_builder.contracts import AllotRequest, GrantRecord, NewAllocationKey
 from livepeer_builder.contracts.common import names_a_grant
 from livepeer_builder.contracts.costs import storable_text
 from livepeer_builder.errors import NotFound, ProviderError
 from livepeer_builder.protocols import AllocationManager, AllocationsByActor, ReadyBeforeCommands
 from livepeer_builder.services.ledger import RunningOperation
-from livepeer_builder.utils import CursorTrail
+from livepeer_builder.utils import CursorTrail, digest_key
 
 GRANT_TAG = "lpb_operation"  # the metadata key that tags a grant the engine created (D57, Q5)
 
 
 def idempotency_key(engine_id: str, operation: str, step: str) -> str:
     """base64url(sha256(engine_id:operation:step)): 43 chars, inside Batteries' 256-char limit."""
-    digest = hashlib.sha256(f"{engine_id}:{operation}:{step}".encode()).digest()
-    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+    return digest_key(engine_id, operation, step)
 
 
 def stored_id(value: str, what: str) -> str:

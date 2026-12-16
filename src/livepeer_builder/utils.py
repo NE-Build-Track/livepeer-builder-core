@@ -1,6 +1,7 @@
 """Shared helpers with no package dependencies. Any layer may import this module."""
 
 import asyncio
+import base64
 import hashlib
 import json
 from collections.abc import Coroutine
@@ -15,6 +16,14 @@ BODY_LIMIT = 4096  # how much of a runner's, a signer's or the payment provider'
 def token_hash(token: str) -> str:
     """SHA-256 of an engine-issued token. Only the hash is ever stored."""
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def digest_key(*parts: str) -> str:
+    """base64url(sha256(``parts`` joined by ``:``)) with no padding: 43 characters, inside Batteries'
+    256-character limit. The engine's idempotency keys and a grant's tag are this, and so is the
+    reference a clearinghouse is sent for a command (tests/unit/test_hashed_forms.py)."""
+    digest = hashlib.sha256(":".join(parts).encode()).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
 def json_body(content: bytes, content_type: str) -> dict[str, Any] | None:

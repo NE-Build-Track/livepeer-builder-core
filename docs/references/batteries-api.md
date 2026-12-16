@@ -50,7 +50,8 @@ Authoritative source: the Batteries `README.md` and `internal/app/management.go`
   was at earlier (#158), as that `ProviderError`: Batteries' cursor is the last row's `seq`, so it always
   advances. A grant's `id`, `name`, `status`, `currency`, total and `metadata` are
   strings: `metadata` is `""` for a grant with none, never `null` (`TEXT NOT NULL DEFAULT ''` in
-  `migrations/001_initial.sql`). A grant with no `id`, or with one of these that is not a string, is the
+  `migrations/001_initial.sql`). A grant's and an allocation's `currency` is `usd` or `eth`, and the
+  engine takes no other (`_currency` in `adapters/batteries_records.py`). A grant with no `id`, or with one of these that is not a string, is the
   same `ProviderError` (`grant_from_item`); the engine takes a grant with no `metadata` key as one with
   none. Every id Batteries answers with is a string, and so is a new key's `api_key`
   (`map[string]string` in `internal/store/idempotency.go`; `TEXT` columns): a key answer or an allocation read

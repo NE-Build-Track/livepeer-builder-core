@@ -42,6 +42,22 @@ async def test_a_job_and_its_usage_are_the_same_events_on_every_side(side: Side)
     assert (page.next_cursor, first.next_cursor, first.epoch) == (3, 1, page.epoch)
 
 
+async def test_a_stream_is_created_before_it_has_an_attempt_on_every_side(side: Side) -> None:  # noqa: F811
+    """Its attempt is stored when a runner is tried, so an application cannot count on one in the first event."""
+    async with side(chunks=(b"a",)) as engine:
+        assert engine.jobs.streaming is not None
+        stream = await engine.jobs.streaming.stream(READER, REQUEST)
+        assert [chunk async for chunk in stream] == [b"a"]
+        await stream.aclose()
+        created, finished = (await engine.events.after(READER, 0)).events
+    assert (created.type, created.payload["state"], created.payload["attempts"]) == (
+        "job.created",
+        "running",
+        [],
+    )
+    assert (finished.type, len(finished.payload["attempts"])) == ("job.finished", 1)
+
+
 async def test_a_failed_job_finishes_on_every_side(side: Side) -> None:  # noqa: F811
     async with side(fails=True) as engine:
         with pytest.raises(JobFailed) as failed:

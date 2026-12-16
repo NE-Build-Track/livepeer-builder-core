@@ -60,8 +60,8 @@ users is its own record, and is never in an event.
 3. Ask again at once while pages have events; wait a little after an empty one.
 
 **Who reads what.** It takes the `events.read` permission (403, `access_denied`), which the feed checks before
-anything else. Over REST a query that is not valid is a 422 first, whoever asks. An actor then reads its own
-events. An auditor, a tenant admin and a clearinghouse admin
+anything else. Over REST the credential comes first (401), then the query (422), and then this permission. An
+actor reads its own events. An auditor, a tenant admin and a clearinghouse admin
 read every actor's, of their own tenant. No credential reads two tenants' events. An application that
 bills for all its users reads with an **auditor** key, which can read and do nothing else. An engine API
 key of an actor holds `events.read` only when it was issued with it.

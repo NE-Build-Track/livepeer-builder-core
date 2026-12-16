@@ -17,10 +17,10 @@ from uuid import UUID
 
 import httpx
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 
 from livepeer_builder import BuilderEngine, EngineSupply
-from livepeer_builder.contracts import ActorContext, AllotRequest, Job, JobRequest, Money
+from livepeer_builder.contracts import ActorContext, AllotRequest, Job, JobRequest, MeasuredUsage, Money
 from livepeer_builder.errors import InvalidRequest, NotFound
 from livepeer_builder.http import create_app
 from livepeer_builder.protocols import UsageOnceRepo
@@ -170,6 +170,12 @@ class _UnconditionalUsage:
         if name == "set_usage_once":
             raise AttributeError(name)
         return getattr(self._inner, name)
+
+    async def set_usage(self, job_id: UUID, usage: MeasuredUsage) -> None:
+        """As a supplied store may write it. The packaged store's own never replaces usage (ISS-46)."""
+        async with self._inner.engine.begin() as conn:
+            values = {"usage": usage.model_dump(mode="json")}
+            await conn.execute(update(t.jobs).where(t.jobs.c.id == str(job_id)).values(values))
 
 
 async def test_a_store_without_the_conditional_write_still_takes_reports_and_answers_repeats(

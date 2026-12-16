@@ -480,3 +480,29 @@ async def test_the_migration_starts_an_empty_log_and_counts_final_costs_as_said(
     await upgrade(engine)  # an engine that went back wrote no events: the log starts again
     assert await log(store) == []
     await engine.dispose()
+
+
+async def test_usage_set_directly_is_written_once_too_and_a_missing_job_is_no_error(
+    sql: SqlStore, clock: FixedClock
+) -> None:
+    """``set_usage``, which a store without the conditional write offers alone (#294 review)."""
+    job = running(clock)
+    await sql.create_job(job, None)
+    await sql.set_usage(job.id, usage(clock))
+    await sql.set_usage(job.id, usage(clock, tokens=9))  # the job and its event would differ
+    await sql.set_usage(UUID(int=7), usage(clock))  # purged since it was read
+    stored = await sql.get_job(job.id)
+    assert stored is not None and stored.usage == usage(clock)
+    await sql.create_job(running(clock), None)
+    assert [sequence for sequence, _ in await written(sql)] == [1, 2, 3]  # no number taken for nothing
+
+
+async def test_tasks_take_turns_on_an_in_memory_database(clock: FixedClock) -> None:
+    """It has one connection. Two transactions at once on it would commit each other's writes, or fail with
+    "SQL statements in progress" (#297's first run)."""
+    store = await SqlStore.connect("sqlite+aiosqlite:///:memory:")
+    jobs = [running(clock) for _ in range(12)]
+    await asyncio.gather(*(store.create_job(job, None) for job in jobs))
+    await asyncio.gather(*(store.finish_job(job.id, "succeeded", None, None, clock.now()) for job in jobs))
+    assert [sequence for sequence, _ in await written(store)] == list(range(1, 25))
+    await store.close()

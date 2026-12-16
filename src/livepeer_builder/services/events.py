@@ -34,18 +34,21 @@ class StoreEventFeed:
         if not 1 <= limit <= MAX_LIMIT:
             raise InvalidRequest(f"limit is from 1 to {MAX_LIMIT}")
         found = await self._store.events_after(actor.tenant_id, target, min(cursor, _BIGGEST), limit)
+        # A cursor of this reader's is the number of an event it was shown, or a resume_after. So it is never
+        # past this, and a refusal says nothing of where other readers' events are (#295 review).
+        resume_after = max(found.scoped_head, found.floor)
         refused = None
         if epoch is not None and epoch != found.epoch:
             refused = "it is from another log: the database was restored"
         elif cursor < found.floor:
             refused = "events after it are no longer kept"
-        elif cursor > found.head:  # only a log that was restored can be behind its readers
-            refused = "it is past the end of the log: the database was restored"
+        elif cursor > resume_after:  # only a log that was restored can be behind its readers
+            refused = "it is past your last event: the database was restored"
         if refused is not None:
             raise CursorExpired(
                 f"the cursor cannot be continued from: {refused}; resync, then read on from resume_after",
                 floor=found.floor,
-                resume_after=max(found.scoped_head, found.floor),
+                resume_after=resume_after,
                 epoch=found.epoch,
             )
         return EventPage(

@@ -55,11 +55,12 @@ async def seeded(path: Path, clock: FixedClock) -> SqlStore:
 
 
 def at_the_second_chunk(engine: AsyncEngine, then: Any) -> None:
-    """Call ``then()`` as the purge's second chunk starts: before its first delete reaches the database."""
+    """Call ``then()`` as the purge's second chunk starts: before its first write, which takes the books lock
+    (``store/matching.py``), reaches the database."""
     seen: list[str] = []
 
     def hook(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
-        if statement.startswith("DELETE FROM lpb_payment_sessions"):
+        if statement.startswith("UPDATE lpb_cost_cursor"):
             seen.append(statement)
             if len(seen) == 2:
                 then()

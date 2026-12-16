@@ -6,6 +6,8 @@ matches, the cached rows and the stored costs are derived from the two, a page a
 check derives them again in a copy, in one pass, and compares. It never writes to the live database.
 """
 
+import contextlib
+import os
 import sqlite3
 from collections.abc import AsyncIterator
 from decimal import Decimal
@@ -17,7 +19,13 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
-from livepeer_builder.contracts import CostVerification, SetAsideUsage, SignedSession, SyncCheckpoint
+from livepeer_builder.contracts import (
+    CostVerification,
+    SetAsideUsage,
+    SignedSession,
+    SyncCheckpoint,
+    UsagePage,
+)
 from livepeer_builder.errors import InvalidRequest, ProviderUnavailable, UnsupportedForBackend
 from livepeer_builder.runtime.cost_verification import verify_books
 from livepeer_builder.store import SqlStore, create_engine, upgrade
@@ -274,14 +282,65 @@ async def test_a_wrong_total_of_purged_fees_is_found(books: Books) -> None:
 
 
 async def test_what_an_earlier_release_purged_without_a_record_is_found(books: Books) -> None:
-    """R3 as that release left it: the charge is counted nowhere, and no later purge can bring it back."""
+    """R3 as that release left it: the charge is counted nowhere, and no later purge can bring it back. The
+    sync's cursor is past the first page, so no sync reads those rows again: they are no row "not synced
+    yet", whether or not a newer row was synced since."""
     await one_job(books)
     for table in (t.payment_sessions, t.cost_projections, t.attempts, t.jobs, t.usage_rows):
         await change(books, delete(table))
+    report = await verified(books)
+    found = [each for each in report.differences if each.kind == "allocation"]
+    assert [each.id for each in found] == [ALLOCATION]
+    assert found[0].stored is not None and found[0].rebuilt is not None
+    assert (found[0].stored["fee_eth"], found[0].rebuilt["fee_eth"]) == ("3", "6")  # u3 is on the last page
+    assert (report.ok, report.rows_not_synced) == (False, 1)
     books.ledger.charge("u4", None, None, "1", books.clock.now())
     await books.sync()
     found = [each for each in (await verified(books)).differences if each.kind == "allocation"]
     assert [each.id for each in found] == [ALLOCATION]
+
+
+async def test_rows_from_the_engine_s_cursor_on_are_the_ones_not_synced_yet(books: Books) -> None:
+    """An engine behind its provider, with its cursor part way along the ledger: what the next sync would
+    read from there is no difference."""
+    await one_job(books)
+    await books.sync()  # the cursor is now on the second page, of two rows each
+    for number in (4, 5, 6):
+        books.ledger.charge(f"u{number}", "m1", "s1", "1", books.clock.now())
+    report = await verified(books)
+    assert (report.ok, report.rows_not_synced, report.usage_rows) == (True, 3, 6)
+
+
+async def test_a_row_the_provider_adds_during_the_check_is_in_neither_side(books: Books) -> None:
+    """The whole ledger is read first, and its tail again from the engine's cursor. A row that comes between
+    the two reads would be in one side only, and read as a difference."""
+    await one_job(books)
+    served, added = books.ledger.page, []
+
+    async def and_then_one_more(cursor: str | None, limit: int = 1000) -> UsagePage:
+        page = await served(cursor, limit)
+        if not page.next_cursor and not added:  # the rebuild has read the last page
+            added.append(books.ledger.charge("u4", "m1", "s1", "4", books.clock.now()))
+        return page
+
+    books.ledger.page = and_then_one_more  # type: ignore[method-assign]
+    report = await verified(books)
+    assert added and (report.ok, report.rows_not_synced, report.usage_rows) == (True, 0, 3)
+
+
+async def test_a_cursor_the_provider_refuses_is_read_from_the_start_as_the_next_sync_would(
+    books: Books,
+) -> None:
+    """The next sync reads the whole ledger again, so every row the engine lacks is one it would take up,
+    even one an earlier release purged."""
+    await one_job(books)
+    for table in (t.payment_sessions, t.cost_projections, t.attempts, t.jobs, t.usage_rows):
+        await change(books, delete(table))
+    await change(books, update(t.cost_cursor).values(resume_cursor="no longer taken"))
+    before = await everything(books)
+    report = await verified(books)
+    assert (report.ok, report.rows_not_synced) == (True, 3)
+    assert await everything(books) == before
 
 
 async def test_each_set_aside_row_is_named_with_its_content_and_is_no_difference(books: Books) -> None:
@@ -374,17 +433,41 @@ async def test_there_must_be_a_database_file(tmp_path: Path, clock: FixedClock) 
         await verify_books("sqlite+aiosqlite:///:memory:", None, clock)  # type: ignore[arg-type]
 
 
+def beside(directory: Path) -> dict[str, bytes]:
+    """Every file in the database's directory, by name, with its bytes: SQLite's ``-wal`` and ``-shm`` too."""
+    return {path.name: path.read_bytes() for path in sorted(directory.iterdir())}
+
+
 async def test_the_database_file_of_a_stopped_engine_stays_as_it_is(
     tmp_path: Path, clock: FixedClock
 ) -> None:
-    """Not a byte: opening a SQLite file to write and closing it again folds its log into it."""
+    """Not a byte, and no file beside it. A ``-shm`` left by another user is one the engine cannot write, and
+    it then fails to start."""
     url = f"sqlite+aiosqlite:///{tmp_path / 'an engine #1.db'}"
     async with open_books(url, clock) as books:
         await one_job(books)
         ledger = books.ledger
     path = Path(str(make_url(url).database))
-    with sqlite3.connect(path) as conn:
+    with contextlib.closing(sqlite3.connect(path)) as conn:  # the last to close removes its -wal and -shm
         assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-    before = path.read_bytes()  # noqa: ASYNC240 - a test's own small file
+    before = beside(tmp_path)
+    assert list(before) == ["an engine #1.db"]
     assert (await verify_books(url, ledger, clock)).ok
-    assert path.read_bytes() == before  # noqa: ASYNC240
+    assert beside(tmp_path) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes any file")
+async def test_a_database_file_this_user_cannot_write_is_refused_and_nothing_is_left_beside_it(
+    tmp_path: Path, clock: FixedClock
+) -> None:
+    """A reader that cannot write the file cannot remove the ``-wal`` and ``-shm`` it makes either, and the
+    engine's own user could not write them. Run as the engine's user, the check leaves nothing."""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'engine.db'}"
+    async with open_books(url, clock) as books:
+        await one_job(books)
+        ledger = books.ledger
+    (tmp_path / "engine.db").chmod(0o444)
+    before = beside(tmp_path)
+    with pytest.raises(InvalidRequest, match="as the user the engine runs as"):
+        await verify_books(url, ledger, clock)
+    assert beside(tmp_path) == before

@@ -39,6 +39,6 @@ class CostVerification(Contract):
     ok: bool
     jobs: int  # ended jobs whose cost was compared
     usage_rows: int  # the provider's rows the rebuild read and stored
-    rows_not_synced: int  # of those, the ones newer than the engine's last sync, which both sides were given
+    rows_not_synced: int  # of those, the ones the engine's next sync would take up, from its own cursor
     differences: tuple[CostDifference, ...]
     set_aside: tuple[SetAsideRecord, ...]

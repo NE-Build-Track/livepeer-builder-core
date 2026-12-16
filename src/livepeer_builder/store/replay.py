@@ -10,17 +10,26 @@ differ.
 (``open_read_only``), and the copies are SQLite files of their own whatever it is. ``copy_books`` takes the
 tables that decide a cost, in one snapshot: no payment key, access key, request or result leaves it.
 
+A SQLite file is opened as the engine opens it, with every write refused (``query_only``). Any reader of a
+WAL database needs its ``-wal`` and ``-shm`` files, and makes them when they are not there. A reader that may
+write the database removes them again when it is the last to close it, as an engine does when it stops; a
+read-only one cannot, and leaves files the engine's own user may not be able to write. So the check needs
+the right to write the file, and leaves nothing beside a stopped engine's database. An engine that starts
+meanwhile shares the files under SQLite's own locks, as with any other connection.
+
 Left out of the comparison, because they say how a cost came about and not what it is: a stored cost's
 ``status`` (``corrected`` depends on what it was before), ``revision`` and timestamps (D79 point 2). Also an
 ``unpaid`` entry's match, which no cost reads.
 """
 
-from collections.abc import AsyncIterator, Sequence
+import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
-from sqlalchemy import ColumnElement, Select, String, Table, cast, delete, func, insert, select, update
+from sqlalchemy import ColumnElement, Select, String, Table, cast, delete, event, func, insert, select, update
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
@@ -31,7 +40,7 @@ from livepeer_builder.store import schema as t
 from livepeer_builder.store.backup import sqlite_path
 from livepeer_builder.store.cost_reads import consistent_reads
 from livepeer_builder.store.migrate import current_revision, head_revision
-from livepeer_builder.store.rows import chunks, projection
+from livepeer_builder.store.rows import projection
 
 COPIED: tuple[Table, ...] = (  # a job before its rows
     t.jobs, t.attempts, t.payment_sessions, t.cost_projections, t.usage_rows, t.cost_cursor,
@@ -46,12 +55,7 @@ Row = dict[str, Any]
 async def open_read_only(database_url: str) -> AsyncIterator[AsyncEngine]:
     """The database, at this release's revision, so that a write to it fails in the database."""
     if make_url(database_url).get_backend_name() == "sqlite":
-        path = sqlite_path(database_url)
-        if not path.exists():
-            raise InvalidRequest(f"database {path} does not exist")
-        read_only = {"mode": "ro", "uri": "true"}  # SQLite's own: it neither writes nor folds the WAL in
-        file = f"file:{quote(str(path.resolve()))}"
-        engine = create_async_engine(URL.create("sqlite+aiosqlite", database=file, query=read_only))
+        engine = _sqlite_read_only(sqlite_path(database_url))
     else:
         engine = create_async_engine(database_url, execution_options={"postgresql_readonly": True})
     try:
@@ -64,6 +68,29 @@ async def open_read_only(database_url: str) -> AsyncIterator[AsyncEngine]:
         yield engine
     finally:
         await engine.dispose()
+
+
+def _sqlite_read_only(path: Path) -> AsyncEngine:
+    """The file, opened to write and refusing every write (see the module's docstring)."""
+    if not path.exists():
+        raise InvalidRequest(f"database {path} does not exist")
+    if not os.access(path, os.W_OK):
+        raise InvalidRequest(
+            f"this user cannot write {path}: run `lpb costs verify` as the user the engine runs as. SQLite "
+            "would leave a -wal and a -shm file beside the database that the engine could not write"
+        )
+    existing = {"mode": "rw", "uri": "true"}  # never makes a database file
+    file = f"file:{quote(str(path.resolve()))}"
+    engine = create_async_engine(URL.create("sqlite+aiosqlite", database=file, query=existing))
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _refuse_writes(dbapi_connection: Any, _: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA query_only=ON")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.close()
+
+    return engine
 
 
 async def copy_books(live: AsyncEngine, copy: AsyncEngine) -> None:
@@ -84,16 +111,6 @@ async def reset_derived(copy: AsyncEngine) -> None:
         await conn.execute(
             update(t.payment_sessions).values(match_status="unmatched", payment_session_id=None)
         )
-
-
-async def known_usage(copy: AsyncEngine, row_ids: Sequence[str]) -> set[str]:
-    """Which of these provider rows the engine has taken up: stored, set aside, or purged since."""
-    known: set[str] = set()
-    async with copy.connect() as conn:
-        for table in (t.usage_rows, t.usage_set_aside, t.purged_usage):
-            for chunk in chunks(list(row_ids)):
-                known.update((await conn.execute(select(table.c.id).where(table.c.id.in_(chunk)))).scalars())
-    return known
 
 
 async def count(copy: AsyncEngine, table: Table) -> int:

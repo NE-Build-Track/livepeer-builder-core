@@ -1298,7 +1298,11 @@ entries, the one left matches.
 **What a purge leaves over is never a match (ISS-35, D79).** One session and one entry prove a match only
 while nothing was taken away. Once retention deleted a usage row or a log entry of a key, every entry left
 on it is `ambiguous`, one that was matched included, and so is any that comes later. After its day an `ambiguous` entry stays so for good, which
-also covers what an earlier release purged without a record of it.
+also covers what an earlier release purged without a record of it. The day is inclusive: at exactly a day
+after its attempt a refusal still lets the other entry match. Usage retention leaves a key's rows for that
+day, so it never stops a match a refusal allows, and a purge and cost sync take turns, so no sync matches a
+key that a purge recorded while it was looking at it
+([persistence.md](persistence.md#what-a-purge-keeps-of-the-books)).
 
 `manifest_id` is the lookup, not the cost key. The 7 October run showed a client can put any string
 there ([evidence](../references/evidence/2026-10-07-arbitrum-run.md)). A manifest on another
@@ -1445,11 +1449,14 @@ rows on that allocation. Before, it counted every job the actor ever ran against
 allocation, so after a second allotment reconciliation never balanced again.
 
 **`purged`** is what [retention](persistence.md#what-a-purge-keeps-of-the-books) removed from the books
-(ISS-35): the fees of purged jobs, whether their usage rows are still cached or not, and of rows that
-matched no job and were deleted by age. The engine no longer says what they were for, and the provider
-still counts them as spent, so reconciliation balances after any purge. It is zero until a retention
-setting removes something, and `null` when a supplied store cannot say. Before, a purged job's fees read
-`unattributed`, and once its rows were purged too they were counted nowhere.
+(ISS-35): the fees of usage rows it deleted, and of purged jobs whose rows are still cached. A purged job's
+cached rows count there only when one of its log entries was matched with their provider session when the
+job was purged, since only then does the engine know whose they are. The rows of a job purged before any
+sync matched them (one whose key was `ambiguous`, or whose usage had not arrived) read `unattributed`
+until usage retention deletes them, and then they are in `purged` too. The engine no longer says what
+they were for, and the provider still counts them as spent, so reconciliation balances after any purge. It
+is zero until a retention setting removes something, and `null` when a supplied store cannot say. Before,
+a purged job's fees read `unattributed`, and once its rows were purged too they were counted nowhere.
 
 - **The default** is the actor's current allocation (`allocation_id` in the answer).
 - **An earlier allocation** is reconciled by naming it: `costs.reconcile(admin, tenant_id,
@@ -1524,12 +1531,19 @@ deployment: the cached usage rows, the sync cursor, each entry's match and the s
 
 1. It copies the tables that decide a cost into two SQLite files of its own, in one snapshot. The
    engine's database is opened so that it refuses a write, and the engine can keep running. No payment
-   key, access key, request or result is copied, and both files are deleted at the end.
+   key, access key, request or result is copied, and both files are deleted at the end. A SQLite database
+   is opened as the engine opens it, and SQLite removes its `-wal` and `-shm` files again when the check
+   closes it, so nothing is left beside a stopped engine's database. That needs the right to write the
+   file: run the check as the user the engine runs as, or it refuses (exit 2). If the engine stopped
+   without closing its database, its log is still in the `-wal`; the check, closing last, folds it into
+   the file as the engine's next start would, and what the database holds does not change.
 2. In one copy it deletes everything derived and reads the provider's whole ledger again, with this
    release's own cost sync.
-3. The other stays as the engine left it, and is given only the rows the provider lists after the last
-   one the engine has (`rows_not_synced`): what the next sync would do. Those are no difference, and
-   neither is a sync that died part way.
+3. The other stays as the engine left it, and is synced from its own cursor, as the engine's next sync
+   would be: from the page that sync reads again, or from the first page when the provider refuses the
+   cursor. What it takes up is `rows_not_synced`, and is no difference, nor is a sync that died part way.
+   A row before the cursor that the engine no longer holds is: no sync reads it again. This side is given
+   only the rows the whole read listed, so a row the provider adds meanwhile is in neither.
 4. It compares the two.
 
 | Compared | Reported as |

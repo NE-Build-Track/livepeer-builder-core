@@ -34,14 +34,17 @@ network-accounting ledger. The engine projects cost per job and never keeps a se
 ## Who answers what
 
 A payment refusal is decided by Batteries, passed on by the signer, and reported by the engine as
-`Failure.reason` (D58; [engine.md](engine.md#failures)). Verified at livepeer/node `406b248` (the pin on 29 October; `f45d83f` since D63) and
-`e75e5b6` and Batteries `ca09e47`.
+`Failure.reason` (D58; [engine.md](engine.md#failures)). Read again on 16 December 2026 at the pins,
+livepeer/node `7fafb26` (v1.0.13) and Batteries `3ce0471`, whose refusals since v0.0.3 are the fourth and
+fifth rows (T28).
 
 | Batteries decides (`internal/store/auth.go`) | The signer answers (`signer/auth.go`) | The engine reports | REST |
 | --- | --- | --- | --- |
 | 401: invalid or revoked key | 401, "signer auth rejected request with status 401" | `payment` / `not_authorized` | 403 |
 | 403: grant or allocation inactive (paused included), outside its window, or a session binding mismatch | 403 | `payment` / `not_authorized` | 403 |
 | 402: allocation exhausted, or no balance left | 402 | `payment` / `allowance_exhausted` | 402 |
+| 402: the fee of this payment is more than the balance, though some is left | 402 | the same: `payment` / `allowance_exhausted`. A cheaper job may still be paid | 402 |
+| 503: its accounting is behind by `--max-kafka-lag` (60 s by default) or more, or it cannot tell, as when it starts | 503, "Service Unavailable Error" | `payment_unknown` / `signer_unknown`: the job is `uncertain` ([below](#a-503-from-the-signer)) | 503 |
 | (Batteries unreachable, or its answer invalid) | 502 | while signing: `payment_unknown` / `signer_unknown`; at `/sign-orchestrator-info`: `payment` / `signer_unavailable` | 503 |
 | (no answer) | connection refused, or no such host | `payment` / `signer_unavailable`: nothing was signed | 503 + `Retry-After: 10` |
 | (no answer) | a timeout or a dropped connection while signing | `payment_unknown` / `signer_unknown`: it may have charged | 503 |
@@ -70,6 +73,19 @@ signer's or Batteries' own text:
 - the engine refuses to start with an `LPB_SIGNER_URL` that has userinfo, a query or a fragment, so
   the URL it logs holds no secret; a refused setting is never echoed, in any form of the refusal
   ([SECURITY.md](../SECURITY.md#secrets)).
+
+### A 503 from the signer
+
+Batteries refuses before the signer signs, so nothing was charged. The engine still says it may have been,
+and has to: the signer writes the same body, "Service Unavailable Error", for every 503 (`signerError`,
+`signer/service.go`), and one of them can follow a charge. It stores the accounting event and then reads the
+outbox's counters; when that read fails it answers 503, and the stored event is charged all the same
+(`signer/outbox.go`, `enqueue`). Read as a refusal, that job would be sent again and paid twice.
+
+**What an operator does.** Batteries answers this way from its start until it has read its accounting topic, and
+whenever accounting falls behind. Let it catch up before the engine takes jobs. Jobs that ran into it stay
+`uncertain`, with a `pending` cost that no usage row will settle. `authorization_decisions_total` at Batteries
+names the reason, `kafka_lag_unavailable` or `kafka_lag_exceeded`.
 
 ## Allocation modes
 

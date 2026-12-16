@@ -84,15 +84,18 @@ exits at start; `:port` still means loopback. The dev stack's management API is
 
 The management routes the engine calls are unchanged: `internal/app/management.go` is identical at
 both commits, and `internal/store/manage.go` only adds metric bookkeeping. Other changes in the
-range affect payments. They are not yet reviewed against the engine's failure mapping, which was
-verified at `ca09e47` ([payments.md](../contracts/payments.md#who-answers-what); tech debt T28):
+range affect payments. The two refusals were read against the engine's failure mapping on 16 December
+2026, at node `7fafb26` and Batteries `3ce0471`
+([payments.md](../contracts/payments.md#who-answers-what); tech debt T28, closed):
 
 - **Kafka lag gate** ([#40](https://github.com/livepeer/clearinghouse-batteries/pull/40), `d47d1ff`).
   The webhook refuses every authorization with `503` while accounting lag reaches `MaxKafkaLag`
-  (default `60s`) or cannot be measured, including at startup.
+  (default `60s`) or cannot be measured, including at startup. The job ends `uncertain`, because the
+  signer gives every `503` the same text and one of them can follow a charge
+  ([payments.md](../contracts/payments.md#a-503-from-the-signer)).
 - **Fee checked against the balance** ([#30](https://github.com/livepeer/clearinghouse-batteries/pull/30),
   `b4462c4`). A ticket fee larger than the allocation's balance is a `402`
-  (`insufficient allocation balance`).
+  (`insufficient allocation balance`), which the engine reports as `allowance_exhausted`.
 - `KafkaAdvertisedAddr`, an opt-in `EnableMetrics` listener, and migrations `003` and `004`, which
   `serve` applies on start.
 

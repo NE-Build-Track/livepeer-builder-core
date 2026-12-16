@@ -112,9 +112,9 @@ Today the `manifest_id` can still find such a charge, and this design gives that
 - **The operator loses a link.** The fee is shown as `unattributed` on the allocation, and not on the job. The
   `manifest_id` is on both, so the two can be compared by hand.
 
-The other way is to keep one automatic rule for this case: a payment with no id takes the one charge that has its
-allocation and `manifest_id` and belongs to nobody. It keeps the link, and with it part of the guess and of the code
-that protects it. This is question 2.
+**Decided (Mike, 16 December 2026): the charge stays unmatched.** The other way was one automatic rule for this case:
+a payment with no id takes the one charge that has its allocation and `manifest_id` and belongs to nobody. It would
+have kept part of the guess, and of the code that protects it, which this design is meant to remove.
 
 ## What goes and what stays
 
@@ -197,7 +197,5 @@ Push matters most for an engine that shuts down completely when idle, because so
 ## To decide
 
 1. **Upgrade:** settle first and delete the old code at once (proposed), or keep both for a release?
-2. **A lost first answer:** leave its charge `unattributed` (proposed: nobody is billed differently, and the guess is
-   gone), or keep one automatic rule for it?
-3. **For John:** do the operators' engines shut down when idle, or stay up and quiet? If they shut down, push belongs
+2. **For John:** do the operators' engines shut down when idle, or stay up and quiet? If they shut down, push belongs
    in this design.

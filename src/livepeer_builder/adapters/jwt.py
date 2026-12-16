@@ -19,7 +19,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -53,6 +53,7 @@ class JwtSettings:
     tenant_id: str | None = None  # or the one tenant of every token, at most 200 characters like a claim
     scope_claim: str = "scope"
     scope_prefix: str = ""
+    _: KW_ONLY  # the next stood for an admin scope once: by position, an old call would pass (#296 review)
     role_claim: str | None = None  # the claim naming an admin kind (D77); None: no token is an admin's
     leeway_s: float = 30.0
     realm: str = "livepeer-builder"

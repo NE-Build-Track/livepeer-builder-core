@@ -256,7 +256,8 @@ collect B allot-$SUBJECT --job $(sent $EV/B1) --job $(sent $EV/B2)      # leave 
 The subject is the same in both passes. In the final run `fund` is a repeat of one reference and adds
 nothing: top the allocation up instead, at `.../allocation/top-up` with the same body and the reference
 `topup-$SUBJECT-final`, and give that reference to `collect`. The dry run's charges are then in the final record's
-`earlier_rows_on_the_allocation`, with their sum.
+`earlier_rows_on_the_allocation`, with their sum. Say how many they are, `--earlier 1` or `--earlier 2`, after the
+reference: without it the collector takes any charge from before the first listed job for a job that was left out.
 
 See: `1_credential` names the issuer and the subject, and the actor holds no engine key.
 

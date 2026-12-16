@@ -71,14 +71,16 @@ comes first. The signer stores its event before it answers, and another job's sy
 engine has stored the id. The charge then waits in `lpb_usage_rows` with no owner, and has one as soon as the id is
 there.
 
-A cost is final when the job has ended and every expected charge has arrived. Today a long call's cost is final at
-its first charge, and then corrected as the others come.
+A cost is final when the job has ended and every expected charge has arrived: for each payment session, as many
+applied rows as it had signings. While one session has fewer, the cost is `pending`. The stored cost and one that is
+computed for a read follow the same rule, so no read shows a sum that is too low as final. Today a long call's cost is
+final at its first charge, and then corrected as the others come.
 
 ### 3. Ask only while a job waits
 
 | When | The engine asks |
 | --- | --- |
-| A paid job has ended and charges are missing | After 2 s, then at growing intervals up to 30 s, until they have all arrived |
+| A paid job has ended and its cost is not said yet | After 2 s, then at growing intervals up to 30 s, until the cost is said |
 | Nothing is waiting | Not at all, but for a slow check (proposed: every hour) |
 | The engine starts | Once |
 
@@ -101,7 +103,7 @@ The same events and the same routes. `cost.observed` comes sooner, and `cost.cor
 | Case | What happens |
 | --- | --- |
 | **The first answer is lost,** or is a 503 that followed a charge (#302) | There is no id. The job is `uncertain`, as now, and its cost is `uncertain` at once. If Batteries did charge, the charge is `unattributed` and the totals balance. [Below](#a-lost-first-answer) |
-| **A later answer is lost,** or the call ends while a signing is under way | The engine knows that it asked and got no answer, so there may be one charge more than it counted. The cost stays `pending` until the counted charges are there, and for at least a minute after the call ended: the first figure an application bills should include the extra one. A minute is how far Batteries lets its accounting fall behind before it refuses payments. Whenever the cost is said, it includes every charge stored for the session by then. Only one that comes after that is a `cost.corrected` |
+| **A later answer is lost,** or the call ends while a signing is under way | The engine knows that it asked and got no answer, so there may be one charge more than it counted. The cost stays `pending` until the counted charges are there, and for at least a minute after the call ended: the first figure an application bills should include the extra one. A minute is how far Batteries lets its accounting fall behind before it refuses payments. The engine goes on asking until then, and asks once more just before it says the cost, which includes every charge stored for the session by then. Only one that comes after that is a `cost.corrected` |
 | **The signer refuses** | Nothing was signed, as now |
 | **Batteries sets a charge aside** (quarantine) | It is never applied. The cost stays `pending`, with the alert, until an operator has dealt with it at Batteries, as now |
 | **`AuthID` is missing or unreadable** | The job runs. Its cost is `uncertain`, an error is logged and health reports it. It is never a silent `pending` |
@@ -146,12 +148,16 @@ Records made before the upgrade have no id unless they were matched.
 
 **Proposed: settle first, then upgrade.** The operator stops new jobs, and waits until every payment the signer
 confirmed (`paid`) has its match. **The migration refuses to run while one has none, and lists them.** Its job may have
-been delivered, and without its charge it would never be billed. An operator who has settled one by hand can tell the
-migration to go on without it.
+been delivered, and without its charge it would never be billed. For each one listed, an operator can give the
+migration its answer, which is stored with the payment: the `payment_session_id` they found at Batteries, or that the
+charge is written off, by whom and why.
 
 A payment whose outcome is `unknown` holds nothing up: it may never have been charged, and is not billed either way. It
-gets the rule for a lost first answer. An `unpaid` one is left as it is. Every match already made is kept. The old code
-is then deleted in the same release.
+gets the rule for a lost first answer. An `unpaid` one is left as it is.
+
+A match already made keeps its id: `payment_session_id` is stored with the payment today, in the column the new rule
+reads. It has no number of signings, and never will, so such a payment is not held to one. Its cost stands as it was
+stored, and a later charge corrects it, as now. The old code is then deleted in the same release.
 
 The other way is to keep the old matching for old records until a later release. Nothing is marked `uncertain`, but
 both ways run side by side for that time.
@@ -194,6 +200,9 @@ Push matters most for an engine that shuts down completely when idle, because so
 - [ ] A long call with several payments is final once, with every charge. One signing of many tickets is one charge.
 - [ ] A call that ends while a signing is under way: the cost is said once, with every charge stored by
       then, also one that came after the minute and before the last counted one. One that comes later corrects it.
+- [ ] The same call, when the counted charges are there at once and the extra one comes before the minute is over: it is
+      in the first figure.
+- [ ] Three signings and one charge so far: `pending`, from the stored cost and from a read.
 - [ ] A charge that comes after the alert: the slow check finds it, and the cost is said.
 - [ ] A lost first answer, and a 503 that followed a charge: `uncertain` at once, the charge `unattributed`, nothing
       billed, the totals balanced.
@@ -203,7 +212,8 @@ Push matters most for an engine that shuts down completely when idle, because so
 - [ ] A restart while a job waits: it is settled.
 - [ ] A purge and a sync at once on PostgreSQL, without the lock: no charge is lost or counted twice.
 - [ ] The migration with a payment of unknown outcome: it runs, and the cost is `uncertain`. With a confirmed payment
-      that has no match: it refuses, and names it.
+      that has no match: it refuses, and names it. With an id or a write-off for it: it runs, and the answer is kept.
+      A match made before the upgrade gives the same cost after it, also for a call that paid many times.
 - [ ] The pinned signer and SDK: both fields are there, with these names.
 - [ ] One paid run: each job's cost against Batteries' own figure.
 

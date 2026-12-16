@@ -76,7 +76,7 @@ that set no admin scope, changes nothing.
 | An admin of one tenant, by token | Not possible | The same claim says `tenant_admin`, for the token's own tenant |
 | Any other value in that claim | | 401. A token without the claim is an ordinary actor's ([the role claim](access.md#the-role-claim)) |
 | The startup check on admin scopes | Operation names and standard OpenID scopes are refused | Gone with the settings: no scope makes an admin |
-| `JwtSettings` (embedding the JWT adapter) | `admin_scope`, `admin_read_scope` | `role_claim` |
+| `JwtSettings` (embedding the JWT adapter) | `admin_scope`, `admin_read_scope` | `role_claim`. It and every field after it are given by name: an old call that gave an admin scope by position is a `TypeError` |
 
 **Before you start the new release:**
 

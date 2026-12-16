@@ -469,7 +469,7 @@ async def test_a_stale_rate_is_a_limitation(stack: Stack) -> None:
 
 
 async def test_the_order_the_jobs_are_named_in_changes_nothing(stack: Stack) -> None:
-    """The key is the one held at the first job, which is not always the first ``--job``."""
+    """Each job is asked about at its own time: one key at the first, and either of two at the second."""
     first = await stack.image("manifest-aa11")
     await stack.charge("manifest-aa11")
     stack.clock.advance(60)
@@ -487,7 +487,9 @@ async def test_the_order_the_jobs_are_named_in_changes_nothing(stack: Stack) -> 
         outcomes.append(record["outcomes"])
         (stack.tmp_path / "records" / "A.json").unlink()
     assert outcomes[0] == outcomes[1]
-    assert len(outcomes[0]["1_credential"]["key_ids"]) == 1
+    assert len(outcomes[0]["1_credential"]["key_ids"]) == 2
+    [unclear] = [text for text in record["limitations"] if "keys at job" in text]
+    assert f"held 2 keys at job {second}" in unclear
 
 
 async def test_a_malformed_answer_is_not_repeated(stack: Stack, capsys: pytest.CaptureFixture[str]) -> None:
@@ -508,7 +510,7 @@ async def test_rows_from_before_the_row_s_first_job_are_counted_and_not_blamed(s
     stack.clock.advance(600)
     listed = await stack.image("manifest-bb22")
     await stack.charge("manifest-bb22")
-    code, record = await stack.collect(listed)
+    code, record = await stack.collect(listed, earlier=1)
     assert code == 0
     charge = record["outcomes"]["7_usage_and_charge"]
     assert [row["id"] for row in charge["usage_rows"]] == ["row-2"]
@@ -531,7 +533,7 @@ async def test_fees_of_purged_jobs_are_in_the_reconciliation(
     assert (purged.jobs_deleted, purged.usage_rows_deleted) == (1, 1)
     listed = await stack.image("manifest-bb22")
     await stack.charge("manifest-bb22")
-    code, record = await stack.collect(listed)
+    code, record = await stack.collect(listed, earlier=1)
     assert code == 0
     [reconciled] = record["outcomes"]["7_usage_and_charge"]["reconciliation"]
     assert reconciled["balanced"] is True
@@ -539,7 +541,7 @@ async def test_fees_of_purged_jobs_are_in_the_reconciliation(
 
     (stack.tmp_path / "records" / "A.json").unlink()  # a record is never written over
     stack.manager.allocations[stack.allocation].spent += Decimal("0.5")
-    assert (await stack.collect(listed))[0] == 1
+    assert (await stack.collect(listed, earlier=1))[0] == 1
     assert "the engine accounts for $0.040126860281558114" in capsys.readouterr().out  # both jobs' fees
 
 
@@ -662,7 +664,7 @@ async def test_a_sign_in_row_refuses_an_actor_that_holds_an_engine_key(
     stack.clock.advance(1)
     later = await stack.image("manifest-bb22")  # signed in with a token: alice has no key any more
     await stack.charge("manifest-bb22")
-    code, record = await stack.collect(later, row="B")
+    code, record = await stack.collect(later, row="B", earlier=1)
     assert code == 0
     assert record["outcomes"]["1_credential"] == {
         "kind": "access token of the identity provider", "issuer": None, "subject": "alice"
@@ -679,8 +681,45 @@ async def test_a_sign_in_row_refuses_an_actor_that_holds_an_engine_key(
     assert served is not None
     stack.wire.change["/.well-known/oauth-protected-resource/mcp"] = lambda _: served
     (stack.tmp_path / "records" / "B.json").unlink()
-    code, record = await stack.collect(later, row="B")
+    code, record = await stack.collect(later, row="B", earlier=1)
     assert (code, record["outcomes"]["1_credential"]["issuer"]) == (0, "https://login.example")
+
+
+async def test_a_key_given_between_two_jobs_of_a_sign_in_row_fails(
+    stack: Stack, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The first job was signed in, and the second can have been sent with the key (#297 review)."""
+    assert stack.engine.keys is not None
+    key = next(k for k in await stack.engine.store.list_access_keys("default") if k.actor_id == "alice")
+    await stack.engine.keys.revoke(stack.admin, key.key_id)
+    stack.clock.advance(1)
+    first = await stack.image("manifest-aa11")
+    await stack.charge("manifest-aa11")
+    stack.clock.advance(1)
+    issued = {"kind": "actor", "actor_id": "alice", "tenant_id": "default", "operation_ref": "key-between"}
+    await stack.engine.keys.issue(stack.admin, **issued)
+    stack.clock.advance(1)
+    second = await stack.image("manifest-bb22")
+    await stack.charge("manifest-bb22")
+    code, _ = await stack.collect(first, second, row="B")
+    said = capsys.readouterr().out
+    assert code == 1
+    assert f"holds an engine key at job {second}" in said and f"at job {first}" not in said
+
+
+async def test_a_charge_from_just_before_the_row_is_not_passed_over(
+    stack: Stack, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A paid job of the row that nobody listed looks like an earlier pass's, and its cost was in no sum."""
+    await stack.image("manifest-aa11")
+    await stack.charge("manifest-aa11")
+    stack.clock.advance(60)
+    listed = await stack.image("manifest-bb22")
+    await stack.charge("manifest-bb22")
+    for earlier in (0, 2):
+        code, record = await stack.collect(listed, earlier=earlier)
+        assert (code, record) == (1, None)
+        assert f"has 1 usage rows (${USD}) from before" in capsys.readouterr().out
 
 
 # -- what it may touch, and what it may say -----------------------------------------------------------------
@@ -726,8 +765,11 @@ async def test_no_token_manifest_or_tenant_is_in_the_record_or_on_the_screen(
         'curl -H "Authorization: Bearer lpk_Ab12.secretsecret" x',
         "curl -H 'Authorization: Bearer eyJhbGciOi.eyJzdWIi.c2ln' x",
         f"curl -H 'Livepeer-Clearinghouse-Token: {READ_TOKEN}' x",
+        "curl -d client_id=rest-builder -d client_secret=secretsecret x",
+        'curl -d client_secret="secretsecret" x',
+        """curl --json '{"password": "secretsecret"}' x""",
     ],
-    ids=["access key", "JWT", "the collector's own token"],
+    ids=["access key", "JWT", "the collector's own token", "client secret", "quoted secret", "password"],
 )
 async def test_a_command_that_holds_a_credential_is_refused_and_not_repeated(
     stack: Stack, capsys: pytest.CaptureFixture[str], command: str
@@ -741,6 +783,26 @@ async def test_a_command_that_holds_a_credential_is_refused_and_not_repeated(
     out = capsys.readouterr().out
     assert "holds a credential" in out
     assert "secretsecret" not in out and "eyJ" not in out and READ_TOKEN not in out
+
+
+async def test_a_command_that_names_variables_is_in_the_record_as_it_was_run(stack: Stack) -> None:
+    """The record is searched again once it is JSON, where a quote has a backslash before it (#305 review)."""
+    job = await stack.image()
+    await stack.charge("manifest-aa11")
+    command = (
+        'curl -d client_id=rest-builder -d client_secret="$REST_BUILDER_CLIENT_SECRET" $TOKENS | jq -er .access_token\n'
+        """curl -H "Authorization: Bearer $KEY" --json '{"password": "$PASSWORD"}' $ENGINE/v1/jobs\n"""
+    )
+    path = stack.tmp_path / "command.sh"
+    path.write_text(command)
+    code, record = await stack.collect(job, command=path)
+    assert (code, record["command"]) == (0, command)
+
+
+@pytest.mark.parametrize("text", ['client_secret="secretsecret"', '{"password": "secretsecret"}'])
+def test_a_quoted_secret_is_found_in_text_and_in_json(text: str) -> None:
+    for written in (text, json.dumps(text), json.dumps(json.dumps(text))):
+        assert SCRIPT["holds_a_secret"](written, ()), written
 
 
 async def test_a_record_is_never_written_over(stack: Stack, capsys: pytest.CaptureFixture[str]) -> None:

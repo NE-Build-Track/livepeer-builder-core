@@ -19,8 +19,9 @@ engine's own REST app in this process. Run it in the application's environment, 
 
 It writes nothing and exits 1 when a cost is still pending, a job is uncertain, reconciliation is not
 balanced, the engine's fees differ from the provider's rows, or a usage row matches no session of the
-listed jobs. Exit 2 is a wrong command line or a missing variable. No token is printed or written; the
-tenant's id and the manifests are replaced by labels, and no runner's address is recorded.
+listed jobs. Rows from before the first listed job are an earlier pass's, and ``--earlier`` says how many.
+Exit 2 is a wrong command line or a missing variable. No token is printed or written; the tenant's id and
+the manifests are replaced by labels, and no runner's address is recorded.
 """
 
 import argparse
@@ -48,9 +49,12 @@ OUT = Path("docs/references/evidence/m4-matrix")
 PAGE = "1000"  # the largest usage page Batteries and the clearinghouse serve
 TENANT = "<tenant>"
 ROLE = {1: "both", 2: "work"}  # the engine's role in each payment configuration (D84)
-# An access key, a payment key, a JWT, or a bearer that is not a variable's name
+# An access key, a payment key, a JWT; or a bearer, a client's secret or a password that is no variable's name
 _SECRET = re.compile(
     r"lp[kg]_[A-Za-z0-9]|eyJ[\w-]+\.|Bearer\s+(?![$<{])\S|Clearinghouse-Token:\s*(?![$<{])\S"
+    # ``\\`` beside a quote: the record is searched again as JSON
+    r"|(?i:client_secret|client_assertion|refresh_token|access_token|password)[\\\"'\s]*[=:][\\\"'\s]*"
+    r"(?![$<{\\\"'\s])\S"
 )
 
 
@@ -140,6 +144,7 @@ class Run:
     command: Path | None = None  # the command or tool call as run, with variable names for credentials
     funding: str | None = None  # the operation_ref of the allotment or top-up that funded the row
     stated: Mapping[str, str] = field(default_factory=dict)  # pins no service reports
+    earlier: int = 0  # usage rows that earlier passes left on the row's allocations
 
 
 @dataclass(frozen=True)
@@ -403,34 +408,45 @@ def check_reconciliation(found: Collected, answer: Mapping[str, Any]) -> dict[st
 # -- the outcomes ------------------------------------------------------------------------------------------
 
 
-async def credential(found: Collected, engine: Reader, row: Row, job: Mapping[str, Any]) -> dict[str, Any]:
+async def credential(
+    found: Collected, engine: Reader, row: Row, jobs: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
     """Outcome 1. A job's record names its actor and not the credential that sent it, so a key is the one
-    the actor held then, and a sign-in is shown by the actor holding none."""
-    actor = job["actor_id"]
+    the actor held then, and a sign-in is shown by the actor holding none. Each job is asked about at its own
+    time: an actor can be given a key, or lose it, between two jobs of a row."""
+    actor = jobs[0]["actor_id"]
     if row.access == "app":
         return {"kind": "the application's own sign-in", "actor_id": actor}
-    at = datetime.fromisoformat(job["created_at"])
-    listed = await engine.get("/v1/keys", {"tenant_id": job["tenant_id"]}, also=(404,)) or []  # 404: keys off
-    held = [
-        key["key_id"]
-        for key in listed
-        if key["actor_id"] == actor
-        and datetime.fromisoformat(key["created_at"]) <= at
-        and (key["revoked_at"] is None or datetime.fromisoformat(key["revoked_at"]) > at)
-    ]
+    tenant = {"tenant_id": jobs[0]["tenant_id"]}
+    listed = await engine.get("/v1/keys", tenant, also=(404,)) or []  # 404: keys off
+    held: dict[str, list[str]] = {}
+    for job in jobs:
+        at = datetime.fromisoformat(job["created_at"])
+        held[job["id"]] = [
+            key["key_id"]
+            for key in listed
+            if key["actor_id"] == actor
+            and datetime.fromisoformat(key["created_at"]) <= at
+            and (key["revoked_at"] is None or datetime.fromisoformat(key["revoked_at"]) > at)
+        ]
     if row.access == "key":
-        if not held:
-            found.failures.append(f"actor {actor} held no engine key when the row ran: the row needs one")
-        if len(held) > 1:
-            found.limits.append(
-                f"actor {actor} held {len(held)} keys: the record cannot say which one it used"
+        for job_id, keys in held.items():
+            if not keys:
+                found.failures.append(
+                    f"actor {actor} held no engine key when job {job_id} was sent: the row needs one"
+                )
+            if len(keys) > 1:
+                found.limits.append(
+                    f"actor {actor} held {len(keys)} keys at job {job_id}: no record says which it used"
+                )
+        every = list(dict.fromkeys(key for keys in held.values() for key in keys))
+        return {"kind": "engine actor key", "actor_id": actor, "key_ids": every}
+    for job_id, keys in held.items():
+        if keys:
+            found.failures.append(
+                f"actor {actor} holds an engine key at job {job_id}, so nothing shows that it signed in: run "
+                "the row as an actor with no key"
             )
-        return {"kind": "engine actor key", "actor_id": actor, "key_ids": held}
-    if held:
-        found.failures.append(
-            f"actor {actor} holds an engine key, so nothing shows that it signed in: run the row as an actor "
-            "with no key"
-        )
     resource = await engine.get("/.well-known/oauth-protected-resource/mcp", also=(404,)) or {}
     issuers = resource.get("authorization_servers") or [None]
     if issuers[0] is None:
@@ -620,7 +636,7 @@ async def collect(
         found.failures.append("the listed jobs are more than one actor's: a row is one actor's journey")
     apps = list(dict.fromkeys(job["app"] for job in jobs))
     stated = await pins(found, engine, house, run, apps)
-    who = await credential(found, engine, row, jobs[0])
+    who = await credential(found, engine, row, jobs)
     discover, rates = discovered(found, jobs, await offered(engine, run, apps))
     paid = [
         a["allocation_id"] for j in jobs for a in j["attempts"] if a["payment_sent"] and a["allocation_id"]
@@ -629,6 +645,12 @@ async def collect(
         found.failures.append("no job of the row was delivered and paid for, so it shows no funded journey")
     provided = {allocation: await provider.rows(allocation) for allocation in dict.fromkeys(paid)}
     rows, earlier = check_usage(found, jobs, costs, provided)
+    if len(earlier) != run.earlier:  # a paid job just before the row's first would pass for an older one
+        found.failures.append(
+            f"the allocation has {len(earlier)} usage rows ({dollars(total(earlier)['fee_usd'])}) from "
+            f"before the first listed job, and --earlier says {run.earlier}. Name a job of this row that is "
+            "missing with --job, or say how many rows an earlier pass left"
+        )
     if provider.set_aside:
         found.limits.append(f"the clearinghouse set aside {provider.set_aside} usage rows it cannot read")
     owner = {"tenant_id": tenant, "actor_id": jobs[0]["actor_id"]}
@@ -878,6 +900,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     parser.add_argument("--catalog", type=Path, help="GET /v1/offerings, saved before the first job")
     parser.add_argument("--command", type=Path, help="the command as run, credentials as variable names")
     parser.add_argument("--funding", help="the operation_ref of the allotment or top-up that paid")
+    parser.add_argument(
+        "--earlier", type=int, default=0, help="usage rows earlier passes left on the allocation (default 0)"
+    )
     parser.add_argument("--pin", action="append", type=_pin, default=[], help="NAME=VALUE no service reports")
     args = parser.parse_args(argv)
     settings = Settings.from_env(os.environ if env is None else env)
@@ -887,7 +912,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         return 2
     asked = Run(
         args.row, tuple(dict.fromkeys(args.job)), args.out, args.catalog, args.command, args.funding,
-        dict(args.pin),
+        dict(args.pin), args.earlier,
     )  # fmt: skip
     return asyncio.run(run(asked, settings))
 

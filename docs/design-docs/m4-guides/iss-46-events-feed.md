@@ -91,7 +91,7 @@ Push delivery (#86's CloudEvents worker) is a consumer of the same table, in its
 `schema_version`, `occurred_at`, `application_id`, `actor_id`, `job_id`, `operation_ref`, `payload` (JSON).
 Indexes on `(application_id, sequence)` and `(application_id, actor_id, sequence)`. `job_id` has **no
 foreign key**: the schema's convention is `ondelete="CASCADE"` (`store/schema.py:105,205`), which would
-let the job purge delete events below no floor. Payloads are snapshots, so an event outlives its job.
+let the job purge delete events below no floor. Payloads are snapshots, so an event can outlive its job.
 
 Two one-row tables, seeded by the migration (an `UPDATE` of a missing row matches nothing, and would
 silently write no events):
@@ -258,7 +258,8 @@ the check, and the contract says that is at its own risk (Q9).
 
 ### Retention
 
-`LPB_RETENTION_EVENTS_DAYS` (default: keep everything, like the other retention settings).
+`LPB_RETENTION_EVENTS_DAYS` (default: as long as `LPB_RETENTION_JOBS_DAYS`, and everything when neither is set;
+Mike, 16 December, from the review of #295. It was: keep everything).
 - **What goes:** a prefix of the log. The purge finds the highest sequence whose `occurred_at` is older
   than the window, deletes every event at or below it, and sets `floor` to it (never lowering it). The
   log above `floor` therefore has no holes, even though `occurred_at` does not follow `sequence`.
@@ -493,7 +494,8 @@ Locked by Mike on 12 and 13 November 2026.
 - **Q4, retention:** `LPB_RETENTION_EVENTS_DAYS` may be any value, with no required relation to job
   retention and no startup check. One global floor, not one per tenant. **This replaces the
   recommendation** that events be kept at least as long as jobs. A consumer behind the floor gets a 410
-  and resyncs, and the docs explain that.
+  and resyncs, and the docs explain that. **Amended on 16 December (Mike, #295 review):** unset, events are
+  kept as long as jobs.
 - **Q5, a correction's payload:** the new `JobCost` only. Whether a correction also carries the previous
   fees is decided with #124.
 - **Q6, async jobs:** `job.created` at submit and `job.finished` at the end. No `job.started`.

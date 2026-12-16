@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext, AllotRequest, EngineEvent, Money
 from livepeer_builder.contracts.paging import job_cursor
@@ -145,3 +147,26 @@ async def test_a_job_deleted_before_its_events_is_rebuilt_from_them(
     assert (follower.resyncs, follower.cursor) == (1, 7)
     assert follower.jobs == {job.id: job.model_dump(mode="json") for job in (gone, held)}
     assert follower.costs[gone.id]["fees"]["fee_eth"] == "0.1"
+
+
+@pytest.mark.parametrize(
+    ("jobs_days", "events_days", "jobs_left", "events_left"),
+    [(None, None, 2, 4), (1, None, 1, 2), (1, 7, 1, 4), (7, 1, 2, 2), (None, 1, 2, 2)],
+)
+async def test_events_are_kept_as_long_as_jobs_unless_they_have_their_own_days(
+    make_engine: EngineFactory, transport: ScriptedTransport, clock: FixedClock,
+    jobs_days: int | None, events_days: int | None, jobs_left: int, events_left: int,
+) -> None:  # fmt: skip
+    """One job is two days old and one is new; each wrote two events."""
+    transport.steps = [ScriptedTransport.ok() for _ in range(2)]
+    engine = await make_engine(
+        default_currency="ETH", retention_jobs_days=jobs_days, retention_events_days=events_days
+    )
+    await allot_eth(engine, ALICE)
+    await ran(engine, ALICE)
+    clock.advance(timedelta(days=2).total_seconds())
+    await ran(engine, ALICE)
+    report = await engine.purge()
+    assert (report.jobs_deleted, report.events_deleted) == (2 - jobs_left, 4 - events_left)
+    assert len(await engine.jobs.list_jobs(ALICE)) == jobs_left
+    assert len((await engine.store.events_after("default", None, 0, 10)).events) == events_left

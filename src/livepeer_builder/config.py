@@ -78,7 +78,7 @@ class EngineSettings(Contract):
     auto_migrate: bool = True  # production can set False and run `lpb migrate` explicitly
     retention_jobs_days: int | None = Field(default=None, ge=1)  # None keeps completed jobs forever
     retention_usage_days: int | None = Field(default=None, ge=1)  # None keeps cached usage rows forever
-    retention_events_days: int | None = Field(default=None, ge=1)  # None keeps every event (ISS-46)
+    retention_events_days: int | None = Field(default=None, ge=1)  # None: as long as jobs (ISS-46)
     # a stored async result's bytes go after this many days (D69); None keeps them as long as the job
     retention_results_days: int | None = Field(default=7, ge=1)
     retention_interval_s: float = Field(default=6 * 3600, gt=0)  # how often the retention purge runs

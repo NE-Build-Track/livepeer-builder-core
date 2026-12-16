@@ -75,7 +75,7 @@ A `limit` or an `after` out of range is 422 from REST, and `InvalidRequest` in p
 The engine answers **410** with `code: cursor_expired` (in process, `CursorExpired`) when it cannot promise
 that nothing is missing after the cursor:
 
-- **Events after it were deleted** by `LPB_RETENTION_EVENTS_DAYS` ([retention](#retention)).
+- **Events after it were deleted** by the purge ([retention](#retention)).
 - **The database was restored.** The `epoch` sent is not this log's, or the cursor is past the last event you may
   read.
 
@@ -114,15 +114,30 @@ events were deleted: you then resync once, and have missed nothing.
 
 ## Retention
 
-Events are kept for ever unless `LPB_RETENTION_EVENTS_DAYS` is set. Then the purge
-([persistence.md](persistence.md#retention)) deletes the oldest part of the log: everything up to the last
-event older than that many days.
+| `LPB_RETENTION_JOBS_DAYS` | `LPB_RETENTION_EVENTS_DAYS` | Events are kept |
+| --- | --- | --- |
+| unset | unset | For ever |
+| set | unset | As many days as jobs |
+| either | set | That many days, shorter or longer than jobs |
+
+The purge ([persistence.md](persistence.md#retention)) deletes the oldest part of the log: everything up to the
+last event older than that many days.
+
+**If you bill from events, set `LPB_RETENTION_EVENTS_DAYS` when you set job retention.** With job retention alone,
+a reader that is away for longer than that finds neither the job nor its cost. A large number, such as `36500`,
+keeps events for about a hundred years.
 
 - Any number of days is allowed, whatever job retention is. A reader that is away for longer gets a 410.
 - A reader with nothing new for that long, though it missed nothing, gets one too, and resyncs.
-- **An event outlives its job.** `LPB_RETENTION_JOBS_DAYS` deletes a job and leaves its events, whose payloads
-  hold the job's record (never its request or its result's bytes). To delete both, set both. When jobs are kept
-  for less time than events, the events are all that is left of a deleted job, which is why a resync reads them.
+- **An event can outlive its job.** A payload holds the job's record (never its request or its result's bytes).
+  When jobs are kept for less time than events, the events are all that is left of a deleted job, which is why a
+  resync reads them.
+
+**To keep what is deleted.** The engine writes no archive and does not compact the log. Either copy events as they
+come, with a reader of your own that holds an auditor key and stores each page (one for each tenant, never further
+behind than the days above), or back up the database before you turn retention on
+([RELIABILITY.md](../RELIABILITY.md#backup-and-restore)). Payloads are whole snapshots, so the last job event and the
+last cost event of a job are enough to know how it ended and what it cost.
 
 ## An engine without a feed
 

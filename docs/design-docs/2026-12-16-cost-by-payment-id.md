@@ -32,7 +32,7 @@ The signer's answer already names the charge. This design records that name when
 | **The guess needs protection** | `ambiguous` matches. And in #298, which makes a purge safe: a day in which they may still resolve, a lock between the sync and the purge, and a record of every key a purge touched |
 | **An idle engine keeps asking** | 2,880 times a day at the default, with no job running |
 | **A cost is late** | By up to 30 seconds, and by the time Batteries takes to apply the charge |
-| **Some costs stay `pending` for ever** | The signer refused and nothing was charged, but the engine cannot tell (#302) |
+| **Some costs stay `pending` for ever** | The signer's answer was lost, or was its one text for every 503 (#302), and nothing was charged. No charge will come, and the engine cannot know that |
 
 ## The design
 
@@ -43,10 +43,18 @@ The signer's answer already names the charge. This design records that name when
 | Field | What it is | Used for |
 | --- | --- | --- |
 | `AuthID` | Batteries' `payment_session_id` | Finding the job's charges |
-| `SequenceNumber` | The number of this payment in its session, from 0 | Knowing how many charges to expect |
+| `SequenceNumber` | The number of this signing in its session, from 0 | Knowing how many charges to expect |
 
-The id is stored with the attempt in the write that already records the payment as signed, before the paid request
-goes out. The number is stored when the attempt ends, because a long call or a session pays many times.
+**The id** is stored with the attempt in the write that already records the payment as signed (`on_signed`), before
+the paid request goes out.
+
+**The number** cannot be stored there: `on_signed` runs once, and a long call signs again every 3 seconds. It is read
+when the funding has stopped, and stored with the end of the attempt. A transport therefore reports, for each
+payment session, the id when it is signed, and the number of signings with its answer or its error, where it
+reports `manifest_ids` now.
+
+**One signing is one charge.** The signer writes one event for each signing, however many tickets it holds, and
+Batteries stores one usage row for each event. So the last number plus one is the number of rows to expect.
 
 The fee in `state` is not used. What Batteries charged stays the only figure.
 
@@ -57,6 +65,11 @@ The fee in `state` is not used. What Batteries charged stays the only figure.
 
 A charge belongs to the attempt that holds its `payment_session_id`, on the attempt's own allocation. There is no
 other rule. `cost_classes.py` classifies the job as it does now.
+
+Who owns a charge is worked out when a cost is read, and is never stored on the charge. So it does not matter which
+comes first. The signer stores its event before it answers, and another job's sync can read the charge before the
+engine has stored the id. The charge then waits in `lpb_usage_rows` with no owner, and has one as soon as the id is
+there.
 
 A cost is final when the job has ended and every expected charge has arrived. Today a long call's cost is final at
 its first charge, and then corrected as the others come.
@@ -81,14 +94,27 @@ The same events and the same routes. `cost.observed` comes sooner, and `cost.cor
 
 | Case | What happens |
 | --- | --- |
-| **The signer's answer is lost** | There is no id. The job is `uncertain`, as now. Its cost is `uncertain` at once, not `pending` for ever. If Batteries did charge, the charge is `unattributed`: the totals still balance, and an operator can compare the `manifest_id` |
-| **The answer to a later payment is lost** | The next payment repeats the number, so one charge more arrives than was expected. The slow check finds it, and the cost is corrected |
+| **The first answer is lost,** or is a 503 that followed a charge (#302) | There is no id. The job is `uncertain`, as now, and its cost is `uncertain` at once. If Batteries did charge, the charge is `unattributed` and the totals balance. [Below](#a-lost-first-answer) |
+| **A later answer is lost,** or the call ends while a signing is under way | The engine knows that it asked and got no answer, so there may be one charge more than it counted. The cost is said when the counted charges are there. The engine looks again after a minute, and a late charge is a `cost.corrected` |
 | **The signer refuses** | Nothing was signed, as now |
 | **Batteries sets a charge aside** (quarantine) | It is never applied, so the job waits until the alert, as now |
 | **`AuthID` is missing or unreadable** | The job runs. Its cost is `uncertain`, an error is logged and health reports it. It is never a silent `pending` |
-| **The engine stops during a long call** | The id is stored, but not how many payments there were. The cost is final once no new charge has come for two minutes |
+| **The engine stops during a long call** | The id is stored, but not the number of signings. Waiting a few quiet minutes proves nothing, because Batteries may be behind. The cost stays `pending` until `LPB_COST_PENDING_ALERT_S` has passed, and is then said with what has arrived. The attempt was cut off, so its class is `uncertain` and nothing of it is billed. A later charge is a `cost.corrected` |
 | **Batteries is down or behind** | The job keeps waiting, and the cursor continues where it stopped |
 | **The cursor is refused** | The sync reads from the start, as now. A charge read twice is stored once |
+
+### A lost first answer
+
+Today the `manifest_id` can still find such a charge, and this design gives that up. What it costs:
+
+- **Nobody is billed differently.** An attempt whose payment is unknown is in the `uncertain` class with or without
+  its charge, and only `delivered` fees are billable.
+- **The operator loses a link.** The fee is shown as `unattributed` on the allocation, and not on the job. The
+  `manifest_id` is on both, so the two can be compared by hand.
+
+The other way is to keep one automatic rule for this case: a payment with no id takes the one charge that has its
+allocation and `manifest_id` and belongs to nobody. It keeps the link, and with it part of the guess and of the code
+that protects it. This is question 2.
 
 ## What goes and what stays
 
@@ -104,21 +130,25 @@ The same events and the same routes. `cost.observed` comes sooner, and `cost.cor
 **Kept:** the usage reader and its cursor, the classes, reconciliation, the totals of what retention deleted (D79,
 #298), `lpb costs verify` (#298), and the events feed (#295). They do not depend on how a charge was matched.
 
-`lock_books` (#298) goes because no match is made any more: the id is stored before the charge exists, so a purge cannot
-come between the two. That has to be shown on PostgreSQL before the lock is removed.
+`lock_books` (#298) goes because no match is stored any more, so a purge cannot come between the reads and the write
+of one. A charge that still waits for its id is seconds old, and a purge takes only rows that are at least a day old.
+That has to be shown on PostgreSQL before the lock is removed.
 
 ## Upgrading
 
 Records made before the upgrade have no id unless they were matched.
 
-**Proposed: settle first, then upgrade.** The operator waits until no cost is pending. The migration keeps every
-match already made, and marks the rest `uncertain`. The old code is then deleted in the same release.
+**Proposed: settle first, then upgrade.** The operator stops new jobs and waits until no cost has been `pending` for
+less than `LPB_COST_PENDING_ALERT_S` (an hour), so the wait has an end. Costs that are older than that may never
+settle and hold nothing up. The migration keeps every match already made, and gives every other record the rule for a
+lost first answer. The old code is then deleted in the same release.
 
 The other way is to keep the old matching for old records until a later release. Nothing is marked `uncertain`, but
 both ways run side by side for that time.
 
 **What breaks for an embedder:** a supplied transport reports the payment session id as well as the manifest
-(`OnSigned`), and a supplied store no longer needs `match_sessions`. `SignedSession.match` is never `ambiguous`.
+(`OnSigned`) and the number of signings, and a supplied store no longer needs `match_sessions`.
+`SignedSession.match` is never `ambiguous`.
 
 ## What this design brings with it
 
@@ -129,8 +159,8 @@ both ways run side by side for that time.
    the SDK promises nothing.
 2. **The SDK has no public access to it.** The engine reads `LivePaymentSession._state`. One function does it, and a
    test against the pinned SDK fails if it moves.
-3. **A lost answer is no longer matched.** Today the `manifest_id` can still find that charge. Here an operator has
-   to. A caller reference stored by Batteries would close this, and can be added without changing the rest.
+3. **A lost first answer is no longer matched** ([above](#a-lost-first-answer)). A caller reference stored by
+   Batteries would close this, and can be added without changing the rest.
 4. **A busy engine may ask more often than now.** With jobs ending all the time, it asks every few seconds and not
    every 30. The shortest interval is a setting. This is where push would help.
 5. **An idle engine is not yet silent.** Discovery reads the runner list every 15 seconds. That is a separate
@@ -151,17 +181,23 @@ Push matters most for an engine that shuts down completely when idle, because so
 ## Tests that decide it
 
 - [ ] Two jobs on one allocation with the same `manifest_id` each get their own cost.
-- [ ] A long call with several payments is final once, with every charge.
-- [ ] A lost answer: `uncertain` at once, the charge `unattributed`, the totals balanced.
+- [ ] A long call with several payments is final once, with every charge. One signing of many tickets is one charge.
+- [ ] A call that ends while a signing is under way: the late charge corrects the cost.
+- [ ] A lost first answer, and a 503 that followed a charge: `uncertain` at once, the charge `unattributed`, nothing
+      billed, the totals balanced.
+- [ ] An engine killed during a long call while Batteries is behind: no final cost before the time is up.
+- [ ] A charge that is read before its id is stored: the job gets it, also when a sync and a purge run between.
 - [ ] No usage request in a day without jobs, but for the slow check.
 - [ ] A restart while a job waits: it is settled.
 - [ ] A purge and a sync at once on PostgreSQL, without the lock: no charge is lost or counted twice.
+- [ ] The migration with costs that never settle: it runs, and they are `uncertain`.
 - [ ] The pinned signer and SDK: both fields are there, with these names.
 - [ ] One paid run: each job's cost against Batteries' own figure.
 
 ## To decide
 
 1. **Upgrade:** settle first and delete the old code at once (proposed), or keep both for a release?
-2. **A lost answer:** is `uncertain`, with the charge left to an operator, good enough? (proposed: yes)
+2. **A lost first answer:** leave its charge `unattributed` (proposed: nobody is billed differently, and the guess is
+   gone), or keep one automatic rule for it?
 3. **For John:** do the operators' engines shut down when idle, or stay up and quiet? If they shut down, push belongs
    in this design.

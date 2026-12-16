@@ -237,9 +237,10 @@ def _with_openapi(link: str) -> str:
 
 
 # Cases livepeer/node added by v1.0.11 (cafa3ce), by its own names, as above. An entry may name its
-# orchestrator's Ethereum address (node #123) and a runner its OpenAPI document (node #128). The reader
-# reads neither. Node keeps the entry when the address is malformed and drops only that field, so the two
-# agree there; node drops a runner whose openapi_url is not a URL it can call, and the reader keeps it.
+# orchestrator's Ethereum address (node #123), which the reader does not read, and a runner its OpenAPI
+# document (node #128), which it does. Node keeps the entry when the address is malformed and drops only
+# that field, so the two agree there; node drops a runner whose openapi_url is not a URL a client can
+# fetch, and the reader keeps it without one.
 _V1011_SAME = {
     "Ethereum address": _claimed_by('"0x111111111111111111111111111111111111AbCd"'),
     "short Ethereum address": _claimed_by('"0x1111"'),
@@ -264,13 +265,24 @@ _V1011_KEPT_THOUGH_NODE_REJECTS = {
     [*_V1011_SAME.values(), *_V1011_KEPT_THOUGH_NODE_REJECTS.values()],
     ids=[*_V1011_SAME.keys(), *_V1011_KEPT_THOUGH_NODE_REJECTS.keys()],
 )
-def test_node_v1_0_11_fields_the_reader_does_not_read_keep_the_runner(body: str) -> None:
+def test_node_v1_0_11_fields_keep_the_runner_however_they_are_written(body: str) -> None:
     (runner,) = read_inventory(body)
     assert (runner.url, runner.app, runner.orchestrator_url) == (
         "https://orch.example/app",
         "example",
         "https://orch.example/deployment",
     )
+
+
+def test_a_runner_s_openapi_url_is_read_as_advertised_and_is_absent_when_no_client_can_fetch_it() -> None:
+    def link(body: str) -> str | None:
+        (runner,) = read_inventory(body)
+        return runner.openapi_url
+
+    assert link(_V1011_SAME["OpenAPI URL"]) == "https://docs.example/openapi.json?version=2"
+    absent = {name: body for name, body in _V1011_SAME.items() if name != "OpenAPI URL"}
+    for name, body in {**absent, **_V1011_KEPT_THOUGH_NODE_REJECTS}.items():
+        assert link(body) is None, name
 
 
 def test_an_address_with_an_empty_fragment_is_skipped_though_node_v1_0_11_keeps_it() -> None:

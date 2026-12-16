@@ -77,6 +77,8 @@ def _runner_record(item: Runner) -> dict[str, object]:
         record["version"] = item.version
     if item.metadata is not None:
         record["metadata"] = item.metadata
+    if item.openapi_url is not None:
+        record["openapi_url"] = item.openapi_url
     if item.capacity is not None:
         record["capacity"] = item.capacity
     if item.capacity_used is not None:

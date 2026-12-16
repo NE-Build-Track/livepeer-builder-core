@@ -31,7 +31,7 @@ A runner is held to three rules whichever `DiscoverySource` handed it over (#114
 
 | Rule | What a supplied runner must be | Function |
 | --- | --- | --- |
-| Text | `url`, `app` and `orchestrator_url` are valid text with no control character, and each optional text field is absent or valid text that may hold a tab or a line break | `has_storable_text` |
+| Text | `url`, `app`, `orchestrator_url` and `openapi_url` are valid text with no control character, and each optional text field is absent or valid text that may hold a tab or a line break | `has_storable_text` |
 | A URL the engine can call | `url`, and `orchestrator_url` when the runner has one, by the definition above: `http` or `https`, an ASCII host, a port from 1 to 65535 if any, no ASCII space, no userinfo, query or fragment. A host that is not ASCII is written by its IDNA name (`xn--`), which the rule accepts | `is_callable_url` |
 | `app` | 1 to 200 characters | `is_app` |
 
@@ -61,6 +61,7 @@ Numbers are read as exact decimal tokens ([RFC 8259](https://www.rfc-editor.org/
 | `capacity`, `capacity_used`, `capacity_available` | the same names. There is no `session_ids` fallback |
 | `price_info` | `price_info`, as advertised |
 | `version`, `metadata`, `gpu` | the same names. The engine never interprets `metadata` |
+| `openapi_url` | the same name (livepeer/node v1.0.11, node #128): where a client reads the app's OpenAPI document. An absolute `http` or `https` URL with a host, no userinfo, no space and no broken `%` escape; a query is allowed. Any other value is absent and the runner stays, where node drops the runner. It is the runner's own claim: the engine neither fetches nor interprets it, and a selection policy or a `decorate` wrapper that does must bound what it fetches |
 
 `runner_id` is not in the schema and is not on `Runner`.
 

@@ -66,6 +66,10 @@ BROKEN = {
     **{f"url: {name}": supplied(url=url) for name, url in UNCALLABLE.items()},
     **{f"orchestrator_url: {name}": supplied(orchestrator_url=url) for name, url in UNCALLABLE.items()},
     **{f"app: {name}": supplied(app=app) for name, app in BAD_APPS.items()},
+    "openapi_url: relative": supplied(openapi_url="/openapi.json"),
+    "openapi_url: not http": supplied(openapi_url="file:///openapi.json"),
+    "openapi_url: userinfo": supplied(openapi_url="https://user:pass@docs.example/openapi.json"),
+    "openapi_url: lone surrogate": supplied(openapi_url="https://docs.example/\ud800"),
 }
 
 
@@ -93,6 +97,12 @@ async def test_a_supplied_runner_with_a_url_the_engine_can_call_is_kept_as_writt
         async with supplied_engine((written,)) as engine:
             assert engine.discovery.snapshot.runners == (written,)
     assert skipped(caplog.records) == []
+
+
+async def test_a_supplied_runner_s_openapi_url_may_carry_a_query() -> None:
+    documented = supplied(openapi_url="https://docs.example/openapi.json?version=2")
+    async with supplied_engine((documented,)) as engine:
+        assert engine.discovery.snapshot.runners == (documented,)
 
 
 async def test_a_supplied_runner_s_app_of_200_characters_is_kept() -> None:

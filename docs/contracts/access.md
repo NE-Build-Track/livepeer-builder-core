@@ -240,6 +240,14 @@ you supply cannot hand a result's bytes to anybody but the owner
 ([engine.md](engine.md#results-of-an-async-job)). The cancel has no such rule: it answers whoever the
 policy lets run the job.
 
+**Using a session is its owner's alone**, by the same kind of rule. A request or a WebSocket through a
+session's proxy (`sessions.forward`, `sessions.connect`) reaches the app only for the actor the session
+belongs to, in its tenant. Everybody else gets the 404 of the second check: an admin would read and write
+another person's live traffic, on that person's allowance. A tenant admin, in its own tenant, and a
+clearinghouse admin still read the session and close it; an auditor reads it. Until 15 December 2026 the
+default policy let both admins through the proxy
+([engine.md](engine.md#persistent-sessions)).
+
 Enterprises replace the policy for teams, organization admins or RBAC by implementing `AccessPolicy`.
 
 ## Listeners

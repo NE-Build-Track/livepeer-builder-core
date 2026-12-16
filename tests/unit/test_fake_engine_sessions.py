@@ -14,7 +14,7 @@ from livepeer_builder.errors import EngineError, JobFailed
 from livepeer_builder.services.redaction import HASHED
 from livepeer_builder.testing import FakeEngine, ScriptedReservation
 from tests.conftest import EngineFactory
-from tests.unit.test_sessions import ALICE, APP, BOB, persistent, session_engine
+from tests.unit.test_sessions import ADMIN, ALICE, APP, BOB, persistent, session_engine
 
 
 async def caught(call: Awaitable[object]) -> EngineError:
@@ -62,6 +62,9 @@ async def walk(engine: object) -> list[object]:
     await socket.send(b"\x00")
     seen.append((await socket.receive(), await socket.receive(), socket.ending))
     await socket.close()
+    for use in (sessions.forward, sessions.connect):  # its owner's alone, though an admin may read it
+        seen.append(type(await caught(use(ADMIN, first.id, sent))).__name__)
+    seen.append((await sessions.get(ADMIN, first.id)).id == first.id)
     closed = await sessions.close(ALICE, first.id)
     seen.append((closed.state, closed.ending, (await jobs.get(ALICE, first.job_id)).state))
     seen.append(await sessions.close(ALICE, first.id) == closed)

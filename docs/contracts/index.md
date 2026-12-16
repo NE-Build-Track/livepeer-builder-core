@@ -20,6 +20,13 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to the usage key index
+
+| What | Before | Now |
+| --- | --- | --- |
+| Schema | Revision 0022 | 0023: the index `lpb_usage_rows_key` on `lpb_usage_rows` (`allocation_id`, `manifest_id`), the key cost sync matches usage on. No table, column or row changes ([persistence.md](persistence.md#migrations)) |
+| The upgrade | | Builds the index over the usage rows already stored, so a database with many cached rows takes longer to migrate. On PostgreSQL, writes to `lpb_usage_rows` (cost sync) wait while it is built. On SQLite the build holds the write lock on the whole file, and any other writer, a job's save too, gives up after `busy_timeout` (5 seconds): run `lpb migrate` while no engine is writing. A downgrade to 0022 drops it |
+
 ## Upgrading to audiences and the MCP resource (ISS-30)
 
 | What | Before | Now |
@@ -59,6 +66,16 @@ Additive ([payments.md](payments.md#job-cost-status)).
 | `RunnerStream` (a supplied transport) | | Also `released`: `True` once the stream's payment loop ended on a release, and still `True` after `aclose`: the engine reads it after closing the stream. A stream with no renewals answers `False` |
 | A session job a restart found open | `interrupted` / `restart`, `execution` / `check` | unchanged (ISS-27, #225); this release's `test_session_recovery.py` pins the row |
 | Schema | Revision 0021 | 0022: no table and no column. A downgrade to 0021 sets the reason `released` to `null` ([persistence.md](persistence.md#migrations)) |
+
+## Upgrading to sessions only their owner uses (ISS-27)
+
+A correction: the contract already gave the session proxy to the session's own actor, and the default
+policy let admins through it.
+
+| What | Before | Now |
+| --- | --- | --- |
+| `{proxy_path}/{path}` over HTTP and WebSocket, `sessions.forward`, `sessions.connect` | A clearinghouse admin used any actor's session, and a tenant admin any in its tenant; a supplied `AccessPolicy` could let anybody | 404 `not_found` to everybody but the session's own actor, whatever the policy ([access.md](access.md)) |
+| Reading, listing and closing a session | | Unchanged: an admin still ends another actor's session |
 
 ## Upgrading to the session WebSocket relay (ISS-27)
 

@@ -52,7 +52,9 @@ ROLE = {1: "both", 2: "work"}  # the engine's role in each payment configuration
 # An access key, a payment key, a JWT; or a bearer, a client's secret or a password that is no variable's name
 _SECRET = re.compile(
     r"lp[kg]_[A-Za-z0-9]|eyJ[\w-]+\.|Bearer\s+(?![$<{])\S|Clearinghouse-Token:\s*(?![$<{])\S"
-    r"|(?i:client_secret|client_assertion|refresh_token|access_token|password)[\"']?\s*[=:]\s*[\"']?(?![$<{\"'\s])\S"
+    # ``\\`` beside a quote: the record is searched again as JSON
+    r"|(?i:client_secret|client_assertion|refresh_token|access_token|password)[\\\"'\s]*[=:][\\\"'\s]*"
+    r"(?![$<{\\\"'\s])\S"
 )
 
 

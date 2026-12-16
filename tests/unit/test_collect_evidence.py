@@ -785,6 +785,26 @@ async def test_a_command_that_holds_a_credential_is_refused_and_not_repeated(
     assert "secretsecret" not in out and "eyJ" not in out and READ_TOKEN not in out
 
 
+async def test_a_command_that_names_variables_is_in_the_record_as_it_was_run(stack: Stack) -> None:
+    """The record is searched again once it is JSON, where a quote has a backslash before it (#305 review)."""
+    job = await stack.image()
+    await stack.charge("manifest-aa11")
+    command = (
+        'curl -d client_id=rest-builder -d client_secret="$REST_BUILDER_CLIENT_SECRET" $TOKENS | jq -er .access_token\n'
+        """curl -H "Authorization: Bearer $KEY" --json '{"password": "$PASSWORD"}' $ENGINE/v1/jobs\n"""
+    )
+    path = stack.tmp_path / "command.sh"
+    path.write_text(command)
+    code, record = await stack.collect(job, command=path)
+    assert (code, record["command"]) == (0, command)
+
+
+@pytest.mark.parametrize("text", ['client_secret="secretsecret"', '{"password": "secretsecret"}'])
+def test_a_quoted_secret_is_found_in_text_and_in_json(text: str) -> None:
+    for written in (text, json.dumps(text), json.dumps(json.dumps(text))):
+        assert SCRIPT["holds_a_secret"](written, ()), written
+
+
 async def test_a_record_is_never_written_over(stack: Stack, capsys: pytest.CaptureFixture[str]) -> None:
     job = await stack.image()
     await stack.charge("manifest-aa11")

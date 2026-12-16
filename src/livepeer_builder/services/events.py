@@ -35,8 +35,8 @@ class StoreEventFeed:
             raise InvalidRequest(f"limit is from 1 to {MAX_LIMIT}")
         found = await self._store.events_after(actor.tenant_id, target, min(cursor, _BIGGEST), limit)
         # A cursor of this reader's is the number of an event it was shown, or a resume_after. So it is never
-        # past this, and the refusal does not say where the log ends (#295 review). The floor is every reader's
-        # (D75 point 4).
+        # past this, and the refusal does not say where the log ends (#295 review). The floor is one for
+        # every reader (D75 point 4).
         resume_after = max(found.scoped_head, found.floor)
         refused = None
         if epoch is not None and epoch != found.epoch:

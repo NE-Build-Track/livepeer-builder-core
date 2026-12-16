@@ -348,7 +348,8 @@ async def _ended(
     Python 3.12 the listening server's ``wait_closed()``, which uvicorn awaits last, returns only once
     every connection is gone. So each open connection of a forced server is hung up, again on every
     tick until it has ended: one may still be accepted before a server closes its listening socket. A
-    request in flight sees its caller disconnect, as when a caller hangs up."""
+    request in flight sees its caller disconnect, as when a caller hangs up, or is cancelled first, when
+    its server ends before it has looked (``_ended_what_it_left``). A job ends the same way in both."""
     running = {task for task in tasks if not task.done()}
     while running and not (first_only and len(running) < len(tasks)):
         for server in servers:

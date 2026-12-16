@@ -214,14 +214,17 @@ A request refused before any sync (403, or 503 from an engine with no usage sour
 - **SQLite:** `lpb backup FILE` uses SQLite's online backup API, so the copy is consistent while the
   engine runs, and is integrity-checked. `lpb verify FILE` prints the schema revision.
   `lpb restore FILE --yes` verifies the backup, then writes it over the live database. **Stop the
-  engine first.** The tested drill is `tests/store/test_durability.py::test_sqlite_backup_and_restore`.
+  engine first.** Run `lpb costs verify` after it: the sync that follows a restore reads the newer rows again.
+  The tested drill, with every kind of record and a backup taken in the middle of a sync, is
+  `tests/store/test_integrated_database.py`.
 - **PostgreSQL:** use `pg_dump` and `pg_restore`. The `lpb` commands refuse non-SQLite URLs. **After
   `pg_restore`, run `lpb events new-epoch` before starting the engine.**
 - **The events feed after a restore.** The restored log is behind its readers and uses their numbers again.
   A new epoch makes each of them resync once ([contracts/events.md](contracts/events.md#resync)).
   `lpb restore` does it by itself.
 - **Keys:** back up `LPB_SECRET_KEY` separately. Without it, stored payment keys can't be decrypted,
-  so they would have to be rotated.
+  so they would have to be rotated. The engine starts with another one, and the first paid job of an actor
+  fails before any call, with nothing signed. The log names the setting.
 
 ## Failure behavior
 

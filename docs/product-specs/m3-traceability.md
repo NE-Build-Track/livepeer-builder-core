@@ -20,7 +20,8 @@ fails when a cited test does not exist, so a rename fails CI until this file fol
 
 **Evidence** is `fixture` for every level but L, and `live` for L. **Ticket** is ISS-23 for its own
 checks, or the guide that owns the row: ISS-11/14 (repeat-safe commands, D57), ISS-12 (payment
-failures, D58). Funded paid-job proof is ISS-25; broader recovery is ISS-35.
+failures, D58). Funded paid-job proof is ISS-25; broader recovery is ISS-35
+([m4-traceability.md](m4-traceability.md)).
 
 ## Cross-actor access
 

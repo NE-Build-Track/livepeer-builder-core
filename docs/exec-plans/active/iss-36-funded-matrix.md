@@ -147,8 +147,8 @@ Stop, write down what was seen, and repeat no paid row until the cause is known,
 - [ ] ISS-33, ISS-34 and ISS-35 are merged, and one candidate is tagged. Both stacks run it, and ChatLPT
   pins it. `lpb --version` in each engine says so.
 - [ ] The wallet's deposit and reserve are funded, and no other stack signs with it.
-- [ ] `lpb payments check` exits 0 on each engine. ISS-35's `lpb costs verify` is clean, if it exists by
-  then: it does not today.
+- [ ] `lpb payments check` exits 0 on each engine, and so does `lpb costs verify` (ISS-35) on each engine
+  that runs jobs.
 - [ ] The prices in the cost table are read again.
 
 In one `bash` shell, from a clone at the candidate:

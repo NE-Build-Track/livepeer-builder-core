@@ -14,13 +14,13 @@ import pytest
 from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext, AllotRequest, EngineEvent, Money
 from livepeer_builder.contracts.paging import job_cursor
-from livepeer_builder.errors import CursorExpired
+from livepeer_builder.errors import AccessDenied, CursorExpired
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store.backup import backup, restore
 from livepeer_builder.testing import FakeUsageSource, FixedClock, ScriptedTransport
 from tests.conftest import EngineFactory
 from tests.unit.test_cost_reports import charge
-from tests.unit.test_events_feed import ALICE, BOB, OPERATOR, ran
+from tests.unit.test_events_feed import ALICE, AUDITOR, BOB, OPERATOR, ran
 
 
 class Follower:
@@ -170,3 +170,28 @@ async def test_events_are_kept_as_long_as_jobs_unless_they_have_their_own_days(
     assert (report.jobs_deleted, report.events_deleted) == (2 - jobs_left, 4 - events_left)
     assert len(await engine.jobs.list_jobs(ALICE)) == jobs_left
     assert len((await engine.store.events_after("default", None, 0, 10)).events) == events_left
+
+
+@pytest.mark.parametrize("missing", ["jobs.read", "costs.read"])
+async def test_a_resync_takes_the_permissions_the_contract_names(
+    make_engine: EngineFactory, transport: ScriptedTransport, missing: str
+) -> None:
+    """A reader with events.read alone follows the feed until its first 410, and cannot recover from it."""
+    transport.steps = [ScriptedTransport.ok()]
+    engine = await make_engine(default_currency="ETH")
+    await allot_eth(engine, ALICE)
+    job = await ran(engine, ALICE)
+    needed = frozenset({"events.read", "jobs.read", "costs.read"})
+    for reader in (
+        ALICE.model_copy(update={"permissions": needed}),
+        AUDITOR,
+    ):
+        whole = Follower(reader)
+        whole.epoch = "from before the restore"
+        await whole.follow(engine)
+        assert (whole.resyncs, set(whole.jobs)) == (1, {job.id})
+    follower = Follower(ALICE.model_copy(update={"permissions": needed - {missing}}))
+    await follower.follow(engine)
+    follower.epoch = "from before the restore"
+    with pytest.raises(AccessDenied):
+        await follower.follow(engine)

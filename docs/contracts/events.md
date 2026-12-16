@@ -65,6 +65,10 @@ read every actor's, of their own tenant. No credential reads two tenants' events
 bills for all its users reads with an **auditor** key, which can read and do nothing else. An engine API
 key of an actor holds `events.read` only when it was issued with it.
 
+**A reader needs two more permissions to recover.** A [resync](#resync) lists the jobs (`jobs.read`) and reads
+their costs (`costs.read`). Issue an actor's key for the feed with `events.read`, `jobs.read` and `costs.read`: with
+the first alone it reads until its first 410, and then gets a 403. The auditor and the two admins have them all.
+
 A payload shows what the same reader is shown by `GET /v1/jobs/{job_id}`: in a persistent session's job, an
 actor reads a keyed hash in place of each manifest id ([engine.md](engine.md#persistent-sessions)).
 
@@ -90,7 +94,7 @@ that nothing is missing after the cursor:
 1. Keep `floor`, `resume_after` and `epoch` from the 410, and forget the event ids you hold. An `id` is unique
    only within one `epoch`: a restored database issues the same ids again, for events you have not applied.
 2. Read every job (`GET /v1/jobs`, [paged](rest.md)) and each job's cost (`GET /v1/jobs/{job_id}/cost`), and
-   replace what you hold with them.
+   replace what you hold with them. This takes `jobs.read` and `costs.read`, as the same reader.
 3. Read the events from `floor` up to and including `resume_after`, with the new `epoch`, and apply only those of
    jobs step 2 did not find. The engine's own retention deleted these jobs, and may have kept their events
    ([retention](#retention)). A job that is in neither: keep yours.

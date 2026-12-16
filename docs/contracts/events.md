@@ -99,7 +99,13 @@ read, and replacing it again does no harm.
 epoch is told only when its cursor is past its last event, and may otherwise go on and miss events.
 
 **A cursor belongs to its reader.** One saved by an auditor may be past an actor's last event, and is then
-refused. The refusal depends on your own events only, so it says nothing of other tenants' activity.
+refused.
+
+**What a reader can tell of the others.** Never whose events there are, or what is in them. But sequences are
+shared by the whole engine, so a gap between two of your own says how many others were written between them.
+`floor` is one number for every reader too (D75 point 4): once retention has deleted events, it says about
+how many the engine had written by then. It can also be raised past a cursor of yours when none of your own
+events were deleted: you then resync once, and have missed nothing.
 
 ## Retention
 

@@ -43,9 +43,9 @@ release ([what changes](contracts/index.md#upgrading-to-the-domain-language-name
 | `LPB_SESSION_DRAIN_TIMEOUT_S` | `10` | On stop, how long open sessions may take to close (`engine_stopped`); the next start ends any left `interrupted` |
 | `LPB_STREAM_SETTLE_S` | `1` | After a disconnect or cancel, how long the runner may take to end the stream and count as succeeded; `0` turns it off (D38) |
 | `LPB_STREAM_OPEN_GRACE_S` | `5` | How far past its first-byte deadline a transport's open may run before the engine stops it |
-| `LPB_RETENTION_JOBS_DAYS`, `LPB_RETENTION_USAGE_DAYS` | unset | See [contracts/persistence.md](contracts/persistence.md#retention) |
+| `LPB_RETENTION_JOBS_DAYS`, `LPB_RETENTION_USAGE_DAYS`, `LPB_RETENTION_EVENTS_DAYS` | unset | See [contracts/persistence.md](contracts/persistence.md#retention) |
 | `LPB_RETENTION_RESULTS_DAYS` | `7` | How long an async job's stored result is kept after the job ended (at least 1). In code, `EngineSettings(retention_results_days=None)` keeps it as long as its job. The job keeps its record ([persistence.md](contracts/persistence.md#retention)) |
-| `LPB_RETENTION_INTERVAL_S` | `21600` (6 h) | How often the retention purge runs, in every engine that runs jobs. With job or usage retention on, the first purge runs at start; otherwise one interval after it, so the default settings add no write at start. With every retention setting off it still runs: a result stored while results had a time keeps its `expires_at` and is deleted when that time comes |
+| `LPB_RETENTION_INTERVAL_S` | `21600` (6 h) | How often the retention purge runs, in every engine that runs jobs. With job, usage or event retention on, the first purge runs at start; otherwise one interval after it, so the default settings add no write at start. With every retention setting off it still runs: a result stored while results had a time keeps its `expires_at` and is deleted when that time comes |
 | `LPB_AUTH` | `api_keys` | `api_keys`, `jwt`, or `jwt,api_keys`: which credentials the REST service accepts ([access.md](contracts/access.md#jwt-bearer)). `jwt` alone turns engine API keys off |
 | `LPB_JWT_ISSUER`, `LPB_JWT_AUDIENCE` | unset | Required with `jwt`: the exact `iss` (`https`), and the values (comma-separated) one of which `aud` must contain (D73 point 2) |
 | `LPB_JWT_JWKS_URL` | unset | The issuer's keys (`https`); unset, found through the issuer's OpenID or RFC 8414 metadata |
@@ -116,7 +116,7 @@ One program covers three deployments (D84, #169). `LPB_ROLE` says which one this
 
 ## Operations
 
-`lpb migrate`, `revision`, `backup` and `restore` read only `LPB_DATABASE_URL`, so another setting
+`lpb migrate`, `revision`, `backup`, `restore` and `events new-epoch` read only `LPB_DATABASE_URL`, so another setting
 that would not load does not stop them. `lpb purge`, `bootstrap-admin` and `smoke` load every setting but
 do not need `LPB_DISCOVERY_URL`. `purge` and `bootstrap-admin` build an engine and never start it, and
 only an engine that starts needs the address (#154). `smoke` starts one: without the variable it uses an
@@ -136,6 +136,7 @@ no setting.
 | `lpb serve` | Run the REST service (`[server]` extra) |
 | `lpb payments check` | Read-only: every request is a GET, no engine is built and no database is opened (D87, #168). It prints the role and probes what that role needs (#169): every role probes the signer at `LPB_SIGNER_URL`; an engine in its `both` or its `clearinghouse` role also probes Batteries, and its grants credential: when one is set, and always in the `clearinghouse` role, where the check fails without it; one in its `work` role probes its grant and its usage at the clearinghouse, and the runner list when that is its discovery address. Exit 0 when every probe passed, 1 when one was refused or failed, 2 when the settings are refused. It prints setting names, never a credential or an address ([payments.md](contracts/payments.md#lpb-payments-check)) |
 | `lpb smoke` | Import, migrate, start, health, stop; used by CI and after an install. It ignores `LPB_DATABASE_URL` and runs on a throwaway SQLite file, so it never touches a live database: starting an engine there resolves its running jobs as interrupted. To check the configured database, run `lpb revision`, which only reads. The engine is built in the role `LPB_ROLE` names, from the deployment's settings, and the output names the role (#169): settings that contradict the role, or a `clearinghouse` engine without Batteries, fail here |
+| `lpb events new-epoch` | After `pg_restore`: every reader of the events feed resyncs (below) |
 | `lpb backup FILE` / `lpb verify FILE` / `lpb restore FILE --yes` | SQLite backup and restore (below) |
 | `lpb purge` | Apply retention now |
 
@@ -213,7 +214,11 @@ A request refused before any sync (403, or 503 from an engine with no usage sour
   engine runs, and is integrity-checked. `lpb verify FILE` prints the schema revision.
   `lpb restore FILE --yes` verifies the backup, then writes it over the live database. **Stop the
   engine first.** The tested drill is `tests/store/test_durability.py::test_sqlite_backup_and_restore`.
-- **PostgreSQL:** use `pg_dump` and `pg_restore`. The `lpb` commands refuse non-SQLite URLs.
+- **PostgreSQL:** use `pg_dump` and `pg_restore`. The `lpb` commands refuse non-SQLite URLs. **After
+  `pg_restore`, run `lpb events new-epoch` before starting the engine.**
+- **The events feed after a restore.** The restored log is behind its readers and uses their numbers again.
+  A new epoch makes each of them resync once ([contracts/events.md](contracts/events.md#resync)).
+  `lpb restore` does it by itself.
 - **Keys:** back up `LPB_SECRET_KEY` separately. Without it, stored payment keys can't be decrypted,
   so they would have to be rotated.
 

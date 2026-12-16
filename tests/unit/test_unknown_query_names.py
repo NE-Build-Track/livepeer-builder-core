@@ -274,13 +274,15 @@ async def test_every_name_a_route_declares_is_read_as_before(
     # an earlier allocation the actor never had is looked for and not found: the name was read
     earlier = {"tenant_id": "default", "actor_id": "alice", "allocation_id": "no-such-allocation"}
     assert (await get("/v1/costs/reconciliation", params=earlier, headers=desk.admin)).status_code == 404
-    # a cursor is the provider's to judge, and the reserved event feed reads its names before its 501
+    # a cursor is the provider's to judge, and the events feed reads all three of its names (ISS-46)
     page = await get(NAMED + "/usage", params={"cursor": "", "limit": "1"}, headers=desk.admin)
     assert page.status_code == 200
-    assert (
-        # the admin, who may read events: the feed checks the permission before its 501 (ISS-29)
-        await get("/v1/events", params={"after": "0", "limit": "1"}, headers=desk.admin)
-    ).status_code == 501
+    events = await get("/v1/events", params={"after": "0", "limit": "1"}, headers=desk.admin)
+    assert events.status_code == 200
+    named = {"after": "0", "limit": "1", "epoch": events.json()["epoch"]}
+    assert (await get("/v1/events", params=named, headers=desk.admin)).json() == events.json()
+    other = await get("/v1/events", params={**named, "epoch": "another"}, headers=desk.admin)
+    assert other.status_code == 410
 
 
 async def test_a_streamed_job_is_asked_for_by_its_declared_name_and_refused_with_an_unknown_one(

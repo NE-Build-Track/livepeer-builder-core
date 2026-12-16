@@ -6,7 +6,7 @@
   need reconciling.
 - Cached usage rows older than ``retention_usage_days`` are deleted. Batteries remains the
   authoritative ledger; the engine copy is a cache for attribution.
-Both default to keeping everything.
+Both default to keeping everything. The event log has a retention of its own (``store/event_log.py``).
 
 - The stored result of an async job (ISS-26) goes once its ``expires_at`` has passed: its bytes only, and
   the job keeps its record and its ``ResultRef``. ``LPB_RETENTION_RESULTS_DAYS`` set that time when the

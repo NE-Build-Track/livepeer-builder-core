@@ -27,7 +27,7 @@ NOT_ON_THE_ACTOR_FACADE = {
     "already_allotted": "an admin's allotment",
     "cursor_mismatch": "a tenant's usage page, read by a tenant admin",
     "secret_reference_not_kept": "a payment key handed over to an engine, at allotment",
-    "not_implemented": "the events feed, held (D60); sessions are served by an engine that runs jobs",
+    "not_implemented": "the events feed and sessions are served by an engine that runs jobs, over a store that keeps them",
     "internal": "a defect, never a contract: the REST side fails the case on it",
     "request_too_large": "the HTTP layer's limit on a request's size, before any facade call: no facade error",
     "runner_list_unread": "the clearinghouse's runner list, read by an enterprise's engine",
@@ -61,6 +61,9 @@ def body(code: str) -> dict[str, object]:
         "detail": f"the {code}",
         "errors": [{"msg": "the field"}],
         "job": held.model_dump(mode="json"),
+        "floor": 4,  # cursor_expired's three (ISS-46)
+        "resume_after": 9,
+        "epoch": "e-1",
     }
 
 

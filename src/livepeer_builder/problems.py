@@ -19,6 +19,7 @@ from livepeer_builder.contracts import FailureCategory, Recovery
 from livepeer_builder.errors import (
     AccessDenied,
     AlreadyAllotted,
+    CursorExpired,
     CursorMismatch,
     EngineError,
     IdentityUnavailable,
@@ -89,6 +90,7 @@ _TITLES = {
     "result_expired": "Result gone",
     "already_allotted": "Already allotted",
     "cursor_mismatch": "Cursor refused",
+    "cursor_expired": "Cursor expired",
     "secret_reference_not_kept": "Secret reference not kept",
     "no_capacity": "No capacity",
     "session_app_unavailable": "Session app unavailable",
@@ -119,6 +121,7 @@ BOUNDARY: dict[str, tuple[FailureCategory, Recovery]] = {
     "not_provisioned": ("payment", "admin"),
     "no_capacity": ("capacity", "retry"),
     "cursor_mismatch": ("validation", "fix_request"),
+    "cursor_expired": ("validation", "fix_request"),
     "identity_unavailable": ("access", "retry"),
     "provider_unavailable": ("payment", "retry"),
     "provider_outcome_unknown": ("payment", "check"),
@@ -192,6 +195,9 @@ def describe(exc: EngineError) -> Problem:
     if isinstance(exc, CursorMismatch):
         # A usage cursor the provider refuses for this tenant: the caller's to fix, by reading again.
         return problem(400, "cursor_mismatch", message)
+    if isinstance(exc, CursorExpired):
+        said: dict[str, Any] = {"floor": exc.floor, "resume_after": exc.resume_after, "epoch": exc.epoch}
+        return problem(410, "cursor_expired", message, **said)
     if isinstance(exc, SecretReferenceNotKept):
         # A 500 that is the engine's own answer: the error's text is what the caller has to do next.
         return problem(500, "secret_reference_not_kept", message)

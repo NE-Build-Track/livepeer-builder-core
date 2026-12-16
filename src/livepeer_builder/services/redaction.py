@@ -69,10 +69,29 @@ class ManifestRedaction:
         failure = job.failure
         if failure is not None and (attempts or failure.body is not None):
             # A transport can quote session handles in either free-text field.
-            failure = failure.model_copy(
-                update={"message": f"Session job failed ({failure.kind}).", "body": None}
-            )
+            failure = failure.model_copy(update={"message": _hidden_failure(failure.kind), "body": None})
         return job.model_copy(update={"attempts": attempts, "failure": failure})
+
+    def job_payload(self, reader: ActorContext, payload: dict[str, Any]) -> dict[str, Any]:
+        """An event's payload as ``reader`` sees it (ISS-46): a session job hidden as ``job`` hides it, and
+        any other payload as it is. It works on the stored JSON, which an older engine may have written."""
+        if payload.get("mode") != "session" or sees_every_actor(reader):
+            return payload
+        attempts = [
+            {
+                **attempt,
+                "sessions": [
+                    {**signed, "manifest_id": self.hashed(signed["manifest_id"])}
+                    for signed in attempt.get("sessions", ())
+                ],
+            }
+            for attempt in payload.get("attempts", ())
+        ]
+        shown = {**payload, "attempts": attempts}
+        failure = payload.get("failure")
+        if failure is not None and (attempts or failure.get("body") is not None):
+            shown["failure"] = {**failure, "message": _hidden_failure(failure["kind"]), "body": None}
+        return shown
 
     def answer[T](self, reader: ActorContext, found: T) -> T:
         """A service's answer as ``reader`` sees it: a job, a list of jobs, or a job's result."""
@@ -128,6 +147,10 @@ class ManifestRedaction:
             timings=error.timings,
             reason=error.reason,
         )
+
+
+def _hidden_failure(kind: str) -> str:
+    return f"Session job failed ({kind})."
 
 
 def _refusal_with(error: EngineError, job: Job) -> EngineError:

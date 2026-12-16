@@ -1,34 +1,120 @@
-# Events contract (definition only)
+# Events contract
 
-**Decision:** D10. Defined in M2. **Held:** the feed is not built in M3, by the
-[M3 scope decision of 21 October 2026](https://github.com/Cloud-SPE/Network-Engineering-SPE/blob/3c365a46550c2099e92b1df1adfb3756b4508c95/docs/decisions/2026-10-21-m3-reference-app-and-scope.md) (item 4), kept for M3 by
-[D60](../design-docs/m3-decisions.md) (ISS-18 closed on 2 November with the cost reports; the feed is ISS-46 in M4). **Code:** `contracts/reserved.py`
-(`EngineEvent`, `EventPage`), `protocols.EventFeed`, `services/reserved.py`: `GET /v1/events` answers 501
-with `milestone: "held"`, `ticket: "ISS-18"` and a message naming the decision, after the caller's
-`events.read` permission is checked (ISS-29).
+**Decisions:** [D10](../design-docs/m2-decisions.md), [D75](../design-docs/m4-decisions.md) and D83 (ISS-46).
+**Code:** `contracts/events.py` (`EngineEvent`, `EventPage`), `protocols.EventFeed` and `EventRepo`,
+`services/events.py`, `store/events.py` (writing) and `store/event_log.py` (reading).
+**Tests:** `tests/store/test_event_log.py`, `tests/store/test_event_feed_reads.py`,
+`tests/unit/test_events_feed.py`, `tests/unit/test_fake_events.py`.
 
-Enterprises keep their retail records in step with the engine by consuming a versioned event feed.
+An application keeps its own records (a bill, a usage report, a dashboard) in step with the engine by reading
+a versioned feed of what changed, and picks up where it left off. It needs no Batteries credential. The
+engine pushes nothing: the application asks.
+
+Events carry **network cost**, what the jobs cost the allocation. What an application charges its own
+users is its own record, and is never in an event.
 
 ## Event
 
 | Field | Meaning |
 | --- | --- |
-| `sequence` | The cursor; strictly increasing |
-| `id` | Stable; consumers drop duplicates by `id` |
-| `type` | `job.created`, `job.finished`, `usage.reported`, `cost.observed`, `cost.corrected` |
+| `sequence` | The cursor; strictly increasing. One reader sees gaps where other readers' events are |
+| `id` | Stable, and written once; consumers drop duplicates by `id` |
+| `type` | See below |
 | `schema_version` | Starts at 1; a breaking payload change increments it |
-| `occurred_at`, `tenant_id`, `actor_id`, `job_id`, `operation_ref` | Correlation |
-| `payload` | The `Job` for job events. The `JobCost` (with per-attempt cost classes) for cost events |
+| `occurred_at` | When the change happened. Order by `sequence`, never by this |
+| `tenant_id`, `actor_id`, `job_id`, `operation_ref` | Correlation |
+| `payload` | The whole record after the change: a `Job`, or a `JobCost` (with per-attempt cost classes) |
+
+| `type` | `id` | Written when | `payload` |
+| --- | --- | --- | --- |
+| `job.created` | `job:{job_id}:created` | The job is stored: before it runs, or when it is queued | `Job` |
+| `job.finished` | `job:{job_id}:finished` | It ended: `succeeded`, `failed` or `uncertain`. A cancelled job is `failed` with reason `cancelled` | `Job` |
+| `usage.reported` | `job:{job_id}:usage` | The application reported the job's usage. A repeated report writes nothing | `Job` |
+| `cost.observed` | `cost:{job_id}:r1` | The job's cost is final for the first time | `JobCost` |
+| `cost.corrected` | `cost:{job_id}:r{n}` | A final cost changed: its fees, or an attempt's class or fees | `JobCost` |
+
+- **A payload is a snapshot.** Replace what you hold for that job or that cost with it. Never add it to a
+  total: a correction carries the new cost whole, and not the difference.
+- **An event is there exactly when its change is.** The same transaction writes both, so a failure of
+  either leaves neither. A reader that fails, or never comes, changes nothing about a job.
+- **A cost follows its job** by a sync or more. While it is `pending` there is no cost event, and
+  `GET /v1/jobs/{job_id}/cost` can be ahead of the feed by one sync. The feed cannot restore evidence the
+  payment provider never sent: such a cost stays `pending`.
+- **A job stored before the engine was upgraded** (migration 0024) gets no event for its past. So expect
+  `job.finished` or `cost.corrected` for a job you never saw created.
+- **A queued job that starts** writes nothing: there is no `job.started`.
 
 ## Reading
 
-`GET /v1/events?after=<cursor>&limit=<n>` (and `EventFeed.after`) returns `{events, next_cursor}`.
-The consumer applies a page, saves `next_cursor`, and de-duplicates by `id`.
+`GET /v1/events?after=<cursor>&limit=<n>&epoch=<epoch>`, and in process
+`engine.events.after(actor, cursor, limit, epoch)`, answer an `EventPage`:
 
-- **Scope:** an actor reads its own tenant's events with `events.read`. An admin reads every
-  tenant.
-- **Retention window:** events are kept for a configurable window. A cursor older than the window gets
-  **410 Gone**, and the consumer resyncs from current state (`GET /v1/jobs`, `/cost`). There is **no**
-  "replay from zero" promise.
-- **Completeness:** a durable engine feed cannot restore evidence an upstream producer never sent.
-  Missing cost stays `pending`.
+| Field | Meaning |
+| --- | --- |
+| `events` | Those after the cursor, in order, at most `limit` (1 to 1000; default 500) |
+| `next_cursor` | Send it as the next `after`. On an empty page it is the cursor you sent |
+| `epoch` | Names this log. Send it back with the cursor |
+
+1. Start with `after=0` and no `epoch`.
+2. Apply the page, and store `next_cursor` and `epoch` with what you applied, in one transaction of your own.
+3. Ask again at once while pages have events; wait a little after an empty one.
+
+**Who reads what.** It takes the `events.read` permission, checked before anything else (403,
+`access_denied`). An actor then reads its own events. An auditor, a tenant admin and a clearinghouse admin
+read every actor's, of their own tenant. No credential reads two tenants' events. An application that
+bills for all its users reads with an **auditor** key, which can read and do nothing else. An engine API
+key of an actor holds `events.read` only when it was issued with it.
+
+A payload shows what the same reader is shown by `GET /v1/jobs/{job_id}`: in a persistent session's job, an
+actor reads a keyed hash in place of each manifest id ([engine.md](engine.md#persistent-sessions)).
+
+A `limit` or an `after` out of range is 422 from REST, and `InvalidRequest` in process.
+
+## When a cursor expires
+
+The engine answers **410** with `code: cursor_expired` (in process, `CursorExpired`) when it cannot promise
+that nothing is missing after the cursor:
+
+- **Events after it were deleted** by `LPB_RETENTION_EVENTS_DAYS` ([retention](#retention)).
+- **The database was restored.** The `epoch` sent is not this log's, or the cursor is past its end.
+
+| Field of the problem | Meaning |
+| --- | --- |
+| `resume_after` | The cursor to go on from **after** a resync. It skips events, so never go on from it without one |
+| `epoch` | The log's name now |
+| `floor` | The highest sequence deleted |
+
+### Resync
+
+1. Keep `resume_after` and `epoch` from the 410.
+2. Read every job (`GET /v1/jobs`, [paged](rest.md)) and each job's cost (`GET /v1/jobs/{job_id}/cost`), and
+   replace what you hold with them. A job the engine's own retention deleted is not in the list: keep yours.
+3. Go on reading from `resume_after`, with the new `epoch`.
+
+What changes while you rebuild is after `resume_after`, so step 3 brings it. It may already be in what you
+read, and replacing it again does no harm.
+
+**Always send `epoch`.** After a restore, sequences are used again for other events. A reader that sends no
+epoch is told only when its cursor is past the log's end, and may otherwise go on and miss events.
+
+## Retention
+
+Events are kept for ever unless `LPB_RETENTION_EVENTS_DAYS` is set. Then the purge
+([persistence.md](persistence.md#retention)) deletes the oldest part of the log: everything up to the last
+event older than that many days.
+
+- Any number of days is allowed, whatever job retention is. A reader that is away for longer gets a 410.
+- A reader with nothing new for that long, though it missed nothing, gets one too, and resyncs.
+- **An event outlives its job.** `LPB_RETENTION_JOBS_DAYS` deletes a job and leaves its events, whose payloads
+  hold the job's record (never its request or its result's bytes). To delete both, set both.
+
+## An engine without a feed
+
+An engine in its `clearinghouse` role runs no jobs and has no `/v1/events` route. A supplied store without
+the optional `EventRepo` protocol leaves the feed unbuilt: 501, `not_implemented`. A deployment can supply
+its own feed (`EngineSupply.events`).
+
+## In tests
+
+`FakeEngine.events` is this feed over the jobs the fake stored, with the same ids, scope and refusals. The
+fake syncs no costs: `engine.record_cost(cost)` stores one as a sync would, and writes its event.

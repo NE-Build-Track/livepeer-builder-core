@@ -351,6 +351,6 @@ path, or one version of the secret, in each reference
 | Interface | Status |
 | --- | --- |
 | `ServiceCredentialAuthenticator` (trusted backend with `actors.assert`) | Defined in [access.md](../contracts/access.md#service-mode); built in M4 |
-| `EventFeed` | Defined in [events.md](../contracts/events.md); held in M3 ([D60](m3-decisions.md)) |
+| `EventFeed` | [Built](../contracts/events.md) over the engine's own log (ISS-46); supply `EngineSupply.events` to replace it. A supplied store offers the log with the optional `EventRepo` |
 | `SessionManager` | Defined in [engine.md](../contracts/engine.md#persistent-sessions); built in M4 |
 | `UsageMeter` (engine-side usage measurement) | A later extension; today usage is app-reported |

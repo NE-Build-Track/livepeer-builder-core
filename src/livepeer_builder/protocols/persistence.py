@@ -1,9 +1,9 @@
 """The store's protocols: every engine-owned record, behind one interface (docs/contracts/persistence.md).
 
 ``EngineStore`` is what the engine is given; a service asks for the narrow repo it needs. The optional
-store protocols, which the engine asks for with ``isinstance``, are in ``conditional_writes`` and
-``clearinghouse``. All of them are re-exported from ``livepeer_builder.protocols``: they live here
-because that module is at its size limit.
+store protocols, which the engine asks for with ``isinstance``, are in ``conditional_writes``,
+``event_log`` and ``clearinghouse``. All of them are re-exported from ``livepeer_builder.protocols``: they
+live here because that module is at its size limit.
 """
 
 from collections.abc import Collection, Sequence

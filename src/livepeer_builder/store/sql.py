@@ -25,6 +25,7 @@ from livepeer_builder.contracts import (
 )
 from livepeer_builder.store import actors, cost_reads
 from livepeer_builder.store import schema as t
+from livepeer_builder.store.event_log import SqlEvents
 from livepeer_builder.store.job_queue import SqlJobQueue
 from livepeer_builder.store.jobs import SqlJobs
 from livepeer_builder.store.keys import SqlKeys
@@ -73,6 +74,7 @@ class SqlStore(
     SqlSessions,
     SqlPendingCosts,
     SqlProjections,
+    SqlEvents,
     actors.SqlActorCommands,
 ):
     def __init__(self, engine: AsyncEngine) -> None:

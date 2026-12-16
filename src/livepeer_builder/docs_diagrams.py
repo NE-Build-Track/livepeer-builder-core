@@ -53,6 +53,7 @@ from livepeer_builder.contracts import (
 )
 from livepeer_builder.runtime.session_parts import StoredSessionAddresses
 from livepeer_builder.services.discovery import MostCapacityFirst
+from livepeer_builder.services.events import StoreEventFeed
 from livepeer_builder.services.payments import PaymentsService
 from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
@@ -92,6 +93,7 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "PendingCostReads": (SqlStore,),
     "ActorByAllocation": (SqlStore,),
     "SessionRepo": (SqlStore,),
+    "EventRepo": (SqlStore,),
     "SessionAddresses": (StoredSessionAddresses,),
     "ReservationTransport": (SdkRunnerTransport,),
     "Reservation": (SdkReservation,),
@@ -102,7 +104,7 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "AllocationCostSnapshot": (SqlCostSnapshot,),
     "PendingCostSnapshot": (SqlCostSnapshot,),
     "Clock": (SystemClock,),
-    "EventFeed": (ReservedEventFeed,),
+    "EventFeed": (StoreEventFeed, ReservedEventFeed),
     "SessionManager": (ReservedSessions,),
 }
 # Persistence sub-interfaces: implemented through EngineStore, listed in a table instead of the diagram.

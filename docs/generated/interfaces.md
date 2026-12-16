@@ -164,6 +164,12 @@ classDiagram
         +async live_sessions() tuple~Session SecretRef?~[]
         +async save_session(session, control_secret_ref) None
     }
+    class EventRepo {
+        <<interface>>
+        +async events_after(tenant_id, actor_id, cursor, limit) LoggedEvents
+        +async new_epoch() str
+        +async purge_events(before) int
+    }
     class SessionAddresses {
         <<interface>>
         +async forget(ref) None
@@ -238,7 +244,7 @@ classDiagram
     }
     class EventFeed {
         <<interface>>
-        +async after(actor, cursor, limit) EventPage
+        +async after(actor, cursor, limit, epoch) EventPage
     }
     class SessionManager {
         <<interface>>
@@ -274,6 +280,7 @@ classDiagram
     class SqlCostSnapshot
     class SqlMaintenance
     class SqlStore
+    class StoreEventFeed
     class StoredSessionAddresses
     class SystemClock
     Authenticator <|.. ApiKeyAuthenticator
@@ -311,6 +318,7 @@ classDiagram
     PendingCostReads <|.. SqlStore
     ActorByAllocation <|.. SqlStore
     SessionRepo <|.. SqlStore
+    EventRepo <|.. SqlStore
     SessionAddresses <|.. StoredSessionAddresses
     ReservationTransport <|.. SdkRunnerTransport
     Reservation <|.. SdkReservation
@@ -321,6 +329,7 @@ classDiagram
     AllocationCostSnapshot <|.. SqlCostSnapshot
     PendingCostSnapshot <|.. SqlCostSnapshot
     Clock <|.. SystemClock
+    EventFeed <|.. StoreEventFeed
     EventFeed <|.. ReservedEventFeed
     SessionManager <|.. ReservedSessions
 ```
@@ -364,6 +373,7 @@ classDiagram
 | `PendingCostReads` | `SqlStore` | `livepeer_builder.store.sql` |
 | `ActorByAllocation` | `SqlStore` | `livepeer_builder.store.sql` |
 | `SessionRepo` | `SqlStore` | `livepeer_builder.store.sql` |
+| `EventRepo` | `SqlStore` | `livepeer_builder.store.sql` |
 | `SessionAddresses` | `StoredSessionAddresses` | `livepeer_builder.runtime.session_parts` |
 | `ReservationTransport` | `SdkRunnerTransport` | `livepeer_builder.adapters.sdk` |
 | `Reservation` | `SdkReservation` | `livepeer_builder.adapters.reservation` |
@@ -374,6 +384,7 @@ classDiagram
 | `AllocationCostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `PendingCostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |
 | `Clock` | `SystemClock` | `livepeer_builder.adapters.clock` |
+| `EventFeed` | `StoreEventFeed` | `livepeer_builder.services.events` |
 | `EventFeed` | `ReservedEventFeed` | `livepeer_builder.services.reserved` |
 | `SessionManager` | `ReservedSessions` | `livepeer_builder.services.reserved` |
 

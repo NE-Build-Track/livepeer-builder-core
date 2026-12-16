@@ -24,4 +24,7 @@ class EngineEvent(Contract):
 
 class EventPage(Contract):
     events: tuple[EngineEvent, ...]
-    next_cursor: int
+    next_cursor: int  # send it as the next ``after``; unchanged when the page is empty
+    # Names the log these events are from; send it back as ``epoch``. It changes when a database is restored,
+    # and the reader is then told to resync. None from a supplied feed that has none.
+    epoch: str | None = None

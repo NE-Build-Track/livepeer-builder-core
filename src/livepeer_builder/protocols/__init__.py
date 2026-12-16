@@ -1,7 +1,7 @@
 """Providers layer: the extension protocols. Integrators swap an implementation here, never core source.
 
 Imports only ``contracts`` and ``errors``. See ARCHITECTURE.md#providers. The store's protocols are in
-``persistence`` and ``conditional_writes``, and what only the clearinghouse half needs in
+``persistence``, ``conditional_writes`` and ``event_log``, and what only the clearinghouse half needs in
 ``clearinghouse``; every one is re-exported here, and this is where they are
 imported from.
 """
@@ -39,6 +39,8 @@ from livepeer_builder.protocols.clearinghouse import SignerProbe as SignerProbe
 from livepeer_builder.protocols.clearinghouse import TenantUsageSource as TenantUsageSource
 from livepeer_builder.protocols.conditional_writes import ActorCommandRepo as ActorCommandRepo
 from livepeer_builder.protocols.conditional_writes import UsageOnceRepo as UsageOnceRepo
+from livepeer_builder.protocols.event_log import EventRepo as EventRepo
+from livepeer_builder.protocols.event_log import LoggedEvents as LoggedEvents
 from livepeer_builder.protocols.persistence import ActorByAllocation as ActorByAllocation
 from livepeer_builder.protocols.persistence import ActorRepo as ActorRepo
 from livepeer_builder.protocols.persistence import AllocationCostSnapshot as AllocationCostSnapshot
@@ -374,9 +376,12 @@ class AllowanceReader(Protocol):
 
 
 class EventFeed(Protocol):
-    """Versioned events after a cursor (M3). An expired cursor raises an error mapped to 410."""
+    """Versioned events after a cursor (ISS-46, docs/contracts/events.md). ``epoch`` is the last page's. A
+    cursor the feed cannot continue from raises ``CursorExpired`` (410)."""
 
-    async def after(self, actor: ActorContext, cursor: int, limit: int = 500) -> EventPage: ...
+    async def after(
+        self, actor: ActorContext, cursor: int, limit: int = 500, epoch: str | None = None
+    ) -> EventPage: ...
 
 
 class SessionManager(Protocol):

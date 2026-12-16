@@ -1,4 +1,5 @@
-"""The engine's sessions and reserved features, as ``assemble`` builds them (ISS-27, ISS-29).
+"""The engine's sessions, events feed and reserved features, as ``assemble`` builds them (ISS-27, ISS-29,
+ISS-46).
 
 A reserved placeholder is bound to the engine's final policy, which it checks before its 501, and a
 supplied implementation is kept as it was given. The engine builds its own ``SessionService`` when nothing
@@ -14,11 +15,13 @@ from livepeer_builder.contracts import SecretRef
 from livepeer_builder.errors import InvalidRequest, NotFound
 from livepeer_builder.protocols import (
     AccessPolicy,
+    EventRepo,
     ReservationTransport,
     SecretStore,
     SessionRepo,
 )
 from livepeer_builder.services.dispatch import Dispatcher
+from livepeer_builder.services.events import StoreEventFeed
 from livepeer_builder.services.redaction import ManifestRedaction
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
 from livepeer_builder.services.sessions import SessionLimits, SessionService
@@ -52,6 +55,18 @@ def built_sessions(
     return SessionService(
         store, store, addresses, dispatcher, transport, parts.policy, parts.clock, limits, redaction
     )
+
+
+def built_events(
+    parts: "EngineParts", runs_jobs: bool, redaction: ManifestRedaction
+) -> StoreEventFeed | None:
+    """The engine's events feed (ISS-46) when nothing else was supplied, it runs jobs and its store keeps the
+    log; otherwise none."""
+    if not isinstance(parts.events, ReservedEventFeed) or not runs_jobs:
+        return None
+    if not isinstance(parts.store, EventRepo):
+        return None
+    return StoreEventFeed(parts.store, parts.policy, redaction)
 
 
 def checked[T](part: T, policy: AccessPolicy) -> T:

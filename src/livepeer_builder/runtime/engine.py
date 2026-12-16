@@ -9,11 +9,13 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Coroutine
+from datetime import timedelta
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import ActorContext, EngineHealth, Me, PurgeReport, Role
+from livepeer_builder.protocols import EventRepo
 from livepeer_builder.runtime.assembly import Decorate, EngineServices, EngineSupply, build
 from livepeer_builder.services.sessions import SessionService
 from livepeer_builder.utils import run_shielded
@@ -192,12 +194,15 @@ class BuilderEngine:
         )
 
     async def purge(self) -> PurgeReport:
-        maintenance = self.store.maintenance
-        if maintenance is None:
-            return PurgeReport(jobs_deleted=0, usage_rows_deleted=0)
-        return await maintenance.purge(
-            self.clock.now(), self.settings.retention_jobs_days, self.settings.retention_usage_days
-        )
+        now, settings = self.clock.now(), self.settings
+        maintenance, events_days = self.store.maintenance, settings.retention_events_days
+        report = PurgeReport(jobs_deleted=0, usage_rows_deleted=0)
+        if maintenance is not None:
+            report = await maintenance.purge(now, settings.retention_jobs_days, settings.retention_usage_days)
+        if events_days is not None and isinstance(self.store, EventRepo):  # the event log (ISS-46)
+            deleted = await self.store.purge_events(now - timedelta(days=events_days))
+            report = report.model_copy(update={"events_deleted": deleted})
+        return report
 
     async def schema_revision(self) -> str | None:
         maintenance = self.store.maintenance
@@ -223,7 +228,7 @@ class BuilderEngine:
 
     async def _retention_loop(self) -> None:
         """Purge every ``retention_interval_s``, in every engine that runs jobs. The first purge runs at
-        start where it did before ISS-26: with job or usage retention on. Otherwise it waits one
+        start where it did before ISS-26: with job, usage or event retention on. Otherwise it waits one
         interval first, so an engine with the default settings, where results retention alone is on
         (D69 (6)), adds no write at start beside its caller's own first ones.
 
@@ -233,7 +238,12 @@ class BuilderEngine:
         expired result is never served meanwhile (``read_result`` reads its ``expires_at``): only its
         space waits. With no setting on and no such result, a purge deletes nothing."""
         settings = self.settings
-        at_start = settings.retention_jobs_days is not None or settings.retention_usage_days is not None
+        kept_for = (
+            settings.retention_jobs_days,
+            settings.retention_usage_days,
+            settings.retention_events_days,
+        )
+        at_start = any(days is not None for days in kept_for)
         if not at_start and await self._stopped_within(settings.retention_interval_s):
             return
         while not self._stop.is_set():

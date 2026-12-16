@@ -51,7 +51,7 @@ from livepeer_builder import EngineSettings, api, protocols
 from livepeer_builder.http import listeners
 from livepeer_builder.http.clearinghouse import mount_clearinghouse_routes
 from livepeer_builder.http.work import mount_work_routes
-from livepeer_builder.protocols import clearinghouse, conditional_writes, persistence, sessions
+from livepeer_builder.protocols import clearinghouse, conditional_writes, event_log, persistence, sessions
 from livepeer_builder.runtime import payment_defaults
 from livepeer_builder.services.costs import CostService, CostSyncWorker
 from livepeer_builder.services.dispatch import Dispatcher
@@ -74,6 +74,7 @@ WORK = {
     "services/costs.py",
     "services/discovery.py",
     "services/dispatch.py",  # the paid call, which every way of running a job goes through (ISS-26)
+    "services/events.py",  # the events feed (ISS-46)
     "services/evidence.py",
     "services/failover.py",
     "services/failure_codes.py",
@@ -81,7 +82,7 @@ WORK = {
     "services/operations.py",
     "services/reconciliation.py",
     "services/request_identity.py",
-    "services/reserved.py",  # events and sessions: the events feed belongs to the work half
+    "services/reserved.py",  # what stands in for the feed and the sessions of an engine without them
     "services/streams.py",
     "services/usage_intake.py",
     "services/usage_reports.py",
@@ -201,6 +202,7 @@ NOT_PAYMENTS = {
     "PendingCostSnapshot",
     "StoreMaintenance",
     "EventFeed",
+    "EventRepo",
     "SessionManager",
 }
 FIVE = (
@@ -283,7 +285,7 @@ def protocol_names(relative: str) -> set[str]:
 def declared_protocols() -> set[str]:
     return {
         name
-        for module in (protocols, clearinghouse, conditional_writes, persistence, sessions)
+        for module in (protocols, clearinghouse, conditional_writes, event_log, persistence, sessions)
         for name, value in vars(module).items()
         if isinstance(value, type)
         and getattr(value, "_is_protocol", False)

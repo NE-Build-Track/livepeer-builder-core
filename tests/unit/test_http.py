@@ -120,11 +120,11 @@ async def test_failures_and_reserved_routes(api: tuple[httpx.AsyncClient, Builde
     # allocation fails it at submit, as it fails an immediate one
     queued = await client.post("/v1/jobs", json={"app": "example/echo", "mode": "async"}, headers=as_alice)
     assert queued.status_code == 402 and queued.json()["job"]["failure"]["kind"] == "not_provisioned"
-    # a reserved route checks the permission before its 501 (ISS-29): alice's key holds no events.read
+    # an actor's key holds no events.read unless it is given (ISS-46)
     assert (await client.get("/v1/events", headers=as_alice)).status_code == 403
     assert (
         await client.get("/v1/events", headers={"Authorization": f"Bearer {admin_token}"})
-    ).status_code == 501
+    ).status_code == 200
     assert (
         await client.post("/v1/sessions", json={"app": "example/echo"}, headers=as_alice)
     ).status_code == 501

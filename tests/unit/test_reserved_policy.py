@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from livepeer_builder import EngineSupply
-from livepeer_builder.contracts import ActorContext, SessionRequest
+from livepeer_builder.contracts import ActorContext, EventPage, SessionRequest
 from livepeer_builder.errors import AccessDenied, NotImplementedInMilestone
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
 from tests.conftest import EngineFactory
@@ -32,7 +32,8 @@ async def test_the_reserved_sessions_check_jobs_run_before_their_501(make_engine
 
 
 async def test_the_reserved_feed_checks_events_read_before_its_501(make_engine: EngineFactory) -> None:
-    engine = await make_engine()
+    """Where an engine keeps no event log: here one that runs no jobs."""
+    engine = await make_engine(role="clearinghouse", http_private_port=8081)
     with pytest.raises(AccessDenied):
         await engine.events.after(NOBODY, 0)
     with pytest.raises(NotImplementedInMilestone):
@@ -49,10 +50,19 @@ class SuppliedSessions:
         raise NotImplementedError
 
 
+class SuppliedFeed:
+    """A deployment's own feed, such as one over the log its own store keeps."""
+
+    async def after(
+        self, actor: ActorContext, cursor: int, limit: int = 500, epoch: str | None = None
+    ) -> EventPage:
+        raise NotImplementedError
+
+
 async def test_a_supplied_feed_and_session_manager_are_kept_as_given(make_engine: EngineFactory) -> None:
-    feed = ReservedEventFeed()
+    feed = SuppliedFeed()
     engine = await make_engine(supply=EngineSupply(events=feed, sessions=SuppliedSessions()))  # type: ignore[arg-type]
-    assert engine.events is not feed  # the placeholder, re-bound to the engine's policy
+    assert engine.events is feed
     assert isinstance(engine.sessions, SuppliedSessions)
 
 

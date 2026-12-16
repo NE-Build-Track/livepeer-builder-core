@@ -256,6 +256,7 @@ like a source checkout. Version table: `lpb_alembic_version`.
 | --- | --- | --- |
 | `LPB_RETENTION_JOBS_DAYS` | Deletes `succeeded`/`failed` jobs (attempts, payment sessions, projections, a session job's `lpb_sessions` row, and an async job's stored result and any request left beside it) completed before the cutoff. **`uncertain` jobs are kept** until resolved, and `queued` and `running` ones are never taken | keep forever |
 | `LPB_RETENTION_USAGE_DAYS` | Deletes cached Batteries usage rows older than the cutoff | keep forever |
+| `LPB_RETENTION_EVENTS_DAYS` | Deletes the oldest part of the event log: everything up to the last event older than the cutoff (ISS-46). A reader whose cursor is behind it gets a 410 and resyncs ([events.md](events.md#retention)). Deleting a job does not delete its events | keep forever |
 | `LPB_RETENTION_RESULTS_DAYS` | Gives an async job's stored result an `expires_at` that many days after the job ended (ISS-26). The purge deletes the bytes once it has passed, and the result route answers 410 from that moment, purged or not. The job and its `ResultRef` stay until `LPB_RETENTION_JOBS_DAYS` takes the job. In code, `retention_results_days=None` keeps a result as long as its job | 7 days (D69 (6)) |
 
 Neither setting deletes from `lpb_operations` (the operation ledger) or from `lpb_usage_set_aside`,
@@ -264,7 +265,7 @@ the record of usage rows cost sync left out (#114, C13; migration 0012;
 
 The purge runs every `LPB_RETENTION_INTERVAL_S` (default 21600 s, 6 h) in every engine that runs jobs,
 whether or not a retention setting is on, or on demand with `lpb purge` (it prints a `PurgeReport`: `jobs_deleted`, `usage_rows_deleted` and,
-since ISS-26, `results_deleted`). With job or usage retention on, the first purge runs at start.
+since ISS-26, `results_deleted`, and since ISS-46 `events_deleted`). With job, usage or event retention on, the first purge runs at start.
 Otherwise (results retention alone, the default, or no retention setting at all) it runs one interval
 after start, so an engine with the default settings writes nothing at start beside its caller's own
 first writes; an expired result is never served meanwhile. With no setting on, a purge deletes only
@@ -272,8 +273,8 @@ the results whose time has passed: a result stored while `LPB_RETENTION_RESULTS_
 its `expires_at` after the setting is turned off, and is deleted when that time comes. Every purge deletes the results whose time has passed: a result keeps the
 `expires_at` it was given when its job ended, whatever the setting is now, and `lpb purge` deletes
 them whatever the settings. It runs through the store's `maintenance`
-capability, which `SqlStore` provides; a store without one purges nothing. `SqlStore` commits the purge a step
-at a time: the expired results, then the jobs, then the usage rows, each in chunks of 500 and each chunk
+capability, which `SqlStore` provides, and for events its optional `EventRepo`; a store without one purges nothing of it. `SqlStore` commits the purge a step
+at a time: the expired results, then the jobs, then the usage rows, then the events, each in chunks of 500 and each chunk
 in its own transaction, so a write waits for one chunk at most. A purge cut off part way has deleted whole jobs
 only, each with its own rows, and the next purge goes on from there. Batteries stays the
 authority for network accounting. Purging the engine cache never changes provider balances.

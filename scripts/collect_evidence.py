@@ -364,6 +364,8 @@ def check_usage(
 def check_reconciliation(found: Collected, answer: Mapping[str, Any]) -> dict[str, Any]:
     by_class = {name: engine_fees(fees) for name, fees in answer["by_class"].items()}
     unattributed = engine_fees(answer["unattributed"])
+    # What retention removed (ISS-35): none from an engine before it, or from a store that cannot say.
+    purged = None if answer.get("purged") is None else engine_fees(answer["purged"])
     spent = answer["provider_spent"]
     name = f"allocation {answer['allocation_id']}"
     if answer["balanced"] is None:
@@ -372,7 +374,7 @@ def check_reconciliation(found: Collected, answer: Mapping[str, Any]) -> dict[st
             "charge has no USD price"
         )
     elif not answer["balanced"]:
-        usd = [fees["fee_usd"] for fees in (*by_class.values(), unattributed)]
+        usd = [fees["fee_usd"] for fees in (*by_class.values(), unattributed, *([purged] if purged else []))]
         counted = None if None in usd else sum((fee for fee in usd if fee is not None), Decimal(0))
         found.failures.append(
             f"{name}: its reconciliation is not balanced: the provider says {spent['amount']} "
@@ -390,6 +392,7 @@ def check_reconciliation(found: Collected, answer: Mapping[str, Any]) -> dict[st
         "provider_spent": spent,
         "by_class": {key: plain(fees) for key, fees in by_class.items()},
         "unattributed": plain(unattributed),
+        "purged": None if purged is None else plain(purged),
         "costs_pending_too_long": answer.get("pending_too_long_count"),
     }
 

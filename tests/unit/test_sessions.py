@@ -21,7 +21,9 @@ from livepeer_builder.contracts import (
     OPERATION_REPLAYED,
     ActorContext,
     JobRequest,
+    Operation,
     ProxiedRequest,
+    ResourceRef,
     Runner,
     SecretRef,
     Session,
@@ -651,6 +653,52 @@ async def test_another_actors_session_is_not_found_and_an_admin_lists_every_acto
             await call(BOB, session.id)
     assert [item.id for item in await engine.sessions.list_sessions(ADMIN)] == [session.id]
     assert await engine.sessions.list_sessions(BOB) == []
+
+
+class LetsAnybody:
+    """A supplied AccessPolicy that refuses nothing."""
+
+    def check(self, actor: ActorContext, operation: Operation, resource: ResourceRef | None = None) -> None:
+        return
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [ADMIN, ActorContext(actor_id="tenant-operator", credential_kind="tenant_admin")],
+    ids=["clearinghouse admin", "tenant admin"],
+)
+async def test_an_admin_reads_and_closes_another_actors_session_and_never_uses_it(
+    make_engine: EngineFactory, caller: ActorContext
+) -> None:
+    """What passes through a session is its owner's alone, as a job's result is. Ending one stays an
+    admin's too, so a session nobody should pay for can be stopped."""
+    held = ScriptedReservation()
+    engine, _ = await session_engine(make_engine, [held])
+    session = await engine.sessions.open(ALICE, SessionRequest(app=APP))
+    for use in (engine.sessions.forward, engine.sessions.connect):
+        with pytest.raises(NotFound, match=f"session {session.id} not found"):
+            await use(caller, session.id, ProxiedRequest(method="GET"))
+    assert (held.forwarded, held.connected) == ([], [])  # nothing reached the app
+    assert await engine.sessions.get(caller, session.id) == session
+    assert (await engine.sessions.close(caller, session.id)).ending == "closed"
+
+
+async def test_no_supplied_policy_lets_another_actor_use_a_session(make_engine: EngineFactory) -> None:
+    held = ScriptedReservation()
+    supply = EngineSupply(
+        transport=ScriptedReservations(reservations=[held]),
+        secret_store=MemorySecretStore(),
+        policy=LetsAnybody(),
+    )
+    engine = await make_engine((persistent(),), supply=supply)
+    await allot(engine, ALICE)
+    session = await engine.sessions.open(ALICE, SessionRequest(app=APP))
+    same_name = ALICE.model_copy(update={"tenant_id": "another"})  # an actor id is unique in its tenant only
+    for caller in (BOB, same_name):
+        for use in (engine.sessions.forward, engine.sessions.connect):
+            with pytest.raises(NotFound):
+                await use(caller, session.id, ProxiedRequest(method="GET"))
+    assert (held.forwarded, held.connected) == ([], [])
 
 
 class NoKeyStore(MemorySecretStore):

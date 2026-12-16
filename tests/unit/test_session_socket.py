@@ -10,6 +10,7 @@ is answered with its problem, as HTTP would answer it.
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import Literal
 
 import aiohttp
 import pytest
@@ -133,6 +134,27 @@ async def test_a_refused_upgrade_is_answered_with_its_problem(served: Served) ->
                 await client.ws_connect(url, headers=headers)
             assert refused.value.status == status
     assert served.held[0].connected == []  # nothing reached the app
+
+
+@pytest.mark.parametrize("kind", ["clearinghouse_admin", "tenant_admin"])
+async def test_an_admins_key_uses_nobodys_session_over_rest(
+    served: Served, kind: Literal["clearinghouse_admin", "tenant_admin"]
+) -> None:
+    """404 on the socket and on the HTTP proxy, as for any other actor; reading the session is 200."""
+    session = await opened(served)
+    assert served.engine.keys is not None
+    key = await served.engine.keys.issue(OPERATOR, kind=kind, actor_id="boss", operation_ref="key-boss")
+    headers = {"Authorization": f"Bearer {key.token}"}
+    app = f"{served.base}{session['proxy_path']}"
+    async with aiohttp.ClientSession() as client:
+        with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+            await client.ws_connect(f"ws://{app}/stream", headers=headers)
+        assert refused.value.status == 404
+        async with client.post(f"http://{app}/say", data=b"hi", headers=headers) as answer:
+            assert answer.status == 404
+        async with client.get(f"http://{served.base}/v1/sessions/{session['id']}", headers=headers) as read:
+            assert read.status == 200
+    assert (served.held[0].connected, served.held[0].forwarded) == ([], [])  # nothing reached the app
 
 
 async def test_no_idle_ending_while_a_socket_is_open(

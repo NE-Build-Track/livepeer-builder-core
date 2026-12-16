@@ -67,6 +67,16 @@ Additive ([payments.md](payments.md#job-cost-status)).
 | A session job a restart found open | `interrupted` / `restart`, `execution` / `check` | unchanged (ISS-27, #225); this release's `test_session_recovery.py` pins the row |
 | Schema | Revision 0021 | 0022: no table and no column. A downgrade to 0021 sets the reason `released` to `null` ([persistence.md](persistence.md#migrations)) |
 
+## Upgrading to sessions only their owner uses (ISS-27)
+
+A correction: the contract already gave the session proxy to the session's own actor, and the default
+policy let admins through it.
+
+| What | Before | Now |
+| --- | --- | --- |
+| `{proxy_path}/{path}` over HTTP and WebSocket, `sessions.forward`, `sessions.connect` | A clearinghouse admin used any actor's session, and a tenant admin any in its tenant; a supplied `AccessPolicy` could let anybody | 404 `not_found` to everybody but the session's own actor, whatever the policy ([access.md](access.md)) |
+| Reading, listing and closing a session | | Unchanged: an admin still ends another actor's session |
+
 ## Upgrading to the session WebSocket relay (ISS-27)
 
 | What | Before | Now |

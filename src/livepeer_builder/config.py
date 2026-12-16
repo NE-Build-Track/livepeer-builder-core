@@ -17,7 +17,7 @@ from pydantic import (
 )
 
 from livepeer_builder.contracts import Contract, Currency, Role
-from livepeer_builder.contracts.access import resource_refusal
+from livepeer_builder.contracts.access import CLEARINGHOUSE_TAKES_KEYS, resource_refusal
 from livepeer_builder.contracts.common import GrantId, without_input
 
 ENV_PREFIX = "LPB_"
@@ -364,6 +364,8 @@ class EngineSettings(Contract):
                 "(onboarding, grant top-ups, tenant status, the wallet) is served on the private "
                 "listener and nowhere else"
             )
+        if not self.runs_jobs and "jwt" in self.auth:
+            raise ValueError(CLEARINGHOUSE_TAKES_KEYS)
         return self
 
     def _work_needs_a_clearinghouse(self) -> str:

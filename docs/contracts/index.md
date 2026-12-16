@@ -20,6 +20,12 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to keys only at a clearinghouse
+
+| What | Before | Now |
+| --- | --- | --- |
+| `LPB_AUTH` with `jwt` on an engine with `LPB_ROLE=clearinghouse` | Accepted | The engine does not start (D85 point 2): set `LPB_AUTH=api_keys` and give each tenant its admin key ([access.md](access.md#jwt-bearer)). The roles `both` and `work` take tokens as before |
+
 ## Upgrading to books that balance after a purge (ISS-35)
 
 Apart from the set-aside rows, only a deployment with a retention setting on sees a difference

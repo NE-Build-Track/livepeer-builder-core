@@ -125,6 +125,14 @@ class IssuedKey(Contract):
     replayed: bool = False  # a repeat of the operation_ref: the issue is replayed, without its token (D57)
 
 
+# Why a clearinghouse's engine takes no token (D85 point 2): whoever runs the identity provider could make
+# themselves an admin of every tenant and its funding. ``config.py`` refuses the setting with these words.
+CLEARINGHOUSE_TAKES_KEYS = (
+    "LPB_ROLE=clearinghouse takes engine keys only, so LPB_AUTH cannot include jwt: an identity provider "
+    "signs people in at their enterprise's own engine"
+)
+
+
 def resource_refusal(url: str, endpoint_path: str, allow_http: bool) -> str | None:
     """Why ``url`` cannot be the MCP endpoint's published resource (``LPB_MCP_RESOURCE``), or ``None``.
 

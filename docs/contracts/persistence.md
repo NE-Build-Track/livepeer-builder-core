@@ -263,7 +263,7 @@ like a source checkout. Version table: `lpb_alembic_version`.
 | Setting | Effect | Default |
 | --- | --- | --- |
 | `LPB_RETENTION_JOBS_DAYS` | Deletes `succeeded`/`failed` jobs (attempts, payment sessions, projections, a session job's `lpb_sessions` row, and an async job's stored result and any request left beside it) completed before the cutoff. **`uncertain` jobs are kept** until resolved, and `queued` and `running` ones are never taken | keep forever |
-| `LPB_RETENTION_USAGE_DAYS` | Deletes cached Batteries usage rows older than the cutoff, **except the rows a kept job's cost needs** (ISS-35): a row is deleted when its job was purged, or when it matches no job. An `uncertain` job is never purged, so its rows stay too | keep forever |
+| `LPB_RETENTION_USAGE_DAYS` | Deletes cached Batteries usage rows older than the cutoff, **except the rows a kept job's cost needs or may yet** (ISS-35): a row is deleted when its job was purged, or when it matches no job. An `uncertain` job is never purged, so its rows stay too. A charge that a log entry still waits for stays until a sync matches it, and so does one on an `ambiguous` key for the day after its attempt, when the signer's refusal can still make it a match ([payments.md](payments.md#correlation)). A row is dated when it is charged, which can be a whole session before the attempt ends, so it can be past the cutoff in that day. Once the day is over it goes | keep forever |
 | `LPB_RETENTION_EVENTS_DAYS` | Deletes the oldest part of the event log: everything up to the last event older than the cutoff (ISS-46). A reader whose cursor is behind it gets a 410 and resyncs ([events.md](events.md#retention)). Deleting a job does not delete its events | keep forever |
 | `LPB_RETENTION_RESULTS_DAYS` | Gives an async job's stored result an `expires_at` that many days after the job ended (ISS-26). The purge deletes the bytes once it has passed, and the result route answers 410 from that moment, purged or not. The job and its `ResultRef` stay until `LPB_RETENTION_JOBS_DAYS` takes the job. In code, `retention_results_days=None` keeps a result as long as its job | 7 days (D69 (6)) |
 
@@ -301,6 +301,12 @@ reconciliation and matching need of the rows it deletes (ISS-35, D79; `store/pur
 These three are never purged themselves. They hold ids and one total, not what was run or by whom: one
 short row for each deleted usage row and each payment session of a purged job. With both settings off,
 nothing is written to them.
+
+**A purge and cost sync take turns.** Each chunk of a purge, and each of cost sync's writes of a page and of
+its matches, takes one lock before anything else: an advisory lock on PostgreSQL, the database's one write
+lock on SQLite. So no purge commits between what a sync read of a key and the match it writes, and no sync
+matches a key a purge has just recorded. A purge chunk and a sync's page or matching wait for each other at
+most one transaction.
 
 An earlier allocation of an actor can be reconciled while a kept job has an attempt it paid. Once every such
 job is purged the engine no longer knows whose it was, and naming it is 404, as before; its total stays.

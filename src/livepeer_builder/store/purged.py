@@ -22,7 +22,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, exists, func, or_, select, update
+from sqlalchemy import and_, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -50,20 +50,6 @@ def counted() -> ColumnElement[bool]:
 def of_purged_job() -> ColumnElement[bool]:
     """The usage row's session was matched with a job that retention has deleted since."""
     return exists().where(t.purged_keys.c.payment_session_id == t.usage_rows.c.payment_session_id)
-
-
-def in_use() -> ColumnElement[bool]:
-    """A kept job's cost needs the usage row: it is matched with it, or waits to be (R4). Cost sync stores
-    a page before it matches it, and a purge can run between the two."""
-    waits = exists().where(
-        t.payment_sessions.c.manifest_id == t.usage_rows.c.manifest_id,
-        t.payment_sessions.c.match_status == "unmatched",
-        t.payment_sessions.c.payment_state != "unpaid",
-        t.attempts.c.job_id == t.payment_sessions.c.job_id,
-        t.attempts.c.number == t.payment_sessions.c.attempt_number,
-        t.attempts.c.allocation_id == t.usage_rows.c.allocation_id,
-    )
-    return or_(attributed(), waits)
 
 
 async def key_was_purged(conn: AsyncConnection, allocation_id: str, manifest_id: str) -> bool:

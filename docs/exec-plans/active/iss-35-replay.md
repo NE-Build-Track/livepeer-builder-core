@@ -65,6 +65,7 @@ Marked **for Mike** where the locked answers left a choice.
 - **15 December 2026, the window is a day (for Mike).** An `ambiguous` key may still become a match for a day
   after its attempt ended. The answer said a window and no length. The one thing that resolves a key is the
   signer's refusal, which comes within the attempt, and a day is the shortest retention the settings take.
+  (That second reason did not hold, and the purge now leaves such a key's rows: 16 December, below.)
   The cost: if no sync works for a day after a refusal, the other entry stays `ambiguous`, its fee
   `unattributed`, and `lpb costs verify` reports it. `test_a_refusal_no_sync_read_for_a_day_is_reported`
   shows that.
@@ -117,3 +118,35 @@ Marked **for Mike** where the locked answers left a choice.
   folds the log the engine left into the file, as the engine's next start would. What the database holds
   does not change. The alternative, `immutable`, makes no files but reads past the log of an engine that is
   running, so it was not taken.
+- **16 December 2026, the usage purge leaves an ambiguous key's rows for its day (review finding 3; for Mike:
+  it widens D79 point 4, "rows that a kept job still uses", to rows it may yet use).** The
+  day was thought safe from the usage purge because no row of the key could be a day old yet. A row is dated
+  when it is charged, up to a whole session before the attempt ends, so a purge inside the day took it,
+  recorded the key, and a refusal could no longer make the other entry a match. The purge now keeps a row
+  while its key has an entry that is `ambiguous` and inside its day, or that waits to be matched, as R4
+  already did. It keeps only rows matching counts (applied, with a provider session): an entry whose charge
+  never comes would otherwise keep a stray row on its key for ever. Once the day is over the rows go, and
+  the purge, which passes over the rows it keeps by id, still ends.
+- **16 December 2026, a purge and cost sync take turns (review finding 2; for Mike).** A sync read a key, a
+  usage purge then deleted its row, recorded the key and committed, and the sync wrote its match on it. The
+  row came back with the ledger's last page, and its fee was in the job's cost and in `purged`, for good.
+  Each chunk of a purge, and cost sync's write of a page and of its matches, now takes one lock first (an
+  advisory lock on PostgreSQL, the one write lock on SQLite), so none of them commits between another's
+  reads and writes. The review's other suggestion, refusing the `matched` write on a recorded key, was not
+  taken: on PostgreSQL a purge can still commit while that write's statement runs. The cost: two syncs (the
+  loop and an admin's) write their pages and matches one at a time, and a purge chunk waits for them, and
+  they for it, at most one transaction.
+- **16 December 2026, why the purge cannot deadlock against the evidence writers.** On PostgreSQL (SQLite has
+  one writer, and each of these starts as that writer). The evidence writers (the write before signing,
+  `on_signed`, the close after a cancel) never take the books lock. Each locks one attempt, then that
+  attempt's log entries, then at most its job, and waits for nothing after the job. `keys_were_purged` used
+  to change log entries with no attempt locked, and to bump one allocation's jobs before it changed the next
+  allocation's entries, so a writer holding an attempt and one of its entries could wait for a job the purge
+  had bumped while the purge waited for that entry. It now locks every attempt it needs first, sorted, then
+  their entries, then the jobs, sorted; the job purge locks its attempts before it deletes their entries.
+  Matching locks each attempt before its entries and bumps jobs at its end. So a purge or a match waiting
+  for an attempt holds no entry of it and no job, and a writer holding a job waits for nothing: no cycle
+  can form with a writer. Among themselves, the purge chunks and cost sync's writes take the books lock
+  before any other lock, and one waiting for it holds nothing. Cost sync's page write bumps jobs before it
+  puts a matched entry back to waiting, but a writer never locks a matched entry: a match makes it `paid`,
+  and a writer only changes an entry that is not.

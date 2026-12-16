@@ -35,6 +35,7 @@ from livepeer_builder.store.matching import (
     bump_evidence,
     bump_evidence_on_new_rows,
     jobs_needing_projection,
+    lock_books,
     match_payment_sessions,
     unsettle_matches,
 )
@@ -149,6 +150,7 @@ class SqlStore(
         synced_at = datetime.now(UTC)
         fees = (t.usage_rows.c.id, t.usage_rows.c.computed_fee_eth, t.usage_rows.c.computed_fee_usd)
         async with self.engine.begin() as conn:
+            await lock_books(conn)  # it may unsettle a match: no purge or match commits meanwhile
             stored: dict[str, tuple[str | None, str | None]] = {}
             for chunk in chunks([row.id for row in rows]):
                 found = await conn.execute(select(*fees).where(t.usage_rows.c.id.in_(chunk)))
@@ -198,6 +200,7 @@ class SqlStore(
         """Resolve session-log entries on (allocation, manifest). Returns jobs to recompute, and bumps their
         evidence versions in the same transaction."""
         async with self.engine.begin() as conn:
+            await lock_books(conn)  # before the first read: no purge commits between a read and its match
             changed = await match_payment_sessions(conn, rows, now)
             await bump_evidence(conn, (str(job_id) for job_id in changed))
             return changed

@@ -1298,7 +1298,11 @@ entries, the one left matches.
 **What a purge leaves over is never a match (ISS-35, D79).** One session and one entry prove a match only
 while nothing was taken away. Once retention deleted a usage row or a log entry of a key, every entry left
 on it is `ambiguous`, one that was matched included, and so is any that comes later. After its day an `ambiguous` entry stays so for good, which
-also covers what an earlier release purged without a record of it.
+also covers what an earlier release purged without a record of it. The day is inclusive: at exactly a day
+after its attempt a refusal still lets the other entry match. Usage retention leaves a key's rows for that
+day, so it never stops a match a refusal allows, and a purge and cost sync take turns, so no sync matches a
+key that a purge recorded while it was looking at it
+([persistence.md](persistence.md#what-a-purge-keeps-of-the-books)).
 
 `manifest_id` is the lookup, not the cost key. The 7 October run showed a client can put any string
 there ([evidence](../references/evidence/2026-10-07-arbitrum-run.md)). A manifest on another

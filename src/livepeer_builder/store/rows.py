@@ -57,9 +57,9 @@ def _timings(attempt: dict[str, Any]) -> CallTimings | None:
 CHUNK = 500  # rows to a transaction where a purge or a scan goes in chunks
 
 
-def chunks(values: list[str], size: int = CHUNK) -> Iterable[list[str]]:
+def chunks[T](values: Sequence[T], size: int = CHUNK) -> Iterable[list[T]]:
     for start in range(0, len(values), size):
-        yield values[start : start + size]
+        yield list(values[start : start + size])
 
 
 def dialect_insert(conn: AsyncConnection, table: Table) -> Any:

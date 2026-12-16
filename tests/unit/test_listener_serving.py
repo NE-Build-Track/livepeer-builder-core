@@ -437,8 +437,8 @@ class Held:
     forced exit does both, in either order: it hangs up, and cancels a request that has not noticed yet
     when its server has ended (``_ended_what_it_left``)."""
 
-    def __init__(self, notices_after: int = 0) -> None:
-        self.notices_after = notices_after  # turns of the event loop before it sees that its caller is gone
+    def __init__(self, listens: bool = True) -> None:
+        self.listens = listens  # False: it never asks whether its caller is gone, so only a cancel ends it
         self.arrived = asyncio.Event()
         self.disconnected = asyncio.Event()
 
@@ -447,10 +447,10 @@ class Held:
             raise RuntimeError("no lifespan")
         self.arrived.set()
         try:
+            if not self.listens:
+                await asyncio.Event().wait()
             while (await receive())["type"] != "http.disconnect":
                 pass
-            for _ in range(self.notices_after):
-                await asyncio.sleep(0)
         finally:
             self.disconnected.set()
 
@@ -564,16 +564,16 @@ async def test_a_second_interrupt_does_not_wait_for_open_connections(signals: di
         await asyncio.wait_for(serving, timeout=10)
 
 
-@pytest.mark.parametrize("notices_after", [0, 50], ids=["notices at once", "notices late"])
+@pytest.mark.parametrize("listens", [True, False], ids=["hears the hang-up", "is cancelled"])
 @pytest.mark.parametrize("held_on", ["one listener", "both listeners"])
 async def test_a_second_interrupt_ends_serving_while_a_request_is_held_open(
-    signals: dict[int, object], held_on: str, notices_after: int
+    signals: dict[int, object], held_on: str, listens: bool
 ) -> None:
     """The forced exit must hang up on open connections itself (John, #181 review): from Python 3.12 the
     listening server's ``wait_closed()`` returns only once every connection is gone, so ``force_exit``
     alone left ``serve`` waiting for a request that never ends. With a request held on both listeners,
     neither server ends after the first Ctrl-C, and the second must still end them."""
-    apps = [Held(notices_after) for _ in range(2 if held_on == "both listeners" else 1)]
+    apps = [Held(listens) for _ in range(2 if held_on == "both listeners" else 1)]
     servers, ports = two_servers(*apps)
     with _bound(servers) as sockets:
         serving = asyncio.create_task(_serve_together(servers, sockets))

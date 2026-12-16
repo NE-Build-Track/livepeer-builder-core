@@ -34,9 +34,7 @@ from livepeer_builder.store.rows import chunks
 
 ENDED = ("succeeded", "failed", "uncertain")  # a job in one of these states can no longer pay
 AMBIGUOUS_WINDOW = timedelta(days=1)  # how long after its attempt an ambiguous key may still become a match
-BOOKS_LOCK = (
-    0x4C50424B  # PostgreSQL's advisory lock for cost sync's writes and the purge: one key, the engine's own
-)
+BOOKS_LOCK = 0x4C50424B  # PostgreSQL's advisory lock for cost sync's writes and the purge (``lock_books``)
 
 
 async def lock_books(conn: AsyncConnection) -> None:

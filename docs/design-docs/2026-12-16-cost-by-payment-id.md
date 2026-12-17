@@ -168,7 +168,8 @@ timer, without a request to Batteries.
 - **A charge that is later than the 30 minutes** is found within an hour. So the alert can show for up to an hour for a
   charge that Batteries already has. `sync_now` clears it.
 - **A correction to a cost that is final** can be 6 hours late on a quiet engine.
-- **A charge that Batteries set aside** keeps the hourly read going until an operator has dealt with it.
+- **A charge that Batteries set aside** keeps the hourly read going while it leaves fewer charges than `answered`, until
+  an operator writes it off.
 - **A busy engine can read more often than now:** every 5 seconds at most, where it is every 30 today.
 - **`cost_sync_at` can be 6 hours old on a healthy engine.** An operator who alerts on it has to know.
 - **Reconciliation can read as unbalanced until the next read,** because Batteries' figure is live. Ask for a sync
@@ -190,7 +191,7 @@ becomes rare. The billing contract says how late either can be.
 | **The first answer is lost,** or is a 503 that followed a charge (#302) | There is no id. The job is `uncertain`, as now, and its cost is `uncertain` at once. If Batteries did charge, the charge is `unattributed` and the totals balance. [Below](#a-lost-first-answer) |
 | **A later answer is lost,** or the call ends while a signing is under way | It counts as `unanswered`: there may be one charge more. The [charge table](#2-look-the-charge-up) decides: the cost is `pending` while fewer charges than `answered` are there, and a read that failed settles nothing. Otherwise it is final with every charge stored by then. The 5 minutes are a wait and not a proof: a charge that comes later is a `cost.corrected` |
 | **The signer refuses** | Nothing was signed, as now |
-| **Batteries sets a charge aside** (quarantine) | It is never applied. The cost stays `pending`, with the alert, until an operator has dealt with it at Batteries, as now, or writes it off here ([Upgrading](#upgrading)) |
+| **Batteries sets a charge aside** (quarantine) | Batteries does not charge it, never applies it later, and stores it without its payment session (`internal/store/ingest.go`). So the engine cannot tell whose it was, and the [charge table](#2-look-the-charge-up) decides. With fewer charges than `answered`, the cost stays `pending`, with the alert, until an operator writes the missing one off ([Upgrading](#upgrading)). Otherwise it is final with what Batteries charged |
 | **`AuthID` is missing or unreadable** | The job runs. Its cost is `uncertain`, an error is logged and health reports it. It is never a silent `pending` |
 | **The engine stops during a long call** | The id is stored, but the counts are not, and are stored as unknown and never as 0. Only an attempt that was cut off can be in this row. The cost stays `pending` until the first successful read after `LPB_COST_PENDING_ALERT_S`, and is then said with what has arrived. The attempt was cut off, so its class is `uncertain` and nothing of it is billed. A later charge is a `cost.corrected`. If the write at `on_signed` had failed too, there is no id. The payment is still stored as `unknown`, from before the signing, so it is a lost first answer (the first row) |
 | **Batteries is down or behind** | The cost stays `pending`, the cursor stays where it was, and the next retry or hourly read continues there |
@@ -327,6 +328,8 @@ engines do not (John, 16 December 2026), so push is not part of this design.
       still raises its alert on time.
 - [ ] A charge that comes after the alert: the hourly read finds it, and the cost is said.
 - [ ] The wait is over and no new charge came: the stored cost and a read are both final.
+- [ ] Batteries sets a charge aside: `pending` until a write-off when fewer charges than `answered` are left, and final
+      with the others when not.
 - [ ] A lost first answer, and a 503 that followed a charge: `uncertain` at once, the charge `unattributed`, nothing
       billed, the totals balanced.
 - [ ] The write at `on_signed` fails: the id is stored at the end. If the engine is killed before that: `uncertain`, the

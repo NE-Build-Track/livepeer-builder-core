@@ -92,7 +92,7 @@ UPSTREAMS: tuple[Upstream, ...] = (
             pin_file="pyproject.toml",
             pin_pattern=(
                 r"livepeer-gateway @ git\+https://github.com/livepeer/livepeer-python-gateway\.git"
-                r"@([0-9a-f]{7,40})(?![\w./-])"  # the whole revision: a tag or branch is no SHA
+                r"@([0-9a-f]{7,40})(?=[\"'\s]|$)"  # the whole revision: a tag or branch is no SHA
             ),
             why="Installed by git SHA (PyPI 1.0.0 lacks on_payment_session; tech debt T1)",
         ),
@@ -253,7 +253,7 @@ def _pin_in_text(
     text: str,
     where: str,
 ) -> tuple[Pin | None, str | None]:
-    text = re.sub(r"(?m)(^|[ \t])#.*$", "", text)  # a comment may name a pin that is not installed
+    text = re.sub(r"(?m)(^|[ \t,])#.*$", "", text)  # a comment may name a pin that is not installed
     found = re.findall(upstream.pin_pattern, text)
     if upstream.earlier is not None and re.search(upstream.earlier.pin_pattern, text):
         if found:

@@ -42,6 +42,9 @@ class Costs(Protocol):
         """When the last read of usage began, whoever asked for it and however it ended."""
         ...
 
+    @property
+    def pending_too_long(self) -> tuple[int, float | None] | None: ...
+
     async def sync_once(self) -> object: ...
 
     async def work_out(self) -> int:
@@ -59,12 +62,14 @@ class CostSchedule:
         self._interval = timedelta(seconds=interval_s)
         self._wake = asyncio.Event()
         self._next = _EVER  # when ``step`` is to run again
+        self._ended_at: datetime | None = None  # the last end of a job this was told of
         self._counted_at = _EVER
 
     def job_ended(self) -> None:
         """A job's end was just written. No query, and no wait: however many jobs end, the loop is woken only
         when it would sleep past this one's follow-up."""
-        soon = self._clock.now() + FOLLOW_UP
+        self._ended_at = self._clock.now()
+        soon = self._ended_at + FOLLOW_UP
         if self._next > soon:
             self._next = soon
             self._wake.set()
@@ -74,8 +79,13 @@ class CostSchedule:
         try:
             while not stop.is_set():
                 self._wake.clear()
-                if self._clock.now() >= self._next:
-                    self._next = await self._step_logged()
+                began = self._clock.now()
+                if began >= self._next:
+                    after = await self._step_logged()
+                    # A job that ended while the step ran may be in none of its queries, and was not noted
+                    # either, because the step was due then. Its follow-up is looked for at its own time.
+                    told = self._ended_at
+                    self._next = after if told is None or told < began else min(after, told + FOLLOW_UP)
                 await self._sleep(stopped)
         finally:
             stopped.cancel()
@@ -100,33 +110,37 @@ class CostSchedule:
 
     async def step(self) -> datetime:
         """Do what is due now, and say when to look again."""
-        if await self._read_is_due() and await self._still_due():
+        now = self._clock.now()  # read once: a clock that moves must not make a due read look early
+        if await self._read_is_due(now) and await self._still_due(now):
             with contextlib.suppress(Exception):  # keep going: ``sync_once`` noted the failure
                 await self._costs.sync_once()
         open_since = await self._store.first_open_cost(_EVER)
         if open_since is None:
+            if (self._costs.pending_too_long or (0, None))[0]:  # another process settled what was overdue
+                await self._costs.count_pending()
             return await self._next_read()
         if self._clock.now() >= self._counted_at + WATCH:
             self._counted_at = self._clock.now()
             await self._costs.count_pending()  # an alert must not wait for the hourly read
         return min(await self._next_read(), self._counted_at + WATCH)
 
-    async def _read_is_due(self) -> bool:
-        return self._clock.now() >= await self._next_read()
+    async def _read_is_due(self, now: datetime) -> bool:
+        """An engine that has read nothing yet reads at once: it has just started."""
+        return self._costs.read_began is None or now >= await self._next_read()
 
-    async def _still_due(self) -> bool:
+    async def _still_due(self, now: datetime) -> bool:
         """Whether a read is due once the charges stored already have been looked at."""
         began = self._costs.read_began
-        if began is None or self._clock.now() >= began + self._interval:
+        if began is None or now >= began + self._interval:
             return True
         await self._costs.work_out()
-        return await self._read_is_due()
+        return await self._read_is_due(now)
 
     async def _next_read(self) -> datetime:
         """The first time of an open job that comes after the last read began, or an hour after that read."""
         began = self._costs.read_began
-        if began is None:
-            return self._clock.now()
+        if began is None:  # no usage source answered yet, or none is there: look again soon, and not at once
+            return self._clock.now() + APART
         times = [began + self._interval]
         for after in TIMES:
             ended = await self._store.first_open_cost(began - after)

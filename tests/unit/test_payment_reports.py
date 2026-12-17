@@ -26,6 +26,14 @@ from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store import schema as t
+from livepeer_builder.testing import (
+    ScriptedReservation,
+    ScriptedReservations,
+    ScriptedTransport,
+    StreamScript,
+    payment_session_of,
+    runner,
+)
 from tests.conftest import EngineFactory
 from tests.unit.livepeer_net import Net, Reply, start
 from tests.unit.test_signing_intent import paid_engine, settled
@@ -393,3 +401,26 @@ async def test_a_job_whose_counts_cannot_be_written_has_not_ended(
     resolved = await store.get_job(job.id)
     assert resolved is not None and resolved.state == "uncertain" and await is_open(store, job)
     assert recorded(resolved) == [[("ps-m-1", "paid", 1, 0)]]  # stored as the attempt ended
+
+
+# -- the fakes ----------------------------------------------------------------------------------------
+
+
+async def test_a_scripted_reply_names_the_sessions_its_callback_was_told_of() -> None:
+    """A builder's test derives its usage rows from either: a manifest used again is another session."""
+    told: list[PaymentReport] = []
+
+    async def on_signed(payment: PaymentReport) -> None:
+        told.append(payment)
+
+    transport = ScriptedReservations(
+        steps=[ScriptedTransport.ok(), ScriptedTransport.ok()],
+        opens=[StreamScript()],
+        reservations=[ScriptedReservation()],
+    )
+    somewhere = runner()
+    replies = [await transport.call(somewhere, REQUEST, "k", on_signed) for _ in range(2)]
+    stream = await transport.open(somewhere, REQUEST, "k", on_signed)
+    held = await transport.reserve(somewhere, "k", on_signed)
+    assert [*replies[0].payments, *replies[1].payments, *stream.payments, *held.payments] == told
+    assert [p.payment_session_id for p in told] == [payment_session_of("manifest-1", n) for n in (1, 2, 3, 4)]

@@ -33,12 +33,19 @@ class Signer:
 
     async def report(
         self, on_signed: OnSigned | None, payments: Sequence[PaymentReport], payment_sent: bool
-    ) -> None:
-        if on_signed is None or not payment_sent:
-            return
-        for payment in payments or (PaymentReport(manifest_id=""),):
-            session = payment.payment_session_id
-            if session is not None and session == payment_session_of(payment.manifest_id):
-                self._uses[payment.manifest_id] += 1
-                session = payment_session_of(payment.manifest_id, self._uses[payment.manifest_id])
-            await on_signed(payment.model_copy(update={"payment_session_id": session}))
+    ) -> tuple[PaymentReport, ...]:
+        """Tell ``on_signed`` of each, and return them as told, for the reply or the error to carry."""
+        if not payment_sent:
+            return tuple(payments)
+        signed = tuple(self._signed(payment) for payment in payments)
+        if on_signed is not None:
+            for payment in signed or (PaymentReport(manifest_id=""),):
+                await on_signed(payment)
+        return signed
+
+    def _signed(self, payment: PaymentReport) -> PaymentReport:
+        if payment.payment_session_id != payment_session_of(payment.manifest_id):
+            return payment  # the script named the session itself, or said that none was named
+        self._uses[payment.manifest_id] += 1
+        session = payment_session_of(payment.manifest_id, self._uses[payment.manifest_id])
+        return payment.model_copy(update={"payment_session_id": session})

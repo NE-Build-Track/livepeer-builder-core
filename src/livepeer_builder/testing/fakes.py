@@ -81,11 +81,11 @@ class ScriptedTransport(FakeSignerProbe):
         if self.gate is not None:
             await self.gate.wait()
         if isinstance(step, RunnerCallError):
-            await self.signs.report(on_signed, step.payments, step.payment_sent)
+            step.payments = await self.signs.report(on_signed, step.payments, step.payment_sent)
             raise step
         reply = step if isinstance(step, RunnerReply) else step(runner, request, credential)
-        await self.signs.report(on_signed, reply.payments, reply.payment_sent)
-        return reply
+        signed = await self.signs.report(on_signed, reply.payments, reply.payment_sent)
+        return reply.model_copy(update={"payments": signed})
 
     @staticmethod
     def ok(body: bytes = b'{"ok": true}', manifest_ids: Sequence[str] = ("manifest-1",)) -> RunnerReply:
@@ -126,8 +126,9 @@ class StreamScript:
 
 
 class ScriptedStream:
-    def __init__(self, script: StreamScript) -> None:
+    def __init__(self, script: StreamScript, payments: tuple[PaymentReport, ...] | None = None) -> None:
         self._script = script
+        self.payments = paid(*script.manifest_ids) if payments is None else payments
         self.closed = False
         self.delivered = 0
 
@@ -146,10 +147,6 @@ class ScriptedStream:
     @property
     def content_type(self) -> str:
         return self._script.content_type
-
-    @property
-    def payments(self) -> tuple[PaymentReport, ...]:
-        return paid(*self._script.manifest_ids)
 
     @property
     def payment_sent(self) -> bool:
@@ -195,17 +192,15 @@ class ScriptedStreamTransport(ScriptedTransport):
             raise AssertionError("ScriptedStreamTransport ran out of opens")
         step = self.opens.pop(0)
         if isinstance(step, RunnerCallError):
-            await self.signs.report(on_signed, step.payments, step.payment_sent)
+            step.payments = await self.signs.report(on_signed, step.payments, step.payment_sent)
             raise step
         # signed before the request
-        await self.signs.report(on_signed, paid(*step.manifest_ids), step.payment_sent)
+        signed = await self.signs.report(on_signed, paid(*step.manifest_ids), step.payment_sent)
         if step.honors_deadline and step.open_delay_s > request.first_byte_timeout_s:
             await asyncio.sleep(request.first_byte_timeout_s)
-            raise RunnerCallError(
-                "timeout", "no response", payment_sent=step.payment_sent, payments=paid(*step.manifest_ids)
-            )
+            raise RunnerCallError("timeout", "no response", payment_sent=step.payment_sent, payments=signed)
         await asyncio.sleep(step.open_delay_s)
-        stream = ScriptedStream(step)
+        stream = ScriptedStream(step, signed)
         self.streams.append(stream)
         return stream
 

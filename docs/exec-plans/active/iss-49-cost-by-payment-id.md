@@ -47,6 +47,8 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
   `tests/store/test_payment_log.py`.
 - [ ] **Slice 2: look up.** Costs by id and by count, the stored decision that a cost is final, and the end of the
   matching, with purge and `lpb costs verify` reworked for it.
+  Until it is in, slice 1 must not be released alone (#315 review): the matching still clears the id of an entry it
+  calls `ambiguous`, and it locks attempts in the order of their manifests, where a job's end locks them by number.
 - [ ] **Slice 3: when to ask.** The follow-up, its two retries, the hourly read, and the alert on a timer.
 - [ ] **Slice 4: operate.** The command that settles what stays open, the report before and after the upgrade, and the
   contracts.

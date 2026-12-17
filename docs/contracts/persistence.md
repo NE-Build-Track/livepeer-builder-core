@@ -266,8 +266,12 @@ like a source checkout. Version table: `lpb_alembic_version`.
   `lpb_purged_sessions` replaces `lpb_purged_keys`, and the two indexes that looked a manifest up go.
   `lpb_payment_answers` is new, and empty: what an operator said of a payment. **Stop
   every process of the earlier release first,** as for 0017: one that still runs ends paid jobs with no counts.
-  A downgrade brings 0026's tables and columns back. A purged key comes back with the manifest of its cached
-  usage rows, and a payment the newer release recorded keeps its id as a match.
+  A downgrade brings 0026's tables and columns back, and a payment the newer release recorded keeps its id as a
+  match. **It does not bring back every record of a purge.** The release before refused to match a manifest that
+  had lost a row or a job to retention. This release keeps no such record, so a downgrade can only rebuild one
+  from usage rows that are still cached, and one payment session for each manifest. With retention on, a job
+  that later signs under a purged manifest could then be matched with an old charge. Go back by restoring the
+  backup taken before the upgrade when a retention setting is on.
 
 ## Retention
 

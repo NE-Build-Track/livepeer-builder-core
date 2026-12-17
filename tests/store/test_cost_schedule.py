@@ -317,3 +317,60 @@ async def test_a_store_that_fails_is_tried_again_and_does_not_spin(
         await asyncio.sleep(0.05)
     failed = [r for r in caplog.records if getattr(r, "event", "") == "costs.follow_up_failed"]
     assert len(failed) == 1
+
+
+class Ticking(FixedClock):
+    """A clock that has moved on each time it is read, as a real one has."""
+
+    def now(self) -> Any:
+        self.advance(0.000001)
+        return super().now()
+
+
+async def test_an_engine_whose_clock_moves_reads_as_it_starts(database_url: str) -> None:
+    """Found in review of #317: with a clock that moves between two reads of it, the first read was never due,
+    and the loop asked the store again and again without ever asking the provider."""
+    async with open_books(database_url, Ticking()) as books:
+        feed = Asked(books)
+        again = await books.costs.schedule.step()
+        assert len(feed.times) == 1 and books.costs.read_began is not None
+        assert again > books.clock.now() + timedelta(seconds=4)
+
+
+async def test_a_job_that_ends_while_a_step_runs_still_has_its_follow_up(books: Books) -> None:
+    """The step's queries were made before the job ended, and it is told of the end while it is due, so the
+    notice changes nothing by itself: the loop takes it up when the step returns."""
+    feed, step = Asked(books), books.costs.schedule.step
+    ended: list[UUID] = []
+
+    async def a_job_ends_meanwhile() -> Any:
+        said = await step()
+        if not ended and books.costs.read_began is not None:
+            ended.append(await books.job("s1"))
+            charge(books, "s1")
+            books.costs.schedule.job_ended()
+        return said
+
+    books.costs.schedule.step = a_job_ends_meanwhile  # type: ignore[method-assign]
+    async with running_loop(books):
+        await until(lambda: bool(ended))
+        await asyncio.sleep(0.02)
+        books.clock.advance(5)
+        books.costs.schedule._wake.set()  # the clock is moved by hand, so no timer ends the sleep
+        await until(lambda: len(feed.times) == 2)
+        await until(lambda: books.costs.last_synced_at == books.clock.now())
+    assert feed.times == [0, 5] and await status(books, ended[0]) == "observed"
+
+
+async def test_an_alert_another_process_settled_is_cleared_without_a_read(books: Books, asked: Asked) -> None:
+    job = await books.job("s1")
+    await live(books, HOUR + 61)
+    assert books.costs.pending_too_long is not None and books.costs.pending_too_long[0] == 1
+    other = Books(books.store, books.clock, books.ledger)  # ``lpb costs settle``, or an admin elsewhere
+    charge(books, "s1")
+    await other.sync()
+    assert await status(books, job) == "observed"
+    before = list(asked.times)
+    await live(books, 61)
+    assert books.costs.pending_too_long == (0, None)
+    assert asked.times[: len(before)] == before

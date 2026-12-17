@@ -67,15 +67,21 @@ async def bump_evidence(conn: AsyncConnection, job_ids: Iterable[str]) -> None:
         )
 
 
-async def bump_evidence_on_new_rows(conn: AsyncConnection, rows: Sequence[UsageRow]) -> None:
-    """A new applied row on a job's payment session adds to that job's fee."""
+async def bump_evidence_on_new_rows(
+    conn: AsyncConnection, rows: Sequence[UsageRow], told: Iterable[str] = ()
+) -> set[str]:
+    """A new applied row on a job's payment session adds to that job's fee. Returns the jobs that have such a
+    session. Those in ``told`` have been told of these rows before, and are not told again."""
+    owners: set[str] = set()
     sessions = sorted(
         {row.payment_session_id for row in rows if row.status == "applied" and row.payment_session_id}
     )
     for chunk in chunks(sessions):
         entry = t.payment_sessions.c
         found = await conn.execute(select(entry.job_id).where(entry.payment_session_id.in_(chunk)))
-        await bump_evidence(conn, found.scalars())
+        owners.update(found.scalars())
+    await bump_evidence(conn, owners - set(told))
+    return owners
 
 
 def costs_to_work_out() -> ColumnElement[bool]:

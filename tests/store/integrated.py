@@ -32,6 +32,7 @@ from livepeer_builder.testing import (
     StreamScript,
     make_engine,
     paid,
+    payment_session_of,
     runner,
 )
 from tests.conftest import allot
@@ -69,7 +70,12 @@ class World:
     def charge(self, number: int, manifest: str, eth: str = "1") -> None:
         allocation = next(iter(self.manager.allocations))  # alice's, the first allotted
         self.ledger.charge(
-            f"u{number:02}", manifest, f"s-{manifest}", eth, self.clock.now(), allocation=allocation
+            f"u{number:02}",
+            manifest,
+            payment_session_of(manifest),
+            eth,
+            self.clock.now(),
+            allocation=allocation,
         )
         self.manager.allocations[allocation].spent += self.ledger.rows[-1].computed_fee_eth or 0
 
@@ -132,7 +138,7 @@ async def _jobs(engine: BuilderEngine, store: SqlStore, world: World) -> None:
         ([lost], "order-3"),
         ([wrong], "order-4"),
         ([ScriptedTransport.ok(manifest_ids=("twice",))], None),
-        ([ScriptedTransport.ok(manifest_ids=("twice",))], None),
+        ([ScriptedTransport.ok(manifest_ids=("twice",))], None),  # another session under its manifest
         ([ScriptedTransport.ok(manifest_ids=("unseen",))], None),
     ):
         world.clock.advance(1)
@@ -167,7 +173,11 @@ async def _jobs(engine: BuilderEngine, store: SqlStore, world: World) -> None:
         update={"outcome": "in_flight", "ended_at": None, "status_code": None, "payment_sent": False}
     )
     await store.start_attempt(open_attempt)
-    unknown = [each.model_copy(update={"payment_state": "unknown"}) for each in open_attempt.sessions]
+    asked = {"payment_state": "unknown", "payment_session_id": None, "match": "unmatched"}
+    unknown = [
+        each.model_copy(update=asked | {"answered": None, "unanswered": None})
+        for each in open_attempt.sessions
+    ]
     await store.record_payment_evidence(open_attempt.model_copy(update={"sessions": tuple(unknown)}))
 
 

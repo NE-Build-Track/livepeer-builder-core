@@ -4,20 +4,20 @@ Classification (accepted 12 October, docs/contracts/payments.md#cost-classificat
   delivered             the attempt succeeded
   failed_after_payment  payment went out and the attempt failed (refused, rejected tickets, errors),
                         including an attempt the job failed over from (D52)
-  uncertain             the attempt that left the job uncertain, or one that never reported back
-  pending               payment went out and no applied usage row has arrived yet (never zero)
-Rows on an allocation that match no recorded attempt are ``unattributed`` (reconciliation only).
-``billable`` is the delivered fees only: what an enterprise bills its user for.
-A job's cost is ``pending`` until the job ends, and only an ended job is projected (#33): only cost
-sync stores projections, and reads compute live any job no projection covers yet (running, or ended
-since its projection was stored), so a paid job never reads as ``none``.
-A signed session whose usage has not arrived stays ``pending``, so the job is not stored
-``observed`` with a zero bill.
-Join key: (allocation_id, payment_session_id) after cost sync resolves each signed session's
-manifest_id. A manifest that maps to more than one Batteries session, or to more than one log
-entry, is ambiguous: once no signed session on the attempt is still waiting, the attempt is
-``uncertain`` and those rows stay unattributed. Fees already matched on a sibling session stay
-on the attempt. A debit whose manifest was never signed is unattributed on the allocation.
+  uncertain             the attempt that left the job uncertain, or one that never reported back; also an
+                        attempt with a payment whose charge cannot be told (its first answer was lost)
+  pending               a charge is known to be missing, or one may still come (never zero)
+Rows on an allocation whose payment session is no recorded attempt's are ``unattributed``: reconciliation
+only. ``billable`` is the delivered fees only: what an enterprise bills its user for. A job's cost is
+``pending`` until the job ends, and only an ended job is projected (#33): only cost sync stores projections,
+and reads compute live any job no projection covers yet (running, or ended since its projection was stored),
+so a paid job never reads as ``none``.
+
+**A charge is found by its ``payment_session_id``,** which the engine stored when it paid (ISS-49, D88). How
+many to expect follows from the signings it counted, so a job is not stored ``observed`` with a sum that is
+too low (``cost_classes.waits``). A charge that may never have been made is waited for until a read that
+began five minutes after the job ended: that decision is stored (``settle_waited``), and a read of a cost
+never judges the time.
 """
 
 import asyncio
@@ -95,11 +95,10 @@ class CostSyncWorker:
         self._aside = SetAsideRecorder(store)
         self._filters = dict(filters or {})
 
-    async def sync_once(self) -> tuple[SyncReport, list[UsageRow]]:
+    async def sync_once(self) -> SyncReport:
         checkpoint = await self._store.cost_checkpoint()
         cursor = checkpoint.resume_cursor if checkpoint and checkpoint.filters == self._filters else None
-        pages = rows_seen = set_aside = 0
-        new_rows: list[UsageRow] = []
+        pages = rows_seen = rows_new = set_aside = 0
         restarted, trail = False, CursorTrail(cursor)
         while True:
             try:
@@ -113,16 +112,14 @@ class CostSyncWorker:
             rows, aside = sort_page(page)  # a row the engine cannot read or store never stops the sync
             set_aside += await self._set_aside(aside)  # recorded before the cursor moves past it
             resume = page.next_cursor or cursor  # an empty cursor means "re-read this page next time"
-            new_rows += await self._store.apply_usage(
-                rows, SyncCheckpoint(resume_cursor=resume, filters=self._filters)
-            )
+            checkpoint = SyncCheckpoint(resume_cursor=resume, filters=self._filters)
+            rows_new += len(await self._store.apply_usage(rows, checkpoint))
             pages += 1
             rows_seen += len(rows) + len(aside)
             if not page.next_cursor:
-                report = SyncReport(
-                    pages=pages, rows_seen=rows_seen, rows_new=len(new_rows), rows_set_aside=set_aside
+                return SyncReport(
+                    pages=pages, rows_seen=rows_seen, rows_new=rows_new, rows_set_aside=set_aside
                 )
-                return report, new_rows
             cursor = page.next_cursor
 
     async def _page(self, cursor: str | None, trail: CursorTrail) -> UsagePage:
@@ -197,16 +194,17 @@ class CostService:
             raise
 
     async def _sync(self, worker: CostSyncWorker) -> SyncReport:
+        began = self._clock.now()
         try:
-            report, new_rows = await worker.sync_once()
+            report = await worker.sync_once()
         except Exception:  # the pages before the failure may have set rows aside: the table has them
             self.set_aside_rows = await count_set_aside(self._store, self.set_aside_rows)
             raise
         self.set_aside_rows = await count_set_aside(self._store, self.set_aside_rows)  # before a later step
-        affected = await self._store.match_sessions(new_rows, now=self._clock.now())
-        jobs = await self._store.jobs_for_projection(list(affected))
-        for job in jobs:
-            found = await self._store.job_for_projection(job.id)  # reloaded with its evidence version
+        await self._store.settle_waited(began)
+        jobs = await self._store.jobs_for_projection()
+        for job_id in jobs:
+            found = await self._store.job_for_projection(job_id)  # with its evidence version
             if found is not None:
                 await self._refresh_projection(*found)
         self.pending_too_long = await self._pending_too_long()
@@ -215,8 +213,8 @@ class CostService:
 
     async def _pending_too_long(self) -> tuple[int, float | None] | None:
         """For health: how many ended jobs' costs stayed pending past the threshold, and the oldest's age.
-        ``None`` with a store that cannot count them, and when this sync could not: usage intake and
-        matching have committed, so the sync stands, but an earlier count beside a fresh sync time would
+        ``None`` with a store that cannot count them, and when this sync could not: usage intake
+        has committed, so the sync stands, but an earlier count beside a fresh sync time would
         say nothing is overdue when nobody knows (Cursor, #231). The failure is logged."""
         if not isinstance(self._store, PendingCostReads):
             return None
@@ -387,21 +385,21 @@ async def _rollup(
 
 
 async def _compute_all(jobs: Sequence[Job], reads: _UsageReads) -> list[JobCost]:
-    """Classify jobs from their matched usage rows, read once for all of them. Never stored."""
-    keys = sorted({key for job in jobs for key in _matched_sessions(job)})
+    """Classify jobs from their charges, read once for all of them. Never stored."""
+    keys = sorted({key for job in jobs for key in _payment_sessions(job)})
     rows = await reads.usage_for_payment_sessions(keys) if keys else []
     return [
-        classify(job, [row for row in rows if row.payment_session_id in _matched_sessions(job)])
+        classify(job, [row for row in rows if row.payment_session_id in _payment_sessions(job)])
         for job in jobs
     ]
 
 
-def _matched_sessions(job: Job) -> set[str]:
+def _payment_sessions(job: Job) -> set[str]:
     return {
         session.payment_session_id
         for attempt in job.attempts
         for session in attempt.sessions
-        if session.match == "matched" and session.payment_session_id
+        if session.payment_session_id
     }
 
 

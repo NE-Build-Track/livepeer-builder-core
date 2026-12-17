@@ -32,7 +32,7 @@ network-accounting ledger. The engine projects cost per job and never keeps a se
    billed. A connection the signer refused, or a signer name that did not resolve, is `unpaid` too:
    that request never reached the signer (D58, Q3). A lost reply, a timeout, a dropped connection, a
    signer 5xx, a cancel during `get_payment`, or the engine dying then leaves the session `unknown`:
-   the cost stays `pending` until usage matches it, and the job pays no other orchestrator.
+   there is no id, so the cost is `uncertain`, and the job pays no other orchestrator.
 
 ## Who answers what
 
@@ -236,7 +236,7 @@ clearinghouse admin. Neither returns another tenant's (#166). It is what an ente
 | `next_cursor` | The cursor of the next page; `""` on the last |
 
 `?cursor=` is the last page's `next_cursor`, and `?limit=` is 1 to 1000 rows (1000 when absent), as at
-Batteries. Cost sync attributes a fee by `(allocation_id, manifest_id)` and then by `payment_session_id`
+Batteries. Cost sync attributes a fee by its `payment_session_id`
 ([correlation](#correlation)); every field it reads is here.
 
 - **How one tenant's rows are chosen.** The engine sends Batteries' own `grant_id` filter with the
@@ -1296,45 +1296,45 @@ What a rate means, and what it does not:
 
 ## Correlation
 
-A charge joins an attempt by **`(allocation_id, payment_session_id)`**. The engine does not learn
-`payment_session_id` from the SDK. Each attempt records the allocation whose key paid and one
-session-log entry per `manifest_id` it asked the signer for (`lpb_payment_sessions`), with its
-`payment_state`: `unknown`, `paid` or `unpaid` (D54). Cost sync resolves an entry when exactly one
-applied usage row-set and one log entry share `(allocation_id, manifest_id)`, and stores that row's
-`payment_session_id` as `matched`; that also confirms an `unknown` entry as `paid`. An `unpaid` entry
-is never matched.
+**A charge is a job's when one of the job's payment sessions has the charge's `payment_session_id`** (D88).
+The signer's answer names the payment session at Batteries, and the engine stores that id with the attempt
+when the payment is signed, before the paid request goes out (`lpb_payment_sessions`). The id is unique, so a
+charge belongs to one attempt and there is nothing to match. Whose a charge is is worked out when a cost is
+read, so it does not matter which comes first: a charge stored before its id has an owner as soon as the id
+is there. A charge no attempt has the session of is `unattributed`, and one of a job that retention deleted
+is `purged`.
 
-If Batteries has no session for the key yet, the entry stays `unmatched` and the attempt's cost is
-`pending`. A signed session whose usage has not arrived keeps the attempt `pending`, so the job is
-not stored `observed` with a zero bill. If more than one Batteries session or more than one log
-entry shares the key, the entry is `ambiguous` and those rows stay `unattributed`. An ambiguous
-signed session makes the attempt `uncertain` once nothing on that attempt is still waiting for
-usage; a sibling session that already matched keeps its fee on the attempt.
-Reconciliation still balances. A later sync can turn a `matched` entry into `ambiguous`, and every
-sync checks `ambiguous` keys again for a day after their attempt: when the signer refuses one of the
-entries, the one left matches.
+**The engine knows how many charges to expect.** The signer makes one charge for each signing, however many
+tickets it holds, so the engine counts its signings for each payment session:
 
-**What a purge leaves over is never a match (ISS-35, D79).** One session and one entry prove a match only
-while nothing was taken away. Once retention deleted a usage row or a log entry of a key, every entry left
-on it is `ambiguous`, one that was matched included, and so is any that comes later. After its day an `ambiguous` entry stays so for good, which
-also covers what an earlier release purged without a record of it. The day is inclusive: at exactly a day
-after its attempt a refusal still lets the other entry match. Usage retention leaves a key's rows for that
-day, so it never stops a match a refusal allows, and a purge and cost sync take turns, so no sync matches a
-key that a purge recorded while it was looking at it
-([persistence.md](persistence.md#what-a-purge-keeps-of-the-books)).
+| Count | What is in it |
+| --- | --- |
+| `answered` | The signer answered with a payment. Each one is a charge |
+| `unanswered` | No usable answer, any 5xx, or a call that ended while it waited. Each one may be a charge |
+| Neither | The signer did not sign: a 400, 401, 402, 403, 480, 481 or 482, or a request that never reached it |
 
-`manifest_id` is the lookup, not the cost key. The 7 October run showed a client can put any string
-there ([evidence](../references/evidence/2026-10-07-arbitrum-run.md)). A manifest on another
-allocation does not attribute.
+Both are `null`, which is unknown and never 0, when the engine stopped during the call, or a supplied
+transport did not say. An id then still means that one signing was answered.
 
-The orchestrator mints a fresh manifest for each 402 challenge and reserves the runner session under it,
-so the orchestrator's session ID is the `manifest_id` the engine records
-([sdk-gateway.md](../references/sdk-gateway.md#runner-session-stop-83)). The manifest is 4 random bytes
-(8 hex characters) from Go's `math/rand`, and the orchestrator refuses a duplicate only while the first
-session is live. Two sessions on one allocation can therefore share a manifest, and the chance grows
-with the allocation's volume: about 1% by 10,000 sessions. The match then turns `ambiguous`, including
-for an older entry that had matched (T13, T16,
-[livepeer-python-gateway#74](https://github.com/livepeer/livepeer-python-gateway/issues/74)).
+| Charges stored, of a job that has ended | Its cost |
+| --- | --- |
+| Fewer than `answered` | `pending`: one is known to be missing, and the sum would be too low. No time makes it final |
+| All of `answered` and `unanswered` | Final |
+| In between | Final after a read of usage that succeeded and began at least 5 minutes after the job ended. That decision is stored (`settled`, `waited`), so a read of a cost never judges the time. A charge that comes later all the same is a correction |
+| None, and the signer's first answer was lost or named no payment session | Final at once, and `uncertain`: if there is a charge, nothing says it is this job's. It stays `unattributed`, nobody is billed, and the totals balance. A payment that named no session is also counted in health (`payments_without_id`) |
+
+A charge that Batteries sets aside (quarantine) is not applied, now or later, and names no payment session.
+With fewer charges than `answered` left, the cost stays `pending` until an operator writes the missing one off.
+
+**Payments from before migration 0027** have no counts, and an id only where the matching of those releases
+had found one (`recorded` is `false`). They are held to none: a `matched` one is final with any charge, an
+`ambiguous` one or one whose outcome is `unknown` is `uncertain`, and a `paid` one with no match stays
+`pending` until an operator says which charge it is, or that there is none.
+
+`manifest_id` is a label, and finds nothing. It is the orchestrator's name for its session, a client can put
+any string there ([evidence](../references/evidence/2026-10-07-arbitrum-run.md)), and two payment sessions can
+share one. The orchestrator mints it for each 402 challenge and reserves the runner session under it, so it is
+also the orchestrator's session ID ([sdk-gateway.md](../references/sdk-gateway.md#runner-session-stop-83)).
 
 **A manifest id the engine cannot record is never signed for (#114, C13).** The orchestrator chooses
 the `manifest_id` of its payment challenge, and the engine stores it before the signer is asked (D54).
@@ -1352,10 +1352,10 @@ Each attempt that opened a payment session is classified:
 | --- | --- | --- |
 | `delivered` | The attempt succeeded and its answer reached the job's owner: the job ended `succeeded`. The cost follows the job (D71 (1), ISS-28): an immediate job's answer goes to its caller only after the write of the job's end, and an async job's owner reads the answer stored in that write, so a succeeded attempt on a job that did not succeed is never `delivered` | Bill under its retail policy |
 | `failed_after_payment` | Payment went out and the attempt failed (refused, runner error, **rejected tickets**), including an attempt the job failed over from, even when a later one delivered (D52). Also an async job's attempt that succeeded when the job did not because the answer was too large to store: the runner answered and was paid, and the engine holds no answer for the owner to read (D69 (4), [engine.md](engine.md#results-of-an-async-job)). A succeeded attempt whose job's end was lost is `uncertain`, not this class | Absorb; don't bill |
-| `uncertain` | The attempt that left the job `uncertain`, or an attempt that never reported back. This includes a succeeded attempt whose job's end the engine lost (`interrupted`, reason `final_save_failed`): the caller may never have had the answer | Hold, then reconcile |
-| `pending` | The job is still running (its fees so far are not final), or payment went out and no applied usage row has arrived yet | Wait. **Never zero** |
+| `uncertain` | The attempt that left the job `uncertain`, or an attempt that never reported back. This includes a succeeded attempt whose job's end the engine lost (`interrupted`, reason `final_save_failed`): the caller may never have had the answer. Also an attempt with a payment whose charge cannot be told ([above](#correlation)) | Hold, then reconcile |
+| `pending` | The job is still running (its fees so far are not final), or a charge of the attempt is known to be missing or may still come ([above](#correlation)) | Wait. **Never zero** |
 
-Only `applied` usage rows count. **Rows on an allocation that match no recorded attempt are
+Only `applied` usage rows count. **Rows on an allocation whose payment session is no recorded attempt's are
 `unattributed`.**
 
 **Usage rows cost sync sets aside (#114, C13).** One usage row the engine cannot read or store no

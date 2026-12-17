@@ -162,10 +162,10 @@ or from a `SelectionPolicy` that returns a runner discovery did not list, fails 
 
 An `Attempt` is one runner call. It records `allocation_id` (the allocation whose key paid),
 `sessions` (one entry per session the signer signed, in order, each with a `manifest_id` and a
-match of `unmatched`, `matched` or `ambiguous`), `payment_sent`, `outcome` (`in_flight`,
+match of `matched` once its payment session is known, else `unmatched`; `ambiguous` only from before 0027), `payment_sent`, `outcome` (`in_flight`,
 `succeeded`, `refused`, `unreachable`, `payment_refused`, `payment`, `timeout`, `http`, `abandoned`,
 `payment_unknown`), the status
-code and timestamps. The cost key is the matched `payment_session_id`, not the manifest.
+code and timestamps. The cost key is the `payment_session_id`, not the manifest.
 
 An attempt also records `timings`, where the call's time went before the runner answered, in
 milliseconds: `challenge_ms` (the unpaid requests, until their 402s), `signing_ms` (the signer) and
@@ -272,7 +272,7 @@ before this, or from a transport that doesn't measure. Each call also logs them 
      `http` (402), and the final challenge remains unsigned. Metered live sessions
      sign renewal payments separately, outside the challenge signature cap.
    - **`payment`:** caller- or signer-side refusals: 401 or 403 (`not_authorized`) and 402
-     (`allowance_exhausted`). The stored manifest becomes `unpaid` (D54), so it is never matched or
+     (`allowance_exhausted`). The stored manifest becomes `unpaid` (D54), so it is never
      billed, and the job ends `failed`. They do **not** fail over, because every orchestrator would
      fail the same way. A signer that cannot be reached, or fails, before anything is signed is
      `payment` too (`signer_unavailable`, D58): a refused connection or a DNS failure on any signer
@@ -281,7 +281,7 @@ before this, or from a transport that doesn't measure. Each call also logs them 
      fail over either. A failed write of the manifest before signing is also `payment`: nothing was
      signed. A signer 5xx, timeout or lost reply **while signing** is not a refusal: it is
      `payment_unknown` (`signer_unknown`), the manifest stays `unknown`, and the job ends
-     `uncertain`. The cost stays `pending` until usage matches it.
+     `uncertain`, and so is its cost: with no id, no charge can be told to be this job's.
 2. **At most one dispatch per operation.** One `(tenant_id, actor_id, operation_ref)` dispatches at
    most one job that reaches a runner. A job that failed before any runner accepted the work may be
    dispatched again under the same reference (see [idempotency](#idempotency)).
@@ -294,15 +294,14 @@ before this, or from a transport that doesn't measure. Each call also logs them 
    with no cost. **`on_signed` makes the session `paid`** once the
    signer validates the manifest, before the paid request goes out, and the engine stores
    `payment_sent` then (D42). An expired challenge (a 480 refresh), `SkipPaymentCycle`, and a signer
-   400, 401, 402, 403 or 481 make it `unpaid`: it is never matched to usage and costs nothing, so a
+   400, 401, 402, 403 or 481 make it `unpaid`: it costs nothing, so a
    debit on it stays unattributed on the allocation and is never billed. So does a connection the
    signer refused, or a signer name that did not resolve (D58, Q3): aiohttp fails those before a
    byte of the request is written. A lost reply, a timeout, a dropped connection, a signer 5xx,
    or a cancel during `get_payment` is not a refusal: the session stays `unknown`, and the job pays no
-   other orchestrator. The cost stays `pending` until usage matches that manifest, which confirms it
-   `paid`; then the attempt is `uncertain` with the fee. This holds across a crash, because the
-   `unknown` session is stored before the signer is asked: a restarted job is `uncertain` with its
-   cost `pending`, never `none` at 0.
+   other orchestrator. The attempt's cost is `uncertain`, and a charge there may have been stays
+   `unattributed` (D88). This holds across a crash, because the `unknown` session is stored before the signer
+   is asked: a restarted job is `uncertain`, and so is its cost, never `none` at 0.
    **The end of a job stores what it paid, in the same transaction** (D88): the payment provider's id of each
    session, how many signings were `answered` and `unanswered`, and that the job's cost is open. If they
    cannot be written, the job has not ended, so no delivered job is left with unknown counts.
@@ -595,7 +594,7 @@ that fires before any connection exists is `not_connected` and does fail over
 ([failures](#failures), D71 Q2). The Live Runner transport enforces the first-byte
 limit itself and keeps the sessions signed so far: a timeout after the signer's payment was validated
 has `payment_sent=True` (job `uncertain`). A timeout or other non-refusal during signing leaves the
-stored manifest `unknown`, and the cost stays `pending` until usage matches it; the job is
+stored session `unknown`, and the cost `uncertain`; the job is
 `uncertain` (D53, D54). An explicit signer refusal makes it `unpaid`, which costs nothing, and so
 does a timeout while the manifest is being stored, before the signer is asked (job `failed`). The engine
 stops a transport that
@@ -624,7 +623,7 @@ disconnect under Starlette or anyio still writes the job and releases the slot. 
 when it succeeded or the caller stopped it, and raises `JobFailed` otherwise.
 
 Session rows are append-only (D39): the end-of-stream write adds manifests signed after the first
-byte and never resets a match cost sync made while the stream ran. A stream funded in several rounds
+byte and never takes back what is known of a payment. A stream funded in several rounds
 logs every round under one `payment_session_id`, as a buffered job does (20 October evidence: 16
 rows for one 55 s stream, matched mid-stream and still matched after the end).
 

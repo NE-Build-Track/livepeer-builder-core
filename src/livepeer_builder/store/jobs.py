@@ -27,7 +27,7 @@ from livepeer_builder.store import events
 from livepeer_builder.store import job_queue as queue
 from livepeer_builder.store import operation_refs as refs
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.matching import bump_evidence
+from livepeer_builder.store.evidence import ENDED, bump_evidence
 from livepeer_builder.store.paging import after_job, newest_first
 from livepeer_builder.store.payment_log import append_sessions
 from livepeer_builder.store.rows import load_jobs
@@ -171,7 +171,7 @@ class SqlJobs:
     async def record_payment_evidence(self, attempt: Attempt) -> None:
         key = and_(t.attempts.c.job_id == str(attempt.job_id), t.attempts.c.number == attempt.number)
         async with self._evidence_lock(attempt), self.engine.begin() as conn:  # outcome and timing stay
-            # attempt before session, as matching locks them (D54)
+            # attempt before session, as every writer locks them (D54)
             await conn.execute(select(t.attempts.c.number).where(key).with_for_update())
             if attempt.payment_sent:  # an intent stored before signing (D54) is not a payment
                 await conn.execute(update(t.attempts).where(key).values(payment_sent=True))
@@ -258,6 +258,7 @@ def _job_values(job: Job) -> dict[str, Any]:
         "created_at": job.created_at,
         "completed_at": job.completed_at,
         "started_at": job.started_at,
+        "cost_open": job.state in ENDED,  # the engine inserts none that has ended; a store's user may
     }
 
 

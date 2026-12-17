@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import literal, select, update
+from sqlalchemy import and_, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from livepeer_builder.contracts import AttemptCost, CostStatus, Fees, JobCost
@@ -83,6 +83,9 @@ class SqlProjections:
                 write = update(table).where(table.c.job_id == str(cost.job_id), *as_read).values(values)
             if not (await conn.execute(write)).rowcount:
                 return None, (await conn.execute(query)).mappings().first()
+            if kept.status != "pending":
+                mine = and_(t.jobs.c.id == str(cost.job_id), t.jobs.c.evidence_version == evidence_version)
+                await conn.execute(update(t.jobs).where(mine).values(cost_open=False))
             if is_news and cost.updated_at is not None:
                 await events.cost_said(conn, kept, revision, cost.updated_at)
             return kept, None

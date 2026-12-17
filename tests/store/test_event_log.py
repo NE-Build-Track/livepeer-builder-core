@@ -318,7 +318,7 @@ async def test_the_first_final_cost_is_observed_and_the_same_again_is_nothing(
     # the same amounts, written another way, from newer evidence: the version moves, and nothing is said
     again = await sql.save_projection(cost(job_id, clock, ("delivered", fees("1.5"))), evidence_version=2)
     assert again.status == "observed" and len(await costs_of(sql)) == 1
-    assert not [job for job in await sql.jobs_for_projection(()) if job.id == job_id]
+    assert job_id not in await sql.jobs_for_projection()
 
 
 async def test_a_changed_cost_is_a_correction_whatever_label_it_came_with(

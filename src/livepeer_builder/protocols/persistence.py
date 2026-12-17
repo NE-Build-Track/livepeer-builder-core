@@ -138,7 +138,7 @@ class JobRepo(Protocol):
         """Store the attempt's payment evidence while the call is still going (D42, D54): add sessions not
         stored yet, move a stored session's ``payment_state`` on unless it is ``paid`` (final), and mark
         the attempt paid when ``payment_sent`` is set, never unpaid. An ``unknown`` session stored before
-        signing is not a payment. Leaves outcome, status, timing and the match columns alone, so a late
+        signing is not a payment. Leaves outcome, status and timing alone, so a late
         report never reopens the attempt."""
         ...
 
@@ -146,8 +146,8 @@ class JobRepo(Protocol):
         """Update the attempt after the call. May run more than once (a stream writes at open and end).
 
         Sessions are stored as in ``record_payment_evidence``: add the manifests not stored yet and move
-        a stored session's ``payment_state`` on unless it is ``paid``. Never clear ``payment_sent``, and
-        never write the match columns, which cost sync owns (D39, D54).
+        a stored session's ``payment_state`` on unless it is ``paid`` (D54). Never clear ``payment_sent``, the
+        provider's id of a session or its counts, once they are there (ISS-49).
         """
 
     async def finish_job(
@@ -167,8 +167,8 @@ class JobRepo(Protocol):
         request stored for an async job.
 
         It also stores the sessions of ``attempts`` with their final counts, as ``record_payment_evidence``
-        stores them, and marks the job's cost as open when the job paid or may have (ISS-49). If those
-        cannot be written, the job has not ended: no delivered job is left with unknown counts."""
+        stores them (ISS-49). If those cannot be written, the job has not ended: no delivered job is left
+        with unknown counts."""
         ...
 
     async def set_usage(self, job_id: UUID, usage: MeasuredUsage) -> None: ...
@@ -339,11 +339,9 @@ class PendingCostReads(Protocol):
         limit: int = 100,
     ) -> tuple[int, list[tuple[UUID, datetime]]]:
         """How many jobs ended before ``ended_before`` with a cost still pending, and the oldest ``limit`` of
-        them with when each ended. Pending is what cost classification says: a manifest that is not
-        ``unpaid`` and is ``unmatched``, or ``matched`` with no applied usage row yet, unless a projection
-        stored after the job ended, from its current evidence, says otherwise (usage retention deletes rows
-        and leaves projections). Every tenant's when ``tenant_id`` is ``None``; one actor's when
-        ``actor_id`` is given."""
+        them with when each ended. Pending is what cost classification says (``cost_classes.waits``), unless
+        a projection stored after the job ended, from its current evidence, says otherwise. Every tenant's
+        when ``tenant_id`` is ``None``; one actor's when ``actor_id`` is given."""
         ...
 
 
@@ -365,14 +363,18 @@ class CostRepo(Protocol):
 
     async def apply_usage(self, rows: Sequence[UsageRow], checkpoint: SyncCheckpoint) -> list[UsageRow]: ...
 
-    async def match_sessions(self, rows: Sequence[UsageRow], *, now: datetime | None = None) -> set[UUID]:
-        """Resolve session-log entries against the cached usage. Returns the jobs whose match changed, and
-        those ``rows`` added a charge to. One entry and one provider session for a key match; a key that is
-        ambiguous becomes a match only within a day of its attempt, as of ``now``, and never once a purge
-        deleted a row or an entry of it (ISS-35, D79): what a purge leaves over proves nothing."""
+    async def settle_waited(self, read_began: datetime) -> int:
+        """Called after a read of usage that began at ``read_began`` and succeeded. Of each job that ended at
+        least five minutes before it, a payment session whose every ``answered`` signing has its charge waits
+        no longer for its ``unanswered`` ones: it becomes ``settled`` ``waited``, and its job's evidence
+        version goes up in the same transaction. Returns how many jobs that changed."""
         ...
 
-    async def jobs_for_projection(self, job_ids: Sequence[UUID]) -> list[Job]: ...
+    async def jobs_for_projection(self) -> list[UUID]:
+        """The ended jobs whose cost has to be worked out: there is none stored from the job's current
+        evidence. The evidence changes, and its version with it, when a charge of one of the job's payment
+        sessions is stored, when a payment is reported late and when a decision about one is stored."""
+        ...
 
     async def job_for_projection(self, job_id: UUID) -> tuple[Job, int] | None:
         """The job and its evidence version, the version read first (pass it to ``save_projection``)."""

@@ -34,8 +34,10 @@ from livepeer_builder.testing import (
     ScriptedTransport,
     StreamScript,
     paid,
+    payment_session_of,
     runner,
 )
+from livepeer_builder.testing.signing import signed_once
 from tests.conftest import EngineFactory
 
 APP = "example/echo"
@@ -45,7 +47,8 @@ def row(row_id: str, session: str | None, eth: str, *, usd: str | None = None, s
         allocation: str = "alloc_1", manifest: str | None = None) -> UsageRow:  # fmt: skip
     return UsageRow(
         id=row_id, event_id=f"ev-{row_id}", status=status, manifest_id=manifest, allocation_id=allocation,  # type: ignore[arg-type]
-        payment_session_id=session, request_id=None, pipeline="live", computed_fee_eth=Decimal(eth),
+        payment_session_id=session if manifest is None else payment_session_of(manifest),
+        request_id=None, pipeline="live", computed_fee_eth=Decimal(eth),
         computed_fee_usd=None if usd is None else Decimal(usd), currency="usd", created_at=FixedClock().now(),
     )  # fmt: skip
 
@@ -61,7 +64,9 @@ def job_with(*attempts: tuple[str, tuple[str, ...], bool], state: str = "succeed
             Attempt(
                 job_id=job_id, number=n, runner_url="r", orchestrator_url=None, allocation_id="alloc_1",
                 sessions=tuple(
-                    SignedSession(manifest_id=f"m-{item}", payment_session_id=item, match="matched")
+                    SignedSession(
+                        manifest_id=f"m-{item}", payment_session_id=item, match="matched", answered=1, unanswered=0
+                    )
                     for item in auth
                 ),
                 payment_sent=paid, outcome=outcome, status_code=None, started_at=now, ended_at=now,  # type: ignore[arg-type]
@@ -132,13 +137,13 @@ def test_an_ambiguous_signed_session_is_uncertain() -> None:
     assert cost.billable.fee_eth == 0
 
 
-def test_a_signed_session_without_usage_stays_pending_beside_an_ambiguous_sibling() -> None:
+def test_a_session_whose_charge_is_to_come_stays_pending_beside_one_whose_cannot_be_told() -> None:
     job = job_with(("succeeded", (), True))
     attempt = job.attempts[0].model_copy(
         update={
             "sessions": (
-                SignedSession(manifest_id="m-wait", payment_session_id="s-wait", match="matched"),
-                SignedSession(manifest_id="m-amb", payment_session_id=None, match="ambiguous"),
+                SignedSession(manifest_id="m-wait", payment_session_id="s-wait", answered=1, unanswered=0),
+                SignedSession(manifest_id="m-amb", payment_state="unknown", answered=0, unanswered=1),
             )
         }
     )
@@ -250,17 +255,6 @@ async def test_sync_attributes_by_payment_session_and_marks_corrections(
     assert observed.status == "observed" and observed.fees.fee_eth == Decimal("0.5")
     assert observed.attempts[0].cost_class == "delivered"
 
-    found = await engine.store.job_for_projection(job.id)
-    assert found is not None
-    await engine.store.save_projection(
-        observed.model_copy(update={"attempts": ()}), evidence_version=found[1]
-    )
-    assert (await engine.costs.for_job(alice, job.id)).attempts == ()
-    rebuilt_sync = await engine.costs.sync_once()  # no new usage; the empty attempt list is stale
-    assert rebuilt_sync.rows_new == 0
-    rebuilt = await engine.costs.for_job(alice, job.id)
-    assert rebuilt.attempts[0].cost_class == "delivered" and rebuilt.fees.fee_eth == Decimal("0.5")
-
     again = await engine.costs.sync_once()  # re-reads the last page; nothing is applied twice
     assert again.rows_new == 0
 
@@ -314,7 +308,7 @@ async def test_failed_after_payment_and_forged_manifest_reconcile(
     assert summary.jobs_with_cost == 2
 
 
-async def test_rows_that_arrive_before_the_attempt_match_on_the_next_sync(
+async def test_a_charge_that_arrives_before_the_job_paid_is_the_job_s(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedTransport,
     usage: FakeUsageSource,
 ) -> None:  # fmt: skip
@@ -332,49 +326,40 @@ async def test_rows_that_arrive_before_the_attempt_match_on_the_next_sync(
     await engine.costs.sync_once()
     transport.steps = [ScriptedTransport.ok(manifest_ids=("m-early",))]
     job = (await engine.jobs.run(alice, JobRequest(app=APP))).job
-    assert (await engine.costs.for_job(alice, job.id)).status == "pending"
+    observed = await engine.costs.for_job(alice, job.id)  # before any sync: the read finds the charge
+    assert observed.status == "observed" and observed.fees.fee_eth == Decimal("0.4")
 
-    report = await engine.costs.sync_once()  # no new rows; the unmatched log entry resolves
-    assert report.rows_new == 0
+    report = await engine.costs.sync_once()
+    assert (report.rows_new, report.jobs_updated) == (0, 1)
     observed = await engine.costs.for_job(alice, job.id)
     assert observed.status == "observed" and observed.fees.fee_eth == Decimal("0.4")
 
 
-async def test_a_manifest_shared_by_two_sessions_is_uncertain_and_unattributed(
+async def test_two_jobs_under_one_manifest_each_have_their_own_cost(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedTransport,
     usage: FakeUsageSource, manager: FakeAllocationManager,
 ) -> None:  # fmt: skip
+    """A manifest tells nothing apart: a third session under it, which no job paid, is nobody's."""
     engine = await make_engine(default_currency="ETH")
+    amount = Money(amount=Decimal(1), currency="ETH")
     actor = await engine.payments.allot(
-        admin,
-        AllotRequest(
-            operation_ref="allot:default:alice",
-            tenant_id="default",
-            actor_id="alice",
-            amount=Money(amount=Decimal(1), currency="ETH"),
-        ),
+        admin, AllotRequest(operation_ref="a", tenant_id="default", actor_id="alice", amount=amount)
     )
-    allocation = actor.allocation_id
-    transport.steps = [ScriptedTransport.ok(manifest_ids=("m-shared",))]
-    job = (await engine.jobs.run(alice, JobRequest(app=APP))).job
-    usage.rows = [row("1", "sess-a", "0.2", allocation=allocation, manifest="m-shared")]
+    transport.steps = [ScriptedTransport.ok(manifest_ids=("m-shared",)) for _ in range(2)]
+    jobs = [(await engine.jobs.run(alice, JobRequest(app=APP))).job for _ in range(2)]
+    for number, fee in ((1, "0.2"), (2, "0.3"), (3, "0.1")):
+        charge = row(str(number), None, fee, allocation=actor.allocation_id, manifest="m-shared")
+        session = payment_session_of("m-shared", number)
+        usage.rows.append(charge.model_copy(update={"payment_session_id": session}))
     await engine.costs.sync_once()
-    assert (await engine.costs.for_job(alice, job.id)).attempts[0].cost_class == "delivered"
-
-    usage.rows.append(row("2", "sess-b", "0.3", allocation=allocation, manifest="m-shared"))
-    await engine.costs.sync_once()
-    cost = await engine.costs.for_job(alice, job.id)
-    assert cost.attempts[0].cost_class == "uncertain"
-    assert cost.attempts[0].fees.row_count == 0
-    stored = await engine.jobs.get(alice, job.id)
-    assert stored.attempts[0].sessions[0].match == "ambiguous"
-    assert stored.attempts[0].sessions[0].payment_session_id is None
-
-    manager.allocations[allocation].spent = Decimal("0.5")
+    costs = [await engine.costs.for_job(alice, job.id) for job in jobs]
+    assert [(c.attempts[0].cost_class, c.fees.fee_eth) for c in costs] == [
+        ("delivered", Decimal("0.2")),
+        ("delivered", Decimal("0.3")),
+    ]
+    manager.allocations[actor.allocation_id].spent = Decimal("0.6")
     result = await engine.costs.reconcile(admin, "default", "alice")
-    assert result.unattributed.fee_eth == Decimal("0.5")
-    assert result.by_class["uncertain"].fee_eth == Decimal(0)
-    assert result.balanced is True
+    assert result.unattributed.fee_eth == Decimal("0.1") and result.balanced is True
 
 
 async def test_a_forged_manifest_on_another_allocation_stays_unattributed(
@@ -395,7 +380,9 @@ async def test_a_forged_manifest_on_another_allocation_stays_unattributed(
     job = (await engine.jobs.run(alice, JobRequest(app=APP))).job
     usage.rows = [
         row("1", "sess-real", "0.2", allocation=actor.allocation_id, manifest="m-real"),
-        row("2", "sess-forged", "0.9", allocation="someone-else", manifest="m-real"),
+        row("2", "sess-forged", "0.9", allocation="someone-else", manifest="m-real").model_copy(
+            update={"payment_session_id": "sess-forged"}
+        ),
     ]
     await engine.costs.sync_once()
     observed = await engine.costs.for_job(alice, job.id)
@@ -427,7 +414,7 @@ async def running_job(
     await store.create_job(job, None)
     attempt = Attempt(
         job_id=job.id, number=1, runner_url="r", orchestrator_url=None, allocation_id=allocation,
-        sessions=(SignedSession(manifest_id="m-run"),) if paid else (), payment_sent=paid,
+        sessions=(signed_once("m-run"),) if paid else (), payment_sent=paid,
         outcome="in_flight", status_code=None, started_at=now, ended_at=None,
     )  # fmt: skip
     await store.start_attempt(attempt)
@@ -442,7 +429,7 @@ async def test_a_sync_during_a_job_never_leaves_a_paid_job_reading_as_none(
     await engine.costs.sync_once()
     clock.advance(5)
     paid = attempt.model_copy(
-        update={"sessions": (SignedSession(manifest_id="m-1"),), "payment_sent": True,
+        update={"sessions": (signed_once("m-1"),), "payment_sent": True,
                 "outcome": "succeeded", "status_code": 200, "ended_at": clock.now()}
     )  # fmt: skip
     await store.finish_attempt(paid)
@@ -577,12 +564,12 @@ async def ends_and_projects(
 ) -> None:
     clock.advance(5)
     paid = attempt.model_copy(
-        update={"sessions": (SignedSession(manifest_id="m-1"),), "payment_sent": True,
+        update={"sessions": (signed_once("m-1"),), "payment_sent": True,
                 "outcome": "succeeded", "status_code": 200, "ended_at": clock.now()}
     )  # fmt: skip
     await store.finish_attempt(paid)
     await store.finish_job(job.id, "succeeded", None, None, clock.now())
-    await engine.costs.sync_once()  # matches the waiting row to the session and projects the job
+    await engine.costs.sync_once()  # projects the job
 
 
 async def test_a_running_jobs_matched_fee_is_pending_and_reconciliation_balances(
@@ -599,7 +586,7 @@ async def test_a_running_jobs_matched_fee_is_pending_and_reconciliation_balances
     assert streaming is not None
     stream = await streaming.stream(alice, JobRequest(app=APP))
     usage.rows = [row("u1", "sess-s", "0.25", usd="0.25", allocation=actor.allocation_id, manifest="m-s")]
-    await engine.costs.sync_once()  # the fee arrives and matches while the job runs
+    await engine.costs.sync_once()  # the fee arrives while the job runs
     manager.allocations[actor.allocation_id].spent = Decimal("0.25")  # what Batteries reports spent
     window = (stream.job.created_at - timedelta(hours=1), stream.job.created_at + timedelta(hours=1))
     summary = await engine.costs.summary(alice, *window)
@@ -652,20 +639,19 @@ async def test_a_row_on_a_matched_session_counts_before_sync_stores_the_projecti
     stored = await store.get_projection(job.id)
     assert stored is not None and stored.fees.fee_eth == Decimal("0.75") and stored.status == "corrected"
     assert (
-        await store.jobs_for_projection([]) == []
+        await store.jobs_for_projection() == []
     )  # stored again: no longer stale, not re-projected each sync
 
 
-async def test_a_match_counts_before_sync_stores_the_projection(
+async def test_a_charge_counts_before_sync_stores_the_projection(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, store: SqlStore, clock: FixedClock,
-) -> None:  # fmt: skip  # review of #43: the stored projection is pending (fee 0) and the row just matched
+) -> None:  # fmt: skip  # review of #43: the stored projection is pending (fee 0) and the row just stored
     engine, job, allocation = await ended_paid_job(make_engine, admin, store, clock)
     stored = await store.get_projection(job.id)
     assert stored is not None and stored.status == "pending"  # paid, no usage yet
     clock.advance(5)
     arrived = row("u1", "sess-1", "0.5", allocation=allocation, manifest="m-1")
     await store.apply_usage([arrived], SyncCheckpoint(resume_cursor="c1"))
-    await store.match_sessions([arrived])  # matched: no longer unattributed; the projection is not saved yet
     assert (await engine.costs.for_job(alice, job.id)).fees.fee_eth == Decimal("0.5")
     assert booked(await engine.costs.reconcile(admin, "default", "alice")) == Decimal("0.5")
 

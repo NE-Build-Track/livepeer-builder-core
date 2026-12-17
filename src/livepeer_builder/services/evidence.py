@@ -179,6 +179,8 @@ def _with_session(
             "payment_session_id": session.payment_session_id or payment.payment_session_id,
         }
     )
+    if session.payment_session_id is not None:
+        session = session.model_copy(update={"match": "matched"})
     if final:
         session = session.model_copy(
             update={

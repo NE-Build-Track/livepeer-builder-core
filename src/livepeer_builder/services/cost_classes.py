@@ -1,6 +1,7 @@
 """The cost class of each of a job's attempts: a pure function of the job and its usage rows
 (docs/contracts/payments.md#cost-classification). ``services/costs.py`` reads, syncs and reports."""
 
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from decimal import Decimal
 
@@ -18,15 +19,15 @@ from livepeer_builder.contracts import (
     billable_fees,
 )
 
-ENDED: frozenset[str] = frozenset({"succeeded", "failed", "uncertain"})  # store.matching.ENDED
+ENDED: frozenset[str] = frozenset({"succeeded", "failed", "uncertain"})  # store.evidence.ENDED
 
 
 def classify(job: Job, rows: Sequence[UsageRow]) -> JobCost:
     """Pure classification of one job's charges. Only ``applied`` rows count as cost.
 
     A job that has not ended may still pay, so it is ``pending`` and so is each of its attempts, with the
-    fees matched so far: never ``none``, never a final class. A signed session whose usage has not arrived
-    stays ``pending`` too, including the attempt that left the job uncertain.
+    fees so far: never ``none``, never a final class. An attempt with a charge to come (``waits``) stays
+    ``pending`` too, including the one that left the job uncertain.
     """
     applied = [row for row in rows if row.status == "applied"]
     running = job.state not in ENDED
@@ -43,20 +44,50 @@ def classify(job: Job, rows: Sequence[UsageRow]) -> JobCost:
     )
 
 
+def waits(session: SignedSession, charges: int) -> bool:
+    """Whether a payment session has a charge to come, or may have, with this many stored (D88). Until none of
+    an attempt's sessions waits, its cost is ``pending``.
+
+    Each signing the signer ``answered`` is a charge: with fewer stored, one is known to be missing. Each
+    ``unanswered`` one may be: those are waited for until a read of usage that began some minutes after the
+    job ended has not brought them (``settled``). Unknown counts mean at least one answered signing, since
+    there is an id. With no id there is nothing to wait for: the charge, if there is one, cannot be told."""
+    if session.payment_state == "unpaid" or session.settled == "written_off":
+        return False
+    if not session.recorded:  # from before the engine recorded ids and counts
+        if session.payment_session_id is None:
+            return (
+                session.payment_state == "paid" and session.match != "ambiguous"
+            )  # only an operator can tell
+        return charges == 0
+    if session.payment_session_id is None:
+        return False
+    known = 1 if session.answered is None else session.answered
+    if charges < known:
+        return True
+    return session.settled is None and (session.unanswered is None or charges < known + session.unanswered)
+
+
+def _cannot_be_told(session: SignedSession) -> bool:
+    """It may have a charge that nothing ties to the job: the signer's first answer was lost or named no
+    payment session, or the payment is from before the ids and its manifest was not its own."""
+    return (
+        session.payment_session_id is None
+        and session.payment_state != "unpaid"
+        and session.settled != "written_off"
+    )
+
+
 def _attempt_cost(
     job: Job, attempt: Attempt, applied: Sequence[UsageRow], running: bool
 ) -> AttemptCost | None:
-    """One attempt's class and the fees matched to it. ``None`` for an attempt that signed nothing."""
-    # A manifest the signer refused is no charge (D54); a stored ``unknown`` one may be, so it waits.
+    """One attempt's class and its fees. ``None`` for an attempt that signed nothing."""
+    # A session the signer refused is no charge (D54); a stored ``unknown`` one may be.
     sessions = tuple(session for session in attempt.sessions if session.payment_state != "unpaid")
     if not sessions and not attempt.payment_sent:
         return None
-    matched_ids = {
-        session.payment_session_id
-        for session in sessions
-        if session.match == "matched" and session.payment_session_id
-    }
-    mine = [row for row in applied if row.payment_session_id in matched_ids]
+    ids = {session.payment_session_id for session in sessions if session.payment_session_id}
+    mine = [row for row in applied if row.payment_session_id in ids]
     cost_class: CostClass = "pending" if running else _ended_class(job, attempt, sessions, mine)
     return AttemptCost(attempt_number=attempt.number, cost_class=cost_class, fees=fees_of(mine))
 
@@ -64,21 +95,13 @@ def _attempt_cost(
 def _ended_class(
     job: Job, attempt: Attempt, sessions: Sequence[SignedSession], mine: Sequence[UsageRow]
 ) -> CostClass:
-    """The class of an attempt of a job that has ended, from its sessions and the rows matched to it."""
-    arrived = {row.payment_session_id for row in mine}
-    # Unmatched, or matched with no applied row yet: the charge is not in what we can see.
-    # Ambiguous is not waiting: the usage arrived and the join was not unique.
-    waiting = any(
-        session.match == "unmatched"
-        or (session.match == "matched" and session.payment_session_id not in arrived)
-        for session in sessions
-    )
-    if waiting:
+    """The class of an attempt of a job that has ended, from its sessions and their charges."""
+    charges = Counter(row.payment_session_id for row in mine)
+    # Pending wins while a sibling still waits. After that, a session whose charge cannot be told makes the
+    # attempt uncertain: the charge, if there is one, stays unattributed, and a sibling's fee stays here.
+    if any(waits(session, charges[session.payment_session_id]) for session in sessions):
         return "pending"
-    # Pending wins while a sibling is still waiting. Once usage has been seen, an ambiguous
-    # signed session makes the attempt uncertain. Its rows stay unattributed; a sibling's
-    # matched fee stays on the attempt.
-    if any(session.match == "ambiguous" for session in sessions):
+    if any(_cannot_be_told(session) for session in sessions):
         return "uncertain"
     if attempt.outcome == "succeeded":
         if _delivered(job):

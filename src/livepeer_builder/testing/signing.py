@@ -4,7 +4,7 @@ import hashlib
 from collections import Counter
 from collections.abc import Sequence
 
-from livepeer_builder.contracts import PaymentReport
+from livepeer_builder.contracts import PaymentReport, SignedSession
 from livepeer_builder.protocols import OnSigned
 
 
@@ -23,6 +23,14 @@ def paid(*manifest_ids: str, answered: int = 1) -> tuple[PaymentReport, ...]:
         )
         for seq, name in enumerate(manifest_ids)
     )
+
+
+def signed_once(manifest_id: str) -> SignedSession:
+    """How the engine records such a session: signed once, with its charge still to come."""
+    return SignedSession(
+        manifest_id=manifest_id, payment_session_id=payment_session_of(manifest_id), match="matched",
+        answered=1, unanswered=0,
+    )  # fmt: skip
 
 
 class Signer:

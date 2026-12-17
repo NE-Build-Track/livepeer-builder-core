@@ -1,9 +1,9 @@
 """The ended jobs whose cost is still pending (ISS-28, D71 Q4): ``PendingCostReads`` of the packaged store.
 
-A job's cost is pending once it ended while one of its manifests that may have charged (not ``unpaid``)
-waits for usage: ``unmatched``, or ``matched`` to a Batteries session no ``applied`` usage row carries yet.
-The same rule cost classification applies to one job (``services/cost_classes.py``), here as one query
-over every job, so health and reconciliation need no live classification pass.
+A job's cost is pending once it ended while one of its payment sessions has a charge to come, or may have: the
+rule cost classification applies to one job (``services/cost_classes.py``), here as one query over every job
+(``store/charges.py``), so health and reconciliation need no live classification pass. The query starts from
+the jobs whose cost is open, which have an index of their own.
 
 Classification reads a stored projection that still stands for the job instead of computing it again, so
 this does too: a job whose standing projection is not ``pending`` is not pending, whatever its usage rows
@@ -13,11 +13,12 @@ say now. ``LPB_RETENTION_USAGE_DAYS`` deletes rows and keeps their jobs (#231 re
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import FromClause, and_, exists, func, or_, select
+from sqlalchemy import FromClause, and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.matching import ENDED, projection_stands
+from livepeer_builder.store.charges import waiting
+from livepeer_builder.store.evidence import ENDED, projection_stands
 
 
 async def read_pending(
@@ -30,29 +31,16 @@ async def read_pending(
 ) -> tuple[int, list[tuple[UUID, datetime]]]:
     """How many ended jobs' costs are still pending, ended before ``ended_before``, and the oldest of them.
     With ``allocation_id``, only those whose waiting payment session is on an attempt it paid (#115, C9)."""
-    sessions, usage, attempts = t.payment_sessions, t.usage_rows, t.attempts
-    arrived = exists().where(
-        usage.c.payment_session_id == sessions.c.payment_session_id, usage.c.status == "applied"
-    )
+    sessions, attempts = t.payment_sessions, t.attempts
     paid: FromClause = sessions
     if allocation_id is not None:
         on_attempt = and_(
             attempts.c.job_id == sessions.c.job_id, attempts.c.number == sessions.c.attempt_number
         )
         paid = sessions.join(attempts, on_attempt)
-    waiting = (
-        select(sessions.c.job_id)
-        .select_from(paid)
-        .where(
-            sessions.c.payment_state != "unpaid",
-            or_(
-                sessions.c.match_status == "unmatched",
-                and_(sessions.c.match_status == "matched", ~arrived),
-            ),
-        )
-    )
+    still = select(sessions.c.job_id).select_from(paid).where(waiting())
     if allocation_id is not None:
-        waiting = waiting.where(attempts.c.allocation_id == allocation_id)
+        still = still.where(attempts.c.allocation_id == allocation_id)
     settled = exists().where(
         t.cost_projections.c.job_id == t.jobs.c.id,
         projection_stands(),
@@ -61,7 +49,8 @@ async def read_pending(
     scope = [
         t.jobs.c.state.in_(ENDED),
         t.jobs.c.completed_at < ended_before,
-        t.jobs.c.id.in_(waiting.distinct()),
+        t.jobs.c.cost_open,
+        t.jobs.c.id.in_(still.distinct()),
         ~settled,
     ]
     if tenant_id is not None:

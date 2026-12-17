@@ -2,9 +2,10 @@
 the provider's ledger gives, and its books balance. The main guard of cost sync and retention; the readable
 cases are in ``test_replay.py`` and ``test_retention_effects.py``. SQLite and PostgreSQL.
 
-A history is a list of steps: a job with manifests that may collide, a charge, a sync that reads the ledger
-in pages of any size (some rows twice), a sync killed before or after any of its writes, a cursor the
-provider refuses, a refusal by the signer, days passing, a purge.
+A history is a list of steps: a job with the payment sessions it signed and how often, a charge of one of them
+or of none, before its job paid or long after, a sync that reads the ledger in pages of any size (some rows
+twice), a sync killed before or after any of its writes, a cursor the provider refuses, a job's end, minutes
+and days passing, a purge.
 """
 
 import asyncio
@@ -29,28 +30,36 @@ from tests.faults import Death, Killed, watch
 from tests.store.books import ALLOCATION, Books, Ledger
 from tests.store.conftest import make_attempt, make_job
 
-WRITES = ("apply_usage", "match_sessions", "save_projection")
-MANIFESTS = st.sampled_from(["m1", "m1", "m2"])  # few, so that jobs collide on a key
+WRITES = ("apply_usage", "settle_waited", "save_projection")
 ALLOCATIONS = st.sampled_from([ALLOCATION, ALLOCATION, ALLOCATION, "second"])
 
 
 @dataclass(frozen=True)
 class Job:
-    """Attempts, each with the manifests it signed and what the signer said of them."""
+    """Attempts, each with its payment sessions: what the signer said, and how often it did and did not
+    answer (``None``: the engine stopped during the call)."""
 
     state: str
-    attempts: tuple[tuple[tuple[str, str], ...], ...]
+    attempts: tuple[tuple[tuple[str, int | None, int | None], ...], ...]
     allocation: str
 
 
 @dataclass(frozen=True)
 class Charge:
-    manifest: str | None
-    session: str | None
+    """Of the ``session``-th payment session of its allocation, whether a job has paid it yet or not."""
+
+    session: int | None
     eth: str
     usd: str | None
     status: str
     allocation: str
+
+
+@dataclass(frozen=True)
+class LastPaid:
+    """A charge of the payment session that was paid last."""
+
+    eth: str
 
 
 @dataclass(frozen=True)
@@ -60,12 +69,6 @@ class Sync:
     killed_at: int | None = None  # at which of its writes it dies
     written: bool = False  # after that write committed, rather than before it
     from_the_start: bool = False  # the provider refuses the cursor
-
-
-@dataclass(frozen=True)
-class Refusal:
-    """The signer's refusal of one manifest is recorded after a sync has seen the key, at the attempt's own
-    time, and a sync follows. A refusal later in the day is in ``test_retention_window.py``."""
 
 
 @dataclass(frozen=True)
@@ -89,9 +92,19 @@ jobs = st.builds(
     state=st.sampled_from(["succeeded", "succeeded", "failed", "uncertain", "running"]),
     attempts=st.lists(
         st.lists(
-            st.tuples(MANIFESTS, st.sampled_from(["paid", "paid", "unknown", "unpaid"])),
+            st.sampled_from(
+                [
+                    ("paid", 1, 0),
+                    ("paid", 1, 0),
+                    ("paid", 2, 0),
+                    ("paid", 1, 1),
+                    ("paid", None, None),
+                    ("unknown", 0, 1),
+                    ("unknown", None, None),
+                    ("unpaid", 0, 0),
+                ]
+            ),
             max_size=2,
-            unique_by=lambda entry: entry[0],
         ).map(tuple),
         min_size=1,
         max_size=2,
@@ -100,8 +113,7 @@ jobs = st.builds(
 )
 charges = st.builds(
     Charge,
-    manifest=MANIFESTS | st.sampled_from(["nobody", None]),
-    session=st.sampled_from(["a", "a", "a", "b", None]),
+    session=st.none() | st.integers(0, 6),
     eth=st.sampled_from(["1", "0.5", "0.000000000000000001"]),
     usd=st.sampled_from(["1", "0.25", None]),
     status=st.sampled_from(["applied", "applied", "applied", "ignored", "quarantined"]),
@@ -115,24 +127,23 @@ syncs = st.builds(
     written=st.booleans(),
     from_the_start=st.sampled_from([False, False, True]),
 )
-days = st.builds(Days, st.sampled_from([0.4, 2.0, 12.0, 31.0]))
+days = st.builds(Days, st.sampled_from([0.004, 0.4, 2.0, 12.0, 31.0]))
 purges = st.builds(Purge, jobs=st.sampled_from([None, 10]), usage=st.sampled_from([None, 10]))
 
 
 @st.composite
 def paid_jobs(draw: st.DrawFn) -> list[Any]:
-    """A job with one manifest, its charge, which may not be the only one for that manifest, and perhaps a
-    sync: the ordinary case, so that the rest of a history has something to go wrong with."""
-    manifest, state = draw(MANIFESTS), draw(st.sampled_from(["succeeded", "succeeded", "uncertain"]))
-    told: list[Any] = [Job(state, (((manifest, "paid"),),), ALLOCATION)]
-    for session in draw(st.lists(st.sampled_from(["a", "a", "a", "b"]), max_size=2)):
-        told.append(Charge(manifest, session, "1", "1", "applied", ALLOCATION))
+    """A job with one payment session, its charges, and perhaps a sync: the ordinary case, so that the rest of
+    a history has something to go wrong with."""
+    state = draw(st.sampled_from(["succeeded", "succeeded", "uncertain"]))
+    told: list[Any] = [Job(state, ((("paid", 1, 0),),), ALLOCATION)]
+    told += [LastPaid("1") for _ in range(draw(st.integers(0, 2)))]
     return told + draw(st.lists(st.just(Sync(page_size=1)) | syncs, max_size=1))
 
 
 # What takes several steps in a row to reach, so that chance alone would seldom find it.
 chapters = st.one_of(
-    st.lists(st.one_of(jobs, charges, syncs, st.just(Refusal()), st.just(End()), days, purges), min_size=1, max_size=3),
+    st.lists(st.one_of(jobs, charges, syncs, st.just(End()), days, purges), min_size=1, max_size=3),
     paid_jobs(),
     paid_jobs(),
     st.tuples(st.just(Days(31.0)), purges),
@@ -162,7 +173,8 @@ class History:
         self.clock, self.ledger = FixedClock(), Paged(page_size=100)
         self.books = Books(store, self.clock, self.ledger)
         self.store = store
-        self._unknown: list[tuple[UUID, int, str, str, Any]] = []
+        self._paid: dict[str, int] = {}  # how many payment sessions each allocation has had
+        self._charged: dict[str, int] = {}  # the last of them that has a charge
         self._running: list[UUID] = []
 
     async def live(self, step: Any) -> None:
@@ -170,36 +182,52 @@ class History:
             case Job():
                 await self._job(step)
             case Charge():
-                session = step.session and f"{step.allocation}-{step.manifest}-{step.session}"
-                self.ledger.charge(
-                    f"u{len(self.ledger.rows):03}", step.manifest, session, step.eth, self.clock.now(),
+                self._charge(
+                    None if step.session is None else f"{step.allocation}-{step.session}", step.eth,
                     usd=step.usd, status=step.status, allocation=step.allocation,
                 )  # fmt: skip
+            case LastPaid():
+                self._charge(f"{ALLOCATION}-{self._paid[ALLOCATION] - 1}", step.eth)
             case Sync():
                 await self._sync(step)
-            case Refusal():
-                await self._refuse()
             case End() if self._running:
                 await self.store.finish_job(self._running.pop(), "succeeded", None, None, self.clock.now())
             case Days():
                 self.books.days(step.days)
+                if step.days >= 1:  # a charge comes seconds before its id, never days: those are nobody's now
+                    for allocation, charged in self._charged.items():
+                        self._paid[allocation] = max(self._paid.get(allocation, 0), charged + 1)
             case Purge():
                 await self.books.purge(jobs=step.jobs, usage=step.usage)
+
+    def _charge(self, session: str | None, eth: str, **fields: Any) -> None:
+        if session is not None:
+            allocation, number = session.rsplit("-", 1)
+            self._charged[allocation] = max(self._charged.get(allocation, 0), int(number))
+        self.ledger.charge(f"u{len(self.ledger.rows):03}", "m", session, eth, self.clock.now(), **fields)
+
+    def _signed(self, allocation: str, state: str, answered: int | None, unanswered: int | None) -> Any:
+        session = None
+        if state == "paid":
+            number = self._paid.get(allocation, 0)
+            self._paid[allocation] = number + 1
+            session = f"{allocation}-{number}"
+        return SignedSession(
+            manifest_id="m", payment_session_id=session, payment_state=state,  # type: ignore[arg-type]
+            match="matched" if session else "unmatched", answered=answered, unanswered=unanswered,
+        )  # fmt: skip
 
     async def _job(self, step: Job) -> None:
         job = make_job(self.clock, state=step.state)
         await self.store.create_job(job, None)
         for number, entries in enumerate(step.attempts, start=1):
-            sessions = tuple(SignedSession(manifest_id=m, payment_state=state) for m, state in entries)  # type: ignore[arg-type]
-            paid = any(state == "paid" for _, state in entries)
+            sessions = tuple(self._signed(step.allocation, *entry) for entry in entries)
+            paid = any(state == "paid" for state, _, _ in entries)
             attempt = make_attempt(job.id, self.clock, number, allocation_id=step.allocation).model_copy(
                 update={"sessions": sessions, "payment_sent": paid}
             )
             await self.store.start_attempt(attempt)
             await self.store.finish_attempt(attempt)
-            self._unknown += [
-                (job.id, number, m, step.allocation, self.clock.now()) for m, s in entries if s == "unknown"
-            ]
         if step.state == "running":
             self._running.append(job.id)
 
@@ -217,18 +245,6 @@ class History:
         worker = CostSyncWorker(self.ledger, store)
         with contextlib.suppress(Killed):
             await CostService(store, DefaultPolicy(), self.clock, worker).sync_once()
-
-    async def _refuse(self) -> None:
-        if not self._unknown:
-            return
-        job_id, number, manifest, allocation, at = self._unknown.pop()
-        if (self.clock.now() - at).total_seconds() > 0:  # it comes with the attempt, not days after
-            return
-        refused = SignedSession(manifest_id=manifest, payment_state="unpaid")
-        attempt = make_attempt(job_id, self.clock, number, allocation_id=allocation)
-        evidence = attempt.model_copy(update={"sessions": (refused,), "payment_sent": False})
-        await self.store.record_payment_evidence(evidence)
-        await self.books.sync()
 
 
 @contextlib.asynccontextmanager

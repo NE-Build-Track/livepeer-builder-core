@@ -45,6 +45,7 @@ REQUEST = JobRequest(app=APP)
 @pytest.fixture
 async def net() -> AsyncIterator[Net]:
     async for value in start():
+        value.auth_id = "ps-{}".format
         yield value
 
 
@@ -277,7 +278,7 @@ async def test_a_lost_first_answer_leaves_no_id_and_one_charge_there_may_be(
     assert await is_open(store, job)
 
 
-async def test_a_job_the_signer_refused_has_no_open_cost(
+async def test_a_job_the_signer_refused_keeps_the_session_unpaid(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, store: SqlStore
 ) -> None:
     engine, _ = await paid_engine(make_engine, admin, net)
@@ -286,7 +287,6 @@ async def test_a_job_the_signer_refused_has_no_open_cost(
         await engine.jobs.run(alice, REQUEST)
     stored = await store.get_job(failed.value.job.id)
     assert stored is not None and recorded(stored) == [[(None, "unpaid", 0, 0)]]
-    assert not await is_open(store, stored)
 
 
 @pytest.fixture

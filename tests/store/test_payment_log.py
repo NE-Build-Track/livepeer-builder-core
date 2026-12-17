@@ -11,10 +11,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from livepeer_builder.contracts import Attempt, Job, SignedSession, SyncCheckpoint
+from livepeer_builder.services.cost_classes import classify
+from livepeer_builder.services.costs import CostService, CostSyncWorker
+from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.store import SqlStore, create_engine, current_revision, head_revision, upgrade
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import downgrade
-from livepeer_builder.testing import FixedClock
+from livepeer_builder.testing import FakeUsageSource, FixedClock
 from tests.store.conftest import make_attempt, make_job
 from tests.store.test_usage_fee_migration import usage_row
 
@@ -27,7 +30,8 @@ async def sql(database_url: str) -> AsyncIterator[SqlStore]:
 
 
 def paid(session: str | None = "ps-1", **counts: int) -> SignedSession:
-    return SignedSession(manifest_id="m-1", payment_session_id=session, **counts)
+    match = "matched" if session else "unmatched"
+    return SignedSession(manifest_id="m-1", payment_session_id=session, match=match, **counts)  # type: ignore[arg-type]
 
 
 async def running(sql: SqlStore, clock: FixedClock, *sessions: SignedSession) -> tuple[Job, Attempt]:
@@ -63,19 +67,34 @@ async def test_the_end_of_a_job_stores_its_counts_and_marks_its_cost_as_open(
     assert await cost_open(sql.engine, job)
 
 
-async def test_a_job_that_may_have_paid_is_open_and_one_that_did_not_is_not(
+async def test_every_ended_job_s_cost_is_open_until_its_final_cost_is_stored(
     sql: SqlStore, clock: FixedClock
 ) -> None:
-    states = {"unknown": True, "unpaid": False, "paid": True}
-    for state, is_open in states.items():
-        session = SignedSession(manifest_id="m", payment_state=state)  # type: ignore[arg-type]
-        job, attempt = await running(sql, clock, session)
-        await sql.record_payment_evidence(attempt)
-        await sql.finish_job(job.id, "uncertain", None, None, clock.now())  # as a restart ends it
-        assert await cost_open(sql.engine, job) is is_open, state
+    """A free job's too: its cost is ``none``, and that is stored once, like any other."""
+    paid_job, attempt = await running(sql, clock, paid(answered=1, unanswered=0))
     free, _ = await running(sql, clock)
-    await sql.finish_job(free.id, "succeeded", None, None, clock.now())
-    assert not await cost_open(sql.engine, free)
+    costs = CostService(sql, DefaultPolicy(), clock, CostSyncWorker(FakeUsageSource(), sql))
+    assert await sql.jobs_for_projection() == []
+    for job, attempts in ((paid_job, [attempt]), (free, [])):
+        assert await sql.finish_job(job.id, "succeeded", None, None, clock.now(), attempts=attempts)
+        assert await cost_open(sql.engine, job)
+    await costs.sync_once()
+    assert await cost_open(sql.engine, paid_job) and not await cost_open(sql.engine, free)
+    await sql.apply_usage([usage_row("u1", "ps-1", "0.1")], SyncCheckpoint(resume_cursor=None))
+    await costs.sync_once()
+    assert not await cost_open(sql.engine, paid_job)
+
+
+async def test_a_cost_stored_from_older_evidence_does_not_close_it(sql: SqlStore, clock: FixedClock) -> None:
+    job, attempt = await running(sql, clock, paid(answered=1, unanswered=0))
+    await sql.finish_job(job.id, "succeeded", None, None, clock.now(), attempts=[attempt])
+    found = await sql.job_for_projection(job.id)
+    assert found is not None
+    await sql.apply_usage([usage_row("u1", "ps-1", "0.1")], SyncCheckpoint(resume_cursor=None))
+    cost = classify(found[0], [usage_row("u0", "ps-1", "9")]).model_copy(update={"updated_at": clock.now()})
+    assert cost.status == "observed"
+    await sql.save_projection(cost, evidence_version=found[1])
+    assert await cost_open(sql.engine, job) and await sql.jobs_for_projection() == [job.id]
 
 
 async def test_a_job_that_had_ended_is_changed_by_no_second_end(sql: SqlStore, clock: FixedClock) -> None:
@@ -232,6 +251,6 @@ async def test_the_downgrade_drops_what_it_added_and_the_release_before_can_go_o
         )
     assert "cost_open" not in jobs and not {"answered", "unanswered"} & sessions
     assert indexes["lpb_payment_sessions_session"] is False
-    assert await session_rows(engine) == [("unmatched", "ps-1")]
-    await upgrade(engine)
-    assert await stored(sql, job) == (paid(),)
+    assert await session_rows(engine) == [("matched", "ps-1")]
+    await upgrade(engine)  # what a release before it wrote has no counts, and is held to none
+    assert await stored(sql, job) == (paid().model_copy(update={"recorded": False}),)

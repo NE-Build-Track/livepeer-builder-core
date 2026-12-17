@@ -30,7 +30,6 @@ from livepeer_builder.contracts import (
     Session,
     SessionEnding,
     SessionRequest,
-    SignedSession,
 )
 from livepeer_builder.contracts.paging import SESSIONS
 from livepeer_builder.errors import (
@@ -54,6 +53,7 @@ from livepeer_builder.testing.fake_reservations import (
     ScriptedSocket,
     echo,
 )
+from livepeer_builder.testing.signing import signed_once
 
 
 class FakeSessions:
@@ -110,7 +110,7 @@ class FakeSessions:
         runner = runners[0]
         attempt = Attempt(
             job_id=job.id, number=1, runner_url=runner.url, orchestrator_url=runner.orchestrator_url,
-            allocation_id=None, sessions=(SignedSession(manifest_id="manifest-1"),), payment_sent=True,
+            allocation_id=None, sessions=(signed_once("manifest-1"),), payment_sent=True,
             outcome="in_flight", status_code=200, started_at=now, ended_at=None,
         )  # fmt: skip  # in flight while the session is open, as the engine's (Cursor, #225)
         self._jobs.keep(job.model_copy(update={"attempts": (attempt,)}))

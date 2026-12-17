@@ -53,8 +53,7 @@ async def test_cost_sync_sets_aside_rows_the_store_cannot_keep_and_moves_the_cur
         usage_row(clock, "u2"),
     ]
     worker = CostSyncWorker(FakeUsageSource(rows, page_size=4), store)
-    report, new_rows = await worker.sync_once()
-    assert [row.id for row in new_rows] == ["u1", "u2"]
+    report = await worker.sync_once()
     assert (report.pages, report.rows_seen, report.rows_new, report.rows_set_aside) == (2, 6, 2, 4)
     checkpoint = await store.cost_checkpoint()
     assert checkpoint is not None and checkpoint.resume_cursor == "c4"
@@ -68,7 +67,7 @@ async def test_cost_sync_sets_aside_rows_the_store_cannot_keep_and_moves_the_cur
     named = sorted(key for key, _, _, _ in everything if not key.startswith("sha256:"))
     assert named == ["long", "nul", "surrogate"]  # the fourth has no id the table can keep: a digest
     assert await store.count_set_aside_usage() == 4
-    again, _ = await worker.sync_once()  # the last page is read again: nothing is recorded twice
+    again = await worker.sync_once()  # the last page is read again: nothing is recorded twice
     assert (again.rows_new, again.rows_set_aside) == (0, 0)
     assert await store.count_set_aside_usage() == 4
     await store.close()

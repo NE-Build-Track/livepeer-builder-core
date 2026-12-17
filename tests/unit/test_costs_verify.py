@@ -28,7 +28,7 @@ BATTERIES_ITEM = item("u1", manifest_id="m1", payment_session_id="s1", allocatio
 
 async def synced(books: Books) -> None:
     """A delivered job and its charge, and a row that was set aside, as a sync of the provider stored them."""
-    await books.job("m1")
+    await books.job("s1")
     books.ledger.charge("u1", "m1", "s1", "0.5", books.clock.now(), usd="0.25")
     await books.sync()
 
@@ -97,7 +97,7 @@ def rows_of(*row_ids: str) -> list[dict[str, Any]]:
 
 async def synced_on_two_pages(books: Books) -> None:
     """Three rows on two pages of two: the cursor stays at the second page, which the next sync reads again."""
-    await books.job("m1")
+    await books.job("s1")
     for row_id in ("u1", "u2", "u3"):
         books.ledger.charge(row_id, "m1", "s1", "0.5", books.clock.now(), usd="0.25", allocation="alloc")
     await books.sync()

@@ -1,8 +1,8 @@
 """Cost reads on one connection, and the snapshot that keeps several of them consistent.
 
 A cost read makes several queries: projections, the jobs none covers, their usage rows and, for
-reconciliation, the rows no job claims. Cost sync can commit between any two of them (it matches rows
-and stores projections), and a read that mixed states could count a row nowhere (#43 review).
+reconciliation, the rows no job claims. Cost sync can commit between any two of them (it stores rows
+and projections), and a read that mixed states could count a row nowhere (#43 review).
 Sync bumps a job's evidence version in the transaction that changes its evidence, and these reads skip
 a projection computed from an older version, so even a state between two of sync's commits, or after
 a concurrent sync saved an older classification, counts every row once.
@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from livepeer_builder.contracts import Fees, Job, JobCost, UsageRow
 from livepeer_builder.store import purged
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.matching import in_window, jobs_not_covered, projection_current
+from livepeer_builder.store.charges import attributed
+from livepeer_builder.store.evidence import in_window, jobs_not_covered, projection_current
 from livepeer_builder.store.paging import after_job, newest_first
 from livepeer_builder.store.pending_costs import read_pending
 from livepeer_builder.store.rows import chunks, load_jobs, projection, usage_row
@@ -161,7 +162,7 @@ async def unattributed_usage(conn: AsyncConnection, allocation_id: str) -> list[
     query = select(t.usage_rows).where(
         t.usage_rows.c.allocation_id == allocation_id,
         t.usage_rows.c.status == "applied",
-        ~purged.attributed(),
+        ~attributed(),
         ~purged.counted(),
         ~purged.of_purged_job(),
     )

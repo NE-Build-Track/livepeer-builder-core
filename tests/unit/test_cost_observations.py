@@ -15,7 +15,13 @@ import pytest
 
 from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext, AllotRequest, Job, JobRequest, Money
-from livepeer_builder.testing import FakeAllocationManager, FakeUsageSource, FixedClock, ScriptedTransport
+from livepeer_builder.testing import (
+    FakeAllocationManager,
+    FakeUsageSource,
+    FixedClock,
+    ScriptedTransport,
+    payment_session_of,
+)
 from tests.conftest import EngineFactory
 from tests.unit.test_costs import row
 from tests.unit.test_usage_set_aside import batteries, item
@@ -106,7 +112,7 @@ async def test_rows_batteries_marks_duplicate_or_ignored_are_never_counted(
     assert reconciled.unattributed.row_count == 0 and reconciled.balanced is True
 
 
-async def test_a_late_row_for_a_job_retention_purged_stays_unattributed(
+async def test_a_late_row_for_a_job_retention_purged_is_that_purged_job_s(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedTransport,
     usage: FakeUsageSource, manager: FakeAllocationManager, clock: FixedClock,
 ) -> None:  # fmt: skip
@@ -118,7 +124,8 @@ async def test_a_late_row_for_a_job_retention_purged_stays_unattributed(
     assert (await engine.costs.sync_once()).jobs_updated == 0  # no job to attribute it to
     manager.allocations[allocation].spent = Decimal("0.5")
     reconciled = await engine.costs.reconcile(admin, "default", "alice")
-    assert reconciled.unattributed.fee_eth == Decimal("0.5") and reconciled.balanced is True
+    assert reconciled.purged is not None and reconciled.purged.fee_eth == Decimal("0.5")
+    assert reconciled.unattributed.row_count == 0 and reconciled.balanced is True
     assert all(fees.row_count == 0 for fees in reconciled.by_class.values())
     assert [cost.job_id for cost in await engine.costs.recent(alice)] == []
     assert job.id not in {cost.job_id for cost in await engine.costs.recent(admin)}
@@ -133,7 +140,7 @@ async def test_an_applied_row_that_states_no_eth_fee_counts_as_zero_eth(
     page: list[dict[str, object]] = []
     supply = EngineSupply(usage_source=batteries(page))
     engine, job, allocation = await paid_job(make_engine, admin, alice, transport, supply=supply)
-    page.append(item("u-1", manifest_id="m-1", allocation_id=allocation, computed_fee_eth="[error]",
+    page.append(item("u-1", manifest_id="m-1", payment_session_id=payment_session_of("m-1"), allocation_id=allocation, computed_fee_eth="[error]",
                      computed_fee_usd="0.25"))  # fmt: skip
     await engine.costs.sync_once()
     cost = await engine.costs.for_job(alice, job.id)

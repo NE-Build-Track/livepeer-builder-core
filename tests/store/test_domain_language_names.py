@@ -141,10 +141,10 @@ async def stored(engine: AsyncEngine, old_names: bool) -> dict[str, list[dict[st
 
 # What a row written before 0014 reads at the head in a column added since: 0015 makes every existing
 # actor's credential the configured store's (#186 review), and 0016 gives every existing job no claim
-# (ISS-26), and 0027 no open cost (ISS-49).
+# (ISS-26), and 0027 opens the cost of one that has ended (ISS-49).
 ADDED_AT_HEAD: dict[str, dict[str, Any]] = {
     "lpb_actors": {"credential_custody": "secret_store"},
-    "lpb_jobs": {"started_at": None, "claims": 0, "claims_given_back": 0, "cost_open": False},
+    "lpb_jobs": {"started_at": None, "claims": 0, "claims_given_back": 0, "cost_open": True},
 }
 
 

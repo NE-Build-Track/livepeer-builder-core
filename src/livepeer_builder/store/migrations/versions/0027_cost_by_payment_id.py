@@ -1,13 +1,26 @@
-"""Each payment session has its provider's id, its count of signings, and a job says that its cost is open
-(ISS-49).
+"""A job's charges are found by the id of the payment session they belong to (ISS-49, D88).
 
-- ``lpb_payment_sessions.answered`` and ``unanswered``: the session's signings, each of which is a charge or
-  may be one. NULL is unknown: every payment from before this revision, and one whose engine stopped.
-- ``payment_session_id`` is unique: a charge belongs to one attempt. Cost sync never gave one id to two
+``lpb_payment_sessions``:
+
+- ``answered`` and ``unanswered``: the session's signings, each of which is a charge or may be one. NULL is
+  unknown.
+- ``recorded``: false for every payment from before this revision, which has no counts, and no id unless the
+  matching had found it. Such a payment has rules of its own (``services/cost_classes.py``).
+- ``settled``: why no further charge is waited for.
+- ``payment_session_id`` is unique: a charge belongs to one attempt. Matching never gave one id to two
   entries, so no database should hold a pair. If one does, nothing says which of the two is right, and a
   migration that refused would keep the engine from starting: both become ``ambiguous``, which is what
   matching called an id it could not place.
-- ``lpb_jobs.cost_open``, with an index that holds only the jobs that have it.
+
+``lpb_jobs.cost_open``, with an index that holds only the jobs that have it: an ended job whose final cost is
+not stored. Set here for every ended job with no final cost that stands, and the evidence of one whose cost
+is ``pending`` goes up, so that the first sync works it out by the new rules.
+
+``lpb_purged_sessions`` replaces ``lpb_purged_keys``: a purged job's payment sessions, by id. The indexes the
+matching looked a manifest up with go.
+
+The downgrade brings back the columns and tables of 0026. A purged key is brought back with the manifest of
+its cached usage rows; one with none left is not, since nothing is left of it to match.
 
 Revision ID: 0027
 Revises: 0026
@@ -21,6 +34,7 @@ down_revision = "0026"
 branch_labels = None
 depends_on = None
 
+_ID = sa.String(200)
 _SESSION_INDEX = "lpb_payment_sessions_session"
 _ENTRIES = sa.table(
     "lpb_payment_sessions",
@@ -32,8 +46,13 @@ _JOBS = sa.table("lpb_jobs", sa.column("id", sa.String), sa.column("evidence_ver
 
 
 def upgrade() -> None:
-    op.add_column("lpb_payment_sessions", sa.Column("answered", sa.Integer(), nullable=True))
-    op.add_column("lpb_payment_sessions", sa.Column("unanswered", sa.Integer(), nullable=True))
+    entries = "lpb_payment_sessions"
+    op.add_column(entries, sa.Column("answered", sa.Integer(), nullable=True))
+    op.add_column(entries, sa.Column("unanswered", sa.Integer(), nullable=True))
+    # what is there is from before; what is written from now on is recorded
+    op.add_column(entries, sa.Column("recorded", sa.Boolean(), nullable=False, server_default=sa.true()))
+    op.add_column(entries, sa.Column("settled", sa.String(16), nullable=True))
+    op.execute("UPDATE lpb_payment_sessions SET recorded = false")
     op.add_column("lpb_jobs", sa.Column("cost_open", sa.Boolean(), nullable=False, server_default=sa.false()))
     op.create_index(
         "lpb_jobs_cost_open",
@@ -43,8 +62,18 @@ def upgrade() -> None:
         postgresql_where=sa.text("cost_open"),
     )
     _part_shared_ids()
-    op.drop_index(_SESSION_INDEX, table_name="lpb_payment_sessions")
-    op.create_index(_SESSION_INDEX, "lpb_payment_sessions", ["payment_session_id"], unique=True)
+    op.drop_index(_SESSION_INDEX, table_name=entries)
+    op.create_index(_SESSION_INDEX, entries, ["payment_session_id"], unique=True)
+    op.drop_index("lpb_payment_sessions_manifest", table_name=entries)
+    op.drop_index("lpb_usage_rows_key", table_name="lpb_usage_rows")
+
+    op.create_table("lpb_purged_sessions", sa.Column("id", _ID, primary_key=True))
+    op.execute(
+        "INSERT INTO lpb_purged_sessions (id) SELECT DISTINCT payment_session_id FROM lpb_purged_keys "
+        "WHERE payment_session_id IS NOT NULL"
+    )
+    op.drop_table("lpb_purged_keys")
+    _open_costs()
 
 
 def _part_shared_ids() -> None:
@@ -67,10 +96,43 @@ def _part_shared_ids() -> None:
         )
 
 
+def _open_costs() -> None:
+    """The evidence goes up only where a stored cost would stand: one worked out by the old rules, or stored
+    before 0004 with no attempts, which cost sync worked out again."""
+    mine = "FROM lpb_cost_projections AS c WHERE c.job_id = lpb_jobs.id"
+    stale = "(c.status = 'pending' OR (c.status <> 'none' AND json_array_length(c.attempts) = 0))"
+    ended = "state IN ('succeeded', 'failed', 'uncertain')"
+    op.execute(
+        "UPDATE lpb_jobs SET evidence_version = evidence_version + 1 "  # noqa: S608
+        f"WHERE {ended} AND EXISTS (SELECT 1 {mine} AND {stale} "
+        "AND c.evidence_version >= lpb_jobs.evidence_version)"
+    )
+    op.execute(
+        f"UPDATE lpb_jobs SET cost_open = true WHERE {ended} AND NOT EXISTS (SELECT 1 {mine} "  # noqa: S608
+        "AND c.updated_at >= lpb_jobs.completed_at AND c.evidence_version >= lpb_jobs.evidence_version)"
+    )
+
+
 def downgrade() -> None:
+    op.create_table(
+        "lpb_purged_keys",
+        sa.Column("allocation_id", _ID, primary_key=True),
+        sa.Column("manifest_id", _ID, primary_key=True),
+        sa.Column("payment_session_id", _ID, nullable=True),
+    )
+    op.create_index("lpb_purged_keys_session", "lpb_purged_keys", ["payment_session_id"])
+    op.execute(
+        "INSERT INTO lpb_purged_keys (allocation_id, manifest_id, payment_session_id) "
+        "SELECT allocation_id, manifest_id, MIN(payment_session_id) FROM lpb_usage_rows "
+        "WHERE allocation_id IS NOT NULL AND manifest_id IS NOT NULL "
+        "AND payment_session_id IN (SELECT id FROM lpb_purged_sessions) GROUP BY allocation_id, manifest_id"
+    )
+    op.drop_table("lpb_purged_sessions")
+    op.create_index("lpb_usage_rows_key", "lpb_usage_rows", ["allocation_id", "manifest_id"])
+    op.create_index("lpb_payment_sessions_manifest", "lpb_payment_sessions", ["manifest_id"])
     op.drop_index(_SESSION_INDEX, table_name="lpb_payment_sessions")
     op.create_index(_SESSION_INDEX, "lpb_payment_sessions", ["payment_session_id"])
     op.drop_index("lpb_jobs_cost_open", table_name="lpb_jobs")
     op.drop_column("lpb_jobs", "cost_open")
-    op.drop_column("lpb_payment_sessions", "unanswered")
-    op.drop_column("lpb_payment_sessions", "answered")
+    for name in ("settled", "recorded", "unanswered", "answered"):
+        op.drop_column("lpb_payment_sessions", name)

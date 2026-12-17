@@ -26,19 +26,13 @@ from livepeer_builder.contracts import (
 from livepeer_builder.contracts.costs import storable_content
 from livepeer_builder.store import actors, cost_reads
 from livepeer_builder.store import schema as t
+from livepeer_builder.store.charges import settle_waited
 from livepeer_builder.store.event_log import SqlEvents
+from livepeer_builder.store.evidence import bump_evidence_on_new_rows, costs_to_work_out, lock_books
 from livepeer_builder.store.job_queue import SqlJobQueue
 from livepeer_builder.store.jobs import SqlJobs
 from livepeer_builder.store.keys import SqlKeys
 from livepeer_builder.store.maintenance import SqlMaintenance
-from livepeer_builder.store.matching import (
-    bump_evidence,
-    bump_evidence_on_new_rows,
-    jobs_needing_projection,
-    lock_books,
-    match_payment_sessions,
-    unsettle_matches,
-)
 from livepeer_builder.store.migrate import upgrade
 from livepeer_builder.store.operations import SqlOperations
 from livepeer_builder.store.pending_costs import SqlPendingCosts
@@ -142,15 +136,14 @@ class SqlStore(
     async def apply_usage(self, rows: Sequence[UsageRow], checkpoint: SyncCheckpoint) -> list[UsageRow]:
         """Insert rows not seen before and move the cursor, in one transaction. Returns the new rows.
 
-        A new row on an already matched session bumps that job's evidence version in the same transaction,
-        and one of another session on a matched key has the key matched again.
+        A new row on a job's payment session bumps that job's evidence version in the same transaction.
         A row id seen before keeps its stored copy; delivered again with another fee, it is logged (D61).
         Two syncs may write one page at once (the loop and an admin's): each row is new to one of them."""
         new: list[UsageRow] = []
         synced_at = datetime.now(UTC)
         fees = (t.usage_rows.c.id, t.usage_rows.c.computed_fee_eth, t.usage_rows.c.computed_fee_usd)
         async with self.engine.begin() as conn:
-            await lock_books(conn)  # it may unsettle a match: no purge or match commits meanwhile
+            await lock_books(conn)  # no purge commits meanwhile
             stored: dict[str, tuple[str | None, str | None]] = {}
             for chunk in chunks([row.id for row in rows]):
                 found = await conn.execute(select(*fees).where(t.usage_rows.c.id.in_(chunk)))
@@ -164,7 +157,6 @@ class SqlStore(
                 if (await conn.execute(insert_once(conn, t.usage_rows).values(values))).rowcount:
                     new.append(row)  # not new when another sync stored it since this one looked
             await bump_evidence_on_new_rows(conn, new)
-            await unsettle_matches(conn, new)
             cursor = {"resume_cursor": checkpoint.resume_cursor, "filters": checkpoint.filters}
             moved = await conn.execute(update(t.cost_cursor).where(t.cost_cursor.c.id == 1).values(cursor))
             if moved.rowcount == 0:  # the first sync; of two at once, one cursor is kept
@@ -196,25 +188,22 @@ class SqlStore(
         async with self.engine.connect() as conn:
             return int((await conn.execute(select(func.count()).select_from(t.usage_set_aside))).scalar_one())
 
-    async def match_sessions(self, rows: Sequence[UsageRow], *, now: datetime | None = None) -> set[UUID]:
-        """Resolve session-log entries on (allocation, manifest). Returns jobs to recompute, and bumps their
-        evidence versions in the same transaction."""
+    async def settle_waited(self, read_began: datetime) -> int:
+        """After a successful read of usage that began then: stop waiting for the charges that may never have
+        been made, of jobs that ended long enough before (``store/charges.py``). How many jobs it changed."""
         async with self.engine.begin() as conn:
-            await lock_books(conn)  # before the first read: no purge commits between a read and its match
-            changed = await match_payment_sessions(conn, rows, now)
-            await bump_evidence(conn, (str(job_id) for job_id in changed))
-            return changed
+            await lock_books(conn)  # of two syncs at once, and of a purge, one at a time
+            return len(await settle_waited(conn, read_began))
 
-    async def jobs_for_projection(self, job_ids: Sequence[UUID]) -> list[Job]:
-        selected = (
+    async def jobs_for_projection(self) -> list[UUID]:
+        query = (
             select(t.jobs.c.id)
             .outerjoin(t.cost_projections, t.cost_projections.c.job_id == t.jobs.c.id)
-            .where(jobs_needing_projection([str(job_id) for job_id in job_ids]))
-            .distinct()
+            .where(costs_to_work_out())
+            .order_by(t.jobs.c.completed_at, t.jobs.c.id)
         )
-        query = select(t.jobs).where(t.jobs.c.id.in_(selected)).order_by(t.jobs.c.created_at)
         async with self.engine.connect() as conn:
-            return await load_jobs(conn, list((await conn.execute(query)).mappings()))
+            return [UUID(job_id) for job_id in (await conn.execute(query)).scalars()]
 
     async def job_for_projection(self, job_id: UUID) -> tuple[Job, int] | None:
         """The job and its evidence version, read first: evidence changed after this read bumps it again,

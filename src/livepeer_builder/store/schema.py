@@ -28,6 +28,7 @@ from sqlalchemy import (
     Text,
     false,
     text,
+    true,
 )
 from sqlalchemy.types import TypeDecorator
 
@@ -96,7 +97,7 @@ jobs = Table(
     Column("claims", Integer, nullable=False, server_default=text("0")),
     # How many of those claims were given back by a job that only had to wait: not counted toward the three
     Column("claims_given_back", Integer, nullable=False, server_default=text("0")),
-    # 0027 (ISS-49): the job has ended, it paid or may have, and its cost is not final yet
+    # 0027 (ISS-49): the job has ended and its final cost is not stored yet
     Column("cost_open", Boolean, nullable=False, server_default=false()),
 )
 Index(  # the job holding a reference is the one not superseded; superseded ones keep theirs for history
@@ -150,11 +151,14 @@ payment_sessions = Table(
     # 0027 (ISS-49): the session's signings, each of which is a charge, or may be one. NULL is unknown.
     Column("answered", Integer, nullable=True),
     Column("unanswered", Integer, nullable=True),
+    # 0027: false for a payment from before the engine recorded ids and counts, which has rules of its own
+    Column("recorded", Boolean, nullable=False, server_default=true()),
+    # 0027: why no further charge is waited for: "waited" or "written_off". NULL: what is stored decides
+    Column("settled", String(16), nullable=True),
     ForeignKeyConstraint(
         ["job_id", "attempt_number"], ["lpb_attempts.job_id", "lpb_attempts.number"], ondelete="CASCADE"
     ),
 )
-Index("lpb_payment_sessions_manifest", payment_sessions.c.manifest_id)
 Index("lpb_payment_sessions_session", payment_sessions.c.payment_session_id, unique=True)  # unique: 0027
 
 # -- 0002: payments and cost projections --------------------------------------------------------------
@@ -216,7 +220,6 @@ usage_rows = Table(
 )
 Index("lpb_usage_rows_allocation", usage_rows.c.allocation_id)
 Index("lpb_usage_rows_session", usage_rows.c.payment_session_id)
-Index("lpb_usage_rows_key", usage_rows.c.allocation_id, usage_rows.c.manifest_id)  # 0023: _match_key
 
 cost_cursor = Table(
     "lpb_cost_cursor",
@@ -387,16 +390,8 @@ purged_fees = Table(
 )
 # The provider's id of each deleted usage row: one that is cached again is in the total already.
 purged_usage = Table("lpb_purged_usage", metadata, Column("id", String(ID), primary_key=True))
-# Each key that lost a ledger row or a log entry: what is left of it can no longer be told apart, so it is
-# never matched again. ``payment_session_id`` is the provider's session of a purged job's matched entry: its
-# rows, still cached or still to come, are that job's fees.
-purged_keys = Table(
-    "lpb_purged_keys",
-    metadata,
-    Column("allocation_id", String(ID), primary_key=True),
-    Column("manifest_id", String(ID), primary_key=True),
-    Column("payment_session_id", String(ID), nullable=True),
-)
-Index("lpb_purged_keys_session", purged_keys.c.payment_session_id)
+# The payment sessions of purged jobs (0027; since 0025 under their manifests): their charges, still cached or
+# still to come, are those jobs' fees.
+purged_sessions = Table("lpb_purged_sessions", metadata, Column("id", String(ID), primary_key=True))
 
 VERSION_TABLE = "lpb_alembic_version"

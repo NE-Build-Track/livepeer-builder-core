@@ -252,9 +252,10 @@ async def test_the_payment_intent_migration_keeps_every_old_session_paid(
     await store.close()
 
 
-async def test_a_crash_while_signing_leaves_the_cost_pending(database_url: str, clock: FixedClock) -> None:
+async def test_a_crash_while_signing_leaves_the_cost_uncertain(database_url: str, clock: FixedClock) -> None:
     """What the database holds when the engine dies during ``get_payment``: the intent, written first.
-    After a real restart the job is ``uncertain`` and its cost ``pending``, never ``none`` at 0 (#61)."""
+    After a real restart the job is ``uncertain`` and so is its cost, never ``none`` (#61): with no id, no charge can be told
+    to be the job's (D88)."""
     store = await SqlStore.connect(database_url)
     job = make_job(clock, state="running")
     attempt = make_attempt(job.id, clock, allocation_id="alloc").model_copy(
@@ -282,7 +283,8 @@ async def test_a_crash_while_signing_leaves_the_cost_pending(database_url: str, 
         assert [s.payment_state for s in recovered.attempts[0].sessions] == ["unknown"]
         assert not recovered.attempts[0].payment_sent
         cost = await engine.costs.refresh_projection(job.id)
-        assert cost is not None and cost.status == "pending"
+        assert cost is not None and cost.status == "observed"
+        assert [a.cost_class for a in cost.attempts] == ["uncertain"]
     finally:
         await engine.stop()
 

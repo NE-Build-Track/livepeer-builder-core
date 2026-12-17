@@ -34,6 +34,7 @@ from livepeer_builder.errors import (
     ProviderError,
 )
 from livepeer_builder.services.ledger import definite_refusal
+from livepeer_builder.testing import payment_session_of
 from tests.unit.livepeer_net import Net, Reply, start
 from tests.unit.paying_ports import FIXED_APP, LIVE_APP, open_paying_ports
 from tests.unit.payment_ports import SIDES, Ports, Side, open_ports, usd
@@ -68,7 +69,7 @@ def row(number: int, allocation_id: str) -> UsageRow:
         status="applied",
         manifest_id=f"manifest-{number}",
         allocation_id=allocation_id,
-        payment_session_id=f"session-{number}",
+        payment_session_id=payment_session_of(f"manifest-{number}"),
         request_id=None,
         pipeline="live-video",
         computed_fee_eth=None,
@@ -496,10 +497,23 @@ def batteries_key(ports: Ports, allocation_id: str) -> str:
     return secret
 
 
-async def cost_of(ports: Ports, job_id: UUID, allocation_id: str, manifest_id: str, fee: str) -> JobCost:
-    """The job's cost once the provider's usage row for its payment has been synced through the port."""
+async def cost_of(
+    ports: Ports, job_id: UUID, allocation_id: str, manifest_id: str, fee: str, signings: int = 1
+) -> JobCost:
+    """The job's cost once the provider's usage rows for its payment, one for each signing, have been synced
+    through the port. The first carries the fee."""
+    for _ in range(signings - 1):
+        free = row(len(ports.provider_usage.rows) + 1, allocation_id)
+        session = payment_session_of(manifest_id)
+        ports.provider_usage.rows.append(
+            free.model_copy(update={"payment_session_id": session, "computed_fee_usd": Decimal(0)})
+        )
     usage_row = row(len(ports.provider_usage.rows) + 1, allocation_id).model_copy(
-        update={"manifest_id": manifest_id, "computed_fee_usd": Decimal(fee)}
+        update={
+            "manifest_id": manifest_id,
+            "payment_session_id": payment_session_of(manifest_id),
+            "computed_fee_usd": Decimal(fee),
+        }
     )
     ports.provider_usage.rows.append(usage_row)
     ports.provider_usage.grant_of[allocation_id] = ports.tenant_id
@@ -540,7 +554,12 @@ async def test_a_fixed_job_and_a_live_job_are_paid_through_each_set_of_adapters(
     assert net.log.count("sign m-2") >= 3  # the opening payment, then the cycles
     assert all(call["type"] == "live" for call in net.signer_requests[1:])
     assert {headers.get("Authorization") for headers in net.signer_headers} == {signs_with}
+    [paid] = live.job.attempts[0].sessions
+    assert paid.answered is not None and paid.unanswered is not None and paid.answered >= 2
     cost = await cost_of(ports, live.job.id, allocation_id, "m-2", "0.5")
+    assert cost.status == "pending"  # one charge of several: the rest are known to be missing
+    rest = paid.answered + paid.unanswered - 1
+    cost = await cost_of(ports, live.job.id, allocation_id, "m-2", "0", rest)
     assert cost.status == "observed" and cost.billable.fee_usd == Decimal("0.5")
 
     # what the clearinghouse's listener saw of all that (remote): the tenant's routes, each with the tenant

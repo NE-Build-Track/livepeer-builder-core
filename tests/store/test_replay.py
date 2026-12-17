@@ -22,7 +22,6 @@ from sqlalchemy.exc import DBAPIError
 from livepeer_builder.contracts import (
     CostVerification,
     SetAsideUsage,
-    SignedSession,
     SyncCheckpoint,
     UsagePage,
 )
@@ -31,7 +30,7 @@ from livepeer_builder.runtime.cost_verification import verify_books
 from livepeer_builder.store import SqlStore, create_engine, upgrade
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.replay import open_read_only
-from livepeer_builder.testing import FixedClock
+from livepeer_builder.testing import FixedClock, payment_session_of
 from tests.store.books import ALLOCATION, Books, open_books
 from tests.store.conftest import make_attempt, make_job
 
@@ -57,7 +56,7 @@ async def everything(books: Books) -> dict[str, Any]:
 
 
 async def test_one_delivered_job_rebuilds_to_what_the_engine_stored(books: Books) -> None:
-    job = await books.job("m1")
+    job = await books.job("s1")
     books.ledger.charge("u1", "m1", "s1", "0.5", books.clock.now())
     await books.sync()
     report = await verified(books)
@@ -67,54 +66,64 @@ async def test_one_delivered_job_rebuilds_to_what_the_engine_stored(books: Books
 
 
 async def several_kinds_of_job(books: Books) -> None:
-    """Failed over, ambiguous by two sessions and by two entries, refused, confirmed by usage, waiting,
-    left uncertain, free, running, charged with no job, and a row that is no charge."""
+    """Failed over, two sessions under one manifest, refused, with a lost first answer, waiting, waiting for a
+    charge that may never have been made, waited for long enough, written off, from before the ids, left
+    uncertain by a crash, free, running, charged with no job, and a row that is no charge."""
     now, ledger = books.clock.now, books.ledger
+    await books.job("waited", answered=1, unanswered=1)
+    ledger.charge("waited", "m", "waited", "1", now())
+    await books.job("crashed", state="uncertain", answered=None, unanswered=None)
+    ledger.charge("crashed", "m", "crashed", "1", now())
+    books.clock.advance(301)
     failed_over = make_job(books.clock)
     await books.store.create_job(failed_over, None)
     for number, outcome in ((1, "refused"), (2, "succeeded")):
         attempt = make_attempt(failed_over.id, books.clock, number, (f"fo{number}",), ALLOCATION)
         await books.store.start_attempt(attempt)
         await books.store.finish_attempt(attempt.model_copy(update={"outcome": outcome}))
-        ledger.charge(f"fo{number}", f"fo{number}", f"s-fo{number}", "1", now())
-    await books.job("two-sessions")
-    ledger.charge("ts1", "two-sessions", "s-ts1", "2", now())
-    ledger.charge("ts2", "two-sessions", "s-ts2", "3", now())
-    await books.job("two-entries")
-    await books.job("two-entries")
-    ledger.charge("te", "two-entries", "s-te", "4", now())
+        ledger.charge(f"fo{number}", f"fo{number}", payment_session_of(f"fo{number}"), "1", now())
+    await books.job("ts1", "ts2")
+    ledger.charge("ts1", "m", "ts1", "2", now())
+    ledger.charge("ts2", "m", "ts2", "3", now())
     await books.job("refused", payment="unpaid", state="failed")
-    ledger.charge("refused", "refused", "s-refused", "5", now())
-    await books.job("confirmed", payment="unknown", state="uncertain")
-    ledger.charge("confirmed", "confirmed", "s-confirmed", "6", now())
+    await books.job("lost", payment="unknown", state="uncertain")
+    ledger.charge("lost", "m", "lost", "6", now())
     await books.job("waiting")
+    await books.job("may-come", answered=1, unanswered=1)
+    ledger.charge("may-come", "m", "may-come", "1", now())
+    await books.job("written-off", answered=2, settled="written_off")
+    ledger.charge("written-off", "m", "written-off", "1", now())
+    await books.job("before-ids", answered=None, unanswered=None, recorded=False)
+    ledger.charge("before-ids", "m", "before-ids", "1", now())
     await books.job()  # free
     running = make_job(books.clock, state="running")
     await books.store.create_job(running, None)
     open_attempt = make_attempt(running.id, books.clock, 1, ("running",), ALLOCATION)
     await books.store.start_attempt(open_attempt)
     await books.store.record_payment_evidence(open_attempt)
-    ledger.charge("running", "running", "s-running", "7", now())
+    ledger.charge("running", "running", payment_session_of("running"), "7", now())
     ledger.charge("forged", "nobody", "s-nobody", "8", now(), usd=None)
-    ledger.charge("ignored", "two-sessions", "s-ts1", "9", now(), status="ignored")
+    ledger.charge("ignored", "m", "ts1", "9", now(), status="ignored")
 
 
 async def test_every_kind_of_job_rebuilds_to_what_the_engine_stored(books: Books) -> None:
     await several_kinds_of_job(books)
     await books.sync()
-    books.ledger.charge("late", "fo2", "s-fo2", "0.1", books.clock.now())  # fo2's cost is corrected
+    books.ledger.charge(
+        "late", "fo2", payment_session_of("fo2"), "0.1", books.clock.now()
+    )  # fo2's cost is corrected
     await books.sync()
     async with books.store.engine.connect() as conn:
         assert "corrected" in (await conn.execute(select(t.cost_projections.c.status))).scalars().all()
     report = await verified(books)
     assert report.differences == ()  # the label is history's, and is not compared
-    assert (report.ok, report.jobs, report.usage_rows) == (True, 8, 11)
+    assert (report.ok, report.jobs, report.usage_rows) == (True, 11, 14)
 
 
 async def test_the_check_writes_nothing_to_the_live_database(books: Books) -> None:
     await several_kinds_of_job(books)
     await books.sync()
-    books.ledger.charge("newer", "waiting", "s-waiting", "1", books.clock.now())
+    books.ledger.charge("newer", "m", "waiting", "1", books.clock.now())
     before = await everything(books)
     await verified(books)
     assert await everything(books) == before
@@ -129,8 +138,8 @@ async def test_the_live_database_is_opened_so_that_a_write_fails(books: Books) -
 
 async def test_rows_the_engine_has_not_synced_yet_are_no_difference(books: Books) -> None:
     """The provider is always ahead of the last sync. Those rows are given to both sides, and counted."""
-    await books.job("m1")
-    await books.job("m2")
+    await books.job("s1")
+    await books.job("s2")
     books.ledger.charge("u1", "m1", "s1", "1", books.clock.now())
     await books.sync()
     books.ledger.charge("u2", "m2", "s2", "1", books.clock.now())
@@ -141,35 +150,18 @@ async def test_rows_the_engine_has_not_synced_yet_are_no_difference(books: Books
 
 async def test_a_sync_that_died_between_its_commits_is_no_difference(books: Books) -> None:
     """The next sync finishes it, and so does the check, in its copy."""
-    await books.job("m1")
+    await books.job("s1")
     row = books.ledger.charge("u1", "m1", "s1", "1", books.clock.now())
     await books.store.apply_usage([row], SyncCheckpoint(resume_cursor=None))
     assert (await verified(books)).ok
-    await books.store.match_sessions([row], now=books.clock.now())
-    assert (await verified(books)).ok
-
-
-async def test_a_second_session_is_seen_though_the_sync_that_stored_it_died(books: Books) -> None:
-    """Found by ``test_replay_properties.py``. The key was matched with the one session it had. The row of a
-    second one was stored and the sync died before it matched anything. The row is not new to the next
-    sync, which looked only at keys of new rows and of entries still waiting, so the fee of a session
-    nobody could tell apart stayed on the job for good."""
-    job = await books.job("m1")
-    books.ledger.charge("u1", "m1", "s1", "1", books.clock.now())
-    await books.sync()
-    assert await books.match(job) == [("matched", "s1")]
-    second = books.ledger.charge("u2", "m1", "s2", "1", books.clock.now())
-    await books.store.apply_usage([second], SyncCheckpoint(resume_cursor=None))
-    assert (await books.reconcile()).balanced is True  # between the two commits as well
-    await books.sync()
-    assert await books.match(job) == [("ambiguous", None)]
+    assert await books.store.settle_waited(books.clock.now()) == 0
     assert (await verified(books)).ok
 
 
 async def test_a_database_that_never_synced_is_no_difference(books: Books) -> None:
     await several_kinds_of_job(books)
     report = await verified(books)
-    assert (report.ok, report.rows_not_synced) == (True, 10)
+    assert (report.ok, report.rows_not_synced) == (True, 13)
 
 
 async def test_purged_books_rebuild_too(books: Books) -> None:
@@ -178,8 +170,8 @@ async def test_purged_books_rebuild_too(books: Books) -> None:
     await several_kinds_of_job(books)
     await books.sync()
     books.days(40)
-    later = await books.job("two-entries")  # a key whose jobs are about to be purged
-    books.ledger.charge("later", "two-entries", "s-later", "1", books.clock.now())
+    later = await books.job("later")
+    books.ledger.charge("later", "m", "later", "1", books.clock.now())
     await books.sync()
     await books.purge(jobs=30)
     assert (await verified(books)).differences == ()
@@ -187,14 +179,27 @@ async def test_purged_books_rebuild_too(books: Books) -> None:
     assert (await verified(books)).differences == ()
     await books.sync()
     assert (await verified(books)).differences == ()
-    assert await books.match(later) == [("ambiguous", None)]
+    assert await books.fee(later) == 1
+
+
+async def test_the_decisions_on_a_payment_are_records_and_not_worked_out_again(books: Books) -> None:
+    """A rebuild has no way to know that a charge was waited for, or what an operator said."""
+    waited = await books.job("s1", answered=1, unanswered=1)
+    books.ledger.charge("u1", "m", "s1", "1", books.clock.now())
+    await books.sync()
+    books.clock.advance(300)
+    assert (await verified(books)).ok  # the check itself decides nothing it would then call a difference
+    await books.sync()
+    cost = await books.store.get_projection(waited)
+    assert cost is not None and cost.status == "observed"
+    assert (await verified(books)).ok
 
 
 # -- what it finds -----------------------------------------------------------------------------------------
 
 
 async def one_job(books: Books) -> str:
-    job = await books.job("m1")
+    job = await books.job("s1")
     books.ledger.charge("u1", "m1", "s1", "1", books.clock.now())
     books.ledger.charge("u2", "m1", "s1", "2", books.clock.now())
     books.ledger.charge("u3", "m1", "s1", "3", books.clock.now())
@@ -220,25 +225,6 @@ async def test_a_stored_cost_that_is_wrong_is_found(books: Books) -> None:
     assert (found.kind, found.id) == ("job_cost", job)
     assert found.stored is not None and found.stored["fees"]["fee_eth"] == "9"
     assert found.rebuilt is not None and found.rebuilt["fees"]["fee_eth"] == "6"
-
-
-async def test_a_match_an_earlier_release_s_purge_made_is_found(books: Books) -> None:
-    """R1's damage: the key has two sessions in the ledger, and the cache was left one."""
-    job = await books.job("m1")
-    books.ledger.charge("u1", "m1", "s1", "1", books.clock.now())
-    books.ledger.charge("u2", "m1", "s2", "2", books.clock.now())
-    books.ledger.charge("u3", "m1", "s2", "2", books.clock.now())
-    await books.sync()
-    await change(books, delete(t.usage_rows).where(t.usage_rows.c.id == "u1"))
-    await change(books, update(t.payment_sessions).values(match_status="matched", payment_session_id="s2"))
-    await change(books, update(t.jobs).values(evidence_version=t.jobs.c.evidence_version + 1))
-    await books.costs.refresh_projection(job)
-    report = await verified(books)
-    assert sorted(found.kind for found in report.differences) == ["allocation", "job_cost", "match"]
-    match = next(found for found in report.differences if found.kind == "match")
-    assert match.id == f"{job}/1/m1"
-    assert match.stored == {"match": "matched", "payment_session_id": "s2"}
-    assert match.rebuilt == {"match": "ambiguous", "payment_session_id": None}
 
 
 async def test_a_row_the_sync_skipped_is_found_by_what_it_cost(books: Books) -> None:
@@ -388,40 +374,6 @@ async def test_a_row_set_aside_once_and_readable_now_is_found(books: Books) -> N
     books.ledger.charge("u0", "m1", "s1", "5", books.clock.now())
     books.ledger.rows.insert(0, books.ledger.rows.pop())
     assert [found.kind for found in (await verified(books)).differences] == ["job_cost"]
-
-
-async def test_a_refusal_recorded_on_an_ambiguous_entry_is_no_difference(books: Books) -> None:
-    """The refused entry keeps the word ``ambiguous`` it had. It takes no part in any cost."""
-    refused = await books.job("m1", payment="unknown")
-    await books.job("m1")
-    books.ledger.charge("u1", "m1", "s1", "1", books.clock.now())
-    await books.sync()
-    unpaid = make_attempt(refused, books.clock, allocation_id=ALLOCATION).model_copy(
-        update={"payment_sent": False, "sessions": (SignedSession(manifest_id="m1", payment_state="unpaid"),)}
-    )
-    await books.store.record_payment_evidence(unpaid)
-    assert (await verified(books)).ok  # and with the next sync not run yet
-    await books.sync()
-    assert (await verified(books)).ok
-
-
-async def test_a_refusal_no_sync_read_for_a_day_is_reported(books: Books) -> None:
-    """A known limit of the day an ambiguous key has (D79, R1): the other entry stays ambiguous for good, and a
-    rebuild, which sees the refusal first, matches it."""
-    refused = await books.job("m1", payment="unknown")
-    other = await books.job("m1")
-    books.ledger.charge("u1", "m1", "s1", "1", books.clock.now())
-    await books.sync()
-    unpaid = make_attempt(refused, books.clock, allocation_id=ALLOCATION).model_copy(
-        update={"payment_sent": False, "sessions": (SignedSession(manifest_id="m1", payment_state="unpaid"),)}
-    )
-    await books.store.record_payment_evidence(unpaid)
-    books.days(1.5)
-    await books.sync()
-    assert await books.match(other) == [("ambiguous", None)]
-    kinds = sorted(found.kind for found in (await verified(books)).differences)
-    assert kinds == ["allocation", "job_cost", "match"]
-    assert (await books.reconcile()).balanced is True  # the fee is unattributed, and not lost
 
 
 # -- when it cannot say ------------------------------------------------------------------------------------

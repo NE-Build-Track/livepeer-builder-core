@@ -190,3 +190,33 @@ async def test_a_charge_whose_page_was_stored_before_the_read_failed_is_not_lost
     books.ledger.page = page  # type: ignore[method-assign]
     await books.sync()
     assert (await status(books, job), await books.fee(job)) == ("corrected", 3)
+
+
+async def test_a_charge_stored_while_its_job_s_cost_is_worked_out_is_not_missed(
+    books: Books, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The charge is read before the payment has its id. While its page is being stored the job ends and its
+    cost is worked out, without the row: ``pending``, from evidence that looks current. Nothing would change
+    it afterwards, since the row is new to no later sync, so the store looks for its job again once the row
+    is committed (#316 review)."""
+    from livepeer_builder.store import sql as sql_module
+
+    books.ledger.charge("u1", "m", "s1", "1", books.clock.now())
+    looked = sql_module.bump_evidence_on_new_rows
+    jobs: list[UUID] = []
+
+    async def then_the_job_ends(conn: Any, rows: Any, told: Any = ()) -> set[str]:
+        found_then = await looked(conn, rows, told)  # the first look finds no job: the id is not there yet
+        if not jobs:
+            jobs.append(await books.job("s1"))  # the payment gets its id, and the job ends
+            # another connection works its cost out now; this transaction's row is not committed yet
+            found = await books.store.job_for_projection(jobs[0])
+            assert found is not None
+            await books.costs._refresh_projection(*found)
+        return found_then
+
+    monkeypatch.setattr(sql_module, "bump_evidence_on_new_rows", then_the_job_ends)
+    if books.store.engine.dialect.name == "sqlite":
+        pytest.skip("SQLite has one writer at a time: the job cannot end while a page is being stored")
+    await books.sync()
+    assert (await status(books, jobs[0]), await books.fee(jobs[0])) == ("observed", 1)

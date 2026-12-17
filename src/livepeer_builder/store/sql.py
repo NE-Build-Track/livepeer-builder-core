@@ -140,6 +140,7 @@ class SqlStore(
         A row id seen before keeps its stored copy; delivered again with another fee, it is logged (D61).
         Two syncs may write one page at once (the loop and an admin's): each row is new to one of them."""
         new: list[UsageRow] = []
+        told: set[str] = set()
         synced_at = datetime.now(UTC)
         fees = (t.usage_rows.c.id, t.usage_rows.c.computed_fee_eth, t.usage_rows.c.computed_fee_usd)
         async with self.engine.begin() as conn:
@@ -156,12 +157,24 @@ class SqlStore(
                 values = _usage_values(row) | {"synced_at": synced_at}
                 if (await conn.execute(insert_once(conn, t.usage_rows).values(values))).rowcount:
                     new.append(row)  # not new when another sync stored it since this one looked
-            await bump_evidence_on_new_rows(conn, new)
+            told = await bump_evidence_on_new_rows(conn, new)
             cursor = {"resume_cursor": checkpoint.resume_cursor, "filters": checkpoint.filters}
             moved = await conn.execute(update(t.cost_cursor).where(t.cost_cursor.c.id == 1).values(cursor))
             if moved.rowcount == 0:  # the first sync; of two at once, one cursor is kept
                 await conn.execute(insert_once(conn, t.cost_cursor).values(id=1, **cursor))
+        if new:
+            await self._owners_told(new, told)
         return new
+
+    async def _owners_told(self, rows: Sequence[UsageRow], told: set[str]) -> None:
+        """Once the rows are committed, look for their jobs again. A charge can be stored before its payment
+        has its id (the signer stores its event before it answers), so the look inside the transaction can
+        find no job. If that job then ended and had its cost worked out while the rows were not committed
+        yet, its cost was ``pending`` from evidence that looked current, and nothing would change it: the rows
+        are not new to any later sync. An id that is committed after this look belongs to a job whose cost
+        is worked out later than now, with the rows there to be read (#316 review)."""
+        async with self.engine.begin() as conn:
+            await bump_evidence_on_new_rows(conn, rows, told)
 
     async def set_aside_usage(self, rows: Sequence[SetAsideUsage]) -> list[SetAsideUsage]:
         """Record rows cost sync left out, once per id (#114, C13). Returns the ones not recorded before;

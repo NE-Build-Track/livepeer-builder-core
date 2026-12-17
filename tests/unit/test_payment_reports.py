@@ -31,6 +31,7 @@ from livepeer_builder.testing import (
     ScriptedReservations,
     ScriptedTransport,
     StreamScript,
+    paid,
     payment_session_of,
     runner,
 )
@@ -424,3 +425,26 @@ async def test_a_scripted_reply_names_the_sessions_its_callback_was_told_of() ->
     held = await transport.reserve(somewhere, "k", on_signed)
     assert [*replies[0].payments, *replies[1].payments, *stream.payments, *held.payments] == told
     assert [p.payment_session_id for p in told] == [payment_session_of("manifest-1", n) for n in (1, 2, 3, 4)]
+
+
+async def test_one_error_scripted_for_several_calls_gives_each_its_own_session() -> None:
+    told: list[PaymentReport] = []
+
+    async def on_signed(payment: PaymentReport) -> None:
+        told.append(payment)
+
+    refused = RunnerCallError("refused", "full", payment_sent=True, payments=paid("m"), status_code=503)
+    transport = ScriptedReservations(steps=[refused] * 3, opens=[refused], reservations=[refused])
+    somewhere, raised = runner(), []
+    for call in (
+        *(lambda: transport.call(somewhere, REQUEST, "k", on_signed) for _ in range(3)),
+        lambda: transport.open(somewhere, REQUEST, "k", on_signed),
+        lambda: transport.reserve(somewhere, "k", on_signed),
+    ):
+        with pytest.raises(RunnerCallError) as failed:
+            await call()
+        raised.append(failed.value)
+    assert [error.payments[0] for error in raised] == told
+    assert [p.payment_session_id for p in told] == [payment_session_of("m", n) for n in range(1, 6)]
+    assert refused.payments == paid("m") and all(error is not refused for error in raised)
+    assert (raised[0].kind, raised[0].status_code, str(raised[0])) == ("refused", 503, "full")

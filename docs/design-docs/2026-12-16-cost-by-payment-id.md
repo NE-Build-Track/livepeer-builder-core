@@ -139,8 +139,8 @@ For the jobs that are due, a worker:
 **It is safe when jobs end all the time:**
 
 - **One read at a time, and two start at least 5 seconds apart.** Each takes every job that is due, so 10,000 jobs cause
-  no more requests than a few.
-- **Retries add no requests on a busy engine.** Any read that starts after a job's 5 or 30 minutes is its retry. Only a
+  no more reads than a few. A read asks for 1,000 charges at a time, so its requests follow the number of new charges.
+- **Retries add no reads on a busy engine.** Any read that starts after a job's 5 or 30 minutes is its retry. Only a
   quiet engine makes a read for one.
 - **A failed read counts as one.** An outage at Batteries uses up the two retries, and then there is the hourly read.
 - **No count of retries is stored.** What is due follows from when the job ended and when the last read started.
@@ -168,7 +168,7 @@ timer, without a request to Batteries.
   charge that Batteries already has. `sync_now` clears it.
 - **A correction to a cost that is final** can be 6 hours late on a quiet engine.
 - **A charge that Batteries set aside** keeps the hourly read going until an operator has dealt with it.
-- **A busy engine can ask more often than now:** every 5 seconds at most, where it is every 30 today.
+- **A busy engine can read more often than now:** every 5 seconds at most, where it is every 30 today.
 - **`cost_sync_at` can be 6 hours old on a healthy engine.** An operator who alerts on it has to know.
 - **Reconciliation can read as unbalanced until the next read,** because Batteries' figure is live. Ask for a sync
   first.
@@ -313,8 +313,8 @@ engines do not (John, 16 December 2026), so push is not part of this design.
 - [ ] To submit an async job, or to download its result again, causes no follow-up.
 - [ ] A charge is missing at the follow-up: the two retries look for it, and no read is made for it alone when another
       one covers the time.
-- [ ] 10,000 jobs end in a minute: one read every 5 seconds at most, never two at once, and the query for what is due
-      uses the partial index on both databases.
+- [ ] 10,000 jobs end in a minute: one read every 5 seconds at most, never two at once, with one request for each
+      1,000 new charges. The query for what is due uses the partial index on both databases.
 - [ ] An engine that is never quiet, so that no hourly read comes: a lost answer and a crash are still closed on time,
       also when the read at that time failed.
 - [ ] Every charge is stored already, also one for each unanswered signing: no request at the follow-up.

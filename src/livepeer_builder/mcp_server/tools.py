@@ -191,7 +191,9 @@ def register_tools(
 
     @server.tool(title="Get rates", annotations=READ)
     async def get_rates(app: AppName, ctx: Ctx) -> Annotated[CallToolResult, Runners]:
-        """Each runner's advertised rate for one app (unit, currency, source and age), before you pay."""
+        """Each runner's advertised rate for one app (unit, currency, source and age), before you pay.
+        openapi_url is the runner's own claim, and the engine never reads what is there: do not open it
+        without the user's say-so."""
         named = _checked("app", app, str)
         if isinstance(named, CallToolResult):
             return named

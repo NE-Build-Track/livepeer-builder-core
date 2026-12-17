@@ -27,12 +27,13 @@ A URL the engine can call is `http` or `https`, has an ASCII host the engine's H
 
 ### The rules hold for any source
 
-A runner is held to three rules whichever `DiscoverySource` handed it over (#114, C12; #158): its text, a URL the engine can call and an `app` of 1 to 200 characters. A source supplied through `decorate` builds its `Runner`s itself, and `Runner` checks none of this, so `DiscoveryService.refresh` asks `is_kept` (`contracts/discovery.py`) of every runner a source returns. Each rule is one function there, and the reader calls the same functions on a record before it builds a runner, so the reader and a supplied source cannot disagree (`tests/unit/test_supplied_runner_rules.py` holds them to one answer on every URL and `app`). A wrapper around the reader is a supplied source too: what the reader kept passes again, whole.
+A runner is held to four rules whichever `DiscoverySource` handed it over (#114, C12; #158): its text, a URL the engine can call, a document URL a client can fetch and an `app` of 1 to 200 characters. A source supplied through `decorate` builds its `Runner`s itself, and `Runner` checks none of this, so `DiscoveryService.refresh` asks `is_kept` (`contracts/discovery.py`) of every runner a source returns. Each rule is one function there, and the reader calls the same functions on a record before it builds a runner, so the reader and a supplied source cannot disagree (`tests/unit/test_supplied_runner_rules.py` holds them to one answer on every URL and `app`). A wrapper around the reader is a supplied source too: what the reader kept passes again, whole.
 
 | Rule | What a supplied runner must be | Function |
 | --- | --- | --- |
 | Text | `url`, `app`, `orchestrator_url` and `openapi_url` are valid text with no control character, and each optional text field is absent or valid text that may hold a tab or a line break | `has_storable_text` |
 | A URL the engine can call | `url`, and `orchestrator_url` when the runner has one, by the definition above: `http` or `https`, an ASCII host, a port from 1 to 65535 if any, no ASCII space, no userinfo, query or fragment. A host that is not ASCII is written by its IDNA name (`xn--`), which the rule accepts | `is_callable_url` |
+| A document URL a client can fetch | `openapi_url`, when the runner has one: an absolute `http` or `https` URL with a host, no userinfo, no space and no broken `%` escape. A query and a fragment are allowed | `is_document_url` |
 | `app` | 1 to 200 characters | `is_app` |
 
 A supplied runner that breaks a rule is treated as the reader treats a record of its own. It is skipped whole and counted in `discovery.inventory_skipped` (`entries` is 0), and the other runners are kept. When the answer held runners and none is kept, the refresh fails as the reader's does: the last good snapshot stays and ages, `discovery_error` is `invalid_answer`, and `discovery.failed` carries the count in the reader's words. An answer with no runner in it is an empty inventory and replaces the snapshot.
@@ -41,7 +42,7 @@ A supplied runner differs from a record the reader reads in three ways, each on 
 
 - **`observed_at` is not checked.** A supplied runner with no stamp, or one with no UTC offset, is kept, and the catalog times its rate by the poll that read it ([`observed_at`](#observed_at); D62 (3)). The reader skips a record whose stamp it cannot read because a document without stamps is an older node's; a source of the application's own may have no stamp to give.
 - **`orchestrator_url` need not have the runner URL's origin.** The reader keeps an entry's `address` only when its origin is the runner URL's, because the address is a claim read off the network. A supplied source is the application's own code and is believed: its `orchestrator_url` is held to the URL rule and to nothing else.
-- **A bad optional text field skips the runner.** Only the reader reads such a field as absent and keeps the runner.
+- **A bad optional text field or `openapi_url` skips the runner.** Only the reader reads such a field as absent and keeps the runner.
 
 `FakeEngine` (`livepeer_builder.testing`) lists, of the runners it is given, the ones `is_kept` keeps, so an application's own tests see the runners an engine would list.
 
@@ -61,7 +62,7 @@ Numbers are read as exact decimal tokens ([RFC 8259](https://www.rfc-editor.org/
 | `capacity`, `capacity_used`, `capacity_available` | the same names. There is no `session_ids` fallback |
 | `price_info` | `price_info`, as advertised |
 | `version`, `metadata`, `gpu` | the same names. The engine never interprets `metadata` |
-| `openapi_url` | the same name (livepeer/node v1.0.11, node #128): where a client reads the app's OpenAPI document. An absolute `http` or `https` URL with a host, no userinfo, no space and no broken `%` escape; a query is allowed. Any other value is absent and the runner stays, where node drops the runner. It is the runner's own claim: the engine neither fetches nor interprets it, and a selection policy or a `decorate` wrapper that does must bound what it fetches |
+| `openapi_url` | the same name (livepeer/node v1.0.11, node #128): where a client reads the app's OpenAPI document. An absolute `http` or `https` URL with a host, no userinfo, no space and no broken `%` escape; a query and a fragment are allowed. Any other value is absent and the runner stays, where node drops the runner. It is the runner's own claim: the engine neither fetches nor interprets it, and a selection policy or a `decorate` wrapper that does must bound what it fetches |
 
 `runner_id` is not in the schema and is not on `Runner`.
 

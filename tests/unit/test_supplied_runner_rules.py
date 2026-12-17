@@ -5,9 +5,10 @@ The engine held them to the text rule (#142) and to nothing else the built-in re
 runner with a URL the engine cannot call, or an ``app`` no job can name, was kept and served. And an
 answer whose every runner broke the text rule emptied the catalog, where the reader fails the refresh.
 
-Decided by Mike on 26 November 2026. A supplied runner is held to three rules, each the one function the
-reader calls: its text, a URL the engine can call (``url``, and ``orchestrator_url`` when it has one)
-and an ``app`` of 1 to 200 characters. One that breaks a rule is skipped and counted, as the reader's
+Decided by Mike on 26 November 2026. A supplied runner is held to the reader's rules, each the one
+function the reader calls: its text, a URL the engine can call (``url``, and ``orchestrator_url`` when it
+has one), an ``app`` of 1 to 200 characters and, since #293, an ``openapi_url`` that is absent or one a
+client can fetch. One that breaks a rule is skipped and counted, as the reader's
 record is, and an answer whose runners were all skipped fails the refresh. Two of the reader's rules are
 not asked of it: its ``observed_at`` (D62 (3): a missing or unusable stamp is timed by the poll) and the
 match of ``orchestrator_url`` with the runner URL's origin.

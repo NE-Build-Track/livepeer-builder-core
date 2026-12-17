@@ -43,9 +43,10 @@ The signer's answer already names the charge. This design records that name when
 
 ### 1. Record the charge's id when the payment is signed
 
-`state` in the signer's answer is Base64 JSON. The engine reads one of its fields, in one function: `AuthID`, which is
-Batteries' `payment_session_id`. It is stored with the attempt in the write that already records the payment as signed
-(`on_signed`), before the paid request goes out.
+`state` in the signer's answer is an object with two entries, `state` and `sig`, and the SDK keeps it as a dict. Its
+inner `state` is Base64 JSON (livepeer/node, `signer/service.go`). The engine reads one field of that JSON, in one
+function: `AuthID`, which is Batteries' `payment_session_id`. It is stored with the attempt in the write that already
+records the payment as signed (`on_signed`), before the paid request goes out.
 
 **One signing is one charge.** The signer writes one event for each signing, however many tickets it holds, and
 Batteries stores one usage row for each event. So the engine counts its signings, for each payment session:
@@ -56,7 +57,7 @@ Batteries stores one usage row for each event. So the engine counts its signings
 | `unanswered` | The engine asked and got no answer, or stopped while it waited for one. Each one may be a charge |
 | Neither | The signer refused, or answered 482 (nothing to pay this time) |
 
-`SequenceNumber`, also in `state`, cannot be the count. After a lost answer the SDK signs again from the `state` it
+`SequenceNumber`, in the same JSON, cannot be the count. After a lost answer the SDK signs again from the `state` it
 had, so two charges carry the same number. With SDK 1.1.0 and a stub signer, one lost answer gave the numbers 0, 1, 2,
 2, 3: five charges, where the last number plus one says four. The SDK logs such a failure and does not report it, so
 the engine counts where it calls the signer, in its own subclass of the SDK's payment session.
@@ -84,12 +85,15 @@ comes first. The signer stores its event before it answers, and another job's sy
 engine has stored the id. The charge then waits in `lpb_usage_rows` with no owner, and has one as soon as the id is
 there.
 
-When the job has ended, its cost follows from the charges that are applied, for each payment session:
+A cost becomes final at the job's follow-up, a minute after its end, or later, and never before. Another job's read can
+bring the charges earlier; the cost still waits. Only a payment with no id does not wait: its cost is `uncertain` at
+once ([below](#when-something-goes-wrong)). From the follow-up on, the cost follows from the charges that are applied,
+for each payment session:
 
 | Charges | The cost |
 | --- | --- |
 | Fewer than `answered` | `pending`: a charge is known to be missing, and the sum would be too low |
-| All of `answered` and `unanswered` | Final |
+| All of `answered` and `unanswered` | Final: no other charge can come |
 | In between | Final after a successful read that began at least a minute after the job ended, with every charge stored by then |
 
 Today a long call's cost is final at its first charge, and then corrected as the others come.
@@ -125,7 +129,7 @@ jobs. Two things start it:
 
 For the jobs that are due, a worker:
 
-1. looks at the charges already stored. If all are there, and no signing went unanswered, it asks nobody;
+1. looks at the charges already stored. If all are there, also one for each unanswered signing, it asks nobody;
 2. makes the one read otherwise, and gives each charge to the job that holds its id;
 3. stores each cost that is final now, and marks every job it took as followed up, also when the read failed.
 
@@ -170,7 +174,7 @@ becomes rare. The billing contract says how late either can be.
 | Case | What happens |
 | --- | --- |
 | **The first answer is lost,** or is a 503 that followed a charge (#302) | There is no id. The job is `uncertain`, as now, and its cost is `uncertain` at once. If Batteries did charge, the charge is `unattributed` and the totals balance. [Below](#a-lost-first-answer) |
-| **A later answer is lost,** or the call ends while a signing is under way | It counts as `unanswered`: there may be one charge more. The cost waits for the read a minute after the job, and is then final with every charge stored by then. Batteries refuses payments when its accounting falls a minute behind, but that does not cover an event still waiting at the signer. So a minute is a wait and not a proof, and a charge that comes later is a `cost.corrected` |
+| **A later answer is lost,** or the call ends while a signing is under way | It counts as `unanswered`: there may be one charge more. The cost waits for the follow-up, a minute after the job, and is then final with every charge stored by then. Batteries refuses payments when its accounting falls a minute behind, but that does not cover an event still waiting at the signer. So a minute is a wait and not a proof, and a charge that comes later is a `cost.corrected` |
 | **The signer refuses** | Nothing was signed, as now |
 | **Batteries sets a charge aside** (quarantine) | It is never applied. The cost stays `pending`, with the alert, until an operator has dealt with it at Batteries, as now, or writes it off here ([Upgrading](#upgrading)) |
 | **`AuthID` is missing or unreadable** | The job runs. Its cost is `uncertain`, an error is logged and health reports it. It is never a silent `pending` |
@@ -187,12 +191,13 @@ Today the `manifest_id` can still find such a charge, and this design gives that
 - **The operator loses a link.** The fee is shown as `unattributed` on the allocation, and not on the job. The
   `manifest_id` is on both, so the two can be compared by hand.
 
-**Decided (Mike, 16 December 2026): the charge stays unmatched.** The other way was one automatic rule for this case:
-a payment with no id takes the one charge that has its allocation and `manifest_id` and belongs to nobody. It would
-have kept part of the guess, and of the code that protects it, which this design is meant to remove.
+**Open, for Mike: does the charge stay unmatched?** This design assumes yes, as Mike decided on 16 December 2026. The
+question is open again because this document then gave only the figure for a `manifest_id` of 4 random bytes. From a
+livepeer/node runner it has 10, so a wrong match would be very unlikely there.
 
-**Open, for Mike:** this document then gave only the figure for a `manifest_id` of 4 random bytes. From a
-livepeer/node runner it has 10, so a wrong match would be very unlikely there. Does that change the answer?
+The other way is one automatic rule for this case: a payment with no id takes the one charge that has its allocation
+and `manifest_id` and belongs to nobody. It would keep part of the guess, and of the code that protects it, which this
+design is meant to remove. **The old matching is not deleted before Mike has answered.**
 
 ## What goes and what stays
 
@@ -228,7 +233,7 @@ stop it: `LPB_AUTO_MIGRATE` is on by default, and an `ambiguous` match may never
 | A payment from before the upgrade | What happens |
 | --- | --- |
 | **Matched** | It keeps its id: `payment_session_id` is stored with the payment today, in the column the new rule reads. It has no counts, so it is not held to any. Its cost stands as it was stored, and a later charge corrects it, as now |
-| **Confirmed (`paid`), with no match** | Its job may have been delivered, so it stays `pending`, with the alert. It is marked as one from before, so that the rule for an unreadable `AuthID` does not make it `uncertain` and unbillable |
+| **Confirmed (`paid`), with no match** | Its job may have been delivered, so it stays `pending`, with the alert. It is marked as one from before, so that two rules do not make it `uncertain` and unbillable: the one for an unreadable `AuthID`, and the one that closes unknown counts after `LPB_COST_PENDING_ALERT_S`. Only the new command closes it. With an id, it is then treated as a matched one |
 | **`ambiguous`** | Its cost stays `uncertain` |
 | **Outcome `unknown`** | It may never have been charged, and is not billed either way. It gets the rule for a lost first answer |
 | **`unpaid`** | Left as it is |
@@ -253,8 +258,9 @@ report lists what is still open, before and after the upgrade.
    And the reading is ours, so the SDK promises nothing.
 2. **The SDK has no public access to it.** The engine reads `LivePaymentSession._state`, in one function. If the field
    moved, every new job would be paid, `uncertain` and not billed. Our package accepts any SDK from 1.1.0 on, and our
-   lockfile does not bind who installs it. So the range gets an upper limit at the tested minor version, an engine that
-   pays refuses to start when the field is not there, and a test reads and counts with the installed SDK. The same test
+   lockfile does not bind who installs it. So the range gets an upper limit at the tested minor version, and an engine
+   that pays refuses to start when the SDK's session has no `_state`. Before the first payment it is `None`, so the
+   start cannot check `AuthID`: that is checked at each signing. A test reads and counts with the installed SDK. It also
    holds how the engine calls the SDK: with its `validate_url` option, which we do not pass, the renewals go past our
    count.
 3. **A lost first answer is no longer matched** ([above](#a-lost-first-answer)). A caller reference stored by
@@ -291,7 +297,9 @@ engines do not (John, 16 December 2026), so push is not part of this design.
 - [ ] A charge is missing at the follow-up: the job causes no other request, and the next read settles it, whatever
       started it.
 - [ ] Jobs that end together share one read. Jobs that end all the time cause one every 5 seconds at most.
-- [ ] Every charge is stored already, and no signing is unanswered: no request.
+- [ ] Every charge is stored already, also one for each unanswered signing: no request at the follow-up.
+- [ ] Another job's read brings every charge ten seconds after the end: the cost is said at the follow-up, and not
+      before.
 - [ ] The read fails: the jobs stay `pending`, and nothing asks again before the next read is due.
 - [ ] No usage request for 6 hours after the last one, when no job ends. A pending cost still raises its alert on time.
 - [ ] A charge that comes after the alert: the sweep finds it, and the cost is said.
@@ -308,10 +316,11 @@ engines do not (John, 16 December 2026), so push is not part of this design.
       id, an operator's answer, and a cursor that starts again.
 - [ ] `lpb costs verify` on a healthy database: no difference, also after an operator's answer and after a late charge.
 - [ ] The upgrade with unmatched, `ambiguous`, unknown and purged payments: the engine starts, and the report names what
-      is open. An id or a write-off settles it, and the answer is kept. A match made before the upgrade gives the same
-      cost after it, also for a call that paid many times.
-- [ ] The pinned signer and the installed SDK: the field is there, with this name. Without it, an engine that pays
-      refuses to start and says why.
+      is open. A `paid` one with no match is still `pending` after the alert and a sweep. An id or a write-off settles
+      it, and the answer is kept. A match made before the upgrade gives the same cost after it, also for a call that
+      paid many times.
+- [ ] The pinned signer and the installed SDK: `_state` is a dict, and `AuthID` is in the JSON of its inner `state`.
+      Without `_state`, an engine that pays refuses to start and says why.
 - [ ] One paid run: each job's cost against Batteries' own figure, and how long each charge took to arrive.
 
 ## Decided
@@ -322,11 +331,10 @@ engines do not (John, 16 December 2026), so push is not part of this design.
 | How does a job ask for its cost? | Once, a minute after it ended, in a read it shares with every job that is due. Two reads are at least 5 seconds apart (John) |
 | How often does the sweep run? | 6 hours after the last read, as a setting (John) |
 | Where is it kept that a follow-up is due? | As a mark on the job, with no table of its own (John) |
-| Does a charge after a lost first answer stay unmatched? | Yes (Mike) |
 
 ## To decide
 
 1. **For Mike, the upgrade:** one release, with the old code deleted and an engine that always starts
    ([Upgrading](#upgrading))? The first version of this document proposed a migration that refuses to run.
-2. **For Mike, a lost first answer:** does a `manifest_id` of 10 random bytes change the decision
+2. **For Mike, a lost first answer:** does its charge stay unmatched, also with a `manifest_id` of 10 random bytes
    ([above](#a-lost-first-answer))?

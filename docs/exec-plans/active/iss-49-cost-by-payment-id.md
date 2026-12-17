@@ -10,7 +10,7 @@
 - **Branches:** one feature branch, `tasks/mz/iss-49-cost-by-id`, which merges into `releases/m4` whole. One pull
   request per slice goes into it. It starts from `releases/m4` with #312, #313 and #314 merged in, so it cannot
   merge before they do.
-- **Progress:** slices 1 and 2 are built.
+- **Progress:** slices 1 to 3 are built.
 
 ## Goal
 
@@ -51,7 +51,9 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
   cleared the id of an entry it called `ambiguous`, and locked attempts in another order than a job's end does.
   Shown by `tests/store/test_charges.py`, `tests/store/test_replay_properties.py` and
   `tests/store/test_retention_effects.py`.
-- [ ] **Slice 3: when to ask.** The follow-up, its two retries, the hourly read, and the alert on a timer.
+- [x] **17 December 2026, slice 3: when to ask.** The follow-up, its two retries, the hourly read, and the alert on
+  a timer (`services/cost_schedule.py`). Shown by `tests/store/test_cost_schedule.py`, which runs the loop's steps
+  at the times it names.
 - [ ] **Slice 4: operate.** The command that settles what stays open, the report before and after the upgrade, and the
   contracts.
 - [ ] **The books lock:** removed only if a purge and a sync at once lose nothing without it on PostgreSQL.
@@ -85,3 +87,7 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
 - **17 December 2026, a charge counted as purged must not get an owner.** The property test found it: a charge
   that retention deleted and the last page brought back would be counted in the purged total and on the job. A charge
   precedes its id by seconds, so only an operator's answer could do it. The settle command has to refuse it.
+- **17 December 2026, within an engine one sync runs at a time, an admin's too.** A second waits and then reads again.
+  Two overlapped before, and were only kept from counting a row twice.
+- **17 December 2026, the age of open costs is counted every minute, and only while one is open.** An idle engine
+  makes no query for it.

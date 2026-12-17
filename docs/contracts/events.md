@@ -37,7 +37,8 @@ users is its own record, and is never in an event.
   total: a correction carries the new cost whole, and not the difference.
 - **An event is there exactly when its change is.** The same transaction writes both, so a failure of
   either leaves neither. A reader that fails, or never comes, changes nothing about a job.
-- **A cost follows its job** by a sync or more. While it is `pending` there is no cost event, and
+- **A cost follows its job** by seconds, when its charges are there by then ([when usage is read](payments.md#when-usage-is-read)).
+  A late charge is found within the hour, and so is one that makes a `cost.corrected`. While it is `pending` there is no cost event, and
   `GET /v1/jobs/{job_id}/cost` can be ahead of the feed by one sync. The feed cannot restore evidence the
   payment provider never sent: such a cost stays `pending`.
 - **A job stored before the engine was upgraded** (migration 0024) gets no event for its past. So expect

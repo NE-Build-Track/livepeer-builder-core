@@ -1344,6 +1344,34 @@ character (U+0000 to U+001F, U+007F to U+009F) or a lone surrogate, is refused b
 Before, PostgreSQL refused the intent write and the job ended `payment` with no failover, and SQLite
 stored the id and paid.
 
+## When usage is read
+
+The engine asks Batteries for new charges when a job's cost needs one, and once an hour (D88;
+`services/cost_schedule.py`):
+
+| When | For what |
+| --- | --- |
+| 5 seconds after a job ended | Its charges. The 5 seconds are provisional until a paid run has measured how soon a charge can be read |
+| 5 and 30 minutes after it ended | Only while its cost is not final |
+| `LPB_COST_SYNC_INTERVAL_S` after the last read (3600) | A charge later than that, and one that is no job's |
+| The engine starts, or an admin asks (`POST /v1/costs/sync`) | Everything new |
+
+A job has ended when its funding has stopped and its end is written: a stream when it is closed, a session when
+it has ended, an async job when its result is stored. Nothing is read for it before that.
+
+- **A read is for all jobs.** It brings every new charge, so whatever caused it, it is the follow-up and the
+  retry of every job that has reached one of its times. One runs at a time, and two that the engine starts by
+  itself are at least 5 seconds apart, so many jobs cause no more reads than a few do. A read asks for 1,000
+  charges at a time, so its requests follow the number of new charges.
+- **A read that failed counts as one.** An outage causes no loop: after the two retries there is the hourly read.
+- **The charges stored already come first.** A job another's read brought every charge of is final with no
+  request, and so is one that paid nobody.
+- **An idle engine asks 24 times a day.** So `cost_sync_at` in `/readyz` can be an hour old on a healthy engine.
+- **A charge later than 30 minutes** is found within the hour, and so is one that corrects a final cost. Until then
+  reconciliation can read as unbalanced, because the provider's figure is live. Ask for a sync first.
+- **An `LPB_COST_SYNC_INTERVAL_S` of 30,** the default before, is still an engine that asks every 30 seconds, also when
+  idle. Unset it.
+
 ## Cost classification
 
 Each attempt that opened a payment session is classified:
@@ -1509,13 +1537,13 @@ Settlement (winning-ticket redemption) is a separate operator-level figure and n
 ### Job cost status
 
 `none` (the job ended and no attempt recorded a session), `pending` (the job is still running, or a
-recorded session lacks rows), `observed`, `corrected` (the total changed after it was first observed, for
-example a metered session that signed again).
+recorded session has a charge to come, or may have), `observed`, `corrected` (the total changed after it was first observed, for
+example by a charge that came after it was waited for).
 
-A cost that stays `pending` after its job ended waits for usage that has not arrived or not matched. That
+A cost that stays `pending` after its job ended waits for a charge that has not arrived. That
 is normal for a while; past `LPB_COST_PENDING_ALERT_S` (an hour by default) it is reported (ISS-28, D71
-Q4): health counts such jobs and the oldest's age (`costs_pending_too_long`, `oldest_pending_cost_s`, as
-of the last cost sync), and reconciliation lists the reconciled allocation's, the oldest first and at
+Q4): health counts such jobs and the oldest's age (`costs_pending_too_long`, `oldest_pending_cost_s`,
+counted from the store every minute while a cost is open, with no request to the provider), and reconciliation lists the reconciled allocation's, the oldest first and at
 most 100 (`pending_too_long`, each `reporting` / `admin`, and `pending_too_long_count`): the jobs whose waiting
 payment session is on an attempt that allocation paid, read in the same snapshot as its classes (both
 `null` when a supplied store's snapshot cannot read them). Neither changes the job
@@ -1526,15 +1554,14 @@ counted after usage retention (`LPB_RETENTION_USAGE_DAYS`) deleted its rows.
 Only cost sync stores projections (`lpb_cost_projections`), and only for jobs that have ended: a
 running job may still pay, so a projection of it would go stale (#33). Every read (`for_job`,
 `recent`, `summary`, reconciliation) computes live any job no projection covers yet, running or ended
-since its projection was stored, from its matched usage rows. A paid job therefore never reads as
+since its projection was stored, from its charges. A paid job therefore never reads as
 `none`, even between syncs. Each read uses one consistent snapshot of the store, so a sync committing
 meanwhile can never make it count a usage row twice or nowhere.
 
-Sync commits usage rows, then session matches, then projections, one transaction each, and two syncs
-can run at once (the loop and `POST /v1/costs/sync`). Each job has an evidence version: a new
-usage row on a matched session, one of a second session on a matched key (the entry then waits to be
-matched again), a changed match or a late session report increments it in the same
-transaction. A projection records the version it was computed from, read before the job's evidence,
+Sync commits usage rows, then the payments that wait no longer, then projections, one transaction each. Within
+an engine one sync runs at a time. Each job has an evidence version: a new usage row of one of its payment
+sessions, a decision that a payment waits no longer, or a late report of a payment increments it in the same
+transaction, and opens the job's cost again. A projection records the version it was computed from, read before the job's evidence,
 and stands for the job only while that version is current; a save never replaces a projection computed
 from newer evidence. Two syncs that store a job's first projection at the same moment both end: one row
 is kept, from the newer evidence of the two (#158). Reads compute an out-of-date job live, and the next sync stores it again, even

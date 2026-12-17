@@ -370,6 +370,11 @@ class CostRepo(Protocol):
         version goes up in the same transaction. Returns how many jobs that changed."""
         ...
 
+    async def first_open_cost(self, ended_after: datetime) -> datetime | None:
+        """When the first job that ended after ``ended_after`` ended, of those whose final cost is not stored
+        yet; ``None`` when there is none. Asked often: it must not read the whole history."""
+        ...
+
     async def jobs_for_projection(self) -> list[UUID]:
         """The ended jobs whose cost has to be worked out: there is none stored from the job's current
         evidence. The evidence changes, and its version with it, when a charge of one of the job's payment

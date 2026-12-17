@@ -103,6 +103,7 @@ class Dispatcher:
     ) -> None:
         self._store = store
         self.recorders = Recorders(store)
+        self.on_end: Callable[[], None] = lambda: None  # told of each end, once it is written
         self._transport = transport
         self._credentials = credentials
         self._clock = clock
@@ -402,9 +403,8 @@ class Dispatcher:
                     raise failed from error
                 last = error
                 continue
-            attempts[-1] = with_payments(
-                attempts[-1], held, final=False, status_code=200
-            )  # in flight until SessionService._end: a restart finds it open
+            # in flight until SessionService._end: a restart finds it open
+            attempts[-1] = with_payments(attempts[-1], held, final=False, status_code=200)
 
             try:
                 await self._store.finish_attempt(attempts[-1])
@@ -476,7 +476,6 @@ class Dispatcher:
         that is logged, not raised, since the caller has nothing to undo. With ``claim``, an async
         job's, the job ends only while that claim holds it, and a miss is ``ClaimLost``."""
         completed = self._clock.now()
-        # what the attempts paid ends with the job; a store never asked to claim is never told of one
         with_job: dict[str, Any] = {"attempts": attempts} | ({} if claim is None else {"claim": claim})
         if content is not None and result is not None:
             ended = await self._store.finish_job_with_result(job.id, result, content, completed, **with_job)
@@ -484,6 +483,7 @@ class Dispatcher:
             ended = await self._store.finish_job(job.id, state, failure, result, completed, **with_job)
         if ended is False and claim is not None:
             raise ClaimLost(job.id, claim)
+        self.on_end()
         if ended is False:  # a supplied store that answers nothing has written, as it did before the guard
             _LOG.warning(
                 "the job had already ended; its record is unchanged",

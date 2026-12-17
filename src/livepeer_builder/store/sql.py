@@ -195,6 +195,13 @@ class SqlStore(
             await lock_books(conn)  # of two syncs at once, and of a purge, one at a time
             return len(await settle_waited(conn, read_began))
 
+    async def first_open_cost(self, ended_after: datetime) -> datetime | None:
+        job = t.jobs.c
+        query = select(func.min(job.completed_at)).where(job.cost_open, job.completed_at > ended_after)
+        async with self.engine.connect() as conn:
+            first: datetime | None = (await conn.execute(query)).scalar_one()
+        return first
+
     async def jobs_for_projection(self) -> list[UUID]:
         query = (
             select(t.jobs.c.id)

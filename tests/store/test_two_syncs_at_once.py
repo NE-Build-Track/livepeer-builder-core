@@ -78,14 +78,15 @@ async def test_an_admin_s_sync_and_the_loop_s_over_the_same_page_both_end_and_co
     )
     left_out = SetAsideUsage(id="bad", reason="unknown_status", raw='{"id": "bad", "status": "mystery"}')
     page = UsagePage(items=(usage_row(clock, "u1"), usage_row(clock, "u2")), set_aside=(left_out,))
-    costs = CostService(sql, DefaultPolicy(), clock, CostSyncWorker(OnePageForBoth(page), sql))
+    source = OnePageForBoth(page)  # two services: within one, a sync waits for the one that is running (D88)
+    costs, other = (CostService(sql, DefaultPolicy(), clock, CostSyncWorker(source, sql)) for _ in range(2))
 
     with caplog.at_level(logging.WARNING, logger="livepeer_builder.services.costs"):
-        reports = await asyncio.gather(costs.sync_now(ADMIN), costs.sync_once())
+        reports = await asyncio.gather(costs.sync_now(ADMIN), other.sync_once())
 
     events = [(record.event, getattr(record, "row_id", None)) for record in caplog.records]
     assert events == [("costs.usage_set_aside", "bad")]  # logged once, and no ``costs.sync_failed``
-    assert costs.last_error is None and costs.set_aside_rows == 1
+    assert (costs.last_error, other.last_error) == (None, None)
     assert [report.rows_seen for report in reports] == [3, 3]  # each read the whole page
     assert sum(report.rows_new for report in reports) == 2
     assert sorted(report.rows_set_aside for report in reports) == [0, 1]

@@ -123,7 +123,7 @@ class EngineSettings(Contract):
     batteries_grants_token: SecretStr | None = None  # grants.read and grants.create for the admin desk
     batteries_timeout_s: float = Field(default=30.0, gt=0)  # each Batteries HTTP request
     secret_key: SecretStr | None = None  # Fernet key for the encrypted-database SecretStore
-    cost_sync_interval_s: float = Field(default=30.0, gt=0)
+    cost_sync_interval_s: float = Field(default=3600.0, gt=0)  # the longest without a read of usage (D88)
     cost_pending_alert_s: float = Field(default=3600.0, gt=0)  # how long an ended job's cost may stay pending
     # A payment clearinghouse (D84, #168): address, tenant admin key, tenant id (D83); all or none, never with
     # Batteries; allotment, allowance and usage go there, signing to signer_url with each actor's own key.

@@ -6,6 +6,7 @@ import dataclasses
 import json
 import logging
 from datetime import datetime
+from decimal import Decimal
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from urllib.parse import unquote
@@ -24,12 +25,15 @@ from livepeer_builder import (
 )
 from livepeer_builder.adapters.batteries import BatteriesClient, BatteriesUsageSource
 from livepeer_builder.adapters.sdk import HttpDiscoverySource
+from livepeer_builder.contracts import ActorContext, AllotRequest, JobRequest, Money
 from livepeer_builder.http import create_app
 from livepeer_builder.runtime import engine as engine_module
 from livepeer_builder.runtime.assembly import assemble, default_parts
 from livepeer_builder.runtime.logging import JsonFormatter, configure_logging
+from livepeer_builder.services.costs import CostService
 from livepeer_builder.store import SqlStore, head_revision, upgrade
-from livepeer_builder.testing import FakeUsageSource, FixedClock
+from livepeer_builder.testing import FakeUsageSource, FixedClock, ScriptedStreamTransport, StreamScript
+from tests.conftest import EngineFactory
 from tests.unit.test_async_retention import until_purged
 
 MEMORY = "sqlite+aiosqlite:///:memory:"
@@ -586,3 +590,40 @@ async def test_the_http_lifespan_on_a_running_engine_is_refused_and_leaves_it_ru
         assert keys.status_code == 200 and len(keys.json()) == 1
     await engine.stop()
     assert running_loops() == set()
+
+
+async def test_a_job_s_end_wakes_the_cost_schedule(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedStreamTransport
+) -> None:
+    """Whichever way it ran: the end is written in one place (``Dispatcher.finish``)."""
+    engine = await make_engine()
+    request = AllotRequest(
+        operation_ref="a",
+        tenant_id="default",
+        actor_id="alice",
+        amount=Money(amount=Decimal(1), currency="USD"),
+    )
+    await engine.payments.allot(admin, request)
+    assert isinstance(engine.costs, CostService)
+    ended = 0
+    woken = engine.costs.schedule.job_ended
+
+    def counted() -> None:
+        nonlocal ended
+        ended += 1
+        woken()
+
+    engine.jobs._dispatcher.on_end = counted  # type: ignore[attr-defined]
+    transport.steps = [transport.ok(), transport.ok()]
+    await engine.jobs.run(alice, JobRequest(app="example/echo"))
+    assert ended == 1
+    transport.opens = [StreamScript(events=[b"one"])]
+    assert engine.jobs.streaming is not None
+    async with await engine.jobs.streaming.stream(alice, JobRequest(app="example/echo")) as stream:
+        assert ended == 1  # the response has begun, and the job may still pay
+        assert [chunk async for chunk in stream] == [b"one"]
+    assert ended == 2
+    await engine.jobs.submit(alice, JobRequest(app="example/echo", mode="async"))
+    assert ended == 2  # nothing is paid while it is queued
+    await engine.jobs.worker.run_once()
+    assert ended == 3

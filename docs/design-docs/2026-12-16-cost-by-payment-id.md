@@ -6,9 +6,9 @@ is built.
 **Read at:** livepeer/node `7fafb26` (v1.0.13), Batteries `3ce0471`, the Python SDK `livepeer-gateway` 1.1.0, and
 `releases/m4` at `ec6df607`, which has #294 to #301 and #307.
 
-**What the review changed:** each job causes one cost follow-up, and never a series of checks ([section
-3](#3-one-follow-up-for-each-job)). Signings are counted, because `SequenceNumber` repeats after a lost answer. A
-cost's settlement is stored. The upgrade no longer stops an engine.
+**What the review changed:** a job's cost is read seconds after it ends, with two retries in reads that all jobs share
+([section 3](#3-one-follow-up-for-each-job)). Signings are counted, because `SequenceNumber` repeats after a lost
+answer. A cost's settlement is stored. The upgrade no longer stops an engine.
 
 ## In short
 
@@ -18,7 +18,7 @@ later, from an id that is not unique. And it asks for new charges every 30 secon
 The signer's answer already names the charge. This design records that name when the payment is signed. Then:
 
 - a charge is looked up by its id, and never guessed;
-- each paid job causes one cost follow-up, a minute after it ends, and an idle engine asks every 6 hours;
+- a job's cost is asked for seconds after it ends, in a read that all jobs share, and an idle engine asks every 6 hours;
 - no change is needed at the signer, the SDK or Batteries.
 
 ## Today
@@ -85,17 +85,16 @@ comes first. The signer stores its event before it answers, and another job's sy
 engine has stored the id. The charge then waits in `lpb_usage_rows` with no owner, and has one as soon as the id is
 there.
 
-A cost becomes final at the job's follow-up, a minute after its end, or later, and never before. Another job's read can
-bring the charges earlier; the cost still waits. Only one payment does not wait: a new one whose first answer was lost,
-or whose `AuthID` could not be read. Its cost is `uncertain` at once ([below](#when-something-goes-wrong)). A payment
-from before the upgrade has rules of its own ([Upgrading](#upgrading)). From the follow-up on, the cost follows from the
-charges that are applied, for each payment session:
+A cost can be final as soon as the job has ended, whichever read brought its charges. One payment waits for no charge: a
+new one whose first answer was lost, or whose `AuthID` could not be read. Its cost is `uncertain` at once
+([below](#when-something-goes-wrong)). A payment from before the upgrade has rules of its own
+([Upgrading](#upgrading)). For every other payment session, the cost follows from the charges that are applied:
 
 | Charges | The cost |
 | --- | --- |
 | Fewer than `answered` | `pending`: a charge is known to be missing, and the sum would be too low |
 | All of `answered` and `unanswered` | Final: no other charge can come |
-| In between | Final after a successful read that began at least a minute after the job ended, with every charge stored by then |
+| In between | Final after a successful read that began at least 5 minutes after the job ended, with every charge stored by then. On a quiet engine that is the first retry |
 
 Today a long call's cost is final at its first charge, and then corrected as the others come.
 
@@ -106,8 +105,8 @@ cost cannot disagree.
 
 ### 3. One follow-up for each job
 
-**Every paid job has one moment when paying is over: the funding has stopped and the job's end is written.** One cost
-follow-up is due a minute later. No job asks about its cost before that, and none asks twice.
+**Every paid job has one moment when paying is over: the funding has stopped and the job's end is written.** Its cost
+follow-up is due 5 seconds later. No job asks about its cost before that.
 
 | Job | Paying is over when | What does not end it |
 | --- | --- | --- |
@@ -121,29 +120,40 @@ In each case the funding has stopped first. A job that failed over, or that has 
 follow-up for all of them. To download a stored async result again causes none.
 
 **There is one way to read usage,** the one there is now (`sync_once`): every new charge after the cursor, for all
-jobs. Two things start it:
+jobs. It starts:
 
-| When | What it is for |
+| When | For what |
 | --- | --- |
-| **Jobs are due** | A minute after they ended. One read takes every job that is due by then, and two reads start at least 5 seconds apart |
-| **The sweep** | 6 hours after the last read (`LPB_COST_SYNC_INTERVAL_S`). Also when the engine starts, and when an admin asks (`sync_now`) |
+| **5 seconds after a job ended** | The follow-up |
+| **5 and 30 minutes after a job ended** | The two retries, only while its cost is `pending` |
+| **An hour after the last read** | Only while any cost is marked as open (below) |
+| **6 hours after the last read** (`LPB_COST_SYNC_INTERVAL_S`) | The sweep, when no cost is open: a charge with no job, and one that came after its job was settled |
+| **The engine starts, or an admin asks** (`sync_now`) | As now |
 
 For the jobs that are due, a worker:
 
-1. looks at the charges already stored. If all are there, also one for each unanswered signing, it asks nobody;
+1. looks at the charges already stored. If they make every one of these costs final, it asks nobody;
 2. makes the one read otherwise, and gives each charge to the job that holds its id;
-3. stores each cost that is final now, and marks every job it took as followed up, also when the read failed.
+3. stores each cost that is final now, and takes the mark off its job.
 
-**A cost that is still incomplete stays `pending`, and causes no request of its own.** The next read settles it,
-whatever started that read. On a busy engine that is soon. On a quiet one it is the sweep, which also finds a charge
-with no job, and one that came after its job was settled. The sweep counts from the last read, also a failed one, so
-an outage at Batteries causes no retries.
+**It is safe when jobs end all the time:**
 
-**What is due is read from the database:** a job that has ended, has payments, and has no mark. So the job's end and
-its follow-up are one write, also for an async result and for a job that a restart resolved (`recover_interrupted`),
-and a restart forgets nothing. The end of a job only wakes the worker, as it does for the async queue. The counts are
-stored before the job's end. Where that failed, they are unknown, as after a crash
-([below](#when-something-goes-wrong)).
+- **One read at a time, and two start at least 5 seconds apart.** Each takes every job that is due, so 10,000 jobs cause
+  no more requests than a few.
+- **Retries add no requests on a busy engine.** Any read that starts after a job's 5 or 30 minutes is its retry. Only a
+  quiet engine makes a read for one.
+- **A failed read counts as one.** An outage at Batteries uses up the two retries, and then there is the hourly read.
+- **No count of retries is stored.** What is due follows from when the job ended and when the last read started.
+- **To find the open costs stays fast.** A partial index, by the time the job ended, holds only the marked
+  jobs, so it does not grow with the history. The store has such indexes already (`store/schema.py`).
+- **A backlog is not worked out again at every read.** A read works out the jobs that got a
+  charge, and those that reached one of their times since the last successful read: 5 seconds, 5 minutes, 30 minutes, or
+  `LPB_COST_PENDING_ALERT_S`. Only the first read after a start takes all that are open, in chunks.
+
+**A paid job carries a mark: its cost is open.** The mark, the counts of signings and the job's end are written in one
+transaction (`end_running`, `store/job_queue.py`), also for an async result and for a job that a restart resolved
+(`recover_interrupted`). So a restart forgets nothing, and a delivered job always has its counts: if they cannot be
+written, the job has not ended. The end of a job only wakes the worker, as it does for the async queue.
 
 A job that is still `pending` after `LPB_COST_PENDING_ALERT_S` (an hour) raises the alert it raises today. The ages are
 counted at the end of a sync now, which would make them hours old, so they are counted from the database on a short
@@ -151,25 +161,25 @@ timer, without a request to Batteries.
 
 **What this costs:**
 
-- **A cost comes about a minute after the job.** Today it takes up to 30 seconds, and the time Batteries takes. The
-  minute gives the charges time to arrive. How long they take is not measured yet: the paid run measures it, and the
-  minute follows.
-- **On a quiet engine, a late charge or a failed read can leave a cost `pending` for up to 6 hours,** and a
-  `cost.corrected` can be as late. The alert can therefore show for a charge that Batteries already has. `sync_now`
-  clears it.
+- **A cost comes 5 to 10 seconds after the job,** when its charges have arrived. In 20 paid calls on 16 and 17 December,
+  Batteries' timestamp on the charge was before the end of the attempt for 19, and 0.2 s after it for the other. That is
+  not when the row could be read, so the paid run measures it.
+- **A charge that is later than the 30 minutes** is found within an hour. So the alert can show for up to an hour for a
+  charge that Batteries already has. `sync_now` clears it.
+- **A correction to a cost that is final** can be 6 hours late on a quiet engine.
+- **A charge that Batteries set aside** keeps the hourly read going until an operator has dealt with it.
 - **A busy engine can ask more often than now:** every 5 seconds at most, where it is every 30 today.
 - **`cost_sync_at` can be 6 hours old on a healthy engine.** An operator who alerts on it has to know.
 - **Reconciliation can read as unbalanced until the next read,** because Batteries' figure is live. Ask for a sync
   first.
 
-`LPB_COST_SYNC_INTERVAL_S` keeps its name, and its default goes from 30 to 21600. It is now the gap before a sweep and
-nothing else. An operator who has set it to 30 keeps a request every 30 seconds, also on an idle engine: a cost that is
-still `pending` after its follow-up is then settled sooner. But no cost is said before the minute, and no job gets a
-second follow-up.
+`LPB_COST_SYNC_INTERVAL_S` keeps its name, and its default goes from 30 to 21600. It is now the gap before a sweep, and
+the gap while a cost is open too, when it is set to less than an hour. An operator who has set it to 30 keeps a request
+every 30 seconds, also on an idle engine.
 
 ### 4. What an application sees
 
-The same events and the same routes. `cost.observed` comes about a minute after the job, once, and `cost.corrected`
+The same events and the same routes. `cost.observed` comes seconds after the job, once, and `cost.corrected`
 becomes rare. The billing contract says how late either can be.
 
 ## When something goes wrong
@@ -177,12 +187,12 @@ becomes rare. The billing contract says how late either can be.
 | Case | What happens |
 | --- | --- |
 | **The first answer is lost,** or is a 503 that followed a charge (#302) | There is no id. The job is `uncertain`, as now, and its cost is `uncertain` at once. If Batteries did charge, the charge is `unattributed` and the totals balance. [Below](#a-lost-first-answer) |
-| **A later answer is lost,** or the call ends while a signing is under way | It counts as `unanswered`: there may be one charge more. From the follow-up on, the [charge table](#2-look-the-charge-up) decides: the cost is `pending` while fewer charges than `answered` are there, and a read that failed settles nothing. Otherwise it is final with every charge stored by then. Batteries refuses payments when its accounting falls a minute behind, but that does not cover an event still waiting at the signer. So a minute is a wait and not a proof, and a charge that comes later is a `cost.corrected` |
+| **A later answer is lost,** or the call ends while a signing is under way | It counts as `unanswered`: there may be one charge more. The [charge table](#2-look-the-charge-up) decides: the cost is `pending` while fewer charges than `answered` are there, and a read that failed settles nothing. Otherwise it is final with every charge stored by then. The 5 minutes are a wait and not a proof: a charge that comes later is a `cost.corrected` |
 | **The signer refuses** | Nothing was signed, as now |
 | **Batteries sets a charge aside** (quarantine) | It is never applied. The cost stays `pending`, with the alert, until an operator has dealt with it at Batteries, as now, or writes it off here ([Upgrading](#upgrading)) |
 | **`AuthID` is missing or unreadable** | The job runs. Its cost is `uncertain`, an error is logged and health reports it. It is never a silent `pending` |
-| **The engine stops during a long call** | The id is stored, but the counts are not, and are stored as unknown and never as 0. The cost stays `pending` until the first successful read after `LPB_COST_PENDING_ALERT_S`, and is then said with what has arrived. The attempt was cut off, so its class is `uncertain` and nothing of it is billed. A later charge is a `cost.corrected` |
-| **Batteries is down or behind** | The cost stays `pending`, the cursor stays where it was, and the next read continues there |
+| **The engine stops during a long call** | The id is stored, but the counts are not, and are stored as unknown and never as 0. Only an attempt that was cut off can be in this row. The cost stays `pending` until the first successful read after `LPB_COST_PENDING_ALERT_S`, and is then said with what has arrived. The attempt was cut off, so its class is `uncertain` and nothing of it is billed. A later charge is a `cost.corrected` |
+| **Batteries is down or behind** | The cost stays `pending`, the cursor stays where it was, and the next retry or hourly read continues there |
 | **The cursor is refused** | The sync reads from the start, as now. A charge read twice is stored once |
 
 ### A lost first answer
@@ -194,13 +204,12 @@ Today the `manifest_id` can still find such a charge, and this design gives that
 - **The operator loses a link.** The fee is shown as `unattributed` on the allocation, and not on the job. The
   `manifest_id` is on both, so the two can be compared by hand.
 
-**Open, for Mike: does the charge stay unmatched?** This design assumes yes, as Mike decided on 16 December 2026. The
-question is open again because this document then gave only the figure for a `manifest_id` of 4 random bytes. From a
-livepeer/node runner it has 10, so a wrong match would be very unlikely there.
+**Decided (Mike, 17 December 2026): the charge stays unmatched,** also with livepeer/node's `manifest_id` of 10 random
+bytes. It is rare, and the totals still show it.
 
-The other way is one automatic rule for this case: a payment with no id takes the one charge that has its allocation
-and `manifest_id` and belongs to nobody. It would keep part of the guess, and of the code that protects it, which this
-design is meant to remove. **The old matching is not deleted before Mike has answered.**
+The other way was one automatic rule for this case: a payment with no id takes the one charge that has its allocation
+and `manifest_id` and belongs to nobody. It would have kept part of the guess, and of the code that protects it, which
+this design is meant to remove.
 
 ## What goes and what stays
 
@@ -236,15 +245,19 @@ stop it: `LPB_AUTO_MIGRATE` is on by default, and an `ambiguous` match may never
 | A payment from before the upgrade | What happens |
 | --- | --- |
 | **Matched** | It keeps its id: `payment_session_id` is stored with the payment today, in the column the new rule reads. It has no counts, so it is not held to any. Its cost stands as it was stored, and a later charge corrects it, as now |
-| **Confirmed (`paid`), with no match** | Its job may have been delivered, so it stays `pending`, with the alert. It is marked as one from before, so that two rules do not make it `uncertain` and unbillable: the one for an unreadable `AuthID`, and the one that closes unknown counts after `LPB_COST_PENDING_ALERT_S`. Only the new command closes it. With an id, it is then treated as a matched one |
+| **Confirmed (`paid`), with no match** | Its job may have been delivered, so it stays `pending`, with the alert. It is marked as one from before, so that two rules do not make it `uncertain` and unbillable: the one for an unreadable `AuthID`, and the one that closes unknown counts after `LPB_COST_PENDING_ALERT_S`. Only the new command closes it |
 | **`ambiguous`** | Its cost stays `uncertain` |
 | **Outcome `unknown`** | It may never have been charged, and is not billed either way. It gets the rule for a lost first answer |
 | **`unpaid`** | Left as it is |
 
-The migration marks every job that has ended as followed up, so an upgrade does not start a wave of them.
+The migration marks an ended job's cost as open only when it is `pending` and has an id, so no read is made for a
+payment that only an operator can settle. The alert counts both.
 
 **A new command settles what stays open.** With it an operator gives a payment the `payment_session_id` they found at
-Batteries, or writes the charge off. Who did it and why is stored. It also serves for a charge that Batteries set aside.
+Batteries, or writes the charge off. Who did it and why is stored. An id is stored with the payment, the evidence
+version goes up, the cost is open again, and it is worked out from the charge with that id. One charge is enough,
+because an old payment has no counts. If it is not stored yet, the next read brings it. The command also serves for a
+charge that Batteries set aside.
 
 **Settling first is advice and not a condition:** stop new jobs, and wait until every `paid` payment has its match. A
 report lists what is still open, before and after the upgrade.
@@ -291,27 +304,31 @@ engines do not (John, 16 December 2026), so push is not part of this design.
 - [ ] Two jobs on one allocation with the same `manifest_id` each get their own cost.
 - [ ] Two payment sessions of one attempt with the same `manifest_id`: each keeps its charges.
 - [ ] A long call with several payments is final once, with every charge. One signing of many tickets is one charge.
-- [ ] Two answered signings, one lost renewal, and one charge after the minute's read: `pending`, and no
-      `cost.observed`.
+- [ ] Two answered signings, one lost renewal, and one charge after the first retry: `pending`, and no `cost.observed`.
 - [ ] Several lost renewals in a row, and one unanswered signing that was never charged: the cost is final, and right.
-- [ ] A call that ends while a signing is under way: the cost is said once, after the minute, with the extra charge if
-      it has come. One that comes later corrects it.
+- [ ] A call that ends while a signing is under way: the cost is said once. With the extra charge it is final at
+      once, and without it at the first successful read after 5 minutes. A charge that comes later corrects it.
 - [ ] Three signings and one charge so far: `pending`, from the stored cost and from a read.
-- [ ] Each kind of job, also after a failover: no follow-up before paying is over, and then one.
+- [ ] Each kind of job, also after a failover: no read for it before paying is over, and then one 5 to 10 seconds later.
 - [ ] To submit an async job, or to download its result again, causes no follow-up.
-- [ ] A charge is missing at the follow-up: the job causes no other request, and the next read settles it, whatever
-      started it.
-- [ ] Jobs that end together share one read. Jobs that end all the time cause one every 5 seconds at most.
+- [ ] A charge is missing at the follow-up: the two retries look for it, and no read is made for it alone when another
+      one covers the time.
+- [ ] 10,000 jobs end in a minute: one read every 5 seconds at most, never two at once, and the query for what is due
+      uses the partial index on both databases.
+- [ ] An engine that is never quiet, so that no hourly read comes: a lost answer and a crash are still closed on time,
+      also when the read at that time failed.
 - [ ] Every charge is stored already, also one for each unanswered signing: no request at the follow-up.
-- [ ] Another job's read brings every charge ten seconds after the end: the cost is said at the follow-up, and not
-      before.
-- [ ] The read fails: the jobs stay `pending`, and nothing asks again before the next read is due.
-- [ ] No usage request for 6 hours after the last one, when no job ends. A pending cost still raises its alert on time.
-- [ ] A charge that comes after the alert: the sweep finds it, and the cost is said.
+- [ ] Another job's read brings every charge before the follow-up: the cost is final then, and is said once.
+- [ ] Batteries is down for 10 minutes on a quiet engine: the second retry settles the job, and no alert is raised.
+- [ ] Batteries stays down, with one job: reads at 5 seconds, 5 minutes and 30 minutes, and then one every hour.
+- [ ] No usage request for 6 hours after the last one, when no job ends and no cost is open. A pending cost
+      still raises its alert on time.
+- [ ] A charge that comes after the alert: the hourly read finds it, and the cost is said.
 - [ ] The wait is over and no new charge came: the stored cost and a read are both final.
 - [ ] A lost first answer, and a 503 that followed a charge: `uncertain` at once, the charge `unattributed`, nothing
       billed, the totals balanced.
 - [ ] The write at `on_signed` fails: the id is stored at the end. A persistent session stores its last counts.
+- [ ] The counts cannot be written: the job has not ended. No delivered job has unknown counts.
 - [ ] A lost answer, a cancel, and an async result that cannot be stored each keep the right id and counts.
 - [ ] An engine killed during a long call while Batteries is behind: no final cost before the time is up.
 - [ ] An engine killed between a job's end and its follow-up: the job is settled after the restart, and nothing is
@@ -321,9 +338,9 @@ engines do not (John, 16 December 2026), so push is not part of this design.
       id, an operator's answer, and a cursor that starts again.
 - [ ] `lpb costs verify` on a healthy database: no difference, also after an operator's answer and after a late charge.
 - [ ] The upgrade with unmatched, `ambiguous`, unknown and purged payments: the engine starts, and the report names what
-      is open. A `paid` one with no match is still `pending` after the alert and a sweep. An id or a write-off settles
-      it, and the answer is kept. A match made before the upgrade gives the same cost after it, also for a call that
-      paid many times.
+      is open. A `paid` one with no match is still `pending` after the alert and a sweep. An id settles it from
+      its charge, also one that is stored already. A write-off settles it too, and the answer is kept. A match made before
+      the upgrade gives the same cost after it, also for a call that paid many times.
 - [ ] The pinned signer and the installed SDK: `_state` is a dict, and `AuthID` is in the JSON of its inner `state`.
       Without `_state`, an engine that pays refuses to start and says why.
 - [ ] One paid run: each job's cost against Batteries' own figure, and how long each charge took to arrive.
@@ -333,13 +350,8 @@ engines do not (John, 16 December 2026), so push is not part of this design.
 | Question | Answer |
 | --- | --- |
 | Do the operators' engines shut down when idle? | No. They stay up, so push is not part of this design (John) |
-| How does a job ask for its cost? | Once, a minute after it ended, in a read it shares with every job that is due. Two reads are at least 5 seconds apart (John) |
-| How often does the sweep run? | 6 hours after the last read, as a setting (John) |
-| Where is it kept that a follow-up is due? | As a mark on the job, with no table of its own (John) |
-
-## To decide
-
-1. **For Mike, the upgrade:** one release, with the old code deleted and an engine that always starts
-   ([Upgrading](#upgrading))? The first version of this document proposed a migration that refuses to run.
-2. **For Mike, a lost first answer:** does its charge stay unmatched, also with a `manifest_id` of 10 random bytes
-   ([above](#a-lost-first-answer))?
+| How does a job ask for its cost? | 5 seconds after it ended, and again after 5 and 30 minutes if it is still `pending`, in reads that all jobs share. Two reads start at least 5 seconds apart (Mike and John) |
+| What is read beyond that? | An hour after the last read while a cost is open, and 6 hours after it when none is (Mike and John) |
+| Where is it kept that a cost is open? | As a mark on the job, with no table of its own (John) |
+| How does the upgrade go? | One release, the old matching deleted, and an engine that always starts (Mike) |
+| Does a charge after a lost first answer stay unmatched? | Yes, also with a `manifest_id` of 10 random bytes (Mike) |

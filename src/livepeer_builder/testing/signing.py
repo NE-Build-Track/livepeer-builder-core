@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Sequence
 
 from livepeer_builder.contracts import PaymentReport
+from livepeer_builder.errors import RunnerCallError
 from livepeer_builder.protocols import OnSigned
 
 
@@ -23,6 +24,16 @@ def paid(*manifest_ids: str, answered: int = 1) -> tuple[PaymentReport, ...]:
         )
         for seq, name in enumerate(manifest_ids)
     )
+
+
+def signed_as(scripted: RunnerCallError, payments: tuple[PaymentReport, ...]) -> RunnerCallError:
+    """The scripted error as one call raises it: with that call's payments. The script's own is left as it
+    was written, so one error scripted for several calls gives each its own sessions."""
+    return RunnerCallError(
+        scripted.kind, str(scripted), payment_sent=scripted.payment_sent, payments=payments,
+        status_code=scripted.status_code, body=scripted.body, payment_unknown=scripted.payment_unknown,
+        timings=scripted.timings, reason=scripted.reason,
+    )  # fmt: skip
 
 
 class Signer:

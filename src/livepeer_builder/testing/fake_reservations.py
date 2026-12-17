@@ -29,7 +29,7 @@ from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd, OnSigned
 from livepeer_builder.testing.fakes import ScriptedStreamTransport
-from livepeer_builder.testing.signing import paid
+from livepeer_builder.testing.signing import paid, signed_as
 
 
 @dataclass
@@ -224,8 +224,7 @@ class ScriptedReservations(ScriptedStreamTransport):
         # signed before the request
         signed = await self.signs.report(on_signed, step.payments, step.payment_sent)
         if isinstance(step, RunnerCallError):
-            step.payments = signed
-            raise step
+            raise signed_as(step, signed)
         step.signed = signed
         self.reserved.append(step)
         return step

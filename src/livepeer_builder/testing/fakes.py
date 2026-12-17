@@ -27,7 +27,7 @@ from livepeer_builder.contracts import (
 )
 from livepeer_builder.errors import NotFound, ProviderError, RunnerCallError
 from livepeer_builder.protocols import OnSigned
-from livepeer_builder.testing.signing import Signer, paid
+from livepeer_builder.testing.signing import Signer, paid, signed_as
 from livepeer_builder.testing.wallet import FakeEscrow, FakeSignerProbe
 
 
@@ -81,8 +81,7 @@ class ScriptedTransport(FakeSignerProbe):
         if self.gate is not None:
             await self.gate.wait()
         if isinstance(step, RunnerCallError):
-            step.payments = await self.signs.report(on_signed, step.payments, step.payment_sent)
-            raise step
+            raise signed_as(step, await self.signs.report(on_signed, step.payments, step.payment_sent))
         reply = step if isinstance(step, RunnerReply) else step(runner, request, credential)
         signed = await self.signs.report(on_signed, reply.payments, reply.payment_sent)
         return reply.model_copy(update={"payments": signed})
@@ -192,8 +191,7 @@ class ScriptedStreamTransport(ScriptedTransport):
             raise AssertionError("ScriptedStreamTransport ran out of opens")
         step = self.opens.pop(0)
         if isinstance(step, RunnerCallError):
-            step.payments = await self.signs.report(on_signed, step.payments, step.payment_sent)
-            raise step
+            raise signed_as(step, await self.signs.report(on_signed, step.payments, step.payment_sent))
         # signed before the request
         signed = await self.signs.report(on_signed, paid(*step.manifest_ids), step.payment_sent)
         if step.honors_deadline and step.open_delay_s > request.first_byte_timeout_s:

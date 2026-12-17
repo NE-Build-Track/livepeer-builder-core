@@ -69,6 +69,9 @@ class Upstream:
     # A version pin (PyPI requirement) has no git SHA to compare against: the checker watches
     # the repo's latest release tag instead of a pinned commit.
     version_pin: bool = False
+    # How a watched branch that has not moved to the form above still pins the same dependency. One
+    # run reads every branch with one copy of this script, so it has to know both forms.
+    earlier: Upstream | None = None
 
 
 # The node this engine pays is livepeer/node (D2), not go-livepeer. Each pattern captures the SHA
@@ -82,6 +85,17 @@ UPSTREAMS: tuple[Upstream, ...] = (
         pin_pattern=r"livepeer-gateway>=(\d+\.\d+\.\d+(?:rc\d+)?)",
         why="Installed from PyPI (1.1.0 is the first release with the payment-session callback; T1 closed)",
         version_pin=True,
+        earlier=Upstream(  # main and releases/final
+            key="sdk",
+            repo="livepeer/livepeer-python-gateway",
+            title="Python gateway SDK",
+            pin_file="pyproject.toml",
+            pin_pattern=(
+                r"livepeer-gateway @ git\+https://github.com/livepeer/livepeer-python-gateway\.git"
+                r"@([0-9a-f]{7,40})"
+            ),
+            why="Installed by git SHA (PyPI 1.0.0 lacks on_payment_session; tech debt T1)",
+        ),
     ),
     Upstream(
         key="node",
@@ -240,6 +254,10 @@ def _pin_in_text(
     where: str,
 ) -> tuple[Pin | None, str | None]:
     found = re.findall(upstream.pin_pattern, text)
+    if upstream.earlier is not None and re.search(upstream.earlier.pin_pattern, text):
+        if found:
+            return None, f"{where} pins {upstream.repo} both by version and by git SHA"
+        return _pin_in_text(upstream.earlier, text, where)
     kind = "version" if upstream.version_pin else "git SHA"
     if not found:
         return None, f"{where} has no {upstream.repo} {kind}: {upstream.pin_pattern}"

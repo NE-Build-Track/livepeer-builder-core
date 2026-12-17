@@ -21,7 +21,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import delete, insert, select, update
 
-from livepeer_builder.contracts import SignedSession, SyncCheckpoint
+from livepeer_builder.contracts import Fees, JobCost, SignedSession, SyncCheckpoint
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import downgrade, upgrade
 from livepeer_builder.testing import FixedClock
@@ -433,3 +433,60 @@ async def test_r4_the_purge_passes_over_kept_rows_to_the_ones_behind_them(books:
     assert (await books.reconcile()).balanced is True
     async with books.store.engine.connect() as conn:
         assert (await conn.execute(select(t.purged_fees.c.row_count))).scalar_one() == 1100
+
+
+# -- a purge while a sync saves a cost (#303) -------------------------------------------------------------
+
+
+async def test_a_job_purged_before_its_cost_is_saved_does_not_end_the_sync(
+    books: Books, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cost sync has read a job, and retention purges it before its first cost is stored. The save answers
+    with the cost it was given and stores nothing, and the sync goes on to the next job."""
+    old = await books.job("m1")
+    books.ledger.charge("u1", "m1", "s1", "1", books.clock.now())
+    books.days(31)
+    kept = await books.job("m2")
+    books.ledger.charge("u2", "m2", "s2", "2", books.clock.now())
+    save = books.store.save_projection
+    saved: list[tuple[JobCost, JobCost]] = []
+
+    async def after_a_purge(cost: JobCost, *, evidence_version: int) -> JobCost:
+        if cost.job_id == old:
+            assert await books.purge(jobs=30) == (1, 0)
+        saved.append((cost, await save(cost, evidence_version=evidence_version)))
+        return saved[-1][1]
+
+    monkeypatch.setattr(books.store, "save_projection", after_a_purge)
+    await books.sync()
+    assert [given.job_id for given, _ in saved] == [old, kept]  # the purged job first: the sync went on
+    given, answered = saved[0]
+    assert answered == given and given.fees.fee_eth == 1
+    assert await books.store.get_projection(old) is None
+    assert await books.fee(kept) == 2
+    assert (await books.reconcile()).balanced is True
+
+
+async def test_a_cost_saved_while_a_purge_deletes_its_job_waits_and_stores_nothing(books: Books) -> None:
+    """The purge has deleted the job and not committed yet, so the save can still see it."""
+    job_id = await books.job("m")
+    found = await books.store.job_for_projection(job_id)
+    assert found is not None
+    cost = JobCost(
+        job_id=job_id,
+        status="pending",
+        fees=Fees(),
+        attempts=(),
+        first_observed_at=None,
+        updated_at=books.clock.now(),
+    )
+    async with books.store.engine.begin() as purging:
+        for table in (t.payment_sessions, t.attempts, t.jobs):
+            await purging.execute(
+                delete(table).where((table.c.id if table is t.jobs else table.c.job_id) == str(job_id))
+            )
+        saving = asyncio.create_task(books.store.save_projection(cost, evidence_version=found[1]))
+        await asyncio.sleep(0.2)
+        assert not saving.done()
+    assert await saving == cost
+    assert await books.store.get_projection(job_id) is None

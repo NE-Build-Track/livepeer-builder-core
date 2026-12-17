@@ -20,7 +20,7 @@ from livepeer_builder import EngineSupply
 from livepeer_builder.contracts import ActorContext, Attempt, JobRequest, PaymentKey, Runner, RunnerReply
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import OnSigned
-from livepeer_builder.testing import ScriptedTransport, runner
+from livepeer_builder.testing import ScriptedTransport, paid, runner
 from tests.conftest import EngineFactory, allot
 
 APP = "example/echo"
@@ -49,10 +49,10 @@ async def loop_time(monkeypatch: pytest.MonkeyPatch) -> LoopTime:
     return LoopTime(monkeypatch)
 
 
-def refusal(paid: bool = False) -> RunnerCallError:
-    manifests = ("manifest-refused",) if paid else ()
+def refusal(is_paid: bool = False) -> RunnerCallError:
+    payments = paid("manifest-refused") if is_paid else ()
     return RunnerCallError(
-        "refused", "HTTP 503 from the runner", payment_sent=paid, manifest_ids=manifests, status_code=503
+        "refused", "HTTP 503 from the runner", payment_sent=is_paid, payments=payments, status_code=503
     )
 
 
@@ -164,7 +164,7 @@ async def test_a_paid_attempt_that_timed_out_still_ends_the_job_uncertain_and_is
     """Not changed by the one deadline: the runner may have run the work, so nobody else is paid."""
     engine = await make_engine(TWO_ORCHESTRATORS)
     await allot(engine, alice)
-    timed_out = RunnerCallError("timeout", "no answer in time", payment_sent=True, manifest_ids=("m-1",))
+    timed_out = RunnerCallError("timeout", "no answer in time", payment_sent=True, payments=paid("m-1"))
     transport.steps = [timed_out, ScriptedTransport.ok()]
 
     with pytest.raises(JobFailed) as failed:
@@ -236,7 +236,7 @@ async def test_a_failover_whose_attempt_write_used_up_the_time_calls_no_second_r
     engine = await make_engine(TWO_ORCHESTRATORS)
     await allot(engine, alice)
     the_attempt_write_takes(engine, monkeypatch, loop_time, 31, on=2)
-    transport.steps = [refusal(paid=True), ScriptedTransport.ok()]
+    transport.steps = [refusal(is_paid=True), ScriptedTransport.ok()]
 
     with pytest.raises(JobFailed) as failed:
         await engine.jobs.run(alice, JobRequest(app=APP, timeout_s=30, max_attempts=2))

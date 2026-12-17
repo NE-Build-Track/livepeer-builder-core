@@ -25,8 +25,9 @@
 
 """What one paid call has signed, and its failures in the engine's words (D53, D54, D58).
 
-``PaymentEvents`` holds the manifests a call signed or may have paid, and tells the recorder before and
-after signing. ``translated`` turns the SDK's signer failures and the network's into ``RunnerCallError``.
+``PaymentEvents`` holds the payment sessions a call signed or may have paid, and tells the recorder before
+and after signing, and once no more will be signed. ``translated`` turns the SDK's signer failures and the
+network's into ``RunnerCallError``.
 Split from ``runner_call.py``, which keeps the call itself.
 """
 
@@ -39,19 +40,25 @@ from livepeer_gateway.errors import LivepeerGatewayError
 
 from livepeer_builder.adapters.call_timer import CallTimer
 from livepeer_builder.adapters.signer_failures import classify, refused_by_signer, runner_network_kind
-from livepeer_builder.contracts import AttemptOutcome, PaymentReason
+from livepeer_builder.adapters.signer_state import CountedPaymentSession
+from livepeer_builder.contracts import AttemptOutcome, PaymentReason, PaymentReport
 from livepeer_builder.errors import RunnerCallError
 from livepeer_builder.protocols import OnSigned
 
 
 @runtime_checkable
-class RemembersManifest(Protocol):
-    async def remember(self, manifest_id: str) -> None: ...
+class RemembersPayment(Protocol):
+    async def remember(self, payment: PaymentReport) -> None: ...
 
 
 @runtime_checkable
-class RefusesManifest(Protocol):
-    async def refused(self, manifest_id: str) -> None: ...
+class RefusesPayment(Protocol):
+    async def refused(self, payment: PaymentReport) -> None: ...
+
+
+@runtime_checkable
+class EndsPayments(Protocol):
+    def ended(self, payments: tuple[PaymentReport, ...]) -> None: ...
 
 
 class PaymentEvents:
@@ -60,7 +67,8 @@ class PaymentEvents:
     def __init__(self, on_signed: OnSigned | None = None) -> None:
         self.signed = False
         self.unknown = False
-        self.manifest_ids: list[str] = []
+        self.manifest_ids: list[str] = []  # one for each first payment the signer signed
+        self._sessions: list[CountedPaymentSession] = []
         self.timer = CallTimer()
         self._on_signed = on_signed
 
@@ -68,28 +76,42 @@ class PaymentEvents:
     def ids(self) -> tuple[str, ...]:
         return tuple(self.manifest_ids)
 
-    async def remember(self, manifest_id: str) -> None:
-        """Before the signer is asked: the recorder stores the manifest as ``unknown`` (D54). Its failure
+    @property
+    def payments(self) -> tuple[PaymentReport, ...]:
+        """Each payment session of the call, as of now: renewals go on counting while the call runs."""
+        return tuple(session.report(seq) for seq, session in enumerate(self._sessions))
+
+    async def remember(self, session: CountedPaymentSession) -> None:
+        """Before the signer is asked: the recorder stores the session as ``unknown`` (D54). Its failure
         propagates, and nothing is signed."""
         callback = self._on_signed
-        if isinstance(callback, RemembersManifest):
-            await callback.remember(manifest_id)
+        if isinstance(callback, RemembersPayment):
+            await callback.remember(session.report(len(self._sessions)))
+        self._sessions.append(session)
 
-    async def confirmed(self, manifest_id: str) -> None:
+    async def confirmed(self) -> None:
+        """The last session's first payment was signed."""
         self.signed = True
-        self.manifest_ids.append(manifest_id)
+        signed = self.payments[-1]
+        self.manifest_ids.append(signed.manifest_id)
         if self._on_signed is not None:
-            await self._on_signed(manifest_id)
+            await self._on_signed(signed)
 
-    async def note_failure(self, manifest_id: str, error: Exception) -> None:
-        """A refusal, or a request that never reached the signer (Q3), makes the stored manifest
+    def ended(self) -> None:
+        """The call's paying is over: its funding has stopped, however the call ended. The recorder takes the
+        final counts here, so a cancel, which returns no reply and no error of ours, has them too."""
+        if isinstance(self._on_signed, EndsPayments):
+            self._on_signed.ended(self.payments)
+
+    async def note_failure(self, error: Exception) -> None:
+        """A refusal, or a request that never reached the signer (Q3), makes the stored session
         ``unpaid``. Anything else leaves it ``unknown``: the signer may have charged."""
         if not refused_by_signer(error):
             self.unknown = True
             return
         callback = self._on_signed
-        if isinstance(callback, RefusesManifest):
-            await callback.refused(manifest_id)
+        if isinstance(callback, RefusesPayment):
+            await callback.refused(self.payments[-1])
 
     def error(
         self,
@@ -104,7 +126,7 @@ class PaymentEvents:
             kind,
             message,
             payment_sent=self.signed,
-            manifest_ids=self.ids,
+            payments=self.payments,
             status_code=status_code,
             body=body,
             payment_unknown=self.unknown,

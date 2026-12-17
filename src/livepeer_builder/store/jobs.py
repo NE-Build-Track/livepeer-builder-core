@@ -2,6 +2,7 @@
 ``SqlStore``."""
 
 import asyncio
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -9,7 +10,7 @@ from weakref import WeakValueDictionary
 
 from sqlalchemy import ColumnElement, String, and_, cast, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from livepeer_builder.contracts import (
     ActorContext,
@@ -28,6 +29,7 @@ from livepeer_builder.store import operation_refs as refs
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.matching import bump_evidence
 from livepeer_builder.store.paging import after_job, newest_first
+from livepeer_builder.store.payment_log import append_sessions
 from livepeer_builder.store.rows import load_jobs
 
 
@@ -164,7 +166,7 @@ class SqlJobs:
         async with self._evidence_lock(attempt), self.engine.begin() as conn:
             values = _attempt_values(attempt) | {"payment_sent": _paid(attempt)}  # never unpaid again (D54)
             await conn.execute(update(t.attempts).where(key).values(values))
-            await _append_sessions(conn, attempt)
+            await append_sessions(conn, attempt)
 
     async def record_payment_evidence(self, attempt: Attempt) -> None:
         key = and_(t.attempts.c.job_id == str(attempt.job_id), t.attempts.c.number == attempt.number)
@@ -173,7 +175,7 @@ class SqlJobs:
             await conn.execute(select(t.attempts.c.number).where(key).with_for_update())
             if attempt.payment_sent:  # an intent stored before signing (D54) is not a payment
                 await conn.execute(update(t.attempts).where(key).values(payment_sent=True))
-            await _append_sessions(conn, attempt)
+            await append_sessions(conn, attempt)
             await bump_evidence(conn, [str(attempt.job_id)])  # a late report on an ended job changes its cost
 
     def _evidence_lock(self, attempt: Attempt) -> asyncio.Lock:
@@ -196,13 +198,16 @@ class SqlJobs:
         completed_at: datetime,
         *,
         claim: int | None = None,
+        attempts: Sequence[Attempt] = (),
     ) -> bool:
         """End a ``running`` job, and only a running one (ISS-26): a late writer never reopens a job that
         ended, and a queued one ends by its own writes (``store/job_queue.py``). With ``claim``, only
         while that claim holds the job. The request stored for an async job goes in the same
-        transaction."""
+        transaction, and so do what its ``attempts`` paid and the mark that its cost is open (ISS-49)."""
         async with self.engine.begin() as conn:
-            if not await queue.end_running(conn, job_id, state, failure, result, completed_at, claim):
+            if not await queue.end_running(
+                conn, job_id, state, failure, result, completed_at, claim, attempts
+            ):
                 return False
             await events.jobs_finished(conn, [str(job_id)])
         return True
@@ -234,45 +239,6 @@ class SqlJobs:
 def _paid(attempt: Attempt) -> Any:
     """``payment_sent`` as stored or as reported: a stale writer cannot unpay a confirmed payment."""
     return t.attempts.c.payment_sent | attempt.payment_sent
-
-
-async def _append_sessions(conn: AsyncConnection, attempt: Attempt) -> None:
-    """Add the attempt's sessions not stored yet, and move a stored one's ``payment_state`` on until it
-    is ``paid``, which is final (D54). Cost sync owns the match columns, which this never writes (D39)."""
-    session_key = and_(
-        t.payment_sessions.c.job_id == str(attempt.job_id),
-        t.payment_sessions.c.attempt_number == attempt.number,
-    )
-    stored = await conn.execute(
-        select(t.payment_sessions.c.manifest_id, t.payment_sessions.c.payment_state).where(session_key)
-    )
-    known: dict[str, str] = dict(stored.all())
-    for session in attempt.sessions:
-        current = known.get(session.manifest_id)
-        if current is None or current in (session.payment_state, "paid"):
-            continue  # new (inserted below), unchanged, or final: no write (#64 review)
-        await conn.execute(
-            update(t.payment_sessions)
-            .where(
-                session_key,
-                t.payment_sessions.c.manifest_id == session.manifest_id,
-                t.payment_sessions.c.payment_state != "paid",  # cost sync may have confirmed it since
-            )
-            .values(payment_state=session.payment_state)
-        )
-    new = [s for s in attempt.sessions if s.manifest_id not in known]
-    for seq, session in enumerate(new, start=len(known)):
-        await conn.execute(
-            insert(t.payment_sessions).values(
-                job_id=str(attempt.job_id),
-                attempt_number=attempt.number,
-                seq=seq,
-                manifest_id=session.manifest_id,
-                payment_session_id=session.payment_session_id,
-                match_status=session.match,
-                payment_state=session.payment_state,
-            )
-        )
 
 
 def _job_values(job: Job) -> dict[str, Any]:

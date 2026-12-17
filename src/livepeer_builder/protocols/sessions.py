@@ -9,6 +9,7 @@ from uuid import UUID
 
 from livepeer_builder.contracts import (
     CallTimings,
+    PaymentReport,
     ProxiedRequest,
     Runner,
     SecretRef,
@@ -16,7 +17,7 @@ from livepeer_builder.contracts import (
     SessionRelay,
 )
 
-OnSigned = Callable[[str], Awaitable[None]]  # as livepeer_builder.protocols names it
+OnSigned = Callable[[PaymentReport], Awaitable[None]]  # as livepeer_builder.protocols names it
 
 
 # How a reservation's funding ended (ISS-27, D70 point 8): the orchestrator released the session (a renewal
@@ -31,9 +32,13 @@ class Reservation(Protocol):
     session_id: str
     app_url: str
     control_url: str
-    manifest_ids: tuple[str, ...]  # one per signed session, in signing order (D54)
     payment_sent: bool
     timings: CallTimings
+
+    @property
+    def payments(self) -> tuple[PaymentReport, ...]:
+        """Each payment session, in order (D54). Renewals go on counting; final once ``stop`` returned."""
+        ...
 
     async def ended(self) -> FundingEnd | None:
         """Wait for the funding to end and say how: ``None`` for an unfunded runner or the engine's stop."""

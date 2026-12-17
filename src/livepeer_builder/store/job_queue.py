@@ -20,7 +20,7 @@ Neither the stored request nor the stored result is encrypted here: the database
 protect (docs/contracts/persistence.md).
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -28,10 +28,11 @@ from uuid import UUID
 from sqlalchemy import and_, delete, exists, false, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from livepeer_builder.contracts import ActorContext, Failure, Job, JobRequest, JobState, ResultRef
+from livepeer_builder.contracts import ActorContext, Attempt, Failure, Job, JobRequest, JobState, ResultRef
 from livepeer_builder.errors import NoCapacity
 from livepeer_builder.store import events
 from livepeer_builder.store import schema as t
+from livepeer_builder.store.payment_log import close_payments, lock_attempts
 from livepeer_builder.store.rows import chunks, load_jobs
 
 QUEUED, RUNNING = "queued", "running"
@@ -105,13 +106,20 @@ async def end_running(
     result: ResultRef | None,
     completed_at: datetime,
     claim: int | None = None,
+    attempts: Sequence[Attempt] = (),
 ) -> bool:
     """``running`` to an ended state, and the stored request deleted. ``False`` when it was not running,
-    or not under ``claim`` when one is named. The caller writes the job's event, after its own last write."""
+    or not under ``claim`` when one is named. With it go what its ``attempts`` paid and the mark that its
+    cost is open (``store/payment_log.py``): if they cannot be written, the job has not ended. The caller
+    writes the job's event, after its own last write."""
+    await lock_attempts(conn, job_id)
     which = t.jobs.c.id == str(job_id)
     if claim is not None:
         which = and_(which, t.jobs.c.claims == claim)
-    return bool(await _end(conn, which, RUNNING, state, failure, result, completed_at))
+    if not await _end(conn, which, RUNNING, state, failure, result, completed_at):
+        return False
+    await close_payments(conn, job_id, attempts)
+    return True
 
 
 async def _end(
@@ -213,6 +221,7 @@ class SqlJobQueue:
         completed_at: datetime,
         *,
         claim: int | None = None,
+        attempts: Sequence[Attempt] = (),
     ) -> bool:
         kept = {
             "job_id": str(job_id),
@@ -223,7 +232,7 @@ class SqlJobQueue:
             "expires_at": result.expires_at,
         }
         async with self.engine.begin() as conn:  # all of it, or none of it
-            if not await end_running(conn, job_id, "succeeded", None, result, completed_at, claim):
+            if not await end_running(conn, job_id, "succeeded", None, result, completed_at, claim, attempts):
                 return False
             await conn.execute(insert(t.job_results).values(kept))
             await events.jobs_finished(conn, [str(job_id)])

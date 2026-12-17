@@ -18,7 +18,7 @@ from decimal import Decimal
 import pytest
 
 from livepeer_builder import BuilderEngine, EngineSupply
-from livepeer_builder.contracts import Job, JobRequest, Runner, RunnerReply, SessionRequest
+from livepeer_builder.contracts import Job, JobRequest, PaymentReport, Runner, RunnerReply, SessionRequest
 from livepeer_builder.protocols import OnSigned
 from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import (
@@ -30,6 +30,7 @@ from livepeer_builder.testing import (
     ScriptedTransport,
     StreamScript,
     make_engine,
+    paid,
     runner,
 )
 from tests.faults import Death, Killed, once, watch
@@ -52,9 +53,9 @@ class PayingTransport(ScriptedReservations):
     async def _sign(self, on_signed: OnSigned | None) -> None:
         manifest = f"m-{len(self.calls) + 1}"
         assert on_signed is not None
-        await on_signed.remember(manifest)  # type: ignore[attr-defined]
+        await on_signed.remember(PaymentReport(manifest_id=manifest))  # type: ignore[attr-defined]
         self.signed.append(manifest)
-        await on_signed(manifest)
+        await on_signed(*paid(manifest))
 
     async def call(
         self, runner: Runner, request: JobRequest, credential: str | None, on_signed: OnSigned | None = None

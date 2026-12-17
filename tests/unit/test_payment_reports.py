@@ -1,0 +1,395 @@
+"""What the engine learns of a payment from the signer: the charge's id, and how often it signed (ISS-49).
+
+The engine's call path, its recorder, its store and the SDK's signer client are real; only the network is
+local (tests/unit/livepeer_net.py), and it answers as livepeer/node does: ``state`` is Base64 JSON that names
+the payment session (``AuthID``), and the next signing sends it back.
+"""
+
+import asyncio
+import base64
+import json
+import logging
+from collections.abc import AsyncIterator
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+from livepeer_gateway import remote_signer
+from sqlalchemy import select
+
+from livepeer_builder import EngineSupply
+from livepeer_builder.adapters import signer_state
+from livepeer_builder.adapters.sdk import SdkRunnerTransport
+from livepeer_builder.contracts import ActorContext, AllotRequest, Job, JobRequest, Money, PaymentReport
+from livepeer_builder.errors import JobFailed, RunnerCallError
+from livepeer_builder.runtime import BuilderEngine
+from livepeer_builder.store import SqlStore
+from livepeer_builder.store import schema as t
+from tests.conftest import EngineFactory
+from tests.unit.livepeer_net import Net, Reply, start
+from tests.unit.test_signing_intent import paid_engine, settled
+
+APP = "example/echo"
+REQUEST = JobRequest(app=APP)
+
+
+@pytest.fixture
+async def net() -> AsyncIterator[Net]:
+    async for value in start():
+        yield value
+
+
+@pytest.fixture
+async def store(tmp_path: Path) -> AsyncIterator[SqlStore]:
+    opened = await SqlStore.connect(f"sqlite+aiosqlite:///{tmp_path / 'engine.db'}")
+    yield opened
+    await opened.close()
+
+
+@pytest.fixture
+def fast_renewals(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(remote_signer, "PAYMENT_INTERVAL_S", 0.03)
+
+
+def counts(payments: tuple[PaymentReport, ...]) -> list[tuple[str | None, int, int]]:
+    return [(p.payment_session_id, p.answered, p.unanswered) for p in payments]
+
+
+def recorded(job: Job) -> list[list[tuple[str | None, str, int | None, int | None]]]:
+    return [
+        [(s.payment_session_id, s.payment_state, s.answered, s.unanswered) for s in attempt.sessions]
+        for attempt in job.attempts
+    ]
+
+
+STOP = 403  # the signer refuses for good, so the SDK's payment loop ends there and the counts are exact
+
+
+def metered(net: Net, seconds: float = 0.6) -> Any:
+    net.replies = [Reply(hang_s=seconds)]
+    return net.runner(unit="seconds")
+
+
+async def asked(net: Net, entry: str) -> None:
+    for _ in range(500):
+        if entry in net.log:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{entry!r} never came: {net.log}")
+
+
+async def is_open(store: SqlStore, job: Job) -> bool:
+    async with store.engine.connect() as conn:
+        found = await conn.execute(select(t.jobs.c.cost_open).where(t.jobs.c.id == str(job.id)))
+        return bool(found.scalar_one())
+
+
+# -- the id -------------------------------------------------------------------------------------------
+
+
+def encoded(record: object) -> str:
+    return base64.b64encode(json.dumps(record).encode()).decode()
+
+
+def test_the_payment_session_is_read_from_the_signers_state() -> None:
+    state = {"state": encoded({"StateID": "s", "SequenceNumber": 3, "AuthID": "ps-1"}), "sig": "c2ln"}
+    assert signer_state.payment_session_id(state) == "ps-1"
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        None,
+        "ps-1",
+        {},
+        {"state": None},
+        {"state": {"AuthID": "ps-1"}},
+        {"state": "not Base64!"},
+        {"state": base64.b64encode(b"\xff\xfe").decode()},
+        {"state": base64.b64encode(b"not JSON").decode()},
+        {"state": base64.b64encode(b"[" * 50_000).decode()},
+        {"state": encoded(["AuthID"])},
+        {"state": encoded({"StateID": "s"})},
+        {"state": encoded({"AuthID": ""})},
+        {"state": encoded({"AuthID": 7})},
+        {"state": encoded({"AuthID": "x" * 201})},
+        {"state": encoded({"AuthID": "ps\x00"})},
+    ],
+)
+def test_a_state_that_names_no_payment_session_reads_as_none(state: object) -> None:
+    assert signer_state.payment_session_id(state) is None
+
+
+def test_an_sdk_that_keeps_no_state_is_refused_before_anything_is_paid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Moved:
+        def __init__(self, *_: object, **__: object) -> None: ...
+
+    monkeypatch.setattr(signer_state, "LivePaymentSession", Moved)
+    with pytest.raises(RuntimeError, match="_state"):
+        SdkRunnerTransport("https://signer.example")
+    SdkRunnerTransport(None)  # one that pays nobody needs no state
+
+
+async def test_the_id_is_stored_before_the_paid_request_and_the_counts_once_paying_is_over(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, store: SqlStore
+) -> None:
+    engine, _ = await paid_engine(make_engine, admin, net)
+    net.replies = [Reply(hang_s=0.3)]
+    running = asyncio.create_task(engine.jobs.run(alice, REQUEST))
+    await asked(net, "request pay-m-1")
+    [job] = await store.jobs_in_state("running")  # what a crash right now would leave
+    assert recorded(job) == [[("ps-m-1", "paid", None, None)]]  # unknown, and not 0
+    assert not await is_open(store, job)
+    done = (await running).job
+    stored = await store.get_job(done.id)
+    assert stored is not None and recorded(stored) == recorded(done) == [[("ps-m-1", "paid", 1, 0)]]
+    assert await is_open(store, done)
+
+
+async def test_the_signers_state_is_neither_stored_nor_logged(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, store: SqlStore,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:  # fmt: skip
+    """While an approval is cached at the signer, its state works as a credential."""
+    engine, _ = await paid_engine(make_engine, admin, net)
+    with caplog.at_level(logging.DEBUG):
+        await engine.jobs.run(alice, REQUEST)
+    state = encoded({"AuthID": "ps-m-1", "SequenceNumber": 0})
+    assert state not in "".join(str(record.__dict__) for record in caplog.records)
+    kept = b"".join(file.read_bytes() for file in tmp_path.iterdir())  # noqa: ASYNC240
+    assert b"ps-m-1" in kept and state.encode() not in kept
+
+
+async def test_a_payment_that_names_no_session_runs_the_job_and_is_told_to_the_operator(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net,
+    caplog: pytest.LogCaptureFixture,
+) -> None:  # fmt: skip
+    engine, _ = await paid_engine(make_engine, admin, net)
+    assert engine.health().payments_without_id == 0
+    net.auth_id = lambda _: None
+    result = await engine.jobs.run(alice, REQUEST)
+    assert result.job.state == "succeeded" and recorded(result.job) == [[(None, "paid", 1, 0)]]
+    assert engine.health().payments_without_id == 1
+    [told] = [r for r in caplog.records if getattr(r, "event", "") == "jobs.payment_without_id"]
+    assert told.levelno == logging.ERROR
+
+
+# -- the counts ---------------------------------------------------------------------------------------
+
+
+async def test_a_long_call_counts_its_renewals_on_one_payment_session(net: Net, fast_renewals: None) -> None:
+    net.sign = ["ok", "ok", "ok", "ok", STOP]
+    reply = await SdkRunnerTransport(net.url).call(metered(net), REQUEST, "lpg_k")
+    assert counts(reply.payments) == [("ps-m-1", 4, 0)]
+
+
+@pytest.mark.parametrize("lost", [503, 500, "drop", "malformed"])
+async def test_a_renewal_with_no_usable_answer_is_counted_as_a_charge_there_may_be(
+    net: Net, fast_renewals: None, lost: int | str
+) -> None:
+    """A 503 too: the signer may have stored its accounting event before it failed (#302)."""
+    net.sign = ["ok", "ok", lost, "ok", STOP]
+    reply = await SdkRunnerTransport(net.url).call(metered(net), REQUEST, "lpg_k")
+    assert counts(reply.payments) == [("ps-m-1", 3, 1)]
+
+
+async def test_the_signers_own_sequence_number_would_miss_a_charge(net: Net, fast_renewals: None) -> None:
+    """After a lost answer the SDK signs from the state it had, so the number repeats: why the engine counts."""
+    net.sign = ["ok", "ok", "ok", "drop", "ok", STOP]
+    reply = await SdkRunnerTransport(net.url).call(metered(net), REQUEST, "lpg_k")
+    sent = [request["state"] for request in net.signer_requests if request.get("state")]
+    numbers = [json.loads(base64.b64decode(state["state"]))["SequenceNumber"] + 1 for state in sent]
+    assert [0, *numbers][:5] == [0, 1, 2, 3, 3]  # five signings, the last of them numbered 3
+    assert counts(reply.payments) == [("ps-m-1", 4, 1)]
+
+
+@pytest.mark.parametrize("refused", [400, 402, 403, 481, 482])
+async def test_a_renewal_the_signer_did_not_sign_is_not_counted(
+    net: Net, fast_renewals: None, refused: int
+) -> None:
+    net.sign = ["ok", "ok", refused, STOP]
+    reply = await SdkRunnerTransport(net.url).call(metered(net), REQUEST, "lpg_k")
+    assert counts(reply.payments) == [("ps-m-1", 2, 0)]
+
+
+async def test_a_call_that_ends_while_the_signer_is_asked_counts_that_signing(
+    net: Net, fast_renewals: None
+) -> None:
+    net.sign = ["ok", 30.0]  # the first renewal hangs, and the runner's answer ends the call meanwhile
+    reply = await SdkRunnerTransport(net.url).call(metered(net, 0.3), REQUEST, "lpg_k")
+    assert counts(reply.payments) == [("ps-m-1", 1, 1)]
+
+
+async def test_each_challenge_is_a_payment_session_of_its_own(net: Net) -> None:
+    net.challenge_paid = True
+    with pytest.raises(RunnerCallError) as asking:
+        await SdkRunnerTransport(net.url, max_payment_challenge_retries=1).call(
+            net.runner(), REQUEST, "lpg_k"
+        )
+    assert counts(asking.value.payments) == [("ps-m-1", 1, 0), ("ps-m-2", 1, 0)]
+    assert [payment.seq for payment in asking.value.payments] == [0, 1]
+
+
+async def test_two_sessions_of_one_attempt_under_one_manifest_are_both_kept(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, store: SqlStore
+) -> None:
+    """An orchestrator may name its session again: each payment has its own charges all the same."""
+    engine, _ = await paid_engine(make_engine, admin, net, retries=1)
+    net.challenge_paid = True
+    net.challenge_body = json.dumps(
+        {"payment_params": "p", "manifest_id": "m-same", "payment_url": f"{net.url}/pay/m-same"}
+    ).encode()
+    ids = iter(["ps-1", "ps-2"])
+    net.auth_id = lambda _: next(ids)
+    with pytest.raises(JobFailed) as failed:
+        await engine.jobs.run(alice, REQUEST)
+    stored = await store.get_job(failed.value.job.id)
+    assert stored is not None
+    assert recorded(stored) == [[("ps-1", "paid", 1, 0), ("ps-2", "paid", 1, 0)]]
+    assert [s.manifest_id for s in stored.attempts[0].sessions] == ["m-same", "m-same"]
+
+
+# -- how a job ends -----------------------------------------------------------------------------------
+
+
+async def test_a_lost_first_answer_leaves_no_id_and_one_charge_there_may_be(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, store: SqlStore
+) -> None:
+    engine, _ = await paid_engine(make_engine, admin, net)
+    net.sign = ["drop"]
+    with pytest.raises(JobFailed) as failed:
+        await engine.jobs.run(alice, REQUEST)
+    job = failed.value.job
+    stored = await store.get_job(job.id)
+    assert stored is not None and stored.state == "uncertain"
+    assert recorded(stored) == [[(None, "unknown", 0, 1)]]
+    assert await is_open(store, job)
+
+
+async def test_a_job_the_signer_refused_has_no_open_cost(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, store: SqlStore
+) -> None:
+    engine, _ = await paid_engine(make_engine, admin, net)
+    net.sign = [403]
+    with pytest.raises(JobFailed) as failed:
+        await engine.jobs.run(alice, REQUEST)
+    stored = await store.get_job(failed.value.job.id)
+    assert stored is not None and recorded(stored) == [[(None, "unpaid", 0, 0)]]
+    assert not await is_open(store, stored)
+
+
+@pytest.fixture
+async def other() -> AsyncIterator[Net]:
+    """A second orchestrator: a paid job fails over to no runner of the one it paid (D52)."""
+    async for value in start():
+        yield value
+
+
+async def two_orchestrators(
+    make_engine: EngineFactory, admin: ActorContext, net: Net, other: Net
+) -> BuilderEngine:
+    """``net`` signs for both, and its runner refuses the work after it was paid."""
+    ids = iter(["ps-a", "ps-b"])
+    net.auth_id = lambda _: next(ids)
+    net.replies = [Reply(status=503, body=b"busy")]
+    supply = EngineSupply(transport=SdkRunnerTransport(net.url))
+    engine = await make_engine(runners=(net.runner(), other.runner()), supply=supply)
+    amount = Money(amount=Decimal(5), currency="USD")
+    await engine.payments.allot(
+        admin, AllotRequest(operation_ref="a", tenant_id="default", actor_id="alice", amount=amount)
+    )
+    return engine
+
+
+async def test_a_job_that_failed_over_has_the_counts_of_every_attempt(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, other: Net,
+    store: SqlStore,
+) -> None:  # fmt: skip
+    engine = await two_orchestrators(make_engine, admin, net, other)
+    done = (await engine.jobs.run(alice, REQUEST)).job
+    stored = await store.get_job(done.id)
+    assert stored is not None
+    assert recorded(stored) == [[("ps-a", "paid", 1, 0)], [("ps-b", "paid", 1, 0)]]
+
+
+async def test_a_crash_after_a_failover_keeps_the_counts_of_the_attempt_that_ended(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, other: Net,
+    store: SqlStore,
+) -> None:  # fmt: skip
+    engine = await two_orchestrators(make_engine, admin, net, other)
+    other.replies = [Reply(hang_s=0.3)]
+    running = asyncio.create_task(engine.jobs.run(alice, REQUEST))
+    await asked(other, "request pay-m-1")
+    [job] = await store.jobs_in_state("running")
+    assert recorded(job) == [[("ps-a", "paid", 1, 0)], [("ps-b", "paid", None, None)]]
+    await running
+
+
+async def test_a_cancelled_call_keeps_its_id_and_its_counts(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, store: SqlStore
+) -> None:
+    engine, _ = await paid_engine(make_engine, admin, net)
+    net.replies = [Reply(hang_s=30.0)]
+    running = asyncio.create_task(engine.jobs.run(alice, REQUEST))
+    await asked(net, "request pay-m-1")
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    job = await settled(store)
+    assert recorded(job) == [[("ps-m-1", "paid", 1, 0)]]
+    assert await is_open(store, job)
+
+
+async def test_a_stream_counts_until_it_is_closed(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, store: SqlStore
+) -> None:
+    engine, _ = await paid_engine(make_engine, admin, net)
+    net.replies = [Reply(chunks=(b"a", b"b"))]
+    streaming = engine.jobs.streaming
+    assert streaming is not None
+    async with await streaming.stream(alice, REQUEST) as stream:
+        [job] = await store.jobs_in_state("running")
+        assert recorded(job) == [[("ps-m-1", "paid", None, None)]]  # it may sign again until it ends
+        assert [chunk async for chunk in stream]
+    stored = await store.get_job(job.id)
+    assert stored is not None and stored.state == "succeeded"
+    assert recorded(stored) == [[("ps-m-1", "paid", 1, 0)]]
+
+
+async def test_a_reservation_goes_on_counting_until_it_is_stopped(net: Net, fast_renewals: None) -> None:
+    net.replies = [net.reserved()]
+    held = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k")
+    assert counts(held.payments) == [("ps-m-1", 1, 0)]
+    await asyncio.sleep(0.2)
+    await held.stop()
+    signings = net.log.count("sign m-1")
+    assert signings >= 3
+    [payment] = held.payments
+    assert payment.answered + payment.unanswered == signings
+
+
+async def test_a_job_whose_counts_cannot_be_written_has_not_ended(
+    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    """So no delivered job is ever left with unknown counts."""
+    from livepeer_builder.store import job_queue
+
+    engine, _ = await paid_engine(make_engine, admin, net)
+
+    async def broken(*_: object) -> None:
+        raise ConnectionError("database unavailable")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(job_queue, "close_payments", broken)
+        with pytest.raises(ConnectionError):
+            await engine.jobs.run(alice, REQUEST)
+        [job] = await store.jobs_in_state("running")
+    assert await store.jobs_in_state("succeeded") == []
+    assert await engine.jobs.recover_interrupted() == 1
+    resolved = await store.get_job(job.id)
+    assert resolved is not None and resolved.state == "uncertain" and await is_open(store, job)
+    assert recorded(resolved) == [[("ps-m-1", "paid", 1, 0)]]  # stored as the attempt ended

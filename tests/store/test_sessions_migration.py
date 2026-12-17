@@ -22,7 +22,7 @@ from livepeer_builder.store import SqlStore, create_engine, current_revision, he
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import downgrade
 from livepeer_builder.testing import FixedClock
-from tests.store.conftest import before_the_event_log, make_job
+from tests.store.conftest import make_job
 
 
 def session_of(job_id: Any, clock: FixedClock, *, actor: str = "alice", state: str = "open") -> Session:
@@ -77,7 +77,7 @@ async def test_the_downgrade_reads_a_session_job_as_immediate_and_resolves_a_run
     engine = create_engine(database_url)
     try:
         await upgrade(engine)
-        assert await current_revision(engine) == head_revision() == "0026"
+        assert await current_revision(engine) == head_revision() == "0027"
         store = SqlStore(engine)
         running = make_job(clock, state="running").model_copy(update={"mode": "session"})
         ended = make_job(clock, state="succeeded").model_copy(update={"mode": "session"})
@@ -112,12 +112,12 @@ async def test_a_database_stamped_0020_gains_the_relay_column_from_0021(
     and the row it stored before reads ``verbatim``, the server default (Cursor, #227)."""
     engine = create_engine(database_url)
     try:
-        await upgrade(engine, "0020")
-        assert await current_revision(engine) == "0020"
+        await upgrade(engine)
         store = SqlStore(engine)
         job = make_job(clock, state="running").model_copy(update={"mode": "session"})
-        with before_the_event_log():
-            await store.create_job(job, None)
+        await store.create_job(job, None)
+        await downgrade(engine, "0020")
+        assert await current_revision(engine) == "0020"
         session = session_of(job.id, clock, state="opening")
         # the row the release at 0020 stores: through its schema, which has no ``relay`` yet
         async with engine.begin() as conn:

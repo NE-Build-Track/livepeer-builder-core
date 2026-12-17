@@ -1,0 +1,44 @@
+"""What a scripted transport says its signer signed (``PaymentReport``, ISS-49)."""
+
+import hashlib
+from collections import Counter
+from collections.abc import Sequence
+
+from livepeer_builder.contracts import PaymentReport
+from livepeer_builder.protocols import OnSigned
+
+
+def payment_session_of(manifest_id: str, use: int = 1) -> str:
+    """The payment provider's id of the session a script pays under ``manifest_id``: the one to put on a usage
+    row of that job. A manifest used again, by another call of the same transport, has another session: say
+    which ``use`` of it. The id does not contain the manifest, as a provider's does not."""
+    return "ps-" + hashlib.sha256(f"{manifest_id}/{use}".encode()).hexdigest()[:16]
+
+
+def paid(*manifest_ids: str, answered: int = 1) -> tuple[PaymentReport, ...]:
+    """What a transport reports of sessions the signer signed, ``answered`` times each."""
+    return tuple(
+        PaymentReport(
+            manifest_id=name, payment_session_id=payment_session_of(name), answered=answered, seq=seq
+        )
+        for seq, name in enumerate(manifest_ids)
+    )
+
+
+class Signer:
+    """Reports the sessions a scripted call signed, each with an id of its own (``payment_session_of``)."""
+
+    def __init__(self) -> None:
+        self._uses: Counter[str] = Counter()
+
+    async def report(
+        self, on_signed: OnSigned | None, payments: Sequence[PaymentReport], payment_sent: bool
+    ) -> None:
+        if on_signed is None or not payment_sent:
+            return
+        for payment in payments or (PaymentReport(manifest_id=""),):
+            session = payment.payment_session_id
+            if session is not None and session == payment_session_of(payment.manifest_id):
+                self._uses[payment.manifest_id] += 1
+                session = payment_session_of(payment.manifest_id, self._uses[payment.manifest_id])
+            await on_signed(payment.model_copy(update={"payment_session_id": session}))

@@ -27,7 +27,7 @@ from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import ReservationTransport
 from livepeer_builder.testing import MemorySecretStore
 from tests.conftest import EngineFactory, allot
-from tests.unit.livepeer_net import Net, Reply, start
+from tests.unit.livepeer_net import Net, Reply, signed, start
 from tests.unit.test_runner_call import Recorder
 from tests.unit.test_sessions import ADMIN, ALICE
 
@@ -54,7 +54,7 @@ def test_the_sdk_transport_reserves() -> None:
 async def test_a_paid_reserve_holds_the_session_and_keeps_it_funded_until_stopped(net: Net) -> None:
     net.replies = [net.reserved("s-1")]
     reservation = await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
-    assert (reservation.session_id, reservation.manifest_ids, reservation.payment_sent) == (
+    assert (reservation.session_id, signed(reservation), reservation.payment_sent) == (
         "s-1",
         ("m-1",),
         True,
@@ -134,7 +134,7 @@ async def test_a_free_runner_is_reserved_unpaid_and_has_no_funding_to_end(net: N
     net.paid = False
     net.replies = [net.reserved("s-free")]
     reservation = await SdkRunnerTransport(None).reserve(net.persistent(price="0"), None)
-    assert (reservation.session_id, reservation.payment_sent, reservation.manifest_ids) == (
+    assert (reservation.session_id, reservation.payment_sent, signed(reservation)) == (
         "s-free",
         False,
         (),

@@ -23,6 +23,7 @@ from livepeer_builder.adapters.reservation import SdkReservation, post_stop, res
 from livepeer_builder.adapters.runner_address import runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, SdkRunnerStream
 from livepeer_builder.adapters.signer_failures import unavailable_before_signing
+from livepeer_builder.adapters.signer_state import require_state
 from livepeer_builder.contracts import JobRequest, Runner, RunnerReply, SignerNotReady, SignerReadiness
 from livepeer_builder.contracts.payments import payable_rate
 from livepeer_builder.errors import InvalidRequest
@@ -197,11 +198,13 @@ class SdkRunnerTransport:
     """The Live Runner call with the actor's credential as the signer bearer. Unpaid when there is none.
 
     ``on_signed`` gets each session the signer signed, before the paid request goes out (D42). A recorder
-    that implements ``remember`` is told the manifest, from ``LivePaymentSession.manifest_id``, before
-    ``get_payment`` (D53).
+    that implements ``remember`` is told of it before ``get_payment`` (D53), and one that implements
+    ``ended`` gets the final counts of signings when the call's paying is over (ISS-49).
     """
 
     def __init__(self, signer_url: str | None, max_payment_challenge_retries: int = 3) -> None:
+        if signer_url is not None:
+            require_state()
         self._signer_url = signer_url
         self._retries = max_payment_challenge_retries
 
@@ -295,7 +298,7 @@ class SdkRunnerTransport:
             content_type=content_type or _JSON,
             # a kept reply is parsed when its owner reads it back, never here for nobody (jobs.result)
             data=json_body(body.content, content_type) if max_bytes is None else None,
-            manifest_ids=events.ids,
+            payments=events.payments,
             payment_sent=events.signed,
             timings=events.timer.timings,
             size_bytes=body.size_bytes,

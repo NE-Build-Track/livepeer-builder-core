@@ -49,6 +49,7 @@ from livepeer_builder.testing import (
     ScriptedReservation,
     ScriptedReservations,
     ScriptedTransport,
+    paid,
     runner,
 )
 from tests.conftest import EngineFactory, allot
@@ -174,7 +175,7 @@ async def test_a_reserve_refused_after_signing_fails_over_to_another_orchestrato
     make_engine: EngineFactory,
 ) -> None:
     refused = RunnerCallError(
-        "refused", "HTTP 503", payment_sent=True, manifest_ids=("m-refused",), status_code=503
+        "refused", "HTTP 503", payment_sent=True, payments=paid("m-refused"), status_code=503
     )
     engine, transport = await session_engine(
         make_engine, [refused, ScriptedReservation()], persistent("live-1"), persistent("live-2")

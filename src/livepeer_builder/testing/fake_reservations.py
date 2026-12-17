@@ -17,11 +17,19 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
-from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner, SessionEnding, SessionRelay
+from livepeer_builder.contracts import (
+    CallTimings,
+    PaymentReport,
+    ProxiedRequest,
+    Runner,
+    SessionEnding,
+    SessionRelay,
+)
 from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd, OnSigned
-from livepeer_builder.testing.fakes import ScriptedStreamTransport, report_signed
+from livepeer_builder.testing.fakes import ScriptedStreamTransport
+from livepeer_builder.testing.signing import paid
 
 
 @dataclass
@@ -134,6 +142,10 @@ class ScriptedReservation:
     kept: list[str] = field(default_factory=list)  # the paths the engine kept it alive with
     _gone: asyncio.Event = field(default_factory=asyncio.Event)
 
+    @property
+    def payments(self) -> tuple[PaymentReport, ...]:
+        return paid(*self.manifest_ids)
+
     def _funded(self) -> "asyncio.Future[FundingEnd | None]":
         if self._funding is None:
             self._funding = asyncio.get_running_loop().create_future()
@@ -208,7 +220,7 @@ class ScriptedReservations(ScriptedStreamTransport):
         if not self.reservations:
             raise AssertionError("ScriptedReservations ran out of reservations")
         step = self.reservations.pop(0)
-        await report_signed(on_signed, step.manifest_ids, step.payment_sent)  # signed before the request
+        await self.signs.report(on_signed, step.payments, step.payment_sent)  # signed before the request
         if isinstance(step, RunnerCallError):
             raise step
         self.reserved.append(step)

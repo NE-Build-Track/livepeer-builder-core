@@ -24,9 +24,10 @@ from livepeer_builder.problems import describe
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.services.redaction import HASHED, ManifestRedaction
 from livepeer_builder.services.sessions import SessionService
-from livepeer_builder.testing import FixedClock, ScriptedReservation
+from livepeer_builder.testing import FixedClock, ScriptedReservation, paid
 from tests.conftest import EngineFactory, allot
 from tests.store.conftest import make_attempt, make_job
+from tests.unit.livepeer_net import signed
 from tests.unit.test_sessions import ADMIN, ALICE, APP, session_engine
 
 AUDITOR = ActorContext(actor_id="books", credential_kind="auditor")
@@ -58,7 +59,7 @@ def _refused(control_url: str, raw: str) -> RunnerCallError:
                 "http",
                 f"reserve failed for {raw}",
                 payment_sent=True,
-                manifest_ids=(raw,),
+                payments=paid(raw),
                 status_code=400,
                 body=f"runner diagnostic for {raw}",
             ) from None
@@ -182,7 +183,7 @@ async def test_errors_that_carry_a_session_job_carry_it_redacted(make_engine: En
 
 
 async def test_a_session_that_fails_after_payment_raises_its_job_redacted(make_engine: EngineFactory) -> None:
-    refused = RunnerCallError("refused", "HTTP 503", payment_sent=True, manifest_ids=(RAW,), status_code=503)
+    refused = RunnerCallError("refused", "HTTP 503", payment_sent=True, payments=paid(RAW), status_code=503)
     engine, _ = await session_engine(make_engine, [refused])
     with pytest.raises(JobFailed) as failed:
         await engine.sessions.open(ALICE, SessionRequest(app=APP))
@@ -198,7 +199,7 @@ async def test_a_failed_reserve_exposes_only_structured_evidence_to_the_actor(
         "http",
         f"reserve failed for {raw}",
         payment_sent=True,
-        manifest_ids=(raw,),
+        payments=paid(raw),
         status_code=400,
         body=f"runner diagnostic for {raw}",
     )
@@ -218,8 +219,8 @@ async def test_a_failed_reserve_exposes_only_structured_evidence_to_the_actor(
 
     cause = failed.value.__cause__
     assert isinstance(cause, RunnerCallError)
-    assert cause.manifest_ids == (engine.sessions.redaction.hashed(raw),)
-    assert list(cause.manifest_ids) == manifests(job.attempts)
+    assert signed(cause) == (engine.sessions.redaction.hashed(raw),)
+    assert list(signed(cause)) == manifests(job.attempts)
     assert (cause.status_code, cause.payment_sent, cause.body) == (400, True, None)
     assert raw not in str(cause)
     assert failed.value.__context__ is None and cause.__context__ is None and cause.__cause__ is None
@@ -233,7 +234,7 @@ async def test_a_failed_reserve_exposes_only_structured_evidence_to_the_actor(
             f"runner diagnostic for {raw}",
         )
         assert manifests(evidence.attempts) == [raw]
-    assert refused.manifest_ids == (raw,)
+    assert signed(refused) == (raw,)
 
 
 @pytest.mark.parametrize(
@@ -271,7 +272,7 @@ async def test_an_admin_open_keeps_the_failure_text_and_drops_the_stop_address(
     assert stored is not None and stored.failure == job.failure
     cause = failed.value.__cause__
     assert isinstance(cause, RunnerCallError) and cause is not refused
-    assert cause.manifest_ids == (RAW,)
+    assert signed(cause) == (RAW,)
     assert (cause.status_code, cause.payment_sent, cause.body) == (400, True, None)
     assert failed.value.__context__ is None and cause.__context__ is None and cause.__cause__ is None
     assert control not in job.model_dump_json() and control not in str(cause)

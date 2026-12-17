@@ -49,6 +49,32 @@ COPIED = {
 _MODULES = {"live_runner": live_runner, "http": http, "selection": selection}
 
 
+# How a renewal reaches the signer. The engine counts signings in its own ``get_payment``
+# (adapters/signer_state.py), so a funding loop that signs some other way would pay without being counted.
+COUNTED = {
+    "run_payments": "b435d9d0796de7cc",
+    "send_payment": "0691fa003fc1089d",
+    "_send_payment": "ff051edd6b3105ff",
+    "get_payment": "6342871b114cb48c",
+    "_payment_request": "fc3327824f1ce8af",
+}
+
+
+@pytest.mark.parametrize("name", sorted(COUNTED))
+def test_every_signing_still_goes_through_get_payment_and_keeps_the_state(name: str) -> None:
+    source = inspect.getsource(getattr(LivePaymentSession, name))
+    assert hashlib.sha256(source.encode()).hexdigest()[:16] == COUNTED[name], (
+        f"LivePaymentSession.{name} changed since {COPIED_AT}: check that each renewal still calls "
+        "self.get_payment when no validate_url is given, and that the signer's answer is kept in _state, "
+        "then update its digest. CountedPaymentSession (adapters/signer_state.py) relies on both"
+    )
+
+
+def test_the_engine_gives_the_sdk_no_validate_url() -> None:
+    """With one, the funding loop signs past ``get_payment``, and no renewal would be counted."""
+    assert "validate_url=" not in inspect.getsource(runner_call)
+
+
 def _accepts(function: Callable[..., Any], *keywords: str, positional: int = 0) -> bool:
     parameters = list(inspect.signature(function).parameters.values())
     names = {p.name for p in parameters if p.kind in (p.KEYWORD_ONLY, p.POSITIONAL_OR_KEYWORD)}

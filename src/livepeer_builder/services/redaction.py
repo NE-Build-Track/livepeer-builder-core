@@ -134,14 +134,16 @@ class ManifestRedaction:
         """
         if not isinstance(error, RunnerCallError):
             return
-        manifest_ids = error.manifest_ids
+        payments = error.payments
         if redact_manifests:
-            manifest_ids = tuple(self.hashed(name) for name in error.manifest_ids)
+            payments = tuple(
+                p.model_copy(update={"manifest_id": self.hashed(p.manifest_id)}) for p in payments
+            )
         failed.__cause__ = RunnerCallError(
             error.kind,
             str(failed),
             payment_sent=error.payment_sent,
-            manifest_ids=manifest_ids,
+            payments=payments,
             status_code=error.status_code,
             payment_unknown=error.payment_unknown,
             timings=error.timings,

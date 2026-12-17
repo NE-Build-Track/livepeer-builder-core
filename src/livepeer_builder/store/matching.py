@@ -73,7 +73,12 @@ async def bump_evidence(conn: AsyncConnection, job_ids: Iterable[str]) -> None:
         await conn.execute(
             update(t.jobs)
             .where(t.jobs.c.id.in_(chunk))
-            .values(evidence_version=t.jobs.c.evidence_version + 1)
+            .values(
+                evidence_version=t.jobs.c.evidence_version + 1,
+                cost_open=or_(
+                    t.jobs.c.cost_open, t.jobs.c.state.in_(ENDED)
+                ),  # to be worked out again (ISS-49)
+            )
         )
 
 

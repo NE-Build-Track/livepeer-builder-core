@@ -257,6 +257,12 @@ like a source checkout. Version table: `lpb_alembic_version`.
   and the fees of a purged job are in `unattributed` and no longer missing. A downgrade drops the three tables and the totals in them.
 - **0026, the content of a set-aside usage row (ISS-35, #158):** it adds `lpb_usage_set_aside.content`, null
   for every record already there. A downgrade drops the column.
+- **0027, costs by payment id (ISS-49, D88):** it adds `lpb_payment_sessions.answered` and `unanswered`, the
+  session's signings (`null` is unknown: every payment from before it), and `lpb_jobs.cost_open`, with an
+  index that holds only the jobs that have it. `payment_session_id` becomes unique. No database should hold
+  one id twice; if one does, nothing says which is right, so both entries become `ambiguous` and the engine
+  still starts. **Stop every process of the earlier release first,** as for 0017: one that still runs ends
+  paid jobs with no counts and no mark. A downgrade drops the columns.
 
 ## Retention
 

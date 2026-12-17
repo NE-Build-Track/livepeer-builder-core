@@ -31,7 +31,7 @@ from livepeer_builder.contracts import ActorContext, Job, JobRequest, Runner, Ru
 from livepeer_builder.http.server import serve
 from livepeer_builder.protocols import OnSigned
 from livepeer_builder.store import SqlStore
-from livepeer_builder.testing import FakeAllocationManager, FakeUsageSource, ScriptedTransport, runner
+from livepeer_builder.testing import FakeAllocationManager, FakeUsageSource, ScriptedTransport, paid, runner
 from livepeer_builder.testing import serve as serve_discovery
 from tests.conftest import allot, settings
 from tests.unit.test_listener_serving import (  # noqa: F401 - the two fixtures are used by name
@@ -61,7 +61,7 @@ class PaysThenWaits(ScriptedTransport):
         on_signed: OnSigned | None = None,
     ) -> RunnerReply:
         assert on_signed is not None
-        await on_signed("m-1")
+        await on_signed(*paid("m-1"))
         self.at_runner.set()
         await asyncio.Event().wait()
         raise AssertionError("never answers")

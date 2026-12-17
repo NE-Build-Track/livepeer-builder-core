@@ -6,22 +6,33 @@ signer client run for real. ``log`` records what each party saw, in order.
 """
 
 import asyncio
+import base64
 import contextlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol, cast
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from multidict import CIMultiDict
 
-from livepeer_builder.contracts import PriceInfo, Runner
+from livepeer_builder.contracts import PaymentReport, PriceInfo, Runner
 
 # What the signer does with one /generate-live-payment request: "ok", an HTTP status, "malformed" (no
 # segCreds), "drop" (the connection closes before the reply) or a number of seconds to hang.
 SignStep = str | int | float
+
+
+class _Paying(Protocol):
+    @property
+    def payments(self) -> tuple[PaymentReport, ...]: ...
+
+
+def signed(source: object) -> tuple[str, ...]:
+    """The manifests a reply, a stream, a reservation or an error says the signer signed, in order."""
+    return tuple(payment.manifest_id for payment in cast(_Paying, source).payments if payment.answered)
 
 
 @dataclass
@@ -63,6 +74,7 @@ class Net:
     stop_status: int = 200  # what a session's stop route answers (ISS-27)
     stops: list[str] = field(default_factory=list)  # each stop's request target, as sent (raw_path)
     gone: set[str] = field(default_factory=set)  # sessions the node answers "session not found" for
+    auth_id: Callable[[str], object] = "ps-{}".format  # the payment session the signer names for a manifest
     _challenges: int = 0
 
     async def hang(self, seconds: float) -> None:
@@ -112,6 +124,9 @@ class Net:
         self.signer_requests.append(payload)
         self.signer_headers.append(CIMultiDict(request.headers))
         manifest = payload["ManifestID"]
+        sequence = 0  # the signer reads its own state back, and names the same payment session in the next
+        if payload.get("state"):
+            sequence = json.loads(base64.b64decode(payload["state"]["state"]))["SequenceNumber"] + 1
         step = self.sign.pop(0) if self.sign else "ok"
         self.log.append(f"sign {manifest}")
         if step == "malformed":
@@ -124,8 +139,10 @@ class Net:
             return web.Response(status=step, text="UPSTREAM-SIGN: signer auth rejected request")
         if isinstance(step, float):
             await self.hang(step)
+        record = json.dumps({"AuthID": self.auth_id(manifest), "SequenceNumber": sequence}).encode()
+        state = {"state": base64.b64encode(record).decode(), "sig": "c2ln"}
         return web.json_response(
-            {"payment": f"pay-{manifest}", "segCreds": f"seg-{manifest}", "state": {"n": 1}}
+            {"payment": f"pay-{manifest}", "segCreds": f"seg-{manifest}", "state": state}
         )
 
     def reserved(self, session_id: str = "s-1", **replaced: str) -> Reply:

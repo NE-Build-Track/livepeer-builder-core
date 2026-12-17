@@ -109,6 +109,8 @@ async def load_jobs(conn: AsyncConnection, rows: Sequence[Any]) -> list[Job]:
                         payment_session_id=session["payment_session_id"],
                         match=session["match_status"],
                         payment_state=session["payment_state"],
+                        answered=session["answered"],
+                        unanswered=session["unanswered"],
                     )
                     for session in sessions_by_attempt.get((a["job_id"], a["number"]), ())
                 ),

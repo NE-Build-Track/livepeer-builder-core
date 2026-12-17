@@ -226,7 +226,7 @@ sequenceDiagram
             T->>O: request + Livepeer-Payment
             alt runner answers 2xx
                 O-->>T: result
-                T-->>J: RunnerReply(manifest_ids, payment_sent=true)
+                T-->>J: RunnerReply(payments, payment_sent=true)
                 J->>DB: finish_attempt(succeeded, allocation_id, sessions) + finish_job(succeeded, ResultRef)
                 J-->>A: JobResult (+ Livepeer-Job-Id)
             else timeout or unreachable after payment

@@ -43,6 +43,7 @@ from livepeer_builder.testing import (
     ScriptedReservation,
     ScriptedReservations,
     ScriptedTransport,
+    paid,
 )
 from tests.conftest import EngineFactory, allot
 from tests.unit.rest_client import ActorFromHeader, as_actor
@@ -272,7 +273,7 @@ async def test_a_session_jobs_manifests_are_hidden_from_its_actor(make_engine: E
 
 async def test_a_failed_session_jobs_words_are_hidden_too(make_engine: EngineFactory) -> None:
     refusal = RunnerCallError(
-        "http", "manifest m-1 refused", payment_sent=True, manifest_ids=("m-1",), status_code=500, body="m-1"
+        "http", "manifest m-1 refused", payment_sent=True, payments=paid("m-1"), status_code=500, body="m-1"
     )
     engine = await make_engine(
         (persistent(),),

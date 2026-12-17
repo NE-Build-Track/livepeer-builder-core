@@ -26,6 +26,7 @@ from sqlalchemy import (
     String,
     Table,
     Text,
+    false,
     text,
 )
 from sqlalchemy.types import TypeDecorator
@@ -95,6 +96,8 @@ jobs = Table(
     Column("claims", Integer, nullable=False, server_default=text("0")),
     # How many of those claims were given back by a job that only had to wait: not counted toward the three
     Column("claims_given_back", Integer, nullable=False, server_default=text("0")),
+    # 0027 (ISS-49): the job has ended, it paid or may have, and its cost is not final yet
+    Column("cost_open", Boolean, nullable=False, server_default=false()),
 )
 Index(  # the job holding a reference is the one not superseded; superseded ones keep theirs for history
     "lpb_jobs_operation_ref",
@@ -107,6 +110,12 @@ Index(  # the job holding a reference is the one not superseded; superseded ones
 )
 Index("lpb_jobs_owner_created", jobs.c.tenant_id, jobs.c.actor_id, jobs.c.created_at)
 Index("lpb_jobs_state", jobs.c.state)
+Index(  # 0027: the jobs whose cost is open, however long the history
+    "lpb_jobs_cost_open",
+    jobs.c.completed_at,
+    sqlite_where=text("cost_open"),
+    postgresql_where=text("cost_open"),
+)
 
 JOB_ID = "lpb_jobs.id"  # what every table of a job's own rows points at, and goes with
 
@@ -138,12 +147,15 @@ payment_sessions = Table(
     Column("payment_session_id", String(ID), nullable=True),
     Column("match_status", String(16), nullable=False),
     Column("payment_state", String(16), nullable=False, server_default="paid"),  # D54
+    # 0027 (ISS-49): the session's signings, each of which is a charge, or may be one. NULL is unknown.
+    Column("answered", Integer, nullable=True),
+    Column("unanswered", Integer, nullable=True),
     ForeignKeyConstraint(
         ["job_id", "attempt_number"], ["lpb_attempts.job_id", "lpb_attempts.number"], ondelete="CASCADE"
     ),
 )
 Index("lpb_payment_sessions_manifest", payment_sessions.c.manifest_id)
-Index("lpb_payment_sessions_session", payment_sessions.c.payment_session_id)
+Index("lpb_payment_sessions_session", payment_sessions.c.payment_session_id, unique=True)  # unique: 0027
 
 # -- 0002: payments and cost projections --------------------------------------------------------------
 

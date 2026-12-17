@@ -22,8 +22,11 @@ network-accounting ledger. The engine projects cost per job and never keeps a se
    `LivePaymentSession.manifest_id` on the attempt as an `unknown` session (D54); if that write fails,
    nothing is signed, and a cancel during it stores the session `unpaid`, since the signer was never
    asked. `on_signed` makes it `paid` once the signer validates the manifest, and marks
-   the attempt paid before the paid request goes out. Batteries' `payment_session_id` is not known at
-   sign time; cost sync fills it on `(allocation_id, manifest_id)`. An expired challenge (a signer
+   the attempt paid before the paid request goes out. Batteries' `payment_session_id`, the `auth_id` of step 2, is in the
+   signer's answer, and is stored with it (D88). How often the signer signed under it is stored as each
+   attempt ends and with the job's end: `answered` signings, each of which is a charge, and `unanswered`
+   ones, each of which may be. Both are `null`, which is unknown and never 0, for a payment from before
+   migration 0027 and for a call the engine did not see the end of. An expired challenge (a signer
    480) and a 400, 401, 402, 403 or 481 refusal make the session `unpaid`. If the signer charged an
    unpaid manifest anyway, the debit is unattributed on the allocation and the customer is not
    billed. A connection the signer refused, or a signer name that did not resolve, is `unpaid` too:

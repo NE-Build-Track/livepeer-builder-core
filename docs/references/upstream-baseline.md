@@ -14,7 +14,7 @@ goes on a `releases/m2` branch in each. The SDK, node and Batteries forks matche
 
 ## The SDK pin
 
-`pyproject.toml` pins `livepeer-gateway>=1.1.0`, the first PyPI release of
+`pyproject.toml` pins `livepeer-gateway>=1.1.0,<1.2`, the first PyPI release of
 [livepeer/livepeer-python-gateway](https://github.com/livepeer/livepeer-python-gateway) that
 carries what the engine needs. That release includes:
 
@@ -101,7 +101,7 @@ range affect payments. The two refusals were read against the engine's failure m
 
 ## Watching for updates
 
-The pins above are a version requirement and git SHAs: the SDK is `livepeer-gateway>=1.1.0` in
+The pins above are a version requirement and git SHAs: the SDK is `livepeer-gateway>=1.1.0,<1.2` in
 `pyproject.toml`, and the dev stack builds [livepeer/node](https://github.com/livepeer/node) and
 [livepeer/clearinghouse-batteries](https://github.com/livepeer/clearinghouse-batteries) from
 `deploy/dev-stack/compose.yaml` `build.context` URLs. That is **livepeer/node**, not

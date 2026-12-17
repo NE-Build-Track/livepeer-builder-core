@@ -34,11 +34,11 @@ from livepeer_builder.contracts import (
     JobRequest,
     JobState,
     ResultRef,
-    SignedSession,
 )
 from livepeer_builder.contracts.http import response_content_type
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import Clock, JobRepo, RunnerStream
+from livepeer_builder.services.evidence import with_payments
 from livepeer_builder.services.failover import attempt_verdict, failure_kind, failure_of
 from livepeer_builder.utils import BODY_LIMIT, run_shielded
 
@@ -450,38 +450,15 @@ class JobStream:
         return ("uncertain" if paid else "failed"), failure
 
     async def _store_attempt(self, outcome: AttemptOutcome, status_code: int | None = None) -> None:
-        current = self._attempts[-1]
-        self._attempts[-1] = current.model_copy(
-            update={
-                "sessions": _sessions_at_end(current.sessions, self._stream.manifest_ids),
-                "payment_sent": self._stream.payment_sent or current.payment_sent,
-                "outcome": outcome,
-                "status_code": status_code if status_code is not None else self._stream.status_code,
-                "ended_at": self._clock.now(),
-            }
+        self._attempts[-1] = with_payments(
+            self._attempts[-1],
+            self._stream,  # closed, so its funding has stopped and its counts are the last
+            final=True,
+            outcome=outcome,
+            status_code=status_code if status_code is not None else self._stream.status_code,
+            ended_at=self._clock.now(),
         )
         await self._store.finish_attempt(self._attempts[-1])
-
-
-def _sessions_at_end(
-    current: tuple[SignedSession, ...], manifest_ids: tuple[str, ...]
-) -> tuple[SignedSession, ...]:
-    """Sessions on the attempt when a stream ends.
-
-    ``current`` is what ``on_signed`` merged. ``manifest_ids`` are validated signatures from the
-    transport. Keep ``current``, and append any id that is not already there. When ``current`` is
-    non-empty, do not replace it with ``manifest_ids``.
-    """
-    signed_ids = tuple(dict.fromkeys(manifest_id for manifest_id in manifest_ids if manifest_id))
-    if not current:
-        return sessions_from(signed_ids)
-    known = {session.manifest_id for session in current}
-    added = tuple(manifest_id for manifest_id in signed_ids if manifest_id not in known)
-    return current + sessions_from(added)
-
-
-def sessions_from(manifest_ids: tuple[str, ...]) -> tuple[SignedSession, ...]:
-    return tuple(SignedSession(manifest_id=manifest_id) for manifest_id in manifest_ids if manifest_id)
 
 
 class Streaming:

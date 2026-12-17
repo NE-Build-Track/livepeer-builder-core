@@ -186,7 +186,7 @@ def returned_failover(
         "refused" if status == 503 else "http",
         f"HTTP {status} from {runner.url}",
         payment_sent=paid,
-        manifest_ids=opened.manifest_ids,
+        payments=opened.payments,
         status_code=status,
         timings=stream_timings(opened),
     )

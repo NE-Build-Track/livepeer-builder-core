@@ -542,6 +542,11 @@
             ],
             "title": "Oldest Queued S"
           },
+          "payments_without_id": {
+            "default": 0,
+            "title": "Payments Without Id",
+            "type": "integer"
+          },
           "queued_jobs": {
             "default": 0,
             "title": "Queued Jobs",

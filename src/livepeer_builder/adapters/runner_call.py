@@ -32,7 +32,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -41,7 +40,6 @@ from livepeer_gateway.errors import LivepeerGatewayError, LivepeerHTTPError, Sig
 from livepeer_gateway.remote_signer import (
     GetPaymentResponse,
     LivePaymentChallenge,
-    LivePaymentSession,
     SignerMaterial,
     get_signer_info,
 )
@@ -56,7 +54,8 @@ from livepeer_builder.adapters.signer_failures import (
     signer_message,
     unavailable_before_signing,
 )
-from livepeer_builder.contracts import AttemptOutcome, CallTimings, NetworkRate
+from livepeer_builder.adapters.signer_state import CountedPaymentSession, storable_id
+from livepeer_builder.contracts import AttemptOutcome, CallTimings, NetworkRate, PaymentReport
 from livepeer_builder.errors import RunnerCallError
 from livepeer_builder.utils import BODY_LIMIT
 
@@ -65,8 +64,6 @@ _LOG = logging.getLogger(__name__)
 PAYMENT_HEADER = "Livepeer-Payment"
 SEGMENT_HEADER = "Livepeer-Segment"
 PAYER_ADDRESS_HEADER = "Livepeer-Payer-Address"
-MANIFEST_ID_LIMIT = 200  # ``lpb_payment_sessions.manifest_id``
-_NOT_STORED = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")  # a control character or a lone surrogate
 
 
 class PaidRequest:
@@ -117,7 +114,10 @@ class PaidRequest:
                 try:
                     body = await read_reply(response, max_bytes)  # whole, or in pieces with a bound
                 finally:
-                    await stop_funding(funding)
+                    try:
+                        await stop_funding(funding)
+                    finally:
+                        self._events.ended()
                     response.release()
         return response.status, body, content_type_as_sent(response.raw_headers)
 
@@ -156,6 +156,9 @@ class PaidRequest:
     ) -> tuple[aiohttp.ClientResponse, asyncio.Task[Any] | None]:
         try:
             return await self._answered(session)
+        except BaseException:  # a cancel too. Whatever funding there was has been stopped
+            self._events.ended()
+            raise
         finally:
             self._events.timer.log(self._events.ids, self._events.signed)
 
@@ -174,7 +177,7 @@ class PaidRequest:
         challenge: LivePaymentChallenge | None = None
         while len(self._events.manifest_ids) <= self._retries:  # signatures, not passes (#112, C1)
             sent = dict(headers)
-            payment: LivePaymentSession | None = None
+            payment: CountedPaymentSession | None = None
             if challenge is not None and self._signer_url is not None:
                 payment = self._payment_session(challenge)
                 try:
@@ -265,30 +268,30 @@ class PaidRequest:
                 error.kind, f"{self.url} asks for payment: {error}", status_code=402
             ) from None
 
-    async def _sign(self, session: LivePaymentSession) -> GetPaymentResponse:
+    async def _sign(self, session: CountedPaymentSession) -> GetPaymentResponse:
         """``manifest_id`` is known before ``get_payment`` returns."""
         manifest_id = session.manifest_id
         try:
-            await self._events.remember(manifest_id)
+            await self._events.remember(session)
         except Exception as error:  # fail closed: nothing is signed without the intent on record (D54)
             raise self._events.error("payment", f"could not record payment intent: {error}") from error
         try:
             signed = await self._signer_answer(session)
         except SignerRefreshRequired as error:
-            await self._events.note_failure(manifest_id, error)
+            await self._events.note_failure(error)
             raise
         except Exception as error:
             self._log_signer_error(manifest_id, error)  # before the write: a cancel there skips the rest
-            await self._events.note_failure(manifest_id, error)
+            await self._events.note_failure(error)
             raise
         except BaseException as error:  # cancelled while signing: the signer may have charged
             self._events.unknown = True
             self._log_signer_error(manifest_id, error)
             raise
-        await self._events.confirmed(manifest_id)
+        await self._events.confirmed()
         return signed
 
-    async def _signer_answer(self, session: LivePaymentSession) -> GetPaymentResponse:
+    async def _signer_answer(self, session: CountedPaymentSession) -> GetPaymentResponse:
         started = self._events.timer.start()
         try:
             return await session.get_payment()
@@ -309,8 +312,8 @@ class PaidRequest:
             },
         )
 
-    def _payment_session(self, challenge: LivePaymentChallenge) -> LivePaymentSession:
-        return LivePaymentSession(
+    def _payment_session(self, challenge: LivePaymentChallenge) -> CountedPaymentSession:
+        return CountedPaymentSession(
             self._signer_url,
             signer_headers=self._signer_headers,
             type=self._payment_type,
@@ -337,7 +340,7 @@ class PaidRequest:
     def _refuse_unstorable(self, manifest_id: str) -> None:
         """The manifest is stored before the signer is asked (D54), so one the store cannot keep is refused
         here, unsigned (#114, C13): the orchestrator chose it, and another orchestrator may do the work."""
-        if len(manifest_id) > MANIFEST_ID_LIMIT or _NOT_STORED.search(manifest_id):
+        if not storable_id(manifest_id):
             message = f"{self.url} sent a payment challenge whose manifest id the engine cannot record"
             raise self._events.error("payment_refused", message, status_code=402)
 
@@ -370,8 +373,8 @@ class SdkRunnerStream:
         return headers_as_sent(self._response.raw_headers)
 
     @property
-    def manifest_ids(self) -> tuple[str, ...]:
-        return self._events.ids
+    def payments(self) -> tuple[PaymentReport, ...]:
+        return self._events.payments
 
     @property
     def payment_sent(self) -> bool:
@@ -401,6 +404,7 @@ class SdkRunnerStream:
         finally:
             self._released = self.released  # a cancel of a loop that had returned keeps its result
             self._funding = None
+            self._events.ended()
             self._response.close()
             await self._session.close()
 
@@ -411,7 +415,7 @@ def _returned_true(task: asyncio.Task[Any] | None) -> bool:
     return task.result() is True
 
 
-def start_funding(payment: LivePaymentSession | None) -> asyncio.Task[Any] | None:
+def start_funding(payment: CountedPaymentSession | None) -> asyncio.Task[Any] | None:
     return None if payment is None else asyncio.create_task(payment.run_payments())
 
 

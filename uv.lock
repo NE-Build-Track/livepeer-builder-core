@@ -1284,7 +1284,7 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'mcp'", specifier = ">=0.115" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
-    { name = "livepeer-gateway", specifier = ">=1.1.0" },
+    { name = "livepeer-gateway", specifier = ">=1.1.0,<1.2" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = "==2.3.0" },
     { name = "mcp-types", marker = "extra == 'mcp'", specifier = "==2.3.0" },
     { name = "pydantic", specifier = ">=2.7" },

@@ -26,7 +26,7 @@ from livepeer_builder.errors import (
     RunnerCallError,
 )
 from livepeer_builder.store import SqlStore
-from livepeer_builder.testing import FakeUsageSource, FixedClock, ScriptedTransport
+from livepeer_builder.testing import FakeUsageSource, FixedClock, ScriptedTransport, paid
 from tests.conftest import EngineFactory, allot
 from tests.unit.test_async_jobs import APP, calls, queued
 from tests.unit.test_costs import row
@@ -172,7 +172,7 @@ async def test_a_failed_job_answers_as_run_would_have(
     )
     assert await engine.store.read_result(job_id, engine.clock.now()) is None
 
-    transport.steps = [RunnerCallError("timeout", "slow", payment_sent=True, manifest_ids=("m-1",))]
+    transport.steps = [RunnerCallError("timeout", "slow", payment_sent=True, payments=paid("m-1"))]
     with pytest.raises(JobFailed) as unknown:
         await engine.jobs.result(alice, await finished(engine, alice))
     assert unknown.value.job.state == "uncertain"

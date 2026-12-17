@@ -25,7 +25,7 @@ from livepeer_builder.http import create_app
 from livepeer_builder.http.mcp import mount_mcp
 from livepeer_builder.mcp_server import actor_of, create_mcp_server
 from livepeer_builder.runtime import BuilderEngine
-from livepeer_builder.testing import ScriptedTransport, runner
+from livepeer_builder.testing import ScriptedTransport, paid, runner
 from tests.conftest import EngineFactory, allot
 
 TOOLS = {
@@ -364,7 +364,7 @@ async def test_run_job_image_result_is_image_content(stack: Stack, transport: Sc
             content=png,
             content_type="image/png",
             data=None,
-            manifest_ids=("m-1",),
+            payments=paid("m-1"),
             payment_sent=True,
         )
     ]

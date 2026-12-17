@@ -21,9 +21,8 @@ from livepeer_builder.contracts import ActorContext, JobRequest, ResultRef, Runn
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import BoundedRunnerTransport, OnSigned
 from livepeer_builder.testing import ScriptedStreamTransport, ScriptedTransport
-from livepeer_builder.testing.fakes import report_signed
 from tests.conftest import EngineFactory, allot
-from tests.unit.livepeer_net import Net, Reply, start
+from tests.unit.livepeer_net import Net, Reply, signed, start
 from tests.unit.test_async_jobs import APP, queued
 
 PIECES = (b"a" * 40, b"b" * 40, b"c" * 20)  # a reply of 100 bytes, sent in three pieces
@@ -56,7 +55,7 @@ async def test_a_bounded_call_keeps_a_reply_within_the_bound_whole(net: Net, max
     reply = await bounded(net, max_bytes)
     assert (reply.status_code, reply.content, reply.content_type) == (200, WHOLE, "image/png")
     assert (reply.size_bytes, reply.sha256) == (100, hashlib.sha256(WHOLE).hexdigest())
-    assert reply.payment_sent and reply.manifest_ids == ("m-1",)
+    assert reply.payment_sent and signed(reply) == ("m-1",)
     assert reply.timings is not None
 
 
@@ -112,7 +111,7 @@ async def test_a_reply_cut_off_part_way_fails_a_bounded_call_as_it_fails_any_cal
         await SdkRunnerTransport(net.url).call(net.runner(), request, "lpg_k")
     with pytest.raises(RunnerCallError) as in_pieces:
         await bounded(net, 10)
-    assert (in_pieces.value.payment_sent, in_pieces.value.manifest_ids) == (True, ("m-2",))
+    assert (in_pieces.value.payment_sent, signed(in_pieces.value)) == (True, ("m-2",))
     assert (in_pieces.value.kind, in_pieces.value.status_code) == (
         at_once.value.kind,
         at_once.value.status_code,
@@ -153,10 +152,10 @@ class MeasuresReplies(ScriptedTransport):
         self.calls.append((runner.url, credential))
         step = self.steps.pop(0)
         if isinstance(step, RunnerCallError):
-            await report_signed(on_signed, step.manifest_ids, step.payment_sent)
+            await self.signs.report(on_signed, step.payments, step.payment_sent)
             raise step
         assert isinstance(step, RunnerReply)
-        await report_signed(on_signed, step.manifest_ids, step.payment_sent)
+        await self.signs.report(on_signed, step.payments, step.payment_sent)
         whole = step.content
         measured: dict[str, Any] = {
             "content": whole if len(whole) <= max_bytes else b"",

@@ -16,6 +16,9 @@
 not stored. Set here for every ended job with no final cost that stands, and the evidence of one whose cost
 is ``pending`` goes up, so that the first sync works it out by the new rules.
 
+``lpb_payment_answers``: what an operator said of a payment (``lpb costs settle``). The downgrade drops it:
+the release before has no payment an operator settles.
+
 ``lpb_purged_sessions`` replaces ``lpb_purged_keys``: a purged job's payment sessions, by id. The indexes the
 matching looked a manifest up with go.
 
@@ -73,6 +76,19 @@ def upgrade() -> None:
         "WHERE payment_session_id IS NOT NULL"
     )
     op.drop_table("lpb_purged_keys")
+    op.create_table(
+        "lpb_payment_answers",
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("job_id", sa.String(36), nullable=False),
+        sa.Column("attempt_number", sa.Integer(), nullable=False),
+        sa.Column("seq", sa.Integer(), nullable=False),
+        sa.Column("answer", sa.String(16), nullable=False),
+        sa.Column("payment_session_id", _ID, nullable=True),
+        sa.Column("answered_by", _ID, nullable=False),
+        sa.Column("reason", sa.Text(), nullable=False),
+        sa.Column("answered_at", sa.DateTime(timezone=True), nullable=False),
+    )
+    op.create_index("lpb_payment_answers_job", "lpb_payment_answers", ["job_id"])
     _open_costs()
 
 
@@ -114,6 +130,7 @@ def _open_costs() -> None:
 
 
 def downgrade() -> None:
+    op.drop_table("lpb_payment_answers")
     op.create_table(
         "lpb_purged_keys",
         sa.Column("allocation_id", _ID, primary_key=True),

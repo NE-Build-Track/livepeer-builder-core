@@ -22,7 +22,8 @@ from livepeer_builder.contracts import (
     TopUpRequest,
 )
 from livepeer_builder.errors import JobFailed, RunnerCallError
-from livepeer_builder.store import SqlStore
+from livepeer_builder.runtime.cost_settlement import settle
+from livepeer_builder.store import SqlStore, payment_answers
 from livepeer_builder.testing import (
     FakeAllocationManager,
     FixedClock,
@@ -87,6 +88,18 @@ async def fill(store: SqlStore, world: World) -> None:
         await _purged(engine, books, world)
         await _jobs(engine, store, world)
         await _costs(engine, books, world)
+        await _answered(store, world)
+
+
+async def _answered(store: SqlStore, world: World) -> None:
+    """An operator wrote off one payment whose charge never came."""
+    async with store.engine.connect() as conn:
+        waiting = [each for each in await payment_answers.open_payments(conn) if each.open_for == "charge"]
+    last = waiting[-1]
+    await settle(
+        store, None, world.clock, by="operator", reason="set aside at the provider", job_id=last.job_id,
+        attempt_number=last.attempt_number, seq=last.seq,
+    )  # fmt: skip
 
 
 async def _access(engine: BuilderEngine, store: SqlStore, world: World) -> None:

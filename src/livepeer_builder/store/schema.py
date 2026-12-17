@@ -394,4 +394,21 @@ purged_usage = Table("lpb_purged_usage", metadata, Column("id", String(ID), prim
 # still to come, are those jobs' fees.
 purged_sessions = Table("lpb_purged_sessions", metadata, Column("id", String(ID), primary_key=True))
 
+# -- 0027: what an operator said of a payment (ISS-49, D88) -----------------------------------------------
+# Kept for good, also after the payment's job is purged: who settled a cost by hand, how and why.
+payment_answers = Table(
+    "lpb_payment_answers",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("job_id", String(36), nullable=False),
+    Column("attempt_number", Integer, nullable=False),
+    Column("seq", Integer, nullable=False),
+    Column("answer", String(16), nullable=False),  # "payment_session" or "written_off"
+    Column("payment_session_id", String(ID), nullable=True),
+    Column("answered_by", String(ID), nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("answered_at", UTCDateTime, nullable=False),
+)
+Index("lpb_payment_answers_job", payment_answers.c.job_id)
+
 VERSION_TABLE = "lpb_alembic_version"

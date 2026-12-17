@@ -263,7 +263,8 @@ like a source checkout. Version table: `lpb_alembic_version`.
   twice; if one does, nothing says which is right, so both entries become `ambiguous` and the engine still
   starts. `lpb_jobs` gains `cost_open`, with an index that holds only the jobs that have it: the ended ones
   whose final cost is not stored. The first sync works out again every cost that was `pending`.
-  `lpb_purged_sessions` replaces `lpb_purged_keys`, and the two indexes that looked a manifest up go. **Stop
+  `lpb_purged_sessions` replaces `lpb_purged_keys`, and the two indexes that looked a manifest up go.
+  `lpb_payment_answers` is new, and empty: what an operator said of a payment. **Stop
   every process of the earlier release first,** as for 0017: one that still runs ends paid jobs with no counts.
   A downgrade brings 0026's tables and columns back. A purged key comes back with the manifest of its cached
   usage rows, and a payment the newer release recorded keeps its id as a match.
@@ -308,7 +309,8 @@ reconciliation needs of the rows it deletes (ISS-35, D79; `store/purged.py`):
 | `lpb_purged_usage` | The id of each deleted usage row | Cost sync reads the ledger's last page again on every pass, and all of it when the provider refuses the cursor. A deleted row that is cached again is in the total already: no cost reads it, and the purge that deletes it again does not add it again |
 | `lpb_purged_sessions` | The payment session of each payment of a purged job | Its charges are a purged job's fees while they are cached, also one that comes after the purge, and not `unattributed` |
 
-These three are never purged themselves. They hold ids and one total, not what was run or by whom: one
+`lpb_payment_answers`, what an operator said of a payment ([payments.md](payments.md#settling-what-stays-open)), is
+kept too, also after its job is purged. These are never purged themselves. They hold ids and one total, not what was run or by whom: one
 short row for each deleted usage row and each payment session of a purged job. With both settings off,
 nothing is written to them.
 

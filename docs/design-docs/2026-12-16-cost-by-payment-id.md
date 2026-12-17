@@ -1,7 +1,8 @@
 # Costs by payment id
 
-**Status:** proposed on 16 December 2026, amended on 17 December after review, and approved by Mike and John (#309). Being
-built: the [plan](../exec-plans/active/iss-49-cost-by-payment-id.md) says what is, and what the building changed.
+**Status:** proposed on 16 December 2026, amended on 17 December after review, and approved by Mike and John (#309).
+Built on 17 December 2026: the [plan](../exec-plans/active/iss-49-cost-by-payment-id.md) says what the building
+changed, and the contract is [payments.md](../contracts/payments.md#correlation). The paid run is still to do.
 **Would replace:** the matching half of D20, and part of D79 ([decisions](index.md)).
 **Read at:** livepeer/node `7fafb26` (v1.0.13), Batteries `3ce0471`, the Python SDK `livepeer-gateway` 1.1.0, and
 `releases/m4` at `ec6df607`, which has #294 to #301 and #307.

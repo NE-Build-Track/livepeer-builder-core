@@ -10,7 +10,7 @@
 - **Branches:** one feature branch, `tasks/mz/iss-49-cost-by-id`, which merges into `releases/m4` whole. One pull
   request per slice goes into it. It starts from `releases/m4` with #312, #313 and #314 merged in, so it cannot
   merge before they do.
-- **Progress:** slices 1 to 3 are built.
+- **Progress:** all four slices are built. The books lock and the paid run are left.
 
 ## Goal
 
@@ -54,8 +54,9 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
 - [x] **17 December 2026, slice 3: when to ask.** The follow-up, its two retries, the hourly read, and the alert on
   a timer (`services/cost_schedule.py`). Shown by `tests/store/test_cost_schedule.py`, which runs the loop's steps
   at the times it names.
-- [ ] **Slice 4: operate.** The command that settles what stays open, the report before and after the upgrade, and the
-  contracts.
+- [x] **17 December 2026, slice 4: operate.** `lpb costs open`, which also reads a database before the upgrade,
+  and `lpb costs settle` (`runtime/cost_settlement.py`, `store/payment_answers.py`), with the upgrade from 0026
+  and the contracts. Shown by `tests/store/test_payment_answers.py` and `tests/unit/test_costs_settle.py`.
 - [ ] **The books lock:** removed only if a purge and a sync at once lose nothing without it on PostgreSQL.
 - [ ] **The paid run,** with its expected cost stated first. Mike starts it.
 
@@ -91,3 +92,9 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
   Two overlapped before, and were only kept from counting a row twice.
 - **17 December 2026, the age of open costs is counted every minute, and only while one is open.** An idle engine
   makes no query for it.
+- **17 December 2026, the two commands are `lpb costs open` and `lpb costs settle`, and there is no route.** An answer
+  changes what somebody is billed, so it is given on the engine's own host, by whoever can read its database.
+- **17 December 2026, a lost first answer can be given its id too.** The design gives an id to old payments. The same
+  answer gives the operator back the link the engine never had. The job stays `uncertain` and nobody is billed.
+- **17 December 2026, an old payment that is written off with no charge is `delivered` at no fee,** when its job
+  succeeded. The operator has said there is nothing to wait for, and the job was delivered.

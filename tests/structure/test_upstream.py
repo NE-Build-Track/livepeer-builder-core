@@ -796,6 +796,57 @@ def test_one_bad_ref_does_not_drop_the_branches_around_it(monkeypatch: pytest.Mo
     )
 
 
+SDK_BY_SHA = (
+    "livepeer-gateway @ git+https://github.com/livepeer/livepeer-python-gateway.git"
+    "@2017a80c740af5fcb0fef4ee84659af9b07fb90c"
+)
+
+
+def test_one_run_reads_a_branch_that_pins_the_sdk_by_sha_and_one_that_pins_it_by_version() -> None:
+    """The daily run reads every branch with main's copy of the script. releases/m4 moved to the PyPI
+    requirement before main did, and each copy then failed on the other's branch."""
+    github = FakeGitHub()
+    repo = "owner/project"
+    github.gets[f"/repos/{repo}/branches"] = [{"name": "main"}, {"name": "releases/m4"}]
+    _put_pins(github, repo, "main", _pin_files(SDK_BY_SHA, COMPOSE))
+    _put_pins(github, repo, "releases/m4", _pin_files(PYPROJECT, COMPOSE))
+    _wire_known_pins(github)
+    sdk = "livepeer/livepeer-python-gateway"
+    sha = SDK_BY_SHA.rpartition("@")[2]
+    github.gets[f"/repos/{sdk}/commits/{sha}"] = {"sha": sha}
+    github.gets[f"/repos/{sdk}/compare/{sha}...2222222"] = {"ahead_by": 8, "behind_by": 0}
+    scan = CHECK["reports_for_watched_branches"](github, repo)
+    assert scan.errors == []
+    found = {report.ref: report for report in scan.reports if report.repo == sdk}
+    assert (found["main"].pin.sha, found["main"].head.ahead) == (sha, 8)
+    assert found["main"].has_update and not found["main"].pin.upstream.version_pin
+    assert "Installed by git SHA" in CHECK["issue_body"](found["main"])
+    assert found["releases/m4"].pin.sha == "1.1.0" and found["releases/m4"].pin.upstream.version_pin
+    assert not found["releases/m4"].has_update  # commits with no newer release are none, for a version
+
+
+def test_an_sdk_pinned_both_ways_or_neither_is_an_error() -> None:
+    texts = _pin_files(f"{SDK_BY_SHA}\n{PYPROJECT}", COMPOSE)
+    with pytest.raises(SystemExit, match="both by version and by git SHA"):
+        CHECK["pins_from_texts"](texts)
+    with pytest.raises(SystemExit, match="has no livepeer/livepeer-python-gateway version"):
+        CHECK["pins_from_texts"](_pin_files("livepeer-gateway", COMPOSE))
+
+
+def test_a_pin_in_a_comment_is_not_read_and_a_named_ref_is_no_sha() -> None:
+    for commented in (
+        f'# was {SDK_BY_SHA}\n"{PYPROJECT}",',
+        f'"{PYPROJECT}",  # {SDK_BY_SHA}',
+        f'"{PYPROJECT}",# {SDK_BY_SHA}',
+    ):
+        sdk = CHECK["pins_from_texts"](_pin_files(commented, COMPOSE))[0]
+        assert sdk.sha == "1.1.0" and sdk.upstream.version_pin
+    for name in ("-fix", "+fix", "/fix"):
+        with pytest.raises(SystemExit, match="has no livepeer/livepeer-python-gateway"):
+            CHECK["pins_from_texts"](_pin_files(f'"{SDK_BY_SHA}{name}"', COMPOSE))
+    assert CHECK["pins_from_texts"](_pin_files(f'"{SDK_BY_SHA}",', COMPOSE))[0].sha == SDK_BY_SHA[-40:]
+
+
 def test_restoring_a_deleted_branch_reopens_the_tracker() -> None:
     """The closed body must not keep the live fingerprint, or the restore looks unchanged."""
     github = FakeGitHub()

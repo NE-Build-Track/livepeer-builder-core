@@ -117,6 +117,9 @@ SHAs. Two workflows share `scripts/check_upstream.py`:
    many commits that release is behind, and the comparison fingerprint omits it, so a newer tag
    that is still not ahead of the pin does not reopen a dismissed tracker. The SDK version pin has
    no commit baseline: only a latest release tag *newer* than the pinned version is an update.
+   A branch that still pins the SDK by git SHA, as `main` and `releases/final` do, is read too and
+   compared by commit. The daily run reads every branch with `main`'s copy of the script, so a change
+   to the script counts there once it is on `main`.
 3. `.github/workflows/upstream-notify.yml` runs on the daily cron, or a default-branch
    `workflow_dispatch` with **Open or update tracking issues**. It reads `main` and every
    `releases/*` branch and opens or refreshes **one** issue labelled `upstream-update` per

@@ -18,7 +18,10 @@ yet. So the clearinghouse engine gets a small broker of its own, inside its API:
 - the engine sends each new charge of that tenant, and nothing of another's;
 - the same part serves the events feed of a tenant's own engine.
 
-There is no new service to deploy, and no change is needed at the signer, the SDK or Batteries.
+There is no new service to deploy, and no code changes at the signer, the SDK or Batteries. **The clearinghouse
+deployment does change:** Batteries' Kafka moves from loopback to a private address, the signer's `Broker` setting moves
+with it, and the engine gets a read-only Kafka user and `sessions.read` ([what it costs](#what-it-costs)). That is for
+Mike to allow ([question 2](#to-decide)).
 
 ## Today
 
@@ -39,15 +42,17 @@ There is no new service to deploy, and no change is needed at the signer, the SD
 
 ## The design
 
+Each arrow shows which way the data goes.
+
 ```mermaid
 flowchart TB
     Signer["livepeer/node signer"] -->|"signing event"| Kafka[["Batteries' Kafka"]]
     Kafka --> Bat["Batteries: accepts the charge"]
     Kafka -->|"signal: a charge is coming"| CH
-    Bat -->|"GET /v1/usage, one tenant"| CH["Clearinghouse engine<br/>built-in broker"]
-    CH -->|"GET /v1/clearinghouse/usage, held open"| WA["Tenant A's engine<br/>built-in broker"]
-    CH -->|"the same route, tenant B's auditor key"| SB["Tenant B's billing system"]
-    WA -->|"GET /v1/events, held open"| SA["Tenant A's own systems"]
+    Bat -->|"one tenant's accepted charges,<br/>when the engine asks (GET /v1/usage)"| CH["Clearinghouse engine<br/>built-in broker"]
+    CH -->|"its charges, on the open<br/>GET /v1/clearinghouse/usage"| WA["Tenant A's engine<br/>built-in broker"]
+    CH -->|"its charges, on the same route<br/>with tenant B's auditor key"| SB["Tenant B's billing system"]
+    WA -->|"its events, on the open<br/>GET /v1/events"| SA["Tenant A's own systems"]
 ```
 
 ### 1. It works like Kafka, over the API that exists
@@ -79,10 +84,13 @@ filter. So a mistake in step 2 can wake the wrong stream, and cannot show it ano
 
 **The signal can come before Batteries has accepted the charge.** The event's id is also on the usage row
 (`event_id`), so the stream knows which row it waits for. It looks again a few times, for about 8 seconds, and then
-stops. A charge that comes after that goes out with the next signal or when the reader connects again.
+stops. A charge that is accepted later goes out with that tenant's next signal, or when the reader connects again, which
+is within the hour.
 
-**Nothing about the signals is stored.** The engine reads the topic from its end. A stream reads up to the newest row
-when it opens, so a signal that was missed while the engine was down costs nothing.
+**Nothing about the signals is stored, so every gap in them is followed by one read.** The engine reads the topic from
+its end. Each time it connects to Kafka, for the first time or again, every open stream then reads once from its cursor,
+also when the break was too short for health to report it. A new stream is registered for signals first, and then reads
+up to the newest row. So a charge whose signal nobody saw is still sent.
 
 ### 3. What a reader sees
 
@@ -90,15 +98,28 @@ The two routes keep their JSON answer. With `Accept: text/event-stream` they ans
 
 | Part | What it is |
 | --- | --- |
-| `data` | One page, the same JSON as without the stream: `UsagePage`, or `EventPage` |
-| `id` | Where to continue. For usage it is the cursor, and for events the log's `epoch` and the `sequence` |
-| `Last-Event-ID` (request header) | The last `id`, to continue after a break |
+| `data` | One page, in the JSON of the route: `UsagePage`, or `EventPage`. It has only what this stream has not sent yet, and an empty page is not sent |
+| `id` | Where to continue. For usage it is the page's `next_cursor`, or on the last page, where that is empty, the cursor the page was read with. For events it is the page's `epoch` and `next_cursor` |
+| `Last-Event-ID` (request header) | The last `id`, to continue after a break. It goes before a cursor in the URL |
+| `event: problem` | The last message of a stream that cannot go on (below) |
 | A comment, about every 25 s | Keeps proxies from closing an idle connection |
 
-- **Delivery is at least once.** Batteries gives no cursor after its last page, so a reader that connects again gets
-  that page again, and drops the rows it has, by `id`. Cost sync does this already.
-- **A cursor that can no longer be used** ends the stream with the problem the JSON route answers: 410 for events
-  ([events.md](../contracts/events.md#when-a-cursor-expires)), and a start from the beginning for usage.
+- **Delivery is at least once.** Batteries gives no cursor after its last page. So `id` follows the rule of cost sync
+  (`page.next_cursor or cursor`, `services/costs.py`): a reader that connects again gets its last page again, at most
+  1,000 rows and never the whole history, and drops the rows it has, by `id`. While the grant has only one page there is
+  no cursor yet, and the message has no `id`.
+- **The last page grows.** Each signal reads it again, so an open stream remembers the ids of the rows it sent from that
+  page, and sends the others.
+- **A refusal before the stream opens** is the answer of the JSON route, with its status: 410 `cursor_expired` for
+  events, 400 `cursor_mismatch` for a usage cursor that Batteries refuses, 401 or 403 for the key. After a
+  `cursor_mismatch` the reader starts from the beginning by its own choice, as cost sync does.
+- **A refusal after it has opened** cannot change the status, which was 200. The stream sends one `event: problem`, with
+  the problem JSON of the route, and closes. For events that has the `floor`, `resume_after` and `epoch` that a
+  [resync](../contracts/events.md#resync) needs. A reader that ignores it and connects again gets the same refusal as a
+  status. A page that Batteries fails to answer ends the stream the same way, and the reader connects again.
+- **An events position belongs to its reader,** as in the JSON route. One of another reader never shows that reader's
+  events. But it is refused only when it is of another `epoch`, before the floor, or past the reader's last event. In
+  between it is accepted, and the reader can miss events of its own. A usage cursor of another tenant is always refused.
 - **A stream ends after an hour,** and the reader connects again.
 
 ### 4. Where it goes in the package
@@ -106,17 +127,17 @@ The two routes keep their JSON answer. With `Accept: text/event-stream` they ans
 | Part | Half | What it does |
 | --- | --- | --- |
 | `services/broker.py` (new) | Shared | Keeps the open streams, wakes them by tenant, and reads the next page for each. It knows nothing of HTTP, Kafka, usage or jobs |
-| `http/event_stream.py` (new) | Shared | Writes pages as `text/event-stream`, with `Last-Event-ID` and the comment that keeps a connection open |
+| `http/event_stream.py` (new) | Shared | Writes pages as `text/event-stream`, with `Last-Event-ID`, the comment that keeps a connection open, and the problem that ends a stream |
 | `UsageSignals` (new optional port) | Clearinghouse | "This session has a charge", one after the other |
 | `LiveUsageSource` (new optional port) | Beside `UsageSource` | Usage pages as they come |
 | `adapters/batteries_signals.py` (new) | Clearinghouse | `UsageSignals` over Batteries' Kafka |
-| `services/usage_stream.py` (new) | Clearinghouse | Finds the tenant of a signal, and wakes the broker |
+| `services/usage_stream.py` (new) | Clearinghouse | Finds the tenant of a signal, and wakes the broker. Reads a tenant's usage for a stream, with the rules for its last page: which `id` it has, and which rows were sent |
 | `adapters/clearinghouse.py` | Work | `ClearinghouseUsage` is also a `LiveUsageSource` |
 | `http/clearinghouse.py`, `http/work.py` | Each its own | The two routes answer a stream when asked for one |
 
-The broker fits both routes as it is, because `TenantUsage.page` and `StoreEventFeed.after` already answer "what comes
-after this cursor, for this reader". In the `work` role the signal is local: the store wakes the broker after it has
-committed an event. No Kafka is involved there.
+The broker fits both routes, because `TenantUsage.page` and `StoreEventFeed.after` already answer "what comes after this
+cursor, for this reader". Only usage needs the rules for a last page, so they are not in the broker. In the `work` role
+the signal is local: the store wakes the broker after it has committed an event. No Kafka is involved there.
 
 `tests/structure/test_two_halves.py` names each new module and port, and `test_layers.py` holds the imports. The broker
 runs in `lpb serve`. It keeps its streams in memory, which is sound because one engine process owns a database (T44).
@@ -133,19 +154,21 @@ it makes no request.
 
 | Case | What happens |
 | --- | --- |
-| **Batteries' Kafka cannot be reached** | Open streams stay open and get no news. The engine tries again, and health says so. When it is back, every open stream reads once |
-| **Batteries accepts a charge late** | It goes out with the next signal or connection. A job's cost comes from its follow-up or the sweep |
+| **Batteries' Kafka cannot be reached** | Open streams stay open and get no news. The engine tries again, and health says so. After every new connection, however short the break, each open stream reads once |
+| **Batteries accepts a charge after the 8 seconds** | It goes out with the tenant's next signal, or at the next connection, within the hour. A job's cost comes from its follow-up or the sweep |
 | **Batteries sets the event aside** | The stream stops looking after about 8 seconds. Nothing is sent, and the operator sees it at Batteries, as now |
 | **The clearinghouse engine restarts** | Readers connect again and continue from their last `id` |
 | **A reader is slow** | It reads the next page when it has taken the last. Nothing queues in the engine, and no other reader waits |
-| **A key is revoked** | The key is checked again before each page, so none follows |
+| **A key is revoked** | The key is checked again before each page, so none follows: the stream ends with a 401 problem |
+| **Retention passes a slow reader's position** (events) | The stream ends with the 410 problem, and the reader does a resync |
 
 ## Security
 
 - **The tenant comes from the key, and never from the request.** The stream goes through the checks of the JSON route
   (`own_grant_tenant`).
 - **The Kafka credential can read every tenant's events.** It is read-only, and only the clearinghouse engine holds
-  it. D85 stays true: that engine is the only way to Batteries. But it now holds one credential more.
+  it. That engine stays the only way to Batteries for a tenant (D85 point 1). But it holds one credential more, and
+  Batteries' Kafka leaves loopback.
 - **The number of open streams is limited for each tenant,** so that one cannot use up the engine.
 - **A stream says when a charge was made,** and only to its own tenant. It shows nothing of how busy the others are.
 
@@ -197,16 +220,23 @@ happens: a reader in a container got its events that way, and the broker's host 
 - [ ] The clearinghouse deployment with Batteries' Kafka on a fixed private address: the signer writes, the engine reads,
       and nothing outside the project reaches the port.
 - [ ] Two tenants with open streams that pay at once: each gets its own charges, and no other.
-- [ ] A cursor or a `Last-Event-ID` of another tenant is refused.
+- [ ] A usage cursor or `Last-Event-ID` of another tenant is refused with 400, and the stream does not open.
+- [ ] An events position of another reader: none of that reader's events is ever sent. One of another `epoch`, or past
+      the reader's last event, is refused with 410.
 - [ ] A signal for the wrong tenant: its stream wakes and sends nothing.
 - [ ] A charge reaches an open stream without a request from the reader. An hour without charges causes none.
-- [ ] A signal that comes before the charge is accepted: the charge is sent. One that is set aside: the looking ends.
-- [ ] A reader that breaks off and continues misses nothing, also when the engine restarted.
-- [ ] A revoked key gets no further page.
+- [ ] A charge that is accepted within 8 seconds after its signal is sent at once. One that is accepted later is sent
+      with the next signal or connection. One that is set aside: the looking ends.
+- [ ] The engine loses Kafka for a moment, and a charge is made in the gap: it is sent without another signal.
+- [ ] A reader that breaks off and continues misses nothing, also when the engine restarted. With several pages of
+      usage, it gets only the last page again.
+- [ ] A charge is added to a page that was sent in part: only the new row is sent.
+- [ ] A revoked key gets no further page, and the stream ends with the 401 problem.
 - [ ] A slow reader delays no other, and the engine's memory does not grow.
 - [ ] The stream is off: every cost is the same.
-- [ ] `/v1/events` through the same broker: an actor gets its own events, and an auditor its tenant's. An expired cursor
-      ends the stream with a 410 problem.
+- [ ] `/v1/events` through the same broker: an actor gets its own events, and an auditor its tenant's. An expired
+      position is a 410 before the stream opens. After that it is a problem message with `floor`, `resume_after` and
+      `epoch`.
 
 ## Decided
 

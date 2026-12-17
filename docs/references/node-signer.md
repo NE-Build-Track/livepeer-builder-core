@@ -45,18 +45,18 @@ Baseline livepeer/node `7fafb26` (v1.0.13; was `cafa3ce` / v1.0.11, `889d0fa` / 
   metrics port answers 503.
 - **Readiness under payment load (#170):** a green `/readyz` does not rule out payment failures. The
   signer reads the chain for at most eight payer and orchestrator pairs at once that have no valid cached
-  answer. A further pair waits up to one second for one of those reads to end, and then fails 400 `payer
-  funds unavailable` (`NewSignerPaymentObserver` in `eth/payment_observer.go`, from v1.0.13, node
-  [#141](https://github.com/livepeer/node/pull/141); before it the limit was four and a fifth pair failed
-  at once). So when many new orchestrators are paid together, some payments take up to a second longer,
-  and only a longer burst fails. The probe asks only about the signer's own pair, and a valid cached
-  answer is returned before the limit is checked, so saturation turns `/readyz` 503 only when that pair
-  itself needs a read and gets no place within that second. A 503 can also mean no usable observation
-  (the bullet above), so it is not by itself evidence that the limit was hit. The probe keeps its pair
-  cached when it runs more often than every 10 minutes (`payerIdle`); how a refresh invalidates or prunes
-  cached answers is in `senderInfo`, `payerChanges` and `prunePayers` at the pin. Watch for 400 `payer
-  funds unavailable` from `/generate-live-payment` in the signer's log. The engine stores that attempt's
-  session `unpaid` ([payments.md](../contracts/payments.md)) and today counts it as an unpaid
+  answer. A further pair waits at most one second for a place, and fails 400 `payer funds unavailable`
+  when it gets none in that time (`NewSignerPaymentObserver` in `eth/payment_observer.go`, from v1.0.13,
+  node [#141](https://github.com/livepeer/node/pull/141); before it the limit was four and a fifth pair
+  failed at once). A read may take up to 15 seconds, so nine new pairs at the same moment are enough for
+  a failure when the chain answers slowly. The probe asks only about the signer's own pair, and a valid
+  cached answer is returned before the limit is checked, so saturation turns `/readyz` 503 only when that
+  pair itself needs a read and gets no place within that second. A 503 can also mean no usable
+  observation (the bullet above), so it is not by itself evidence that the limit was hit. The probe keeps
+  its pair cached when it runs more often than every 10 minutes (`payerIdle`); how a refresh invalidates
+  or prunes cached answers is in `senderInfo`, `payerChanges` and `prunePayers` at the pin. Watch for 400
+  `payer funds unavailable` from `/generate-live-payment` in the signer's log. The engine stores that
+  attempt's session `unpaid` ([payments.md](../contracts/payments.md)) and today counts it as an unpaid
   `payment_refused`, so it tries the next runner in selection order
   ([engine.md](../contracts/engine.md#behavior-the-contract-fixes)), including later runners of that
   orchestrator. Those are the same pair that just missed. A different orchestrator is a new pair, and

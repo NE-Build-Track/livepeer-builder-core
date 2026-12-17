@@ -86,9 +86,10 @@ engine has stored the id. The charge then waits in `lpb_usage_rows` with no owne
 there.
 
 A cost becomes final at the job's follow-up, a minute after its end, or later, and never before. Another job's read can
-bring the charges earlier; the cost still waits. Only a payment with no id does not wait: its cost is `uncertain` at
-once ([below](#when-something-goes-wrong)). From the follow-up on, the cost follows from the charges that are applied,
-for each payment session:
+bring the charges earlier; the cost still waits. Only one payment does not wait: a new one whose first answer was lost,
+or whose `AuthID` could not be read. Its cost is `uncertain` at once ([below](#when-something-goes-wrong)). A payment
+from before the upgrade has rules of its own ([Upgrading](#upgrading)). From the follow-up on, the cost follows from the
+charges that are applied, for each payment session:
 
 | Charges | The cost |
 | --- | --- |
@@ -161,8 +162,10 @@ timer, without a request to Batteries.
 - **Reconciliation can read as unbalanced until the next read,** because Batteries' figure is live. Ask for a sync
   first.
 
-`LPB_COST_SYNC_INTERVAL_S` keeps its name, and its default goes from 30 to 21600. An operator who has set it to 30 keeps
-today's polling.
+`LPB_COST_SYNC_INTERVAL_S` keeps its name, and its default goes from 30 to 21600. It is now the gap before a sweep and
+nothing else. An operator who has set it to 30 keeps a request every 30 seconds, also on an idle engine: a cost that is
+still `pending` after its follow-up is then settled sooner. But no cost is said before the minute, and no job gets a
+second follow-up.
 
 ### 4. What an application sees
 
@@ -174,7 +177,7 @@ becomes rare. The billing contract says how late either can be.
 | Case | What happens |
 | --- | --- |
 | **The first answer is lost,** or is a 503 that followed a charge (#302) | There is no id. The job is `uncertain`, as now, and its cost is `uncertain` at once. If Batteries did charge, the charge is `unattributed` and the totals balance. [Below](#a-lost-first-answer) |
-| **A later answer is lost,** or the call ends while a signing is under way | It counts as `unanswered`: there may be one charge more. The cost waits for the follow-up, a minute after the job, and is then final with every charge stored by then. Batteries refuses payments when its accounting falls a minute behind, but that does not cover an event still waiting at the signer. So a minute is a wait and not a proof, and a charge that comes later is a `cost.corrected` |
+| **A later answer is lost,** or the call ends while a signing is under way | It counts as `unanswered`: there may be one charge more. From the follow-up on, the [charge table](#2-look-the-charge-up) decides: the cost is `pending` while fewer charges than `answered` are there, and a read that failed settles nothing. Otherwise it is final with every charge stored by then. Batteries refuses payments when its accounting falls a minute behind, but that does not cover an event still waiting at the signer. So a minute is a wait and not a proof, and a charge that comes later is a `cost.corrected` |
 | **The signer refuses** | Nothing was signed, as now |
 | **Batteries sets a charge aside** (quarantine) | It is never applied. The cost stays `pending`, with the alert, until an operator has dealt with it at Batteries, as now, or writes it off here ([Upgrading](#upgrading)) |
 | **`AuthID` is missing or unreadable** | The job runs. Its cost is `uncertain`, an error is logged and health reports it. It is never a silent `pending` |
@@ -288,6 +291,8 @@ engines do not (John, 16 December 2026), so push is not part of this design.
 - [ ] Two jobs on one allocation with the same `manifest_id` each get their own cost.
 - [ ] Two payment sessions of one attempt with the same `manifest_id`: each keeps its charges.
 - [ ] A long call with several payments is final once, with every charge. One signing of many tickets is one charge.
+- [ ] Two answered signings, one lost renewal, and one charge after the minute's read: `pending`, and no
+      `cost.observed`.
 - [ ] Several lost renewals in a row, and one unanswered signing that was never charged: the cost is final, and right.
 - [ ] A call that ends while a signing is under way: the cost is said once, after the minute, with the extra charge if
       it has come. One that comes later corrects it.

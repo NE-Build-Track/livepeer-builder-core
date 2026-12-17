@@ -833,6 +833,14 @@ def test_an_sdk_pinned_both_ways_or_neither_is_an_error() -> None:
         CHECK["pins_from_texts"](_pin_files("livepeer-gateway", COMPOSE))
 
 
+def test_a_pin_in_a_comment_is_not_read_and_a_named_ref_is_no_sha() -> None:
+    commented = f'# was {SDK_BY_SHA}\n"{PYPROJECT}",  # and {SDK_BY_SHA}\n'
+    sdk = CHECK["pins_from_texts"](_pin_files(commented, COMPOSE))[0]
+    assert sdk.sha == "1.1.0" and sdk.upstream.version_pin
+    with pytest.raises(SystemExit, match="has no livepeer/livepeer-python-gateway"):
+        CHECK["pins_from_texts"](_pin_files(SDK_BY_SHA + "-fix", COMPOSE))
+
+
 def test_restoring_a_deleted_branch_reopens_the_tracker() -> None:
     """The closed body must not keep the live fingerprint, or the restore looks unchanged."""
     github = FakeGitHub()

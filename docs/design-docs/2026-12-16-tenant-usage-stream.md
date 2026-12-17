@@ -145,17 +145,18 @@ runs in `lpb serve`. It keeps its streams in memory, which is sound because one 
 ### 5. What it does for costs
 
 A tenant's engine keeps one stream open, and stores each page under the cursor that cost sync uses, because it is the
-same list. With #309, a job's follow-up looks at the stored charges first. A minute after the job they are there, and
-it makes no request.
+same list. With #309, a job's follow-up looks at the stored charges first, 5 seconds after the job ended. When the
+stream has brought them all by then, it makes no request.
 
-**No cost depends on the stream.** When it is closed, the follow-up and the 6-hour sweep do what #309 says.
+**No cost depends on the stream.** When it is closed, the engine reads usage when #309 says: at the follow-up, at the
+two retries and then every hour while a cost is open, and every 6 hours when none is.
 
 ## When something goes wrong
 
 | Case | What happens |
 | --- | --- |
 | **Batteries' Kafka cannot be reached** | Open streams stay open and get no news. The engine tries again, and health says so. After every new connection, however short the break, each open stream reads once |
-| **Batteries accepts a charge after the 8 seconds** | It goes out with the tenant's next signal, or at the next connection, within the hour. A job's cost comes from its follow-up or the sweep |
+| **Batteries accepts a charge after the 8 seconds** | It goes out with the tenant's next signal, or at the next connection, within the hour. A job's cost does not depend on that: the reads of #309 find the charge too |
 | **Batteries sets the event aside** | The stream stops looking after about 8 seconds. Nothing is sent, and the operator sees it at Batteries, as now |
 | **The clearinghouse engine restarts** | Readers connect again and continue from their last `id` |
 | **A reader is slow** | It reads the next page when it has taken the last. Nothing queues in the engine, and no other reader waits |
@@ -190,7 +191,6 @@ does not say whether the job was delivered, or was paid twice after a failover (
 - **Posting events to a tenant's URL** (#124).
 - **A stream for the `both` role's own cost sync.** That engine is beside Batteries, and the follow-up in #309 is
   enough.
-- **A cost before the minute,** as soon as the last charge has come. It can follow when the stream has proved itself.
 
 ## Checked
 

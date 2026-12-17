@@ -96,6 +96,10 @@ new one whose first answer was lost, or whose `AuthID` could not be read. Its co
 | All of `answered` and `unanswered` | Final: no other charge can come |
 | In between | Final after a successful read that began at least 5 minutes after the job ended, with every charge stored by then. On a quiet engine that is the first retry |
 
+When the engine stopped during the call, the counts are unknown. A stored id means that at least one signing was
+answered, so `answered` is taken as one and `unanswered` as unknown: `pending` with no charge, and the last row with
+one or more.
+
 Today a long call's cost is final at its first charge, and then corrected as the others come.
 
 **The decision that a cost is final is stored, with its reason.** A stored cost stands until the job's evidence version
@@ -128,7 +132,7 @@ jobs. It starts:
 | **5 and 30 minutes after a job ended** | The two retries, only while its cost is `pending` |
 | **An hour after the last read** | Only while any cost is marked as open (below) |
 | **6 hours after the last read** (`LPB_COST_SYNC_INTERVAL_S`) | The sweep, when no cost is open: a charge with no job, and one that came after its job was settled |
-| **The engine starts, or an admin asks** (`sync_now`) | As now |
+| **The engine starts, or an admin asks** (`sync_now`) | As now, but it waits for a read that is running |
 
 For the jobs that are due, a worker:
 
@@ -146,14 +150,19 @@ For the jobs that are due, a worker:
 - **No count of retries is stored.** What is due follows from when the job ended and when the last read started.
 - **To find the open costs stays fast.** A partial index, by the time the job ended, holds only the marked
   jobs, so it does not grow with the history. The store has such indexes already (`store/schema.py`).
-- **A backlog is not worked out again at every read.** A read works out the jobs that got a
-  charge, and those that reached one of their times since the last successful read: 5 seconds, 5 minutes, 30 minutes, or
-  `LPB_COST_PENDING_ALERT_S`. Only the first read after a start takes all that are open, in chunks.
+- **A backlog is not worked out again at every read.** A read works out the marked jobs whose evidence is newer than
+  their stored cost, and those that reached one of their times since the last successful read: 5 seconds, 5 minutes or
+  30 minutes. Only the first read after a start takes all that are open, in chunks.
 
 **A paid job carries a mark: its cost is open.** The mark, the counts of signings and the job's end are written in one
 transaction (`end_running`, `store/job_queue.py`), also for an async result and for a job that a restart resolved
 (`recover_interrupted`). So a restart forgets nothing, and a delivered job always has its counts: if they cannot be
 written, the job has not ended. The end of a job only wakes the worker, as it does for the async queue.
+
+**The mark goes back on when an ended job's evidence changes:** a charge is stored for it, or its payment is reported
+late. Both raise the evidence version today (`bump_evidence`), and the mark is set in that transaction. So a charge is
+not lost when the read that stored it fails on a later page. The worker takes the mark off only if the version is
+still the one it worked the cost out from.
 
 A job that is still `pending` after `LPB_COST_PENDING_ALERT_S` (an hour) raises the alert it raises today. The ages are
 counted at the end of a sync now, which would make them hours old, so they are counted from the database on a short
@@ -193,7 +202,7 @@ becomes rare. The billing contract says how late either can be.
 | **The signer refuses** | Nothing was signed, as now |
 | **Batteries sets a charge aside** (quarantine) | Batteries does not charge it, never applies it later, and stores it without its payment session (`internal/store/ingest.go`). So the engine cannot tell whose it was, and the [charge table](#2-look-the-charge-up) decides. With fewer charges than `answered`, the cost stays `pending`, with the alert, until an operator writes the missing one off ([Upgrading](#upgrading)). Otherwise it is final with what Batteries charged |
 | **`AuthID` is missing or unreadable** | The job runs. Its cost is `uncertain`, an error is logged and health reports it. It is never a silent `pending` |
-| **The engine stops during a long call** | The id is stored, but the counts are not, and are stored as unknown and never as 0. Only an attempt that was cut off can be in this row. The cost stays `pending` until the first successful read after `LPB_COST_PENDING_ALERT_S`, and is then said with what has arrived. The attempt was cut off, so its class is `uncertain` and nothing of it is billed. A later charge is a `cost.corrected`. If the write at `on_signed` had failed too, there is no id. The payment is still stored as `unknown`, from before the signing, so it is a lost first answer (the first row) |
+| **The engine stops during a long call** | The id is stored, but the counts are not, and are stored as unknown and never as 0. Only an attempt that was cut off can be in this row. The [charge table](#2-look-the-charge-up) says when the cost is final. The attempt was cut off, so its class is `uncertain` and nothing of it is billed. A later charge is a `cost.corrected`. If the write at `on_signed` had failed too, there is no id. The payment is still stored as `unknown`, from before the signing, so it is a lost first answer (the first row) |
 | **Batteries is down or behind** | The cost stays `pending`, the cursor stays where it was, and the next retry or hourly read continues there |
 | **The cursor is refused** | The sync reads from the start, as now. A charge read twice is stored once |
 
@@ -247,7 +256,7 @@ stop it: `LPB_AUTO_MIGRATE` is on by default, and an `ambiguous` match may never
 | A payment from before the upgrade | What happens |
 | --- | --- |
 | **Matched** | It keeps its id: `payment_session_id` is stored with the payment today, in the column the new rule reads. It has no counts, so it is not held to any. Its cost stands as it was stored, and a later charge corrects it, as now |
-| **Confirmed (`paid`), with no match** | Its job may have been delivered, so it stays `pending`, with the alert. It is marked as one from before, so that two rules do not make it `uncertain` and unbillable: the one for an unreadable `AuthID`, and the one that closes unknown counts after `LPB_COST_PENDING_ALERT_S`. Only the new command closes it |
+| **Confirmed (`paid`), with no match** | Its job may have been delivered, so it stays `pending`, with the alert. It is marked as one from before, so that the rule for an unreadable `AuthID` does not make it `uncertain` and unbillable. Only the new command closes it |
 | **`ambiguous`** | Its cost stays `uncertain` |
 | **Outcome `unknown`** | It may never have been charged, and is not billed either way. It gets the rule for a lost first answer |
 | **`unpaid`** | Left as it is |
@@ -258,15 +267,23 @@ payment that only an operator can settle. The alert counts both.
 **A new command settles what stays open.** With it an operator gives a payment the `payment_session_id` they found at
 Batteries, or writes the charge off. Who did it and why is stored. An id is stored with the payment, the evidence
 version goes up, the cost is open again, and it is worked out from the charge with that id. One charge is enough,
-because an old payment has no counts. If it is not stored yet, the next read brings it. The command also serves for a
-charge that Batteries set aside.
+because an old payment has no counts.
+
+- **The command reads usage first, and refuses an id with no stored charge.** It is a typing error, or a charge that
+  retention deleted (`LPB_RETENTION_USAGE_DAYS`), and no later read would bring it.
+- **A write-off makes the cost final with the charges that are there.** It can take every open payment of one
+  allocation in a time range. Batteries sets aside each charge of a USD allocation that has no USD fee, so one price
+  failure can leave thousands.
+
+**Stop every process of the earlier release before the migration,** as for 0017. One that still runs ends paid jobs
+with no counts and no mark, and nothing would follow them.
 
 **Settling first is advice and not a condition:** stop new jobs, and wait until every `paid` payment has its match. A
 report lists what is still open, before and after the upgrade.
 
 **What breaks for an embedder:** a supplied transport reports the payment session id as well as the manifest
-(`OnSigned`) and both counts of signings, and a supplied store no longer needs `match_sessions`.
-`SignedSession.match` is never `ambiguous`.
+(`OnSigned`) and both counts of signings, and a supplied store takes the counts and the mark in `finish_job` and
+`finish_job_with_result`. It no longer needs `match_sessions`. `SignedSession.match` is never `ambiguous`.
 
 ## What this design brings with it
 
@@ -336,17 +353,20 @@ engines do not (John, 16 December 2026), so push is not part of this design.
       charges `unattributed`, nothing billed. A persistent session stores its last counts.
 - [ ] The counts cannot be written: the job has not ended. No delivered job has unknown counts.
 - [ ] A lost answer, a cancel, and an async result that cannot be stored each keep the right id and counts.
-- [ ] An engine killed during a long call while Batteries is behind: no final cost before the time is up.
+- [ ] An engine killed during a long call: `pending` with no charge. With one, final at the first retry, and no alert.
 - [ ] An engine killed between a job's end and its follow-up: the job is settled after the restart, and nothing is
       counted twice.
+- [ ] A read stores a charge and then fails on a later page: the next read works out its job, also a settled one, which
+      gets a `cost.corrected`.
 - [ ] A charge that is read before its id is stored: the job gets it, also when a sync and a purge run between.
 - [ ] A purge and a sync at once on PostgreSQL, without the lock: no charge is lost or counted twice. Also with a late
       id, an operator's answer, and a cursor that starts again.
 - [ ] `lpb costs verify` on a healthy database: no difference, also after an operator's answer and after a late charge.
-- [ ] The upgrade with unmatched, `ambiguous`, unknown and purged payments: the engine starts, and the report names what
-      is open. A `paid` one with no match is still `pending` after the alert and a sweep. An id settles it from
-      its charge, also one that is stored already. A write-off settles it too, and the answer is kept. A match made before
-      the upgrade gives the same cost after it, also for a call that paid many times.
+- [ ] The upgrade with unmatched, `ambiguous`, unknown and purged payments: the engine starts, and the report names
+      what is open. A `paid` one with no match is still `pending` after the alert and a sweep. An id settles it from
+      its charge, and an id with no charge is refused. A write-off settles it too, also for a whole allocation, and
+      the answer is kept. A match made before the upgrade gives the same cost after it, also for a call that paid many
+      times.
 - [ ] The pinned signer and the installed SDK: `_state` is a dict, and `AuthID` is in the JSON of its inner `state`.
       Without `_state`, an engine that pays refuses to start and says why.
 - [ ] One paid run: each job's cost against Batteries' own figure, and how long each charge took to arrive.

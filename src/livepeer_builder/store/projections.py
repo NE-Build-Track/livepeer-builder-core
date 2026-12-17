@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import literal, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from livepeer_builder.contracts import AttemptCost, CostStatus, Fees, JobCost
@@ -77,7 +77,7 @@ class SqlProjections:
             revision, label, is_news = await _judge(conn, cost, row)
             kept = cost.model_copy(update={"status": label})
             values = _values(kept) | {"evidence_version": evidence_version, "revision": revision}
-            write: Any = insert_once(conn, table).values(job_id=str(cost.job_id), **values)
+            write: Any = _first_row(conn, cost.job_id, values)
             if row is not None:
                 as_read = (table.c.revision == row["revision"], table.c.evidence_version <= evidence_version)
                 write = update(table).where(table.c.job_id == str(cost.job_id), *as_read).values(values)
@@ -86,6 +86,18 @@ class SqlProjections:
             if is_news and cost.updated_at is not None:
                 await events.cost_said(conn, kept, revision, cost.updated_at)
             return kept, None
+
+
+def _first_row(conn: AsyncConnection, job_id: UUID, values: Mapping[str, Any]) -> Any:
+    """The insert of a job's first projection, which stores nothing when the job is gone (#303). Retention can
+    purge it after cost sync read it, and a plain insert then fails on the foreign key and ends the sync. The
+    job is looked for by the insert itself, so no purge comes between the two; on PostgreSQL the row lock
+    (the one the foreign key takes) waits for a purge that is deleting the job now."""
+    table = t.cost_projections
+    row = {"job_id": str(job_id), **values}
+    job = select(*(literal(value, table.c[name].type) for name, value in row.items()))
+    job = job.select_from(t.jobs).where(t.jobs.c.id == str(job_id)).with_for_update(read=True, key_share=True)
+    return insert_once(conn, table).from_select(list(row), job)
 
 
 async def _judge(

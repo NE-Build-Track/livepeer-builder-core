@@ -161,9 +161,10 @@ timer, without a request to Batteries.
 
 **What this costs:**
 
-- **A cost comes 5 to 10 seconds after the job,** when its charges have arrived. In 20 paid calls on 16 and 17 December,
-  Batteries' timestamp on the charge was before the end of the attempt for 19, and 0.2 s after it for the other. That is
-  not when the row could be read, so the paid run measures it.
+- **A job's read is due 5 seconds after its end,** and starts within 10, or when a read that is still running ends.
+  The cost comes when it is done, if its charges have arrived: a target and not a limit. In 20 paid calls on 16 and 17
+  December, Batteries' timestamp on the charge was before the end of the attempt for 19, and 0.2 s after it for the
+  other. That is not when the row could be read, so the paid run measures it.
 - **A charge that is later than the 30 minutes** is found within an hour. So the alert can show for up to an hour for a
   charge that Batteries already has. `sync_now` clears it.
 - **A correction to a cost that is final** can be 6 hours late on a quiet engine.
@@ -191,7 +192,7 @@ becomes rare. The billing contract says how late either can be.
 | **The signer refuses** | Nothing was signed, as now |
 | **Batteries sets a charge aside** (quarantine) | It is never applied. The cost stays `pending`, with the alert, until an operator has dealt with it at Batteries, as now, or writes it off here ([Upgrading](#upgrading)) |
 | **`AuthID` is missing or unreadable** | The job runs. Its cost is `uncertain`, an error is logged and health reports it. It is never a silent `pending` |
-| **The engine stops during a long call** | The id is stored, but the counts are not, and are stored as unknown and never as 0. Only an attempt that was cut off can be in this row. The cost stays `pending` until the first successful read after `LPB_COST_PENDING_ALERT_S`, and is then said with what has arrived. The attempt was cut off, so its class is `uncertain` and nothing of it is billed. A later charge is a `cost.corrected` |
+| **The engine stops during a long call** | The id is stored, but the counts are not, and are stored as unknown and never as 0. Only an attempt that was cut off can be in this row. The cost stays `pending` until the first successful read after `LPB_COST_PENDING_ALERT_S`, and is then said with what has arrived. The attempt was cut off, so its class is `uncertain` and nothing of it is billed. A later charge is a `cost.corrected`. If the write at `on_signed` had failed too, there is no id. The payment is still stored as `unknown`, from before the signing, so it is a lost first answer (the first row) |
 | **Batteries is down or behind** | The cost stays `pending`, the cursor stays where it was, and the next retry or hourly read continues there |
 | **The cursor is refused** | The sync reads from the start, as now. A charge read twice is stored once |
 
@@ -309,7 +310,8 @@ engines do not (John, 16 December 2026), so push is not part of this design.
 - [ ] A call that ends while a signing is under way: the cost is said once. With the extra charge it is final at
       once, and without it at the first successful read after 5 minutes. A charge that comes later corrects it.
 - [ ] Three signings and one charge so far: `pending`, from the stored cost and from a read.
-- [ ] Each kind of job, also after a failover: no read for it before paying is over, and then one 5 to 10 seconds later.
+- [ ] Each kind of job, also after a failover: no read for it before paying is over. Then one is due after
+      5 seconds, and starts within 10 when no other is running. When a long one is, it starts as that one ends.
 - [ ] To submit an async job, or to download its result again, causes no follow-up.
 - [ ] A charge is missing at the follow-up: the two retries look for it, and no read is made for it alone when another
       one covers the time.
@@ -327,7 +329,8 @@ engines do not (John, 16 December 2026), so push is not part of this design.
 - [ ] The wait is over and no new charge came: the stored cost and a read are both final.
 - [ ] A lost first answer, and a 503 that followed a charge: `uncertain` at once, the charge `unattributed`, nothing
       billed, the totals balanced.
-- [ ] The write at `on_signed` fails: the id is stored at the end. A persistent session stores its last counts.
+- [ ] The write at `on_signed` fails: the id is stored at the end. If the engine is killed before that: `uncertain`, the
+      charges `unattributed`, nothing billed. A persistent session stores its last counts.
 - [ ] The counts cannot be written: the job has not ended. No delivered job has unknown counts.
 - [ ] A lost answer, a cancel, and an async result that cannot be stored each keep the right id and counts.
 - [ ] An engine killed during a long call while Batteries is behind: no final cost before the time is up.

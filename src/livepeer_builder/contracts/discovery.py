@@ -23,6 +23,7 @@ _INVALID_TEXT = re.compile(f"[{NOT_TEXT}]")
 _INVALID_OPTIONAL_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
 # A URL holds none of what is not text, and no space, which the HTTP client cannot send.
 _UNSENDABLE = re.compile(f"[ {NOT_TEXT}]")
+_BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 HTTP_SCHEMES = frozenset({"http", "https"})
 MAX_APP = 200  # a job stores its app as ``store.schema.ID``, and ``JobRequest.app`` takes no longer one
 
@@ -77,6 +78,9 @@ class Runner(Contract):
     version: str | None = None
     metadata: str | None = None
     gpu: RunnerGPU | None = None
+    # Where a client reads the app's OpenAPI document (livepeer/node v1.0.11). The runner's own claim, for
+    # whoever selects runners: the engine neither fetches nor interprets it.
+    openapi_url: str | None = None
 
 
 def is_text(value: str) -> bool:
@@ -97,6 +101,7 @@ def has_storable_text(runner: Runner) -> bool:
         is_text(runner.url)
         and is_text(runner.app)
         and is_text(runner.orchestrator_url or "")
+        and is_text(runner.openapi_url or "")
         and all(is_optional_text(value) for value in optional)
     )
 
@@ -131,6 +136,22 @@ def is_callable_url(value: str) -> bool:
     return dialed.raw_host == host and 1 <= (dialed.port or 0) <= 65535
 
 
+def is_document_url(value: str) -> bool:
+    """An absolute ``http`` or ``https`` URL a client can fetch a document from.
+
+    Looser than ``is_callable_url``, as the engine never calls it: a query and a fragment are allowed, and
+    the host need not be the one yarl dials. It holds no space and nothing that is not text, has no
+    userinfo, and each ``%`` starts an escape, as livepeer/node asks of ``openapi_url``."""
+    if not value or _UNSENDABLE.search(value) or _BAD_ESCAPE.search(value):
+        return False
+    try:
+        parts = urlsplit(value)
+        _ = parts.port  # raises for a port that is not a number
+    except ValueError:
+        return False
+    return parts.scheme in HTTP_SCHEMES and bool(parts.hostname) and "@" not in parts.netloc
+
+
 def route_of(url: str) -> str:
     """The route a call to ``url`` reaches, to tell two spellings of one runner apart from two runners.
 
@@ -161,8 +182,8 @@ def is_kept(runner: Runner) -> bool:
     runner that fails it: it asks the same functions of a record's ``url``, ``address`` and ``app``
     before it builds one, so each rule is written once. A source supplied through ``decorate`` builds
     its runners itself, and one that breaks a rule is skipped: its text (``has_storable_text``), a
-    ``url`` the engine can call, an ``orchestrator_url`` that is absent or one the engine can call, and
-    an ``app`` a job can name.
+    ``url`` the engine can call, an ``orchestrator_url`` that is absent or one the engine can call, an
+    ``openapi_url`` that is absent or one a client can fetch, and an ``app`` a job can name.
 
     Two of the reader's rules are not here, on purpose (Mike, 26 November 2026). ``observed_at`` is not
     checked: the catalog times a rate whose stamp it cannot use by the poll (D62 (3)). And
@@ -173,6 +194,7 @@ def is_kept(runner: Runner) -> bool:
         has_storable_text(runner)
         and is_callable_url(runner.url)
         and (orchestrator is None or is_callable_url(orchestrator))
+        and (runner.openapi_url is None or is_document_url(runner.openapi_url))
         and is_app(runner.app)
     )
 

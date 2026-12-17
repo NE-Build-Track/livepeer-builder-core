@@ -161,7 +161,7 @@ async def test_valid_text_is_kept_as_written() -> None:
 
 OBSERVED = datetime(2026, 10, 22, 17, 5, tzinfo=UTC)
 KEPT = Runner(url=f"{ORCHESTRATOR}/apps/good", app="good/app", observed_at=OBSERVED)
-STRICT_TEXT = ["url", "app", "orchestrator_url"]
+STRICT_TEXT = ["url", "app", "orchestrator_url", "openapi_url"]
 OPTIONAL_TEXT = [
     "mode",
     "version",

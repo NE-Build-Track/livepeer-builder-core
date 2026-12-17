@@ -23,6 +23,7 @@ from livepeer_builder.contracts.discovery import (
     UnreadableInventory,
     is_app,
     is_callable_url,
+    is_document_url,
     is_optional_text,
     is_text,
 )
@@ -156,6 +157,7 @@ def _runner(raw: object, address: str) -> Runner | None:
         version=_optional_text(raw.get("version")),
         metadata=_optional_text(raw.get("metadata")),
         gpu=_gpu(gpu) if isinstance(gpu, dict) else None,
+        openapi_url=_text(raw.get("openapi_url"), is_document_url),
     )
 
 

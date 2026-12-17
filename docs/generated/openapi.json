@@ -2426,6 +2426,17 @@
             ],
             "title": "Observed At"
           },
+          "openapi_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openapi Url"
+          },
           "orchestrator_url": {
             "anyOf": [
               {

@@ -5,9 +5,10 @@ The engine held them to the text rule (#142) and to nothing else the built-in re
 runner with a URL the engine cannot call, or an ``app`` no job can name, was kept and served. And an
 answer whose every runner broke the text rule emptied the catalog, where the reader fails the refresh.
 
-Decided by Mike on 26 November 2026. A supplied runner is held to three rules, each the one function the
-reader calls: its text, a URL the engine can call (``url``, and ``orchestrator_url`` when it has one)
-and an ``app`` of 1 to 200 characters. One that breaks a rule is skipped and counted, as the reader's
+Decided by Mike on 26 November 2026. A supplied runner is held to the reader's rules, each the one
+function the reader calls: its text, a URL the engine can call (``url``, and ``orchestrator_url`` when it
+has one), an ``app`` of 1 to 200 characters and, since #293, an ``openapi_url`` that is absent or one a
+client can fetch. One that breaks a rule is skipped and counted, as the reader's
 record is, and an answer whose runners were all skipped fails the refresh. Two of the reader's rules are
 not asked of it: its ``observed_at`` (D62 (3): a missing or unusable stamp is timed by the poll) and the
 match of ``orchestrator_url`` with the runner URL's origin.
@@ -66,6 +67,10 @@ BROKEN = {
     **{f"url: {name}": supplied(url=url) for name, url in UNCALLABLE.items()},
     **{f"orchestrator_url: {name}": supplied(orchestrator_url=url) for name, url in UNCALLABLE.items()},
     **{f"app: {name}": supplied(app=app) for name, app in BAD_APPS.items()},
+    "openapi_url: relative": supplied(openapi_url="/openapi.json"),
+    "openapi_url: not http": supplied(openapi_url="file:///openapi.json"),
+    "openapi_url: userinfo": supplied(openapi_url="https://user:pass@docs.example/openapi.json"),
+    "openapi_url: lone surrogate": supplied(openapi_url="https://docs.example/\ud800"),
 }
 
 
@@ -93,6 +98,12 @@ async def test_a_supplied_runner_with_a_url_the_engine_can_call_is_kept_as_writt
         async with supplied_engine((written,)) as engine:
             assert engine.discovery.snapshot.runners == (written,)
     assert skipped(caplog.records) == []
+
+
+async def test_a_supplied_runner_s_openapi_url_may_carry_a_query() -> None:
+    documented = supplied(openapi_url="https://docs.example/openapi.json?version=2")
+    async with supplied_engine((documented,)) as engine:
+        assert engine.discovery.snapshot.runners == (documented,)
 
 
 async def test_a_supplied_runner_s_app_of_200_characters_is_kept() -> None:

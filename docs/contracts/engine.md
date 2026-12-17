@@ -27,7 +27,7 @@ returns runner URLs and still checks `discover`.
 
 | Model | Meaning |
 | --- | --- |
-| `Runner` | One advertised runner: `url`, `app`, `mode` (`single-shot` or `persistent`), `orchestrator_url`, `capacity`, `capacity_used`, `capacity_available`, `price_info` as advertised, `observed_at`, and what the runner registered: `version`, `metadata` and `gpu`. The engine never interprets `metadata` |
+| `Runner` | One advertised runner: `url`, `app`, `mode` (`single-shot` or `persistent`), `orchestrator_url`, `capacity`, `capacity_used`, `capacity_available`, `price_info` as advertised, `observed_at`, and what the runner registered: `version`, `metadata`, `gpu` and `openapi_url`. The engine never interprets `metadata` and never fetches `openapi_url` |
 | `NetworkRate` | A wholesale network rate exactly as advertised: `amount`, `currency`, `unit`, `price_usd`, `source`. `amount` is `0` (free) or from `1e-300` to below `1e300` from any source, so the engine can always pad a positive amount into a positive float ceiling above the price; it never signs for `0`. Not a job quote and not a retail price ([Rates](#rates-iss-10)) |
 | `ObservedRate` | A `NetworkRate` as the catalog serves it, plus `observed_at` and `observed_by` |
 | `Offering` | One runner app in one `(currency, unit)`: its modes, the cheapest and dearest rate (`rate_low`, `rate_high`), `rate_status`, `stale`, runner and ready counts, and `observed_at` (the engine's last good poll). An app advertised in two units is two offerings. Its runners with no rate are one more offering, after those, with no range (`rate_low` and `rate_high` are `null`) and `rate_status` `missing`: they still serve jobs, so every app is listed |

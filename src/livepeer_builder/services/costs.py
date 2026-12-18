@@ -21,7 +21,6 @@ never judges the time.
 """
 
 import asyncio
-import contextlib
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -65,6 +64,7 @@ from livepeer_builder.protocols import (
 from livepeer_builder.services.cost_classes import ENDED as _ENDED
 from livepeer_builder.services.cost_classes import classify as classify  # the names stay importable here
 from livepeer_builder.services.cost_classes import fees_of as fees_of
+from livepeer_builder.services.cost_schedule import CostSchedule
 from livepeer_builder.services.cost_window import summary_window
 from livepeer_builder.services.failure_codes import STORE_ERROR, from_source, raised_by_source, source_failure
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
@@ -162,7 +162,7 @@ class CostService:
         clock: Clock,
         worker: CostSyncWorker | None = None,
         allowances: AllowanceReader | None = None,
-        interval_s: float = 30.0,
+        interval_s: float = 3600.0,
         pending_alert_s: float = 3600.0,
     ) -> None:
         self._store = store
@@ -170,21 +170,39 @@ class CostService:
         self._clock = clock
         self._worker = worker
         self._allowances = allowances
-        self._interval_s = interval_s
         self._pending_alert_s = pending_alert_s  # LPB_COST_PENDING_ALERT_S (ISS-28, Q4)
-        # ended jobs whose cost stayed pending past it, and how long ago the oldest ended: as of the last sync
+        self._reading = asyncio.Lock()  # one read of usage at a time
+        self.read_began: datetime | None = None  # the last one, however it ended
+        self.schedule = CostSchedule(self, store, clock, interval_s)
+        # ended jobs whose cost stayed pending past it, and how long ago the oldest ended
         self.pending_too_long: _PendingCount | None = None
         self.last_synced_at: datetime | None = None
         self.last_error: FailureCode | None = None
         self.set_aside_rows: int | None = None  # every usage row left out so far, as of the last sync
 
     async def sync_once(self) -> SyncReport:
-        """One sync, for the background loop and for an admin's ``sync_now`` alike. A failure is raised
-        and noted for health either way (#158): the code in ``last_error``, the text in the log (#113, C7)."""
+        """One sync, for the schedule and for an admin's ``sync_now`` alike, once any other has ended. A
+        failure is raised and noted for health either way (#158): the code in ``last_error``, the text in
+        the log (#113, C7)."""
         if self._worker is None:
             raise ProviderUnavailable("no usage source is configured")
+        async with self._reading:
+            return await self._sync_noted(self._worker)
+
+    async def sync_if_none_since(self, decided_at: datetime) -> None:
+        """The schedule's read: one that was due at ``decided_at``. If another read began since then (an
+        admin's, while this one waited its turn), that one was the read that was due, and the provider is not
+        asked a second time. An admin's own request is always made (``sync_once``)."""
+        if self._worker is None:
+            raise ProviderUnavailable("no usage source is configured")
+        async with self._reading:
+            if self.read_began is not None and self.read_began >= decided_at:
+                return
+            await self._sync_noted(self._worker)
+
+    async def _sync_noted(self, worker: CostSyncWorker) -> SyncReport:
         try:
-            return await self._sync(self._worker)
+            return await self._sync(worker)
         except Exception as exc:
             code: FailureCode = source_failure(exc) if raised_by_source(exc) else STORE_ERROR
             self.last_error = code
@@ -194,7 +212,7 @@ class CostService:
             raise
 
     async def _sync(self, worker: CostSyncWorker) -> SyncReport:
-        began = self._clock.now()
+        began = self.read_began = self._clock.now()
         try:
             report = await worker.sync_once()
         except Exception:  # the pages before the failure may have set rows aside: the table has them
@@ -202,14 +220,24 @@ class CostService:
             raise
         self.set_aside_rows = await count_set_aside(self._store, self.set_aside_rows)  # before a later step
         await self._store.settle_waited(began)
+        updated = await self.work_out()
+        await self.count_pending()
+        self.last_synced_at, self.last_error = self._clock.now(), None
+        return report.model_copy(update={"jobs_updated": updated})
+
+    async def work_out(self) -> int:
+        """Store the cost of every job whose evidence is newer than it, from the charges that are stored.
+        Returns how many."""
         jobs = await self._store.jobs_for_projection()
         for job_id in jobs:
             found = await self._store.job_for_projection(job_id)  # with its evidence version
             if found is not None:
                 await self._refresh_projection(*found)
+        return len(jobs)
+
+    async def count_pending(self) -> None:
+        """For health, as of now and from the store alone."""
         self.pending_too_long = await self._pending_too_long()
-        self.last_synced_at, self.last_error = self._clock.now(), None
-        return report.model_copy(update={"jobs_updated": len(jobs)})
 
     async def _pending_too_long(self) -> tuple[int, float | None] | None:
         """For health: how many ended jobs' costs stayed pending past the threshold, and the oldest's age.
@@ -234,19 +262,16 @@ class CostService:
         return timedelta(seconds=self._pending_alert_s)
 
     async def sync_now(self, admin: ActorContext) -> SyncReport:
-        """Operator-triggered sync (the background loop calls sync_once directly)."""
+        """Operator-triggered sync. It waits for one that is running, then reads again."""
         self._policy.check(admin, Operation.ADMIN_COSTS)
         return await self.sync_once()
 
     async def run(self, stop: asyncio.Event) -> None:
-        while not stop.is_set():
-            if self._worker is not None:
-                with contextlib.suppress(Exception):  # keep syncing: sync_once noted the failure
-                    await self.sync_once()
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=self._interval_s)
-            except TimeoutError:
-                continue
+        """Read usage when it is due (``CostSchedule``), until ``stop``."""
+        if self._worker is None:
+            await stop.wait()
+            return
+        await self.schedule.run(stop)
 
     async def refresh_projection(self, job_id: UUID) -> JobCost | None:
         found = await self._store.job_for_projection(job_id)

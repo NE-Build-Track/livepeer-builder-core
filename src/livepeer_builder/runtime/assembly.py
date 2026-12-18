@@ -387,6 +387,7 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         parts.store, parts.policy, parts.clock, cost_sync, payments, settings.cost_sync_interval_s,
         settings.cost_pending_alert_s,
     )  # fmt: skip
+    dispatcher.on_end = costs.schedule.job_ended  # a job's cost is looked at soon after it ended (D88)
     return EngineServices(
         store=parts.store,
         clock=parts.clock,

@@ -39,7 +39,9 @@ public and its private listener's routes in one document, each tagged with its l
 | How a charge finds its job | By its manifest, when one payment and one session shared it | By its `payment_session_id` ([payments.md](payments.md#correlation)). Nothing new is `ambiguous` |
 | A long call's cost | `observed` at its first charge, then `corrected` as the others came | `pending` until every answered signing has its charge, then `observed` once |
 | A lost first answer | `pending` until usage matched it | `uncertain` at once, and the charge, if there is one, `unattributed` |
-| `CostRepo` (a supplied store) | `match_sessions`; `jobs_for_projection(job_ids)` gives jobs | No `match_sessions`. New: `settle_waited(read_began)`. `jobs_for_projection()` gives the ids of the open costs |
+| `LPB_COST_SYNC_INTERVAL_S` | 30: usage was read every 30 seconds | 3600: the longest without a read. A job's cost is read 5 seconds after it ended, and again after 5 and 30 minutes while it is not final ([payments.md](payments.md#when-usage-is-read)). **If you set it, unset it** |
+| `cost_sync_at` | At most about 30 seconds old on a healthy engine | Up to an hour old. Do not alert on it alone |
+| `CostRepo` (a supplied store) | `match_sessions`; `jobs_for_projection(job_ids)` gives jobs | No `match_sessions`. New: `settle_waited(read_began)` and `first_open_cost(ended_after)`. `jobs_for_projection()` gives the ids of the open costs |
 | `SignedSession` | | Also `recorded` (`false` from before this) and `settled` |
 | `CostDifference.kind` (`lpb costs verify`) | Also `match` | No `match`: which job a payment belongs to is a record |
 | An SDK without `LivePaymentSession._state` | | An engine that pays does not start. The package takes `livepeer-gateway` below 1.2 |

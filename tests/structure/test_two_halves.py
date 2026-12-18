@@ -70,6 +70,7 @@ WORK = {
     "services/async_jobs.py",  # the worker that runs queued jobs (ISS-26)
     "services/job_runners.py",  # who could run a job, and with which credential
     "services/cost_classes.py",  # the cost class of each attempt, a pure function
+    "services/cost_schedule.py",  # when usage is read
     "services/cost_window.py",
     "services/costs.py",
     "services/discovery.py",

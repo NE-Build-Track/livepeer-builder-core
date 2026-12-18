@@ -1236,8 +1236,8 @@ These are the explicit decisions for ISS-02.
   the engine never retries it automatically.
 - **No SLA, refunds or financial recourse.** Failures and charges are reported and classified (see
   [payments.md](payments.md#cost-classification)). The enterprise decides what to bill.
-- **Performance:** admission limits bound concurrent dispatch. Discovery and cost sync run in the
-  background (default 15 s and 30 s). There are no latency guarantees in M2.
+- **Performance:** admission limits bound concurrent dispatch. Discovery runs in the
+  background (every 15 s by default), and usage is read when a job's cost needs it ([payments.md](payments.md#when-usage-is-read)). There are no latency guarantees in M2.
 - **Streaming is per job, not continuous media.** `jobs.streaming.stream` delivers one runner response as it
   arrives (above); live media and persistent sessions remain M4 (ISS-27).
 

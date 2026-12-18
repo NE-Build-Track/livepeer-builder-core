@@ -32,6 +32,7 @@ from livepeer_builder.store.evidence import (
     bump_evidence_on_new_rows,
     costs_to_work_out,
     lock_books,
+    open_costs_ended_after,
     reopen_missed,
 )
 from livepeer_builder.store.job_queue import SqlJobQueue
@@ -199,6 +200,12 @@ class SqlStore(
         async with self.engine.begin() as conn:
             await lock_books(conn)  # of two syncs at once, and of a purge, one at a time
             return len(await settle_waited(conn, read_began))
+
+    async def first_open_cost(self, ended_after: datetime) -> datetime | None:
+        async with self.engine.connect() as conn:
+            query = open_costs_ended_after(ended_after)
+            first: datetime | None = (await conn.execute(query)).scalar_one()
+        return first
 
     async def jobs_for_projection(self) -> list[UUID]:
         """The costs to work out, the oldest first. A cost that stands without a charge that is stored is one

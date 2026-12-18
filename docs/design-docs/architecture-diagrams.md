@@ -241,7 +241,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    participant W as CostSyncWorker (every 30 s)
+    participant W as CostSyncWorker (when CostSchedule says)
     participant U as BatteriesUsageSource
     participant Bat as Batteries GET /v1/usage
     participant DB as SqlStore
@@ -258,12 +258,12 @@ sequenceDiagram
         end
     end
     C->>DB: settle_waited(when the read began) (evidence version +1: jobs whose payments wait no longer)
-    C->>DB: jobs_for_projection(affected job ids, plus every out-of-date or pending projection)
-    loop each affected job
+    C->>DB: jobs_for_projection() → the open costs with newer evidence
+    loop each of them
         C->>DB: job_for_projection(job id) → the job, its evidence version read first
         C->>DB: usage_for_payment_sessions(payment_session_id)
         C->>C: classify → delivered / failed_after_payment / uncertain / pending
-        C->>DB: save_projection(observed, or corrected if the total changed) at that version, never over a newer one
+        C->>DB: save_projection(observed, or corrected if the total changed) at that version, never over a newer one. A final one closes the cost
     end
 ```
 

@@ -294,7 +294,7 @@ def check_job(
         ]
         found.failures.append(
             f"{name}: its cost is still {cost['status']}, waiting for the usage of "
-            f"{'; '.join(waiting) or 'its payment'}. Wait for the cost sync (LPB_COST_SYNC_INTERVAL_S), or "
+            f"{'; '.join(waiting) or 'its payment'}. It is read again 5 and 30 minutes after its end; or "
             "have an admin call POST /v1/costs/sync, then collect again"
         )
 

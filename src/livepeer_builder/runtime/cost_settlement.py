@@ -25,10 +25,11 @@ from uuid import UUID
 
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts.settlement import OpenPayments, PaymentAnswer, Settlement
-from livepeer_builder.errors import InvalidRequest
+from livepeer_builder.errors import InvalidRequest, ProviderError
 from livepeer_builder.protocols import Clock, UsageSource
 from livepeer_builder.runtime.payment_defaults import payment_defaults
 from livepeer_builder.services.costs import CostSyncWorker
+from livepeer_builder.utils import CursorTrail
 
 if TYPE_CHECKING:
     from livepeer_builder.store import SqlStore
@@ -129,17 +130,20 @@ async def _name_what_was_purged(store: "SqlStore", source: UsageSource | None) -
             "it cannot be told. Write the payment off"
         )
     cursor: str | None = None
-    seen: set[str] = set()
+    trail = CursorTrail(None)
     while True:
         page = await source.page(cursor, limit=1000)
+        if page.next_cursor and trail.repeats(page.next_cursor):
+            # as cost sync has it. The read did not reach the end, so it has not shown that no deleted row
+            # is this payment session's: nothing is settled from it
+            raise ProviderError(200, "the usage cursor did not advance")
         listed = [row for row in page.items if row.id in unnamed and row.payment_session_id]
         found = {row.id: cast(str, row.payment_session_id) for row in listed}
         if found:
             async with store.engine.begin() as conn:
                 await answers.name_purged(conn, found)
-        if not page.next_cursor or page.next_cursor in seen:
+        if not page.next_cursor:
             return
-        seen.add(page.next_cursor)
         cursor = page.next_cursor
 
 

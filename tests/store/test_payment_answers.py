@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import column, insert, select, table, text, update
 
 from livepeer_builder import EngineSupply
-from livepeer_builder.contracts import OpenPayments
+from livepeer_builder.contracts import OpenPayments, UsagePage
 from livepeer_builder.errors import InvalidRequest, NotFound
 from livepeer_builder.runtime.cost_settlement import open_costs, settle
 from livepeer_builder.runtime.cost_verification import verify_books
@@ -699,3 +699,42 @@ async def test_no_id_is_taken_when_what_was_purged_cannot_be_looked_up(books: Bo
     with pytest.raises(InvalidRequest, match="cannot be told"):
         await settle(books.store, None, books.clock, job_id=old, payment_session_id="found", **WHO)
     assert (await settle(books.store, None, books.clock, job_id=old, **WHO)).answers  # a write-off needs none
+
+
+async def test_a_read_of_the_ledger_that_goes_round_settles_nothing(books: Books) -> None:
+    """Review of #318. The usual read, from the engine's own cursor, ends well. The read from the start comes
+    back to a cursor it was at, before it reaches the charge that was purged. It stopped there without a
+    word, and the id was taken from a history that had not been read."""
+    from livepeer_builder.errors import ProviderError
+
+    old = await before_ids(books)
+    long_ago = books.clock.now() - timedelta(days=10)
+    books.ledger.page_size = 1
+    books.ledger.charge("u-first", "m", "another", "4", long_ago)
+    books.ledger.charge("u1", "m", "found", "1", long_ago)
+    books.ledger.charge("u-last", "m", "another", "4", long_ago)
+    await books.sync()
+    assert await books.purge(usage=5) == (0, 3)
+    async with books.store.engine.begin() as conn:
+        await conn.execute(update(t.purged_usage).values(payment_session_id=None))
+    books.ledger.charge("u2", "m", "found", "2", books.clock.now())
+    await books.sync()
+    page, first = books.ledger.page, []
+
+    async def round_and_round(cursor: str | None, limit: int = 1000) -> Any:
+        if cursor == "round":  # the scan from the start, come back to where it was
+            return UsagePage(items=(), next_cursor="round")
+        found = await page(cursor, limit)
+        if cursor is None:
+            first.append(found.next_cursor)
+            return found.model_copy(update={"next_cursor": "round"})
+        return found  # the engine's own cursor, at the end of the ledger
+
+    books.ledger.page = round_and_round  # type: ignore[method-assign]
+    with pytest.raises(ProviderError, match="did not advance"):
+        await settled(books, job_id=old, payment_session_id="found")
+    async with books.store.engine.connect() as conn:
+        assert (await conn.execute(select(t.payment_answers))).all() == []
+        kept = await conn.execute(select(t.payment_sessions.c.payment_session_id))
+        assert list(kept.scalars()) == [None]  # the payment has no id
+    assert first  # the scan from the start was made

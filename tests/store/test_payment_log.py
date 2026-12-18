@@ -255,6 +255,89 @@ async def test_the_downgrade_marks_a_final_cost_whose_payment_has_no_match(
         assert {job_id: bool(moved) for job_id, moved in ahead} == {str(job.id): True, str(matched.id): False}
 
 
+async def test_an_intent_that_names_nothing_and_lost_its_answer_is_kept(
+    engine: AsyncEngine, clock: FixedClock
+) -> None:
+    """Review of #315. A transport remembers a session with no manifest, loses the signer's answer, and says
+    ``answered=0`` with no count of what got no answer. Nothing named it, so it was dropped, at the intent
+    and at the end of the call: a charge there may be, with no record and no cost left open."""
+    from livepeer_builder.contracts import PaymentReport
+    from livepeer_builder.services.evidence import _with_session
+
+    await upgrade(engine)
+    sql = SqlStore(engine)
+    job, attempt = await running(sql, clock)
+    lost = PaymentReport(manifest_id="", answered=0)
+    attempt = _with_session(attempt, lost, "unknown")  # the intent, before the signer is asked
+    await sql.record_payment_evidence(attempt)
+    attempt = _with_session(attempt, lost, lost.payment_state, final=True)  # the end of the call
+    await sql.finish_job(job.id, "uncertain", None, None, clock.now(), attempts=[attempt])
+    kept = [(s.manifest_id, s.payment_state, s.answered, s.unanswered) for s in await stored(sql, job)]
+    assert kept == [("", "unknown", 0, None)]
+    assert await cost_open(engine, job)
+    nothing = PaymentReport(manifest_id="")  # and one that says nothing at all is still nothing
+    assert _with_session((await running(sql, clock))[1], nothing, "unknown").sessions == ()
+
+
+async def _purged_paid_job_without_an_id(engine: AsyncEngine, clock: FixedClock) -> None:
+    from livepeer_builder.store.retention import purge
+
+    sql = SqlStore(engine)
+    job = make_job(clock, state="running")
+    await sql.create_job(job, None)
+    attempt = make_attempt(job.id, clock, allocation_id="alloc-a")
+    await sql.start_attempt(attempt)
+    session = paid(None, answered=1, unanswered=0)
+    attempt = attempt.model_copy(update={"sessions": (session,), "payment_sent": True})
+    await sql.finish_job(job.id, "succeeded", None, None, clock.now(), attempts=[attempt])
+    clock.advance(30 * 86400)
+    report = await purge(engine, clock.now(), jobs_days=5, usage_days=None)
+    assert (report.jobs_deleted, report.usage_rows_deleted) == (1, 0)
+
+
+async def test_a_purged_job_that_had_no_payment_session_still_stops_the_downgrade(
+    engine: AsyncEngine, clock: FixedClock
+) -> None:
+    """Review of #316. Its charge had not come, so it had no id, and its purge left no row in any table the
+    downgrade looked at. Its allocation is marked: a row of purged fees, at zero."""
+    await upgrade(engine)
+    await _purged_paid_job_without_an_id(engine, clock)
+    async with engine.connect() as conn:
+        marks = await conn.execute(text("SELECT fee_eth, row_count FROM lpb_purged_fees"))
+        assert [tuple(row) for row in marks] == [("0", 0)]
+        assert (await conn.execute(text("SELECT count(*) FROM lpb_purged_sessions"))).scalar() == 0
+    with pytest.raises(RuntimeError, match="cannot be downgraded below 0027"):
+        await downgrade(engine, "0026")
+
+
+async def test_a_key_the_release_before_purged_without_an_id_still_stops_the_downgrade(
+    engine: AsyncEngine, clock: FixedClock
+) -> None:
+    """The same, purged at 0026: the upgrade drops the key, which had no payment session to keep, and marks
+    its allocation. An allocation that has a purged total already keeps it."""
+    await at_0026(engine, clock)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO lpb_purged_keys (allocation_id, manifest_id, payment_session_id) VALUES "
+                "('alloc-a', 'm-old', NULL), ('alloc-b', 'm-old', NULL)"
+            )
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO lpb_purged_fees (allocation_id, fee_eth, fee_usd, row_count) VALUES ('alloc-b', '2', '4', 3)"
+            )
+        )
+    await upgrade(engine)
+    async with engine.connect() as conn:
+        marks = await conn.execute(
+            text("SELECT allocation_id, fee_eth, row_count FROM lpb_purged_fees ORDER BY 1")
+        )
+        assert [tuple(row) for row in marks] == [("alloc-a", "0", 0), ("alloc-b", "2", 3)]
+    with pytest.raises(RuntimeError, match="lpb_purged_fees"):
+        await downgrade(engine, "0026")
+
+
 async def session_rows(engine: AsyncEngine) -> list[tuple[str, str | None]]:
     async with engine.connect() as conn:
         rows = await conn.execute(

@@ -556,10 +556,13 @@ def test_a_refusal_takes_both_counts_and_half_of_them_keeps_the_payment_unknown(
     for half in ({"answered": 0}, {"unanswered": 0}):
         assert PaymentReport(manifest_id="m", **half).payment_state == "unknown"
     assert PaymentReport(manifest_id="m", answered=2).payment_state == "paid"
-    lost = PaymentReport(manifest_id="m", answered=0)
-    remembered = _with_session(make_attempt(uuid4(), clock), lost, "unknown")  # the intent, before signing
-    error = RunnerCallError(
-        "timeout", "no answer", payment_sent=False, payments=(lost,), payment_unknown=True
-    )
-    [session] = with_payments(remembered, error, final=True).sessions
-    assert (session.payment_state, session.answered, session.unanswered) == ("unknown", 0, None)
+    # either half, on an intent that was stored before signing: it stays unknown at the end of the call,
+    # and the count that was left out stays left out
+    for half, kept in (({"answered": 0}, (0, None)), ({"unanswered": 0}, (None, 0))):
+        lost = PaymentReport(manifest_id="m", **half)
+        remembered = _with_session(make_attempt(uuid4(), clock), lost, "unknown")
+        error = RunnerCallError(
+            "timeout", "no answer", payment_sent=False, payments=(lost,), payment_unknown=True
+        )
+        [session] = with_payments(remembered, error, final=True).sessions
+        assert (session.payment_state, session.answered, session.unanswered) == ("unknown", *kept)

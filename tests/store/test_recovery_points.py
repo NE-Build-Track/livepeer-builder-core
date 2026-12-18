@@ -222,12 +222,16 @@ async def test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_is_never
 
         # The signer's charge arrives. The job keeps its end, and the fee is its own.
         allocation = (await engine.store.list_actors("default"))[0].allocation_id
-        usage.rows = [row("u", "s", "0.5", manifest=m, allocation=allocation) for m in first.signed]
+        # Also when the engine died as it stored the intent, before the signer was asked in this test: the
+        # signer may have been asked all the same, and its charge is under the manifest that was stored.
+        lost = [s.manifest_id for a in job.attempts for s in a.sessions if s.payment_state == "unknown"]
+        charged = first.signed or lost
+        usage.rows = [row("u", "s", "0.5", manifest=m, allocation=allocation) for m in charged]
         await engine.costs.sync_once()
         clock.advance(300)  # the counts of a call that was cut off are unknown: another charge may come
         await engine.costs.sync_once()
         cost = await engine.costs.for_job(ALICE, job.id)
-        if first.signed:
+        if charged:
             # with no id stored, nothing says whose the charge is
             told = any(s.payment_session_id for a in job.attempts for s in a.sessions)
             assert (cost.status, cost.fees.fee_eth) == ("observed", Decimal("0.5") if told else 0)
@@ -235,7 +239,10 @@ async def test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_is_never
             assert cost.billable.fee_eth == 0
             # a charge that is no job's is not lost: it is kept as unattributed, for the books to count
             left = await engine.store.unattributed_usage(allocation)
-            assert [each.fee_eth for each in left] == ([] if told else [Decimal("0.5")] * len(first.signed))
+            assert [each.computed_fee_eth for each in left] == (
+                [] if told else [Decimal("0.5")] * len(charged)
+            )
+            assert not (point.payment == ("unknown",) and told)  # that case is the one with no id
         await asyncio.sleep(0.05)  # several turns of the worker's loop
         assert (len(first.calls), second.calls) == (ran_before, [])
     await store.close()

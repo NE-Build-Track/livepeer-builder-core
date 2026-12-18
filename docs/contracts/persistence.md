@@ -270,13 +270,14 @@ like a source checkout. Version table: `lpb_alembic_version`.
   before. **Stop
   every process of the earlier release first,** as for 0017: one that still runs ends paid jobs with no
   counts. A downgrade brings 0026's tables and columns back, and a payment the newer release recorded keeps
-  its id as a match. **It does not bring back every record of a purge.** The release before refused to match
-  a manifest that had lost a row or a job to retention. This release keeps no such record, so a downgrade
-  can only rebuild one from usage rows that are still cached, and one payment session for each manifest.
-  With retention on, a job that later signs under a purged manifest could then be matched with an old
-  charge. Go back by restoring the backup taken before the upgrade when jobs or usage rows **have ever been
-  purged** from this database, and when that is not known. A retention setting that is off now does not undo
-  an earlier purge.
+  its id as a match. Each cost that is `pending`, and each whose payment has no match, is marked for the
+  release before to work out again by its own rules. **A database that retention has ever purged anything
+  from is not downgraded:** the command stops before it changes anything, and says so. The release before
+  refused to match a manifest that had lost a row or a job to retention, this release keeps no record that
+  could tell it which, and without one it could bill a job for a charge that is in the purged total already.
+  Go back by restoring the backup taken before the upgrade. (`migrate.downgrade(engine, "0026",
+  despite_purge=True)` takes the step anyway. It is for a test that builds an older schema, and never for a
+  database the earlier release will work out costs on.)
 
 ## Retention
 

@@ -39,7 +39,7 @@ async def open_costs(database_url: str) -> OpenPayments:
     from livepeer_builder.store import create_engine
     from livepeer_builder.store.payment_answers import report
 
-    engine = create_engine(database_url)
+    engine = create_engine(database_url, read_only=True)
     try:
         return await report(engine)
     finally:
@@ -62,7 +62,11 @@ async def settle_costs(
     """One payment of ``job_id`` is given its ``payment_session_id``, or written off when none is named. Or
     every open payment ``allocation_id`` made, of jobs that ended in ``[ended_from, ended_before)``, is
     written off. Usage is read first, from the provider these settings name, so that what is known is
-    current."""
+    current: without a provider to read, nothing is settled.
+
+    **The read of usage is a write of its own.** What it brings is stored as any cost sync stores it, before
+    the answer's transaction begins, and stays when the answer is refused afterwards (an id with no charge,
+    one that another payment has). A payment that is not there, or cannot be settled, is refused before it."""
     from livepeer_builder.adapters.clock import SystemClock  # here: importing the package loads no adapter
     from livepeer_builder.adapters.secrets import RoutingSecretStore
     from livepeer_builder.store import SqlStore
@@ -89,6 +93,12 @@ async def settle_costs(
             stack.push_async_callback(close)
 
         source = payment_defaults(settings, keep, nothing, RoutingSecretStore(None)).usage_source()
+        if source is None:
+            # without a read, a charge that is at the provider by now would be written off as missing
+            raise InvalidRequest(
+                "these settings name no payment provider to read usage from, and a cost is settled only from "
+                "usage that was just read: run this with the engine's own settings"
+            )
         return await settle(
             store, source, SystemClock(), by=by.strip(), reason=reason.strip(), job_id=job_id,
             attempt_number=attempt_number, seq=seq, payment_session_id=payment_session_id,
@@ -114,6 +124,10 @@ async def settle(
     from livepeer_builder.store import payment_answers as answers
     from livepeer_builder.store.evidence import lock_books
 
+    if job_id is not None:  # before usage is read: what is refused here has written nothing at all
+        async with store.engine.connect() as conn:
+            wants_id = payment_session_id is not None
+            await answers.check(conn, (job_id, attempt_number, seq), wants_id=wants_id)
     read = 0 if source is None else (await CostSyncWorker(source, store).sync_once()).rows_new
     said: list[PaymentAnswer]
     async with store.engine.begin() as conn:

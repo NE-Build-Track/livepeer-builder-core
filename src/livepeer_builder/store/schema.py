@@ -389,7 +389,14 @@ purged_fees = Table(
     Column("row_count", BigInteger, nullable=False),
 )
 # The provider's id of each deleted usage row: one that is cached again is in the total already.
-purged_usage = Table("lpb_purged_usage", metadata, Column("id", String(ID), primary_key=True))
+# Its payment session too (0027; unknown for a row deleted before): an operator cannot give it to a payment.
+purged_usage = Table(
+    "lpb_purged_usage",
+    metadata,
+    Column("id", String(ID), primary_key=True),
+    Column("payment_session_id", String(ID), nullable=True),
+)
+Index("lpb_purged_usage_session", purged_usage.c.payment_session_id)
 # The payment sessions of purged jobs (0027; since 0025 under their manifests): their charges, still cached or
 # still to come, are those jobs' fees.
 purged_sessions = Table("lpb_purged_sessions", metadata, Column("id", String(ID), primary_key=True))

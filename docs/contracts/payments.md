@@ -1581,12 +1581,12 @@ over. Three kinds do not. They stay `pending`, with the alert, until an operator
   its payment session, so the engine cannot tell whose it was.
 - **A payment whose charge is gone:** lost at the provider, or older than `LPB_RETENTION_USAGE_DAYS`.
 
-`lpb costs open` lists every payment whose cost is not final, the oldest first, and for each says who closes it
-(`open_for`): `operator`, as above; `charge`, one is known to be missing; `wait`, the next read of usage that
-is late enough settles it. It names the allocation, the manifest and the job, which is what to look for in the
-provider's usage. It only reads the database. It also reads a database that is not upgraded yet (revision
-0014 or later), and then says what the upgrade will leave open, and how many payments will be `uncertain` for
-good (`becomes_uncertain`).
+`lpb costs open` lists every payment whose cost is not final, the oldest first, and for each says who closes
+it (`open_for`): `operator`, as above; `charge`, one is known to be missing; `wait`, the next read of usage
+that is late enough settles it. It names the allocation, the manifest and the job, which is what to look for
+in the provider's usage. It only reads the database. It also reads a database that is not upgraded yet
+(revision 0014 or later), and then says what the upgrade will leave open, and how many payments will be
+`uncertain` for good (`becomes_uncertain`).
 
 `lpb costs settle` answers for a payment. It reads usage from the provider first, and then writes one of two
 things, with who said it and why (`--by`, `--reason`), which are kept for good in `lpb_payment_answers`:
@@ -1598,12 +1598,23 @@ things, with who said it and why (`--by`, `--reason`), which are kept for good i
 | A write-off of many | `--allocation`, `--from`, `--to` and `--write-off` | The same for every open payment the allocation made, of jobs that ended in that time. Batteries sets aside each charge of a USD allocation it has no USD price for, so one failure can leave thousands |
 
 The next sync works the cost out again, and a final cost that changes is a `cost.corrected`. It can run beside
-the engine. Exit 0 says the answer is written, and 2 that it was refused and nothing was.
+the engine. Exit 0 says the answer is written, and 2 that it was refused and no answer was.
+
+**The read of usage is a write of its own.** It is stored as any cost sync stores it, before the answer, and
+stays when the answer is refused afterwards. A payment that is not there, one of a job that has not ended, one
+the signer refused and an id for a payment that has its own are refused before usage is read, so those leave
+the database as it was. **Without a payment provider to read, nothing is settled:** a charge that is at the
+provider by now would be written off as missing. Run the command with the engine's own settings.
 
 **An id is taken only with its charge.** It is refused when the engine holds no charge of that payment session
 after reading usage again (a typing error, or a charge that retention deleted), when another payment has it,
-when it was a purged job's, when its charge was made to another allocation, and when retention has counted the
-charge already, because it would be counted twice. Write such a payment off.
+when it was a purged job's, when its charge was made to another allocation, and when retention has counted a
+charge of it already, because it would be counted twice. That holds while the deleted charge is away too: from
+0027 on the engine keeps the payment session of each usage row it deletes. Write such a payment off.
+
+**An id says whose the charges are, and not that the signer answered.** A payment whose answer was lost stays
+`unknown` when it is given its id: its charges are in the job's cost and the books balance, and the cost stays
+`uncertain`, billed to nobody, also when the job succeeded.
 
 ### Checking the books
 

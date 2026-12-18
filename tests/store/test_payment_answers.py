@@ -10,6 +10,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import column, insert, select, table, text, update
 
+from livepeer_builder import EngineSupply
 from livepeer_builder.contracts import OpenPayments
 from livepeer_builder.errors import InvalidRequest, NotFound
 from livepeer_builder.runtime.cost_settlement import open_costs, settle
@@ -17,9 +18,10 @@ from livepeer_builder.runtime.cost_verification import verify_books
 from livepeer_builder.store import SqlStore, create_engine
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import downgrade, upgrade
-from livepeer_builder.testing import FixedClock
+from livepeer_builder.testing import FixedClock, ScriptedTransport
 from tests.store.books import ALLOCATION, Books, Ledger, open_books
 from tests.store.conftest import make_attempt, make_job
+from tests.store.test_async_restart import engine_on
 
 WHO = {"by": "mike", "reason": "found in the provider's usage"}
 
@@ -459,3 +461,131 @@ async def test_the_engine_s_own_write_and_an_operator_s_answer_never_lock_each_o
         assert (await status(books, job))[0] == "observed"
     async with books.store.engine.begin() as conn:
         await conn.execute(update(t.jobs).values(cost_open=t.jobs.c.cost_open))
+
+
+# -- found in review of #318 ---------------------------------------------------------------------------
+
+
+async def test_an_id_for_a_lost_answer_on_a_job_that_succeeded_bills_nobody(
+    database_url: str, clock: FixedClock
+) -> None:
+    """The id says whose the charge is. It does not say that the signer answered: the payment stays
+    ``unknown``, and the cost ``uncertain``. With ``paid`` the job, which succeeded, was billed for it."""
+    jobs, ledger = await at_0026(database_url, clock)
+    async with open_books(database_url, clock) as books:
+        books = Books(books.store, clock, ledger)
+        ledger.charge("u-unknown", "m-unknown", "s-lost", "0.7", clock.now(), usd=None)
+        await books.sync()
+        assert await status(books, jobs["unknown"]) == ("observed", 0, "uncertain")
+        await settled(books, job_id=jobs["unknown"], payment_session_id="s-lost")
+        await books.sync()
+        assert await status(books, jobs["unknown"]) == ("corrected", Decimal("0.7"), "uncertain")
+        cost = await books.store.get_projection(jobs["unknown"])
+        assert cost is not None and cost.billable.fee_eth == 0
+        stored = await books.store.get_job(jobs["unknown"])
+        assert stored is not None and stored.state == "succeeded"
+        assert [s.payment_state for s in stored.attempts[0].sessions] == ["unknown"]
+        assert (await books.reconcile()).balanced is True
+
+
+async def test_an_engine_starts_on_the_upgraded_database_and_reads_its_costs(
+    database_url: str, clock: FixedClock
+) -> None:
+    """``BuilderEngine`` itself, and not only its store: the start migrates, recovers and reads usage."""
+    jobs, ledger = await at_0026(database_url, clock)
+    supply = EngineSupply(usage_source=ledger)  # type: ignore[arg-type]
+    async with engine_on(database_url, clock, ScriptedTransport(), supply=supply) as engine:
+        await engine.start()
+        await engine.costs.sync_once()
+        health = engine.health()
+        assert health.ready and health.cost_sync_error is None and health.payments_without_id == 0
+        found = {name: await engine.store.get_projection(job) for name, job in jobs.items()}
+        said = {name: (cost.status, cost.fees.fee_eth) for name, cost in found.items() if cost is not None}
+        assert said == {
+            "matched": ("observed", 1), "long": ("observed", 3), "confirmed": ("pending", 0),
+            "ambiguous": ("observed", 0), "unknown": ("observed", 0), "refused": ("none", 0),
+        }  # fmt: skip
+        report = await open_costs(database_url)
+        assert [(p.job_id, p.open_for) for p in report.payments] == [(jobs["confirmed"], "operator")]
+
+
+async def test_a_payment_that_is_not_there_is_refused_before_usage_is_read(books: Books) -> None:
+    """The read of usage is a write of its own, so what can be refused without it is refused first."""
+    old = await before_ids(books)
+    books.ledger.charge("u1", "m", "found", "1", books.clock.now())
+    for asked, error in (
+        ({"job_id": old, "attempt_number": 2}, NotFound),
+        ({"job_id": old, "seq": 3, "payment_session_id": "found"}, NotFound),
+        ({"job_id": await books.job("has-one"), "payment_session_id": "found"}, InvalidRequest),
+        ({"job_id": await books.job("refused", payment="unpaid")}, InvalidRequest),
+    ):
+        with pytest.raises(error):
+            await settled(books, **asked)
+    async with books.store.engine.connect() as conn:
+        assert (await conn.execute(select(t.usage_rows))).all() == []
+        assert (await conn.execute(select(t.cost_cursor))).all() == []
+    with pytest.raises(InvalidRequest, match="holds no charge"):  # this one is known only after the read
+        await settled(books, job_id=old, payment_session_id="mistyped")
+    async with books.store.engine.connect() as conn:
+        assert len((await conn.execute(select(t.usage_rows))).all()) == 1
+        assert (await conn.execute(select(t.payment_answers))).all() == []
+
+
+async def test_an_id_is_refused_when_retention_counted_one_of_its_charges_that_is_gone(books: Books) -> None:
+    """Two charges of one payment session that no job has. Retention deletes the older and counts it. The id
+    was accepted from the one that is left, and a read of the whole ledger then gave the job both: 4 counted
+    of 3 spent. The deleted row's payment session is kept, so the id is refused while the row is away too."""
+    old = await before_ids(books)
+    long_ago = books.clock.now() - timedelta(days=10)
+    books.ledger.charge("u1", "m", "found", "1", long_ago)
+    await books.sync()
+    assert await books.purge(usage=5) == (0, 1)
+    books.ledger.rows.clear()  # the provider's last page no longer has the old one
+    books.ledger.charge("u2", "m", "found", "2", books.clock.now())
+    await books.sync()
+    with pytest.raises(InvalidRequest, match="counted twice"):
+        await settled(books, job_id=old, payment_session_id="found")
+    await settled(books, job_id=old)  # written off instead
+    await books.sync()
+    assert await status(books, old) == ("observed", 0, "delivered")
+
+
+async def test_the_report_before_the_upgrade_counts_the_payments_that_share_an_id(
+    database_url: str, clock: FixedClock
+) -> None:
+    jobs, _ = await at_0026(database_url, clock)
+    engine = create_engine(database_url)
+    async with engine.begin() as conn:
+        shared = ENTRIES.c.job_id.in_([str(jobs["matched"]), str(jobs["long"])])
+        await conn.execute(update(ENTRIES).where(shared).values(payment_session_id="s-both"))
+    await engine.dispose()
+    report = await open_costs(database_url)
+    assert report.becomes_uncertain == 4  # those two, the ambiguous one and the one whose answer was lost
+    engine = create_engine(database_url)
+    await upgrade(engine)
+    async with engine.connect() as conn:
+        both = t.payment_sessions.c.job_id.in_([str(jobs["matched"]), str(jobs["long"])])
+        kept = await conn.execute(select(t.payment_sessions.c.match_status).where(both))
+        assert list(kept.scalars()) == ["ambiguous", "ambiguous"]
+    await engine.dispose()
+
+
+async def test_the_report_leaves_a_stopped_sqlite_database_as_it_was(tmp_path: Any) -> None:
+    """Also its journal mode, which ``PRAGMA journal_mode=WAL`` writes into the file, and it makes no file."""
+    import sqlite3
+
+    path = tmp_path / "stopped.db"
+    url = f"sqlite+aiosqlite:///{path}"
+    engine = create_engine(url)
+    await upgrade(engine)
+    await engine.dispose()
+    with sqlite3.connect(path) as raw:
+        assert raw.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+    held = path.read_bytes()
+    assert (await open_costs(url)).payments == ()
+    with sqlite3.connect(path) as raw:
+        assert raw.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+    assert path.read_bytes() == held and sorted(each.name for each in tmp_path.iterdir()) == ["stopped.db"]
+    with pytest.raises(InvalidRequest, match="no database at"):
+        await open_costs(f"sqlite+aiosqlite:///{tmp_path / 'mistyped.db'}")
+    assert not (tmp_path / "mistyped.db").exists()

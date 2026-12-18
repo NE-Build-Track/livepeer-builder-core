@@ -178,6 +178,7 @@ erDiagram
     }
     lpb_purged_usage {
         string id PK
+        string payment_session_id
     }
     lpb_secrets {
         string ref PK
@@ -488,6 +489,11 @@ Indexes:
 | Column | Type | Null | Key |
 | --- | --- | --- | --- |
 | `id` | VARCHAR(200) | no | PK |
+| `payment_session_id` | VARCHAR(200) | yes |  |
+
+Indexes:
+
+- `lpb_purged_usage_session` (payment_session_id)
 
 ## `lpb_secrets`
 

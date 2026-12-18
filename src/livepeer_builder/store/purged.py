@@ -63,8 +63,9 @@ async def usage_deleted(conn: AsyncConnection, rows: Sequence[Row]) -> None:
     """A purge deleted these usage rows in this transaction: remember each, and add its fee to the total of
     its allocation unless an earlier purge did."""
     new: set[str] = set()
-    for chunk in chunks([row["id"] for row in rows]):
-        values = [{"id": row_id} for row_id in chunk]
+    sessions = {row["id"]: row["payment_session_id"] for row in rows}
+    for chunk in chunks(list(sessions)):
+        values = [{"id": row_id, "payment_session_id": sessions[row_id]} for row_id in chunk]
         once = insert_once(conn, t.purged_usage).values(values).returning(t.purged_usage.c.id)
         new.update((await conn.execute(once)).scalars())
     fees: dict[str, list[Fees]] = {}

@@ -70,6 +70,9 @@ def upgrade() -> None:
     op.drop_index("lpb_payment_sessions_manifest", table_name=entries)
     op.drop_index("lpb_usage_rows_key", table_name="lpb_usage_rows")
 
+    # the session of a usage row that is deleted from now on: an operator cannot give it to a payment
+    op.add_column("lpb_purged_usage", sa.Column("payment_session_id", _ID, nullable=True))
+    op.create_index("lpb_purged_usage_session", "lpb_purged_usage", ["payment_session_id"])
     op.create_table("lpb_purged_sessions", sa.Column("id", _ID, primary_key=True))
     op.execute(
         "INSERT INTO lpb_purged_sessions (id) SELECT DISTINCT payment_session_id FROM lpb_purged_keys "
@@ -145,6 +148,8 @@ def downgrade() -> None:
         "AND payment_session_id IN (SELECT id FROM lpb_purged_sessions) GROUP BY allocation_id, manifest_id"
     )
     op.drop_table("lpb_purged_sessions")
+    op.drop_index("lpb_purged_usage_session", table_name="lpb_purged_usage")
+    op.drop_column("lpb_purged_usage", "payment_session_id")
     op.create_index("lpb_usage_rows_key", "lpb_usage_rows", ["allocation_id", "manifest_id"])
     op.create_index("lpb_payment_sessions_manifest", "lpb_payment_sessions", ["manifest_id"])
     op.drop_index(_SESSION_INDEX, table_name="lpb_payment_sessions")

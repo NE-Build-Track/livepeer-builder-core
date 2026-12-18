@@ -172,3 +172,19 @@ def test_an_engine_that_uses_a_clearinghouse_settles_against_its_usage_route(
     assert code == 0 and done["usage_rows_read"] == 1
     assert "/v1/clearinghouse/usage" in {target.split("?")[0] for target in recorder.targets}
     assert recorder.methods == {"GET"}
+
+
+def test_settle_refuses_settings_that_name_no_provider_to_read(
+    batteries: tuple[Path, Recorder], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Found in review of #318: with no provider in the operator's environment nothing was read, and a
+    payment whose charge was at the provider by then was written off as missing."""
+    _, recorder = batteries
+    job = lpb(capsys, "open")[1]["payments"][1]["job_id"]  # it waits for a charge
+    for name in ("LPB_BATTERIES_URL", "LPB_BATTERIES_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    asked = len(recorder.targets)
+    code, done, error = lpb(capsys, "settle", "--job", job, "--write-off", *WHO)
+    assert (code, done) == (2, {}) and "no payment provider to read usage from" in error["error"]
+    assert len(recorder.targets) == asked
+    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["operator", "charge"]

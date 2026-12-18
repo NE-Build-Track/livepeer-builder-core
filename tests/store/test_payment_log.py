@@ -194,6 +194,67 @@ async def test_a_session_recorded_after_a_later_one_is_stored_with_its_manifest(
     assert [s.manifest_id for s in attempt.sessions] == ["m0", "m1"]
 
 
+async def test_a_database_that_anything_was_purged_from_is_not_downgraded(
+    engine: AsyncEngine, clock: FixedClock
+) -> None:
+    """Review of #316. 0026 refused to match a manifest that had lost a row or a job to retention, and 0027
+    keeps no record it could be told from. After a downgrade the old release could bill a job for a charge
+    that is in the purged total already. So it is refused, before anything is changed."""
+    from livepeer_builder.store.retention import purge
+
+    await upgrade(engine)
+    sql = SqlStore(engine)
+    job, attempt = await running(sql, clock, paid(answered=1, unanswered=0))
+    await sql.finish_job(job.id, "succeeded", None, None, clock.now(), attempts=[attempt])
+    await sql.apply_usage([usage_row("u1", "ps-1", "0.1")], SyncCheckpoint(resume_cursor=None))
+    clock.advance(30 * 86400)
+    report = await purge(engine, clock.now(), jobs_days=5, usage_days=5)
+    assert (report.jobs_deleted, report.usage_rows_deleted) == (1, 1)
+    with pytest.raises(RuntimeError, match=r"cannot be downgraded below 0027.*Restore the backup"):
+        await downgrade(engine, "0026")
+    assert await current_revision(engine) == head_revision()
+    async with engine.connect() as conn:  # and nothing of the downgrade was done
+        tables = await conn.run_sync(lambda sync: set(inspect(sync).get_table_names()))
+    assert "lpb_purged_sessions" in tables and "lpb_purged_keys" not in tables
+    await downgrade(engine, "0026", despite_purge=True)  # said outright, for a test that builds an old schema
+    assert await current_revision(engine) == "0026"
+
+
+async def test_the_downgrade_marks_a_final_cost_whose_payment_has_no_match(
+    engine: AsyncEngine, clock: FixedClock
+) -> None:
+    """Review of #316. A lost first answer is ``uncertain`` at once here, and final. The release before waits
+    for its charge, and its selector takes up only a cost whose evidence moved."""
+    await upgrade(engine)
+    sql = SqlStore(engine)
+    lost = SignedSession(manifest_id="m-1", payment_state="unknown", answered=0, unanswered=1)
+    job, attempt = await running(sql, clock, lost)
+    await sql.finish_job(job.id, "succeeded", None, None, clock.now(), attempts=[attempt])
+    matched, done = await running(sql, clock, paid("ps-2", answered=1, unanswered=0))
+    await sql.finish_job(matched.id, "succeeded", None, None, clock.now(), attempts=[done])
+    async with engine.begin() as conn:
+        for each in (job, matched):  # both final, from the jobs' current evidence
+            found = await sql.job_for_projection(each.id)
+            assert found is not None
+            await conn.execute(
+                text(
+                    "INSERT INTO lpb_cost_projections (job_id, status, fee_eth, row_count, attempts, "
+                    "updated_at, evidence_version, revision) VALUES (:job, 'observed', '0', 0, '[]', :at, "
+                    ":version, 1)"
+                ),
+                {"job": str(each.id), "at": clock.now(), "version": found[1]},
+            )
+    await downgrade(engine, "0026")
+    async with engine.connect() as conn:
+        ahead = await conn.execute(
+            text(
+                "SELECT j.id, j.evidence_version > p.evidence_version FROM lpb_jobs j "
+                "JOIN lpb_cost_projections p ON p.job_id = j.id"
+            )
+        )
+        assert {job_id: bool(moved) for job_id, moved in ahead} == {str(job.id): True, str(matched.id): False}
+
+
 async def session_rows(engine: AsyncEngine) -> list[tuple[str, str | None]]:
     async with engine.connect() as conn:
         rows = await conn.execute(

@@ -75,7 +75,9 @@ async def test_every_record_survives_the_upgrade_from_each_older_revision(
     which 0025 clears, and the evidence of a job whose cost 0027 has worked out again."""
     store = await filled(database_url, world)
     for revision in revisions():
-        await downgrade(store.engine, revision)
+        # the filled database has purge records, and 0027 refuses to step such a one back: here nothing
+        # works costs out at the older revision, which is only what the upgrade starts from
+        await downgrade(store.engine, revision, despite_purge=True)
         before = await everything(store.engine)
         await upgrade(store.engine)
         after = await everything(store.engine)

@@ -159,7 +159,8 @@ class PaymentReport(Contract):
     **A count that is left out is not said, and is not 0.** A transport that lists a session and gives no
     counts says that the call paid it and that it did not count: the session is ``paid``, its counts stay
     unknown, and its cost waits for its charge as one from before the counts did. To say that the signer
-    refused a session, give both counts as 0.
+    refused a session, give both counts as 0: with only one of them given and no signing answered, the session
+    is ``unknown``, since the count that would say whether a charge may have been made is the one left out.
     """
 
     manifest_id: str
@@ -172,7 +173,8 @@ class PaymentReport(Contract):
     def payment_state(self) -> PaymentState:
         if self.answered or (self.answered is None and self.unanswered is None):
             return "paid"
-        return "unknown" if self.unanswered else "unpaid"
+        # a refusal is two counts of 0. With one of them left out, a charge there may be was not counted
+        return "unpaid" if self.answered == 0 and self.unanswered == 0 else "unknown"
 
 
 class CallTimings(Contract):

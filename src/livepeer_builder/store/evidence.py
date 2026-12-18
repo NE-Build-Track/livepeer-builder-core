@@ -10,8 +10,9 @@ stored, and a cost that comes out final is closed by the transaction that stores
 
 from collections.abc import Iterable, Sequence
 from datetime import datetime
+from typing import Any, cast
 
-from sqlalchemy import and_, false, func, or_, select, update
+from sqlalchemy import Select, and_, false, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -38,6 +39,25 @@ def projection_current() -> ColumnElement[bool]:
     return t.cost_projections.c.evidence_version >= t.jobs.c.evidence_version
 
 
+# The job's cost is open, written as the index of the open costs has it (``lpb_jobs_cost_open``). SQLAlchemy
+# renders a Boolean column as ``cost_open = 1`` for SQLite, and SQLite uses a partial index only for a
+# condition it can match with the index's own: with ``= 1`` it read every job (#317 review). So the column is
+# named with no type, which is written as it stands.
+COST_OPEN = cast("ColumnElement[bool]", literal_column("lpb_jobs.cost_open"))
+
+
+def open_and_ended() -> ColumnElement[bool]:
+    """Ended jobs whose cost is open, for a query that must not grow with the history. The state is compared
+    in a form no index serves: with no statistics, SQLite otherwise reads every ended job through the index of
+    the states, and never the few whose cost is open."""
+    return and_(COST_OPEN, t.jobs.c.state.concat("").in_(ENDED))
+
+
+def open_costs_ended_after(ended_after: datetime) -> Select[Any]:
+    """When the first job whose cost is open ended, of those that ended after ``ended_after``."""
+    return select(func.min(t.jobs.c.completed_at)).where(COST_OPEN, t.jobs.c.completed_at > ended_after)
+
+
 def projection_stands() -> ColumnElement[bool]:
     """The stored projection stands for its job: computed after the job ended, from its current evidence.
     What cost classification reads in place of computing the job again (``services/costs.py``)."""
@@ -62,7 +82,7 @@ async def bump_evidence(conn: AsyncConnection, job_ids: Iterable[str]) -> None:
             .values(
                 evidence_version=t.jobs.c.evidence_version + 1,
                 # an ended job's cost is to be worked out again; a running one's is opened by its end
-                cost_open=or_(t.jobs.c.cost_open, t.jobs.c.state.in_(ENDED)),
+                cost_open=or_(COST_OPEN, t.jobs.c.state.in_(ENDED)),
             )
         )
 
@@ -100,7 +120,7 @@ async def reopen_missed(conn: AsyncConnection) -> None:
     missed = (
         select(t.jobs.c.id)
         .join(t.cost_projections, t.cost_projections.c.job_id == t.jobs.c.id)
-        .where(t.jobs.c.cost_open, t.jobs.c.state.in_(ENDED), projection_stands())
+        .where(open_and_ended(), projection_stands())
         .where(t.cost_projections.c.row_count < stored)
     )
     await bump_evidence(conn, list((await conn.execute(missed)).scalars()))
@@ -112,7 +132,7 @@ def costs_to_work_out() -> ColumnElement[bool]:
 
     A running job is never projected: it may still pay, and a projection of it would be stale the
     moment it did (#33). Reads compute it live instead (``jobs_not_covered``)."""
-    return and_(t.jobs.c.cost_open, t.jobs.c.state.in_(ENDED), projection_out_of_date())
+    return and_(open_and_ended(), projection_out_of_date())
 
 
 def in_window(

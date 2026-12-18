@@ -12,10 +12,11 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from sqlalchemy import insert, text
+from sqlalchemy import insert, select, text
 
 from livepeer_builder.contracts import ActorContext, UsagePage
 from livepeer_builder.store import schema as t
+from livepeer_builder.store.evidence import costs_to_work_out, open_costs_ended_after
 from livepeer_builder.store.jobs import _job_values
 from livepeer_builder.testing import FixedClock
 from tests.store.books import Books, open_books
@@ -246,14 +247,35 @@ async def test_what_is_due_is_found_in_the_index_of_the_open_costs(books: Books)
         await conn.execute(insert(t.jobs), closed)
     await books.job("s1")
     assert await books.store.first_open_cost(long_ago - timedelta(days=1)) == books.clock.now()
+    assert await plan_of(books, open_costs_ended_after(long_ago - timedelta(days=1))) == "lpb_jobs_cost_open"
+
+
+async def plan_of(books: Books, query: Any) -> str:
+    """The index the database reads for ``query`` as the engine sends it, or its whole plan when it is not
+    the index of the open costs. A plan of the same question written by hand shows nothing: SQLite uses a
+    partial index only for a condition written as the index has it (#317 review)."""
     async with books.store.engine.begin() as conn:
-        asks = "SELECT min(completed_at) FROM lpb_jobs WHERE cost_open AND completed_at > "
+        sent = str(query.compile(conn.engine.sync_engine, compile_kwargs={"literal_binds": True}))
         if conn.dialect.name == "postgresql":
             await conn.execute(text("ANALYZE lpb_jobs"))
-            plan = await conn.execute(text("EXPLAIN " + asks + "now() - interval '9999 days'"))
+            plan = str((await conn.execute(text("EXPLAIN " + sent))).all())
         else:
-            plan = await conn.execute(text("EXPLAIN QUERY PLAN " + asks + "'2000-01-01'"))
-        assert "lpb_jobs_cost_open" in str(plan.all())
+            plan = str((await conn.execute(text("EXPLAIN QUERY PLAN " + sent))).all())
+    return "lpb_jobs_cost_open" if "lpb_jobs_cost_open" in plan else plan
+
+
+async def test_the_costs_to_work_out_are_found_in_that_index_too(books: Books) -> None:
+    closed = [_job_values(make_job(books.clock)) | {"cost_open": False} for _ in range(2000)]
+    async with books.store.engine.begin() as conn:
+        await conn.execute(insert(t.jobs), closed)
+    job = await books.job("s1")
+    assert await books.store.jobs_for_projection() == [job]
+    listed = (
+        select(t.jobs.c.id)
+        .outerjoin(t.cost_projections, t.cost_projections.c.job_id == t.jobs.c.id)
+        .where(costs_to_work_out())
+    )
+    assert await plan_of(books, listed) == "lpb_jobs_cost_open"
 
 
 # -- the loop ------------------------------------------------------------------------------------------
@@ -373,4 +395,4 @@ async def test_an_alert_another_process_settled_is_cleared_without_a_read(books:
     before = list(asked.times)
     await live(books, 61)
     assert books.costs.pending_too_long == (0, None)
-    assert asked.times[: len(before)] == before
+    assert asked.times == before  # and the provider was not asked

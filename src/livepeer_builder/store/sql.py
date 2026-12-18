@@ -32,6 +32,7 @@ from livepeer_builder.store.evidence import (
     bump_evidence_on_new_rows,
     costs_to_work_out,
     lock_books,
+    open_costs_ended_after,
     reopen_missed,
 )
 from livepeer_builder.store.job_queue import SqlJobQueue
@@ -201,9 +202,8 @@ class SqlStore(
             return len(await settle_waited(conn, read_began))
 
     async def first_open_cost(self, ended_after: datetime) -> datetime | None:
-        job = t.jobs.c
-        query = select(func.min(job.completed_at)).where(job.cost_open, job.completed_at > ended_after)
         async with self.engine.connect() as conn:
+            query = open_costs_ended_after(ended_after)
             first: datetime | None = (await conn.execute(query)).scalar_one()
         return first
 

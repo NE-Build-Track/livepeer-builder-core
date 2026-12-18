@@ -117,17 +117,16 @@ One program covers three deployments (D84, #169). `LPB_ROLE` says which one this
 
 ## Operations
 
-`lpb migrate`, `revision`, `backup`, `restore` and `events new-epoch` read only `LPB_DATABASE_URL`, so another setting
-that would not load does not stop them. `lpb purge`, `bootstrap-admin` and `smoke` load every setting but
-do not need `LPB_DISCOVERY_URL`. `purge` and `bootstrap-admin` build an engine and never start it, and
-only an engine that starts needs the address (#154). `smoke` starts one: without the variable it uses an
-address nothing listens on, so its one poll is refused. `lpb serve`, and any engine an application
-starts, still require it (#112, C23): `serve` exits with code 1 before it opens the database, and the
-error names the variable. With a payment provider, `purge` and
-`bootstrap-admin` also do not need `LPB_SECRET_KEY`, since they allot nothing. `smoke` and `serve` need it
-in the roles that store allocation keys, `both` and `work`, and not in the `clearinghouse` role, which
-stores none and needs it for no command ([Roles](#roles)). `gen-secret-key`, `verify` and `gen-docs` read
-no setting.
+`lpb migrate`, `revision`, `backup`, `restore` and `events new-epoch` read only `LPB_DATABASE_URL`, so
+another setting that would not load does not stop them. `lpb purge`, `bootstrap-admin` and `smoke` load
+every setting but do not need `LPB_DISCOVERY_URL`. `purge` and `bootstrap-admin` build an engine and never
+start it, and only an engine that starts needs the address (#154). `smoke` starts one: without the variable
+it uses an address nothing listens on, so its one poll is refused. `lpb serve`, and any engine an
+application starts, still require it (#112, C23): `serve` exits with code 1 before it opens the database,
+and the error names the variable. With a payment provider, `purge` and `bootstrap-admin` also do not need
+`LPB_SECRET_KEY`, since they allot nothing. `smoke` and `serve` need it in the roles that store allocation
+keys, `both` and `work`, and not in the `clearinghouse` role, which stores none and needs it for no command
+([Roles](#roles)). `gen-secret-key`, `verify` and `gen-docs` read no setting.
 
 | Command | When |
 | --- | --- |
@@ -154,35 +153,36 @@ own ends the other. That other one does not wait: it hangs up on its open connec
 second Ctrl-C. A request still running then is cancelled, and `serve()` waits for it before it stops
 the engine, so a paid job in flight ends as a cancelled job does (`uncertain`, its paid attempt kept)
 and is not left `running` under an engine that has stopped. The app's shutdown handlers run after
-that, once, as they do when the listener ends in order; the engine still stops in order. The process then ends, where it used to stay up for as long as one
-connection was held open, with a listener gone and nothing to restart it. `lpb serve` then
-exits 0. An application that runs `serve()` in a task of its own stops it by cancelling that task, and
-off the main thread, where no signal arrives, that is the only way. A cancel does not wait for requests
-in flight, with one listener or two: each listener is closed and hangs up on its open connections, the
-requests still running are cancelled and waited for, the app's shutdown handlers run, the engine stops
-in order, and the task ends with its cancellation, within a moment and not when the last request would
-have ended. Nothing of the server outlives `serve()`. A handler that does not end when it is cancelled,
-or a shutdown handler that never returns, holds `serve()`. A cancel that arrives after a first signal, or a
-second cancel, does the same. Whichever way `serve()` ends, every listener has ended, its port is free
-again, and the process has the signal handlers it had before. Both listeners answer `/livez` and `/readyz`, from the one
-engine, so a health check may use either. The log line `http.listeners_bound` names both addresses.
+that, once, as they do when the listener ends in order; the engine still stops in order. The process then
+ends, where it used to stay up for as long as one connection was held open, with a listener gone and nothing
+to restart it. `lpb serve` then exits 0. An application that runs `serve()` in a task of its own stops it by
+cancelling that task, and off the main thread, where no signal arrives, that is the only way. A cancel does
+not wait for requests in flight, with one listener or two: each listener is closed and hangs up on its open
+connections, the requests still running are cancelled and waited for, the app's shutdown handlers run, the
+engine stops in order, and the task ends with its cancellation, within a moment and not when the last
+request would have ended. Nothing of the server outlives `serve()`. A handler that does not end when it is
+cancelled, or a shutdown handler that never returns, holds `serve()`. A cancel that arrives after a first
+signal, or a second cancel, does the same. Whichever way `serve()` ends, every listener has ended, its port
+is free again, and the process has the signal handlers it had before. Both listeners answer `/livez` and
+`/readyz`, from the one engine, so a health check may use either. The log line `http.listeners_bound` names
+both addresses.
 
 Health is reported by `GET /readyz` (and `engine.health()`): the engine's role (#169), discovery
 freshness and errors, the last cost sync, its error and the count of usage rows it has set aside
 (`cost_sync_set_aside`), the ended jobs whose cost has stayed `pending` longer than
 `LPB_COST_PENDING_ALERT_S` and how long ago the oldest ended (`costs_pending_too_long`,
-`oldest_pending_cost_s`, counted every minute while a cost is open, `null` when they could not be counted, which logs
-`costs.pending_count_failed`; ISS-28, D71 Q4), the payments signed since the process started that did not name
-their payment session (`payments_without_id`; D88: alert above zero, because those jobs' charges cannot be told from
-others and are not billed; each is logged as `jobs.payment_without_id`), running jobs, the async jobs waiting (`queued_jobs`) and how long the oldest
-has waited in seconds (`oldest_queued_s`, `null` when none waits; ISS-26), and the version. Alert on
-`oldest_queued_s`, not on the depth of the queue: a deep queue that drains is healthy, and one old
-job means nothing is being claimed. Both numbers are the worker's last count, read without a database
-call: a count under way when a job is queued is not kept, so for a moment they may say more than the
-queue holds, and never less. An engine in its `clearinghouse` role syncs no
-cost, so its `cost_sync_at` stays `null`. It no longer reports an `allocation_mode`: `per_actor` is the only one
-(D82). Logs are JSON lines; every line has an `event` field (for example `jobs.recovered` or
-`costs.sync_failed`).
+`oldest_pending_cost_s`, counted about once a minute while a cost is open (a read of usage that is under way
+is finished first), `null` when they could not be counted, which logs `costs.pending_count_failed`; ISS-28,
+D71 Q4), the payments signed since the process started that did not name their payment session
+(`payments_without_id`; D88: alert above zero, because those jobs' charges cannot be told from others and
+are not billed; each is logged as `jobs.payment_without_id`), running jobs, the async jobs waiting
+(`queued_jobs`) and how long the oldest has waited in seconds (`oldest_queued_s`, `null` when none waits;
+ISS-26), and the version. Alert on `oldest_queued_s`, not on the depth of the queue: a deep queue that
+drains is healthy, and one old job means nothing is being claimed. Both numbers are the worker's last count,
+read without a database call: a count under way when a job is queued is not kept, so for a moment they may
+say more than the queue holds, and never less. An engine in its `clearinghouse` role syncs no cost, so its
+`cost_sync_at` stays `null`. It no longer reports an `allocation_mode`: `per_actor` is the only one (D82).
+Logs are JSON lines; every line has an `event` field (for example `jobs.recovered` or `costs.sync_failed`).
 
 `/readyz` needs no credential, so `discovery_error` and `cost_sync_error` are short fixed codes, never
 an exception's text (#113, C7). The text, which can quote a URL, a provider's words or a store error's
@@ -205,13 +205,14 @@ if the source had raised ([contract](contracts/discovery.md#the-rules-hold-for-a
 `cost_sync_error` is the outcome of the last cost sync, whoever started it: the schedule, or an
 admin with `POST /v1/costs/sync`. A sync that fails sets the code and writes `costs.sync_failed`, and
 the next one that works clears it. Before #158 a failed `POST /v1/costs/sync` answered its error (502
-or 503) and left the code as it was, so `/readyz` showed no error until the loop's next pass failed too. **Do not alert on the age of `cost_sync_at`
-alone:** a healthy idle engine reads once an hour.
-A request refused before any sync (403, or 503 from an engine with no usage source) sets nothing.
+or 503) and left the code as it was, so `/readyz` showed no error until the loop's next pass failed too.
+**Do not alert on the age of `cost_sync_at` alone:** a healthy idle engine reads once an hour. A request
+refused before any sync (403, or 503 from an engine with no usage source) sets nothing.
 
 `scripts/live_probe.py` checks a running stack over REST: access, revocation and one repeated top-up
 (D61). Name the stack with `LPB_PROBE_URL` and `LPB_PROBE_ADMIN_KEY`; it spends only with `--yes` and
-`LPB_PROBE_FUND_ACTOR`, at most a few cents. See [m3-traceability](product-specs/m3-traceability.md#live-probe).
+`LPB_PROBE_FUND_ACTOR`, at most a few cents. See
+[m3-traceability](product-specs/m3-traceability.md#live-probe).
 
 ## Backup and restore
 

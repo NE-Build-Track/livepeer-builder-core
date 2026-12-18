@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.charges import waiting
-from livepeer_builder.store.evidence import ENDED, projection_stands
+from livepeer_builder.store.evidence import open_and_ended, projection_stands
 
 
 async def read_pending(
@@ -47,9 +47,8 @@ async def read_pending(
         t.cost_projections.c.status != "pending",
     )
     scope = [
-        t.jobs.c.state.in_(ENDED),
+        open_and_ended(),
         t.jobs.c.completed_at < ended_before,
-        t.jobs.c.cost_open,
         t.jobs.c.id.in_(still.distinct()),
         ~settled,
     ]

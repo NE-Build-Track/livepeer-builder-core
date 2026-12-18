@@ -62,6 +62,7 @@ CONFINED: dict[str, tuple[str, ...]] = {
         "adapters/runner_call.py",
         "adapters/payment_events.py",
         "adapters/signer_failures.py",
+        "adapters/signer_state.py",
     ),
     # adapters/reservation.py is the engine's reserve and stop of a persistent runner (ISS-27);
     # adapters/payment_events.py is runner_call's account of a call's network failures

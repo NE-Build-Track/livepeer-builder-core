@@ -187,6 +187,7 @@ class BuilderEngine:
             cost_sync_set_aside=self.costs.set_aside_rows,
             costs_pending_too_long=None if pending is None else pending[0],
             oldest_pending_cost_s=None if pending is None else pending[1],
+            payments_without_id=self.jobs.payments_without_id,
             running_jobs=self.admission.running,
             queued_jobs=self.jobs.worker.queued_jobs,
             oldest_queued_s=self.jobs.worker.oldest_queued_s,

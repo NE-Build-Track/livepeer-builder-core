@@ -1,6 +1,6 @@
 """Payment evidence is stored when the signer signs, before the paid request goes out (ISS-16, D42).
 
-A transport calls ``on_signed(manifest_id)`` for each session the signer signs. The engine writes it on
+A transport calls ``on_signed(payment)`` for each session the signer signs. The engine writes it on
 the attempt there and then, so a cancel, a disconnect or a crash during the paid request still leaves
 the charge attributed to its job instead of ``unattributed``.
 """
@@ -22,6 +22,7 @@ from livepeer_builder.contracts import (
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import OnSigned
 from livepeer_builder.store import SqlStore
+from livepeer_builder.testing import paid
 from tests.conftest import EngineFactory
 
 APP = "example/echo"
@@ -44,7 +45,7 @@ class SignsThenWaits:
         on_signed: OnSigned | None = None,
     ) -> RunnerReply:
         assert on_signed is not None, "the engine passes a recorder for every paid call"
-        await on_signed("m-1")
+        await on_signed(*paid("m-1"))
         self.signed.set()
         await self.release.wait()  # the paid request is in flight
         if isinstance(self.then, RunnerCallError):
@@ -82,7 +83,7 @@ async def test_evidence_is_stored_before_the_paid_request_answers(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, store: SqlStore
 ) -> None:
     transport = SignsThenWaits(store, then=RunnerReply(
-        status_code=200, content=b"{}", content_type="application/json", data=None, manifest_ids=("m-1",),
+        status_code=200, content=b"{}", content_type="application/json", data=None, payments=paid("m-1"),
         payment_sent=True,
     ))  # fmt: skip
     engine = await allotted(make_engine, admin, transport)

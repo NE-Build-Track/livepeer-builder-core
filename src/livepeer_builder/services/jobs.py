@@ -106,6 +106,11 @@ class JobService:
         )
         self._open_streams: set[JobStream] = set()
 
+    @property
+    def payments_without_id(self) -> int:
+        """For health: payments whose charges cannot be found (``Recorders``, ISS-49)."""
+        return self._dispatcher.recorders.without_id
+
     @shown_to_reader
     async def run(self, actor: ActorContext, request: JobRequest) -> JobResult:
         """Dispatch one immediate job and wait for its result. Raises JobFailed, OperationExists

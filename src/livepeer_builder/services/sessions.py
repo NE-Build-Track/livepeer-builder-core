@@ -62,7 +62,7 @@ from livepeer_builder.protocols import (
 )
 from livepeer_builder.services.admission import AdmissionLimiter
 from livepeer_builder.services.dispatch import Dispatcher
-from livepeer_builder.services.evidence import with_evidence
+from livepeer_builder.services.evidence import with_payments
 from livepeer_builder.services.operations import CLAIMS, never_reached_a_runner
 from livepeer_builder.services.ownership import check_owner, check_session_user, sees_every_actor
 from livepeer_builder.services.paging import after_job
@@ -436,9 +436,8 @@ class SessionService:
         """The reserving attempt ends with its session, with what the session paid: it stays in flight
         while the session is open, so a restart resolves an open session as interrupted and maybe paid, not
         as a lost final save (Cursor, #225)."""
-        held = live.reservation
-        live.attempts[-1] = with_evidence(live.attempts[-1], held.manifest_ids, held.payment_sent).model_copy(
-            update={"outcome": "succeeded", "ended_at": self._clock.now()}
+        live.attempts[-1] = with_payments(
+            live.attempts[-1], live.reservation, final=True, outcome="succeeded", ended_at=self._clock.now()
         )
         await self._store.finish_attempt(live.attempts[-1])
 

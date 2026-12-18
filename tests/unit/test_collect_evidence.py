@@ -43,6 +43,7 @@ from livepeer_builder.testing import (
     ScriptedReservations,
     ScriptedStreamTransport,
     ScriptedTransport,
+    paid,
     runner,
 )
 from tests.conftest import EngineFactory, allot, settings
@@ -283,9 +284,7 @@ async def test_the_record_has_all_seven_outcomes(stack: Stack) -> None:
 
 async def test_a_failover_job_shows_both_attempts_and_billable_apart_from_fees(stack: Stack) -> None:
     stack.transport.steps = [
-        RunnerCallError(
-            "refused", "full", status_code=503, payment_sent=True, manifest_ids=("manifest-bb22",)
-        )
+        RunnerCallError("refused", "full", status_code=503, payment_sent=True, payments=paid("manifest-bb22"))
     ]
     job = await stack.image("manifest-aa11")
     await stack.charge("manifest-bb22", Decimal("0.02"))
@@ -627,7 +626,7 @@ async def test_a_rate_read_after_the_job_is_not_called_known_before_it(stack: St
 async def test_an_uncertain_job_fails(stack: Stack, capsys: pytest.CaptureFixture[str]) -> None:
 
     stack.transport.steps = [
-        RunnerCallError("timeout", "no answer", payment_sent=True, manifest_ids=("manifest-aa11",))
+        RunnerCallError("timeout", "no answer", payment_sent=True, payments=paid("manifest-aa11"))
     ]
     with pytest.raises(JobFailed) as failed:
         await stack.engine.jobs.run(stack.alice, JobRequest(app=APP))

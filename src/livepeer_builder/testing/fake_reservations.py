@@ -17,11 +17,19 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
-from livepeer_builder.contracts import CallTimings, ProxiedRequest, Runner, SessionEnding, SessionRelay
+from livepeer_builder.contracts import (
+    CallTimings,
+    PaymentReport,
+    ProxiedRequest,
+    Runner,
+    SessionEnding,
+    SessionRelay,
+)
 from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd, OnSigned
-from livepeer_builder.testing.fakes import ScriptedStreamTransport, report_signed
+from livepeer_builder.testing.fakes import ScriptedStreamTransport
+from livepeer_builder.testing.signing import paid, signed_as
 
 
 @dataclass
@@ -130,9 +138,14 @@ class ScriptedReservation:
     connected: list[ScriptedSocket] = field(default_factory=list)
     _funding: "asyncio.Future[FundingEnd | None] | None" = None
     _stopped: asyncio.Event = field(default_factory=asyncio.Event)
+    signed: tuple[PaymentReport, ...] | None = None  # as the transport told the engine, once reserved
     keepalive: str | None = None  # the keepalive path the runner declares
     kept: list[str] = field(default_factory=list)  # the paths the engine kept it alive with
     _gone: asyncio.Event = field(default_factory=asyncio.Event)
+
+    @property
+    def payments(self) -> tuple[PaymentReport, ...]:
+        return paid(*self.manifest_ids) if self.signed is None else self.signed
 
     def _funded(self) -> "asyncio.Future[FundingEnd | None]":
         if self._funding is None:
@@ -208,9 +221,11 @@ class ScriptedReservations(ScriptedStreamTransport):
         if not self.reservations:
             raise AssertionError("ScriptedReservations ran out of reservations")
         step = self.reservations.pop(0)
-        await report_signed(on_signed, step.manifest_ids, step.payment_sent)  # signed before the request
+        # signed before the request
+        signed = await self.signs.report(on_signed, step.payments, step.payment_sent)
         if isinstance(step, RunnerCallError):
-            raise step
+            raise signed_as(step, signed)
+        step.signed = signed
         self.reserved.append(step)
         return step
 

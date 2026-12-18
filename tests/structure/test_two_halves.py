@@ -81,6 +81,7 @@ WORK = {
     "services/jobs.py",
     "services/operations.py",
     "services/reconciliation.py",
+    "services/results.py",  # what a job records of a result it does not keep
     "services/request_identity.py",
     "services/reserved.py",  # what stands in for the feed and the sessions of an engine without them
     "services/streams.py",

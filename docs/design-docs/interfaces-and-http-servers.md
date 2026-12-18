@@ -292,7 +292,7 @@ classDiagram
         <<interface>>
         +status_code int
         +content_type str
-        +manifest_ids str[]
+        +payments PaymentReport[]
         +payment_sent bool
         +async for chunk in it
         +async aclose() None
@@ -623,11 +623,11 @@ sequenceDiagram
         J->>R: start_attempt(in_flight)
         J->>T: call(runner, request, credential.token, on_signed=Rec)
         opt the signer signs a session
-            T->>Rec: on_signed(manifest_id)
+            T->>Rec: on_signed(payment)
             Rec->>R: record_payment_evidence(attempt) (shielded)
         end
         alt reply
-            T-->>J: RunnerReply(manifest_ids, payment_sent)
+            T-->>J: RunnerReply(payments, payment_sent)
             J->>R: finish_attempt(succeeded), finish_job(succeeded)
             J-->>Caller: JobResult
         else RunnerCallError, unpaid and refused or unreachable

@@ -128,12 +128,48 @@ class SignedSession(Contract):
     ``payment_state`` is ``unknown`` until the signer answers: it may have charged. A validated
     reply makes it ``paid`` and a refusal ``unpaid``; unique usage also confirms an ``unknown`` one
     as ``paid``. ``paid`` is final, and an ``unpaid`` manifest is never matched to usage.
+
+    ``answered`` and ``unanswered`` count its signings (``PaymentReport``), once its paying is over. ``None``
+    is unknown and never 0: the engine stopped during the call, or the transport did not say.
     """
 
     manifest_id: str
     payment_session_id: str | None = None
     match: SessionMatch = "unmatched"
     payment_state: PaymentState = "paid"  # rows from before D54 are signatures the signer confirmed
+    answered: int | None = None
+    unanswered: int | None = None
+
+
+class PaymentReport(Contract):
+    """What a transport knows of one payment session of one runner call (ISS-49). Each signing is one charge
+    at the payment provider, however many tickets it holds, so signings are what a job's charges are held to.
+
+    ``payment_session_id`` is the provider's own id of the session, from the signer's answer: every charge of
+    the session carries it. ``None`` when no answer came, or none that names it. ``answered`` counts the
+    signings the signer answered with a payment: each is a charge. ``unanswered`` counts those that may be
+    one: no usable answer, any 5xx, or a call that ended while it waited. One the signer refused is in
+    neither. ``seq`` is the session's place among those of its call, from 0: two may share a manifest.
+
+    **A count that is left out is not said, and is not 0.** A transport that lists a session and gives no
+    counts says that the call paid it and that it did not count: the session is ``paid``, its counts stay
+    unknown, and its cost waits for its charge as one from before the counts did. To say that the signer
+    refused a session, give both counts as 0: with only one of them given and no signing answered, the session
+    is ``unknown``, since the count that would say whether a charge may have been made is the one left out.
+    """
+
+    manifest_id: str
+    payment_session_id: str | None = None
+    answered: int | None = Field(default=None, ge=0)
+    unanswered: int | None = Field(default=None, ge=0)
+    seq: int = Field(default=0, ge=0)
+
+    @property
+    def payment_state(self) -> PaymentState:
+        if self.answered or (self.answered is None and self.unanswered is None):
+            return "paid"
+        # a refusal is two counts of 0. With one of them left out, a charge there may be was not counted
+        return "unpaid" if self.answered == 0 and self.unanswered == 0 else "unknown"
 
 
 class CallTimings(Contract):
@@ -330,7 +366,7 @@ class RunnerReply(Contract):
     content: bytes
     content_type: str
     data: dict[str, Any] | None
-    manifest_ids: tuple[str, ...]  # one per signed session, in signing order
+    payments: tuple[PaymentReport, ...]  # each payment session of the call, in order, with its final counts
     payment_sent: bool
     timings: CallTimings | None = None
     # Set by ``BoundedRunnerTransport.call_bounded`` (ISS-26): the size and SHA-256 of the runner's

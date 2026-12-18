@@ -777,6 +777,11 @@
             ],
             "title": "Oldest Queued S"
           },
+          "payments_without_id": {
+            "default": 0,
+            "title": "Payments Without Id",
+            "type": "integer"
+          },
           "queued_jobs": {
             "default": 0,
             "title": "Queued Jobs",
@@ -2737,8 +2742,19 @@
       },
       "SignedSession": {
         "additionalProperties": false,
-        "description": "One manifest an attempt asked the signer to sign, stored before the signer is asked (D54).\n\n``manifest_id`` is the orchestrator's label from the 402 challenge. Cost sync resolves it to\nthe Batteries ``payment_session_id`` on ``(allocation_id, manifest_id)``. ``match`` stays\n``unmatched`` until that resolution, becomes ``matched`` when exactly one Batteries session\nand one log entry share the key, and ``ambiguous`` when they do not.\n\n``payment_state`` is ``unknown`` until the signer answers: it may have charged. A validated\nreply makes it ``paid`` and a refusal ``unpaid``; unique usage also confirms an ``unknown`` one\nas ``paid``. ``paid`` is final, and an ``unpaid`` manifest is never matched to usage.",
+        "description": "One manifest an attempt asked the signer to sign, stored before the signer is asked (D54).\n\n``manifest_id`` is the orchestrator's label from the 402 challenge. Cost sync resolves it to\nthe Batteries ``payment_session_id`` on ``(allocation_id, manifest_id)``. ``match`` stays\n``unmatched`` until that resolution, becomes ``matched`` when exactly one Batteries session\nand one log entry share the key, and ``ambiguous`` when they do not.\n\n``payment_state`` is ``unknown`` until the signer answers: it may have charged. A validated\nreply makes it ``paid`` and a refusal ``unpaid``; unique usage also confirms an ``unknown`` one\nas ``paid``. ``paid`` is final, and an ``unpaid`` manifest is never matched to usage.\n\n``answered`` and ``unanswered`` count its signings (``PaymentReport``), once its paying is over. ``None``\nis unknown and never 0: the engine stopped during the call, or the transport did not say.",
         "properties": {
+          "answered": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered"
+          },
           "manifest_id": {
             "title": "Manifest Id",
             "type": "string"
@@ -2773,6 +2789,17 @@
             ],
             "title": "Payment State",
             "type": "string"
+          },
+          "unanswered": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unanswered"
           }
         },
         "required": [

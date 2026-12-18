@@ -14,7 +14,7 @@ import pytest
 
 from livepeer_builder.contracts import SecretRef, SessionRequest
 from livepeer_builder.errors import JobFailed, RunnerCallError
-from livepeer_builder.testing import MemorySecretStore, ScriptedReservation
+from livepeer_builder.testing import MemorySecretStore, ScriptedReservation, paid
 from tests.conftest import EngineFactory
 from tests.unit.test_sessions import ALICE, APP, persistent, session_engine, watcher_of
 
@@ -44,9 +44,7 @@ async def test_a_session_no_persistent_runner_serves_can_be_opened_again(make_en
 
 
 async def test_a_reserve_refused_after_payment_is_final(make_engine: EngineFactory) -> None:
-    refused = RunnerCallError(
-        "refused", "HTTP 503", payment_sent=True, manifest_ids=("m-1",), status_code=503
-    )
+    refused = RunnerCallError("refused", "HTTP 503", payment_sent=True, payments=paid("m-1"), status_code=503)
     engine, _ = await session_engine(make_engine, [refused])
     with pytest.raises(JobFailed) as failed:
         await engine.sessions.open(ALICE, SessionRequest(app=APP))

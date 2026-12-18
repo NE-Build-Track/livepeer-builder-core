@@ -36,6 +36,7 @@ from livepeer_builder.testing import (
     FixedClock,
     ScriptedStreamTransport,
     ScriptedTransport,
+    paid,
     runner,
 )
 from tests.conftest import EngineFactory
@@ -308,7 +309,7 @@ async def test_payment_refused_after_signing_is_a_payment_failure(
     )
     await engine.payments.allot(admin, allot())
     transport.steps = [
-        RunnerCallError("payment_refused", "late refusal", payment_sent=True, manifest_ids=("m1",))
+        RunnerCallError("payment_refused", "late refusal", payment_sent=True, payments=paid("m1"))
     ]
     with pytest.raises(JobFailed) as failed:
         await engine.jobs.run(alice, JobRequest(app=APP))

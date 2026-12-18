@@ -9,6 +9,7 @@ from livepeer_builder.contracts import (
     Job,
     OperationRecord,
     PaymentReason,
+    PaymentReport,
 )
 
 
@@ -236,8 +237,8 @@ class RunnerCallError(EngineError):
     ``payment_sent`` is True once the signer's payment for the call was validated, before the paid
     request goes out (D41, D53): the allocation is charged, whatever happens next. The job may then
     fail over only to another orchestrator, and only when the failure did not run the work (D52).
-    ``manifest_ids`` lists the orchestrator sessions the signer signed, one per session in signing
-    order; with the Live Runner transport, a non-empty list means ``payment_sent``.
+    ``payments`` reports each payment session the signer was asked for, in order, with its id and its final
+    counts of signings (``PaymentReport``).
     ``payment_unknown`` is True when the signer was asked and gave no validated answer (a lost or
     malformed reply, a 5xx, a cancel): it may have charged, so the job must not pay anyone else.
     ``reason`` says why a payment failed, for the builder (D58); it becomes ``Failure.reason``.
@@ -249,7 +250,7 @@ class RunnerCallError(EngineError):
         message: str,
         *,
         payment_sent: bool,
-        manifest_ids: tuple[str, ...] = (),
+        payments: tuple[PaymentReport, ...] = (),
         status_code: int | None = None,
         body: str | None = None,
         payment_unknown: bool = False,
@@ -259,7 +260,7 @@ class RunnerCallError(EngineError):
         super().__init__(message)
         self.kind = kind
         self.payment_sent = payment_sent
-        self.manifest_ids = manifest_ids
+        self.payments = payments
         self.status_code = status_code
         self.body = body
         self.payment_unknown = payment_unknown

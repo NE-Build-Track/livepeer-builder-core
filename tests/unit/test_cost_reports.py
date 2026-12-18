@@ -29,7 +29,7 @@ from livepeer_builder.errors import (
 )
 from livepeer_builder.http import create_app
 from livepeer_builder.runtime import BuilderEngine
-from livepeer_builder.testing import FakeUsageSource, FixedClock, ScriptedTransport, runner
+from livepeer_builder.testing import FakeUsageSource, FixedClock, ScriptedTransport, paid, runner
 from tests.conftest import EngineFactory
 
 APP = "example/echo"
@@ -76,7 +76,7 @@ async def test_a_refused_usage_report_leaves_the_job_and_its_usage_unchanged(
     await allot(engine, admin)
     transport.steps = [
         ScriptedTransport.ok(manifest_ids=("m-ok",)),
-        RunnerCallError("http", "bad input", payment_sent=True, manifest_ids=("m-bad",), status_code=400),
+        RunnerCallError("http", "bad input", payment_sent=True, payments=paid("m-bad"), status_code=400),
     ]
     succeeded = (await engine.jobs.run(alice, JobRequest(app=APP))).job
     with pytest.raises(JobFailed) as failed:
@@ -122,9 +122,9 @@ async def every_class(
     allocation = await allot(engine, admin, actor.actor_id)
     tag = actor.actor_id
     transport.steps = [
-        RunnerCallError("refused", "busy", payment_sent=True, manifest_ids=(f"{tag}-a",), status_code=503),
+        RunnerCallError("refused", "busy", payment_sent=True, payments=paid(f"{tag}-a"), status_code=503),
         ScriptedTransport.ok(manifest_ids=(f"{tag}-b",)),
-        RunnerCallError("timeout", "no answer", payment_sent=True, manifest_ids=(f"{tag}-u",)),
+        RunnerCallError("timeout", "no answer", payment_sent=True, payments=paid(f"{tag}-u")),
         ScriptedTransport.ok(manifest_ids=(f"{tag}-p",)),
     ]
     failed_over = (await engine.jobs.run(actor, JobRequest(app=APP, max_attempts=2))).job

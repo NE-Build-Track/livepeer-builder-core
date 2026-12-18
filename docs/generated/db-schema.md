@@ -128,6 +128,7 @@ erDiagram
         datetime started_at
         integer claims
         integer claims_given_back
+        boolean cost_open
     }
     lpb_operations {
         string tenant_id PK
@@ -150,6 +151,8 @@ erDiagram
         string payment_session_id
         string match_status
         string payment_state
+        integer answered
+        integer unanswered
     }
     lpb_purged_fees {
         string allocation_id PK
@@ -391,9 +394,11 @@ Indexes:
 | `started_at` | DATETIME | yes |  |
 | `claims` | INTEGER | no |  |
 | `claims_given_back` | INTEGER | no |  |
+| `cost_open` | BOOLEAN | no |  |
 
 Indexes:
 
+- `lpb_jobs_cost_open` (completed_at)
 - `lpb_jobs_operation_ref` (tenant_id, actor_id, operation_ref) unique
 - `lpb_jobs_owner_created` (tenant_id, actor_id, created_at)
 - `lpb_jobs_state` (state)
@@ -425,11 +430,13 @@ Indexes:
 | `payment_session_id` | VARCHAR(200) | yes |  |
 | `match_status` | VARCHAR(16) | no |  |
 | `payment_state` | VARCHAR(16) | no |  |
+| `answered` | INTEGER | yes |  |
+| `unanswered` | INTEGER | yes |  |
 
 Indexes:
 
 - `lpb_payment_sessions_manifest` (manifest_id)
-- `lpb_payment_sessions_session` (payment_session_id)
+- `lpb_payment_sessions_session` (payment_session_id) unique
 
 ## `lpb_purged_fees`
 

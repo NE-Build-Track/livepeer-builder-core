@@ -28,6 +28,7 @@ from livepeer_builder.testing.fakes import (
     runner,
 )
 from livepeer_builder.testing.scripts import Fails, Raises, Reply
+from livepeer_builder.testing.signing import paid, payment_session_of
 from livepeer_builder.testing.usage import FakeUsageSource
 
 __all__ = [
@@ -53,6 +54,8 @@ __all__ = [
     "ScriptedTransport",
     "StreamScript",
     "make_engine",
+    "paid",
+    "payment_session_of",
     "runner",
     "serve",
 ]

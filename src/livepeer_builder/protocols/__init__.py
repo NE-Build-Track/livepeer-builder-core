@@ -23,6 +23,7 @@ from livepeer_builder.contracts import (
     NewAllocationKey,
     Operation,
     PaymentKey,
+    PaymentReport,
     ProxiedRequest,
     ResourceRef,
     Runner,
@@ -141,18 +142,24 @@ class SelectionPolicy(Protocol):
     def order(self, candidates: Sequence[Runner], request: JobRequest) -> Sequence[Runner]: ...
 
 
-OnSigned = Callable[[str], Awaitable[None]]
-"""Called with each signed session's ``manifest_id`` (``""`` when the challenge has none)."""
+OnSigned = Callable[[PaymentReport], Awaitable[None]]
+"""Called with each payment session the signer signed, once its first payment is signed."""
 
 
 class RunnerTransport(Protocol):
-    """One runner call. Raises RunnerCallError, carrying ``payment_sent`` and ``manifest_ids``.
+    """One runner call. Raises RunnerCallError, carrying ``payment_sent`` and ``payments``.
 
-    A paying transport awaits ``on_signed(manifest_id)`` for each session the signer signs, before the
+    A paying transport awaits ``on_signed(payment)`` for each session the signer signs, before the
     paid request goes out (D42): the engine stores that evidence there, so a cancel or a crash during
     the paid request keeps the charge attributed to its job. The engine's recorder also has
-    ``remember(manifest_id)``, which a transport awaits before asking the signer and signs nothing if it
-    raises, and ``refused(manifest_id)`` for a refusal (D54; ``adapters/runner_call.py``).
+    ``remember(payment)``, which a transport awaits before asking the signer and signs nothing if it
+    raises, ``refused(payment)`` for a refusal (D54; ``adapters/runner_call.py``), and ``ended(payments)``,
+    not a coroutine, which it calls once nothing more will be signed, however the call ended.
+
+    Each ``PaymentReport`` names the session by the payment provider's own id, which is how its charges are
+    found, and its place in the call. ``payments``, on the reply or the error, has the final count of every
+    session's signings (ISS-49). A transport that leaves the id out is paid and its jobs' cost is
+    ``uncertain``: the engine cannot tell which charges are theirs.
 
     A transport may also have ``pays: bool``, false when a credential never pays a runner (no signer). The
     engine then keeps the selection policy's order on every job; a transport without it is taken to pay.
@@ -166,9 +173,10 @@ class RunnerTransport(Protocol):
 class RunnerStream(Protocol):
     """A runner's response as it arrives (docs/contracts/engine.md#streaming).
 
-    ``payment_sent`` and ``manifest_ids`` are known once ``open`` returned, because the signer pays the
-    402 challenge before any byte flows. Iteration raises RunnerCallError when the runner fails
-    mid-stream. ``aclose`` releases the connection and stops any ongoing funding.
+    ``payment_sent`` is known once ``open`` returned, because the signer pays the 402 challenge before any
+    byte flows. ``payments`` goes on counting renewals, and is final once ``aclose`` returned. Iteration
+    raises RunnerCallError when the runner fails mid-stream. ``aclose`` releases the connection and stops
+    any ongoing funding.
     """
 
     @property
@@ -181,7 +189,7 @@ class RunnerStream(Protocol):
     def content_type(self) -> str: ...
 
     @property
-    def manifest_ids(self) -> tuple[str, ...]: ...
+    def payments(self) -> tuple[PaymentReport, ...]: ...
 
     @property
     def payment_sent(self) -> bool: ...

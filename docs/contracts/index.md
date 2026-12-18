@@ -26,6 +26,19 @@ public and its private listener's routes in one document, each tagged with its l
 | --- | --- | --- |
 | `LPB_AUTH` with `jwt` on an engine with `LPB_ROLE=clearinghouse` | Accepted | The engine does not start (D85 point 2): set `LPB_AUTH=api_keys` and give each tenant its admin key ([access.md](access.md#jwt-bearer)). The roles `both` and `work` take tokens as before |
 
+## Upgrading to costs by payment id (ISS-49)
+
+| What | Before | Now |
+| --- | --- | --- |
+| `OnSigned` (a supplied transport) | Called with a `manifest_id` | Called with a `PaymentReport`: the manifest, the provider's `payment_session_id` and the session's place in the call ([extending-the-engine.md](../design-docs/extending-the-engine.md)) |
+| The recorder's `remember` and `refused` | Took a `manifest_id` | Take a `PaymentReport`. New: `ended(payments)`, called once nothing more will be signed |
+| `RunnerReply`, `RunnerCallError`, `RunnerStream`, `Reservation` | `manifest_ids` | `payments`, one `PaymentReport` per session with its counts of signings. A count that is left out is not said, and is not 0: the session is `paid` and its counts stay unknown. A session the signer refused has both counts 0 |
+| `JobRepo.finish_job`, `finish_job_with_result` (a supplied store) | | Also take `attempts`, a keyword: store their sessions and final counts, and that the cost is open, in the same transaction |
+| `SignedSession` | | Also `answered` and `unanswered`, `null` when unknown. `payment_session_id` is there as soon as the payment is signed |
+| `EngineHealth` | | Also `payments_without_id`. Alert above zero: those jobs are paid and cannot be billed |
+| An SDK without `LivePaymentSession._state` | | An engine that pays does not start. The package takes `livepeer-gateway` below 1.2 |
+| Schema | Revision 0026 | 0027 ([persistence.md](persistence.md#migrations)). Stop every process of the earlier release first |
+
 ## Upgrading to books that balance after a purge (ISS-35)
 
 Apart from the set-aside rows, only a deployment with a retention setting on sees a difference

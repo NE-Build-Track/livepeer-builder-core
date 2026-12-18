@@ -61,8 +61,8 @@ classDiagram
         <<interface>>
         +content_type str
         +headers tuple~str str~[]
-        +manifest_ids str[]
         +payment_sent bool
+        +payments PaymentReport[]
         +released bool
         +status_code int
         +__aiter__() AsyncIterator
@@ -183,6 +183,7 @@ classDiagram
     }
     class Reservation {
         <<interface>>
+        +payments PaymentReport[]
         +async connect(request) AppSocket
         +async ended() enum?
         +async forward(request) ProxiedReply

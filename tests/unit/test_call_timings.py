@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
-from livepeer_builder.contracts import JobRequest
+from livepeer_builder.contracts import JobRequest, PaymentReport
 from livepeer_builder.errors import RunnerCallError
 from tests.unit.livepeer_net import Net, Reply, start
 
@@ -27,7 +27,7 @@ async def net() -> AsyncIterator[Net]:
         yield value
 
 
-async def _signed(manifest_id: str) -> None:
+async def _signed(payment: PaymentReport) -> None:
     return None
 
 
@@ -150,13 +150,13 @@ async def test_an_unpaid_call_that_never_answers_has_only_a_response_time(net: N
 class _SlowStore:
     """A recorder whose write of a refused manifest takes ``STORE_SECONDS``."""
 
-    async def __call__(self, manifest_id: str) -> None:
+    async def __call__(self, payment: PaymentReport) -> None:
         return None
 
-    async def remember(self, manifest_id: str) -> None:
+    async def remember(self, payment: PaymentReport) -> None:
         return None
 
-    async def refused(self, manifest_id: str) -> None:
+    async def refused(self, payment: PaymentReport) -> None:
         await asyncio.sleep(STORE_SECONDS)
 
 

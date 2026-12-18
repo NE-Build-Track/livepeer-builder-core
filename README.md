@@ -23,7 +23,7 @@ pip install "livepeer-builder[server]"            # REST service
 pip install "livepeer-builder[server,postgres]"   # optional PostgreSQL store
 ```
 
-The engine installs the SDK from PyPI: `livepeer-gateway>=1.1.0` (see
+The engine installs the SDK from PyPI: `livepeer-gateway>=1.1.0,<1.2` (see
 [docs/references/upstream-baseline.md](docs/references/upstream-baseline.md)).
 
 ## Embed it

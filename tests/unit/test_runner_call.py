@@ -17,9 +17,9 @@ from livepeer_builder.adapters.payment_events import PaymentEvents
 from livepeer_builder.adapters.runner_call import PaidRequest, stop_funding
 from livepeer_builder.adapters.runner_price import max_price, payment_type
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
-from livepeer_builder.contracts import JobRequest, NetworkRate, PriceInfo, Runner
+from livepeer_builder.contracts import JobRequest, NetworkRate, PaymentReport, PriceInfo, Runner
 from livepeer_builder.errors import RunnerCallError
-from tests.unit.livepeer_net import Net, Reply, start
+from tests.unit.livepeer_net import Net, Reply, signed, start
 
 APP = "example/echo"
 # JSON nested past the depth the decoder reads (about 10,000); 40 KB, under CHALLENGE_LIMIT
@@ -38,11 +38,11 @@ class Recorder:
     def __init__(self, net: Net) -> None:
         self.net = net
 
-    async def remember(self, manifest_id: str) -> None:
-        self.net.log.append(f"intent {manifest_id}")
+    async def remember(self, payment: PaymentReport) -> None:
+        self.net.log.append(f"intent {payment.manifest_id}")
 
-    async def __call__(self, manifest_id: str) -> None:
-        self.net.log.append(f"stored {manifest_id}")
+    async def __call__(self, payment: PaymentReport) -> None:
+        self.net.log.append(f"stored {payment.manifest_id}")
 
 
 async def call(
@@ -73,7 +73,7 @@ async def test_a_paid_call_records_the_intent_signs_then_sends(net: Net) -> None
         "request pay-m-1",
     ]
     assert (reply.status_code, reply.content, reply.data) == (200, b'{"ok": true}', {"ok": True})
-    assert (reply.manifest_ids, reply.payment_sent) == (("m-1",), True)
+    assert (signed(reply), reply.payment_sent) == (("m-1",), True)
     assert net.bodies == [{"x": 1}, {"x": 1}]
     sent = net.signer_requests[0]
     assert (sent["type"], sent["app"], sent["ManifestID"]) == ("fixed", APP, "m-1")
@@ -88,7 +88,7 @@ async def test_a_missing_payload_is_sent_as_an_empty_json_object(net: Net) -> No
 async def test_an_unpaid_call_never_reaches_the_signer(net: Net) -> None:
     net.paid = False
     reply = await call(net, credential=None)
-    assert net.log == ["request free"] and not reply.payment_sent and reply.manifest_ids == ()
+    assert net.log == ["request free"] and not reply.payment_sent and signed(reply) == ()
 
     net.paid = True  # the runner wants payment, and the call has no credential
     with pytest.raises(RunnerCallError) as unpaid:
@@ -161,7 +161,7 @@ async def test_a_signer_refusal_is_unpaid_only_when_the_signer_says_so(
     with pytest.raises(RunnerCallError) as refused:
         await call(net)
     error = refused.value
-    assert (error.kind, error.status_code, error.payment_sent, error.manifest_ids) == (
+    assert (error.kind, error.status_code, error.payment_sent, signed(error)) == (
         kind,
         status,
         False,
@@ -192,7 +192,7 @@ async def test_a_lost_or_malformed_signer_reply_leaves_the_manifest_unknown(
     net.sign = [step]
     with pytest.raises(RunnerCallError) as failed:
         await call(net)
-    assert (failed.value.kind, failed.value.payment_sent, failed.value.manifest_ids) == (kind, False, ())
+    assert (failed.value.kind, failed.value.payment_sent, signed(failed.value)) == (kind, False, ())
     assert failed.value.payment_unknown  # it may have charged, so the job pays nobody else
     assert states(net) == ["intent m-1"]  # asked, not validated: cost sync has no session to match
 
@@ -200,7 +200,7 @@ async def test_a_lost_or_malformed_signer_reply_leaves_the_manifest_unknown(
 async def test_a_refresh_is_unpaid_and_asks_for_a_fresh_challenge(net: Net) -> None:
     net.sign = [480]
     reply = await call(net)
-    assert reply.manifest_ids == ("m-2",) and reply.payment_sent
+    assert signed(reply) == ("m-2",) and reply.payment_sent
     assert net.log[1:] == [
         "challenge m-1",
         "intent m-1",
@@ -230,7 +230,7 @@ async def test_a_runner_refusal_after_signing_keeps_the_payment(
         await call(net)
     error = refused.value
     assert (error.kind, error.status_code, error.body) == (kind, status, body.decode())
-    assert (error.payment_sent, error.manifest_ids) == (True, ("m-1",))
+    assert (error.payment_sent, signed(error)) == (True, ("m-1",))
 
 
 @pytest.mark.parametrize(
@@ -285,7 +285,7 @@ async def test_payment_retries_are_bounded(net: Net) -> None:
     with pytest.raises(RunnerCallError) as asking:
         await transport.call(net.runner(), JobRequest(app=APP), "lpg_k")
     error = asking.value
-    assert (error.kind, error.status_code, error.payment_sent, error.manifest_ids) == (
+    assert (error.kind, error.status_code, error.payment_sent, signed(error)) == (
         "http",
         402,
         True,
@@ -301,15 +301,15 @@ async def test_one_call_signs_one_payment_plus_the_retries(net: Net, retries: in
     transport = SdkRunnerTransport(net.url, max_payment_challenge_retries=retries)
     with pytest.raises(RunnerCallError) as asking:
         await transport.call(net.runner(), JobRequest(app=APP), "lpg_k")
-    signed = [f"m-{n}" for n in range(1, signatures + 1)]
-    assert [entry for entry in net.log if entry.startswith("sign ")] == [f"sign {m}" for m in signed]
+    manifests = [f"m-{n}" for n in range(1, signatures + 1)]
+    assert [entry for entry in net.log if entry.startswith("sign ")] == [f"sign {m}" for m in manifests]
     assert net.log[-1] == f"challenge m-{signatures + 1}"  # asked again, and not signed
     error = asking.value
-    assert (error.kind, error.status_code, error.payment_sent, error.manifest_ids) == (
+    assert (error.kind, error.status_code, error.payment_sent, signed(error)) == (
         "http",
         402,
         True,
-        tuple(signed),
+        tuple(manifests),
     )
 
 
@@ -339,7 +339,7 @@ async def test_refreshes_do_not_use_up_the_signatures(net: Net) -> None:
     assert [entry for entry in net.log if entry.startswith("sign ")] == [
         f"sign m-{n}" for n in range(1, 8)
     ]  # m-1..m-3 refused (480), then m-4..m-7 signed; m-8 is the challenge left unsigned
-    assert asking.value.manifest_ids == ("m-4", "m-5", "m-6", "m-7")
+    assert signed(asking.value) == ("m-4", "m-5", "m-6", "m-7")
     assert net.log[-1] == "challenge m-8"
 
 
@@ -380,7 +380,7 @@ async def test_a_stream_delivers_the_runner_s_bytes_and_closes(net: Net) -> None
         net.runner(), JobRequest(app=APP, path="/v1/chat"), "lpg_k", on_signed=recorder
     )
     assert (stream.status_code, stream.content_type) == (200, "text/event-stream")
-    assert (stream.manifest_ids, stream.payment_sent) == (("m-1",), True)
+    assert (signed(stream), stream.payment_sent) == (("m-1",), True)
     assert b"".join([chunk async for chunk in stream]) == b"data: a\n\ndata: b\n\n"
     await stream.aclose()
 
@@ -398,7 +398,7 @@ async def test_a_stream_cut_mid_way_is_a_runner_error_that_keeps_the_payment(net
         await drain()
     await stream.aclose()
     assert received == [b"x"] and "stream failed" in str(cut.value)
-    assert (cut.value.payment_sent, cut.value.manifest_ids) == (True, ("m-1",))
+    assert (cut.value.payment_sent, signed(cut.value)) == (True, ("m-1",))
 
 
 async def test_noting_a_connection_returns_without_yielding() -> None:
@@ -449,7 +449,7 @@ async def test_opening_is_bounded_by_first_byte_timeout_whether_or_not_it_paid(n
     transport = SdkRunnerTransport(net.url)
     with pytest.raises(RunnerCallError) as after:
         await transport.open(net.runner(), JobRequest(app=APP, first_byte_timeout_s=0.1), "lpg_k")
-    assert (after.value.kind, after.value.payment_sent, after.value.manifest_ids) == (
+    assert (after.value.kind, after.value.payment_sent, signed(after.value)) == (
         "timeout",
         True,
         ("m-1",),
@@ -481,7 +481,7 @@ async def test_metered_funding_runs_while_the_work_runs_and_is_not_a_new_session
     reply = await call(net, runner=net.runner(unit="seconds"))
     await asyncio.sleep(0.05)  # a renewal already on the wire when funding stopped still lands
     renewals = net.log.count("renewal m-1")
-    assert renewals >= 2 and reply.manifest_ids == ("m-1",)
+    assert renewals >= 2 and signed(reply) == ("m-1",)
     assert net.log.count("stored m-1") == 1 and net.log.count("intent m-1") == 1  # renewals are quiet
     await asyncio.sleep(0.1)
     assert net.log.count("renewal m-1") == renewals  # the funding stopped with the call

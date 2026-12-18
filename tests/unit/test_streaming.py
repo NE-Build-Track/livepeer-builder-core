@@ -11,7 +11,7 @@ from livepeer_builder import EngineSupply
 from livepeer_builder.contracts import ActorContext, AllotRequest, CallTimings, JobRequest, Money
 from livepeer_builder.errors import JobFailed, OperationExists, OperationInProgress, RunnerCallError
 from livepeer_builder.http import create_app
-from livepeer_builder.testing import ScriptedStreamTransport, ScriptedTransport, StreamScript, runner
+from livepeer_builder.testing import ScriptedStreamTransport, ScriptedTransport, StreamScript, paid, runner
 from tests.conftest import EngineFactory
 
 APP = "example/chat"
@@ -88,7 +88,7 @@ async def test_open_fails_over_before_the_first_byte(
     assert [a.outcome for a in stream.job.attempts] == ["refused", "succeeded"]
 
     transport.opens = [
-        RunnerCallError("http", "500", payment_sent=True, manifest_ids=("m-9",), status_code=500)
+        RunnerCallError("http", "500", payment_sent=True, payments=paid("m-9"), status_code=500)
     ]
     with pytest.raises(JobFailed) as failed:
         await engine.jobs.streaming.stream(alice, JobRequest(app=APP))
@@ -114,7 +114,7 @@ async def test_a_paid_refusal_at_open_fails_over_to_another_orchestrator(
     )
     await engine.payments.allot(admin, allot)
     transport.opens = [
-        RunnerCallError("refused", "no capacity", payment_sent=True, manifest_ids=("m-1",), status_code=503),
+        RunnerCallError("refused", "no capacity", payment_sent=True, payments=paid("m-1"), status_code=503),
         StreamScript(events=[b"ok"], manifest_ids=("m-2",)),
     ]
     stream = await engine.jobs.streaming.stream(alice, JobRequest(app=APP))
@@ -131,7 +131,7 @@ async def test_runner_failure_mid_stream_ends_the_job_uncertain(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedStreamTransport
 ) -> None:
     engine = await allotted(make_engine, admin)
-    boom = RunnerCallError("unreachable", "connection reset", payment_sent=True, manifest_ids=("m-1",))
+    boom = RunnerCallError("unreachable", "connection reset", payment_sent=True, payments=paid("m-1"))
     transport.opens = [StreamScript(events=[b"partial ", boom])]
     stream = await engine.jobs.streaming.stream(alice, JobRequest(app=APP))
     received: list[bytes] = []
@@ -233,7 +233,7 @@ async def test_a_stream_obeys_the_paid_attempt_cap(
     )
     await engine.payments.allot(admin, allot)
     transport.opens = [
-        RunnerCallError("refused", "no capacity", payment_sent=True, manifest_ids=("m-1",), status_code=503),
+        RunnerCallError("refused", "no capacity", payment_sent=True, payments=paid("m-1"), status_code=503),
         StreamScript(events=[b"ok"], manifest_ids=("m-2",)),
     ]
     assert engine.jobs.streaming is not None
@@ -274,7 +274,7 @@ async def test_a_stream_failure_after_a_paid_failover_says_a_payment_went_out(
     )
     await engine.payments.allot(admin, allot)
     transport.opens = [
-        RunnerCallError("refused", "no capacity", payment_sent=True, manifest_ids=("m-1",), status_code=503),
+        RunnerCallError("refused", "no capacity", payment_sent=True, payments=paid("m-1"), status_code=503),
         StreamScript(
             events=[b"a", RunnerCallError("unreachable", "reset", payment_sent=False)],
             manifest_ids=(),

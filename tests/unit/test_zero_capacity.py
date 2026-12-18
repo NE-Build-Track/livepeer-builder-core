@@ -28,7 +28,7 @@ from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext, AllotRequest, JobRequest, Money, Runner
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.http import create_app
-from livepeer_builder.testing import ScriptedStreamTransport, ScriptedTransport
+from livepeer_builder.testing import ScriptedStreamTransport, ScriptedTransport, paid
 from tests.unit.discovery_wire import ALICE, record, wire_engine
 
 APP = "good/app"
@@ -65,7 +65,7 @@ def paid_refusal(manifest_id: str) -> RunnerCallError:
         "refused",
         "HTTP 503 from the runner",
         payment_sent=True,
-        manifest_ids=(manifest_id,),
+        payments=paid(manifest_id),
         status_code=503,
         body="no capacity available for runner",
     )

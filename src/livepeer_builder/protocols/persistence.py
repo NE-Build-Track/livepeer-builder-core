@@ -159,11 +159,16 @@ class JobRepo(Protocol):
         completed_at: datetime,
         *,
         claim: int | None = None,
+        attempts: Sequence[Attempt] = (),
     ) -> bool:
         """End a ``running`` job, and only a running one (ISS-26): ``False``, and nothing written, for a
         job that already ended or is still queued, so a late writer never reopens a job. With ``claim``,
         an async job's, also only while that claim holds the job. The same transaction deletes the
-        request stored for an async job."""
+        request stored for an async job.
+
+        It also stores the sessions of ``attempts`` with their final counts, as ``record_payment_evidence``
+        stores them, and marks the job's cost as open when the job paid or may have (ISS-49). If those
+        cannot be written, the job has not ended: no delivered job is left with unknown counts."""
         ...
 
     async def set_usage(self, job_id: UUID, usage: MeasuredUsage) -> None: ...
@@ -247,6 +252,7 @@ class JobRepo(Protocol):
         completed_at: datetime,
         *,
         claim: int | None = None,
+        attempts: Sequence[Attempt] = (),
     ) -> bool:
         """End a ``running`` job ``succeeded`` and keep its result, in one transaction: the state and the
         ``ResultRef``, the bytes (until ``result.expires_at``), and the deletion of the stored request.

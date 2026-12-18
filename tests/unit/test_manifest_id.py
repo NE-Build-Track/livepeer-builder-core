@@ -15,7 +15,7 @@ from aiohttp import web
 from livepeer_builder.contracts import ActorContext, JobRequest
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from tests.conftest import EngineFactory
-from tests.unit.livepeer_net import Net, start
+from tests.unit.livepeer_net import Net, signed, start
 from tests.unit.test_runner_call import call
 from tests.unit.test_signing_intent import paid_engine, states
 
@@ -50,7 +50,7 @@ async def test_a_challenge_with_a_manifest_id_the_store_cannot_keep_is_refused_b
         await call(net)
     error = refused.value
     assert (error.kind, error.status_code, error.payment_sent) == ("payment_refused", 402, False)
-    assert error.manifest_ids == ()
+    assert signed(error) == ()
     assert net.log == ["signer info"]  # no intent stored, the signer never asked to pay, nothing sent paid
     assert UNSTORABLE[name] not in str(error)  # the id is the orchestrator's text: never quoted
 
@@ -60,7 +60,7 @@ async def test_a_manifest_id_of_exactly_200_characters_is_signed(net: Net) -> No
     net.challenge_body = challenge(net, manifest)
     net.challenge_paid = False
     reply = await call(net)
-    assert (reply.status_code, reply.manifest_ids, reply.payment_sent) == (200, (manifest,), True)
+    assert (reply.status_code, signed(reply), reply.payment_sent) == (200, (manifest,), True)
 
 
 @pytest.mark.parametrize("name", ["201 characters", "NUL"])

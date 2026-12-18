@@ -29,6 +29,9 @@ class EngineHealth(Contract):
     # process, or with a store that cannot count them. Alert on a count that stays above zero.
     costs_pending_too_long: int | None = None
     oldest_pending_cost_s: float | None = None
+    # Payments signed since this process started that did not name their payment session: their charges cannot
+    # be told from others, so those jobs' cost is ``uncertain`` and not billed (ISS-49). Alert above zero.
+    payments_without_id: int = 0
     running_jobs: int
     # Async jobs waiting for a worker, and how long the oldest has waited (ISS-26). Alert on the age, not
     # on the depth: a deep queue that drains is healthy, and one old job means nothing is being claimed.

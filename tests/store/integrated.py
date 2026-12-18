@@ -31,6 +31,7 @@ from livepeer_builder.testing import (
     ScriptedTransport,
     StreamScript,
     make_engine,
+    paid,
     runner,
 )
 from tests.conftest import allot
@@ -121,10 +122,10 @@ async def _purged(engine: BuilderEngine, books: Books, world: World) -> None:
 async def _jobs(engine: BuilderEngine, store: SqlStore, world: World) -> None:
     transport = world.transport
     refused = RunnerCallError(
-        "refused", "HTTP 503", payment_sent=True, manifest_ids=("over",), status_code=503
+        "refused", "HTTP 503", payment_sent=True, payments=paid("over"), status_code=503
     )
-    lost = RunnerCallError("timeout", "no answer", payment_sent=True, manifest_ids=("lost",))
-    wrong = RunnerCallError("http", "HTTP 422", payment_sent=False, manifest_ids=(), status_code=422)
+    lost = RunnerCallError("timeout", "no answer", payment_sent=True, payments=paid("lost"))
+    wrong = RunnerCallError("http", "HTTP 422", payment_sent=False, payments=paid(), status_code=422)
     for step, ref in (
         ([ScriptedTransport.ok(manifest_ids=("done",))], "order-1"),
         ([refused, ScriptedTransport.ok(manifest_ids=("next",))], "order-2"),

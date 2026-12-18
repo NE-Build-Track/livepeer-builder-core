@@ -33,6 +33,7 @@ from livepeer_builder.testing import (
     FixedClock,
     ScriptedTransport,
     StreamScript,
+    paid,
     runner,
 )
 from tests.conftest import EngineFactory
@@ -183,7 +184,7 @@ async def test_a_stored_projection_keeps_billable_apart_from_fees(
     )
     allocation = (await engine.payments.allot(admin, request)).allocation_id
     transport.steps = [
-        RunnerCallError("refused", "no capacity", payment_sent=True, manifest_ids=("m-a",), status_code=503),
+        RunnerCallError("refused", "no capacity", payment_sent=True, payments=paid("m-a"), status_code=503),
         ScriptedTransport.ok(manifest_ids=("m-b",)),
     ]
     job = (await engine.jobs.run(alice, JobRequest(app=APP))).job
@@ -287,7 +288,7 @@ async def test_failed_after_payment_and_forged_manifest_reconcile(
     allocation = actor.allocation_id
     transport.steps = [
         ScriptedTransport.ok(manifest_ids=("m-good",)),
-        RunnerCallError("payment", "tickets rejected", payment_sent=True, manifest_ids=("m-rejected",)),
+        RunnerCallError("payment", "tickets rejected", payment_sent=True, payments=paid("m-rejected")),
     ]
     await engine.jobs.run(alice, JobRequest(app=APP))
     with pytest.raises(JobFailed):

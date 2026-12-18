@@ -141,10 +141,10 @@ async def stored(engine: AsyncEngine, old_names: bool) -> dict[str, list[dict[st
 
 # What a row written before 0014 reads at the head in a column added since: 0015 makes every existing
 # actor's credential the configured store's (#186 review), and 0016 gives every existing job no claim
-# (ISS-26).
+# (ISS-26), and 0027 no open cost (ISS-49).
 ADDED_AT_HEAD: dict[str, dict[str, Any]] = {
     "lpb_actors": {"credential_custody": "secret_store"},
-    "lpb_jobs": {"started_at": None, "claims": 0, "claims_given_back": 0},
+    "lpb_jobs": {"started_at": None, "claims": 0, "claims_given_back": 0, "cost_open": False},
 }
 
 
@@ -178,7 +178,7 @@ async def test_every_row_written_before_the_rename_is_read_under_the_new_names(
     migrated: tuple[AsyncEngine, str], clock: FixedClock
 ) -> None:
     engine, job_id = migrated
-    assert await current_revision(engine) == head_revision() == "0026"
+    assert await current_revision(engine) == head_revision() == "0027"
     store, now = SqlStore(engine), clock.now()
 
     alice = ActorAllocation(

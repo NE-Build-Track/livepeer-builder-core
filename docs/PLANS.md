@@ -73,6 +73,7 @@ left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m
 | ISS-46 The integration events feed | [active/iss-46-events-feed.md](exec-plans/active/iss-46-events-feed.md) | Mike |
 | ISS-33 Company sign-in in the reference app, and admin by a role claim | [active/iss-33-access-flow.md](exec-plans/active/iss-33-access-flow.md) | Mike |
 | ISS-36 Funded journeys across the acceptance matrix | [active/iss-36-funded-matrix.md](exec-plans/active/iss-36-funded-matrix.md) | Mike (John reviews the evidence) |
+| ISS-49 Match every charge to its job by the payment's own id | [active/iss-49-cost-by-payment-id.md](exec-plans/active/iss-49-cost-by-payment-id.md) | Mike (John reviews) |
 | ISS-35 Isolation, recovery and accounting replay | [active/iss-35-replay.md](exec-plans/active/iss-35-replay.md) | Mike |
 
 Nothing closes without Mike's review. Josh reviews engine code.

@@ -20,7 +20,7 @@ from livepeer_builder.adapters.sdk import SdkRunnerTransport
 from livepeer_builder.contracts import JobRequest, RunnerReply
 from livepeer_builder.errors import RunnerCallError
 from livepeer_builder.utils import BODY_LIMIT
-from tests.unit.livepeer_net import Net, Reply, start
+from tests.unit.livepeer_net import Net, Reply, signed, start
 
 APP = "example/echo"
 FACE = "\N{GRINNING FACE}".encode()  # four bytes of UTF-8, one character
@@ -52,7 +52,7 @@ async def test_an_error_answer_is_read_only_as_far_as_the_engine_keeps_it(net: N
         await call(net, timeout_s=1.0)
     error = failed.value
     assert (error.kind, error.status_code, error.body) == ("http", 500, "x" * BODY_LIMIT)
-    assert (error.payment_sent, error.manifest_ids) == (True, ("m-1",))
+    assert (error.payment_sent, signed(error)) == (True, ("m-1",))
 
 
 @pytest.mark.parametrize(
@@ -119,7 +119,7 @@ async def test_a_payment_challenge_as_long_as_the_engine_reads_is_paid(net: Net)
     the body is read whole and parsed as before."""
     net.challenge_body = challenge(net, CHALLENGE_LIMIT)
     reply = await call(net)
-    assert (reply.status_code, reply.payment_sent, reply.manifest_ids) == (200, True, ("m-1",))
+    assert (reply.status_code, reply.payment_sent, signed(reply)) == (200, True, ("m-1",))
     assert "sign m-1" in net.log
 
 

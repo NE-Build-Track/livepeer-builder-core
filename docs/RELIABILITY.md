@@ -171,7 +171,9 @@ freshness and errors, the last cost sync, its error and the count of usage rows 
 (`cost_sync_set_aside`), the ended jobs whose cost has stayed `pending` longer than
 `LPB_COST_PENDING_ALERT_S` and how long ago the oldest ended (`costs_pending_too_long`,
 `oldest_pending_cost_s`, as of the last cost sync, `null` when that sync could not count them and logged
-`costs.pending_count_failed`; ISS-28, D71 Q4), running jobs, the async jobs waiting (`queued_jobs`) and how long the oldest
+`costs.pending_count_failed`; ISS-28, D71 Q4), the payments signed since the process started that did not name
+their payment session (`payments_without_id`; D88: alert above zero, because those jobs' charges cannot be told from
+others and are not billed; each is logged as `jobs.payment_without_id`), running jobs, the async jobs waiting (`queued_jobs`) and how long the oldest
 has waited in seconds (`oldest_queued_s`, `null` when none waits; ISS-26), and the version. Alert on
 `oldest_queued_s`, not on the depth of the queue: a deep queue that drains is healthy, and one old
 job means nothing is being claimed. Both numbers are the worker's last count, read without a database

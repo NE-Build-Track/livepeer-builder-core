@@ -286,8 +286,8 @@ before this, or from a transport that doesn't measure. Each call also logs them 
    most one job that reaches a runner. A job that failed before any runner accepted the work may be
    dispatched again under the same reference (see [idempotency](#idempotency)).
 3. **The attempt row is written before the call** (`in_flight`) and updated after it. **The manifest is stored before
-   signing** (D54): the Live Runner transport calls the recorder's `remember(manifest_id)` with
-   `LivePaymentSession.manifest_id`, which stores it on the attempt as a session whose `payment_state` is
+   signing** (D54): the Live Runner transport calls the recorder's `remember(payment)` with the
+   challenge's manifest, which stores it on the attempt as a session whose `payment_state` is
    `unknown`, in a write the caller cannot cancel. If that write fails, nothing is signed: the attempt
    ends unpaid (`payment`) and the job is `failed`. A cancel or the open deadline during that write
    signs nothing either: once the write ends, the session is stored `unpaid`, so the job is `failed`
@@ -303,6 +303,9 @@ before this, or from a transport that doesn't measure. Each call also logs them 
    `paid`; then the attempt is `uncertain` with the fee. This holds across a crash, because the
    `unknown` session is stored before the signer is asked: a restarted job is `uncertain` with its
    cost `pending`, never `none` at 0.
+   **The end of a job stores what it paid, in the same transaction** (D88): the payment provider's id of each
+   session, how many signings were `answered` and `unanswered`, and that the job's cost is open. If they
+   cannot be written, the job has not ended, so no delivered job is left with unknown counts.
    A cancel, a disconnect or a crash during
    the paid request, after `on_signed`, keeps the charge attributed to its job. If that write fails, the call goes on, and the write after the call, or the
    close after an error or cancel, stores the same sessions again. A report that arrives after the job
@@ -570,11 +573,11 @@ async with stream:  # leaving the block ends the stream, however the block ends
 
 Everything up to the runner's answer is `run`: admission, idempotency, allotment, failover (a paid
 refusal at open moves to another orchestrator, as for `run`). The
-transport's `open` pays the 402 challenge before any byte flows, so `payment_sent` and the signed
-`manifest_ids` are known when the stream opens and are **written on the attempt before the first
-byte** (outcome `in_flight`, D31). Those ids are the validated signatures only. Ending the stream
-keeps the sessions the recorder already merged, and appends any signed id that is not already there,
-instead of replacing that list. A restart mid-stream therefore resolves the job as `uncertain`.
+transport's `open` pays the 402 challenge before any byte flows, so `payment_sent` and the payment
+session are known when the stream opens and are **written on the attempt before the first
+byte** (outcome `in_flight`, D31). Only validated signatures are. Ending the stream
+keeps the sessions the recorder already merged, appends any other, and stores their final counts of
+signings, which grow with each renewal until the stream is closed (D88). A restart mid-stream therefore resolves the job as `uncertain`.
 The admission slot is held until the stream ends.
 
 ### Deadlines (D35)
@@ -1300,7 +1303,7 @@ ever sent twice: aiohttp's resend of an idempotent request on a dropped connecti
 every runner request (D56).
 
 The engine sends the runner request itself (D53), so no SDK change is needed: the SDK is installed
-from PyPI at `livepeer-gateway>=1.1.0` (it was pinned to upstream `main`, `2017a80` when this was
+from PyPI at `livepeer-gateway>=1.1.0,<1.2` (it was pinned to upstream `main`, `2017a80` when this was
 written). An earlier draft pinned NE-Build-Track SDK commit `cd6ed5e`
 ([SDK PR #6](https://github.com/NE-Build-Track/livepeer-python-gateway/pull/6)); that PR is
 replaced by this one. No streaming uploads or provider-specific request processing is added.

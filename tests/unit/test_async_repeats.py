@@ -26,7 +26,7 @@ from livepeer_builder.http import create_app
 from livepeer_builder.http.replies import JOB_ID_HEADER
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store import schema as t
-from livepeer_builder.testing import FixedClock, ScriptedTransport, runner
+from livepeer_builder.testing import FixedClock, ScriptedTransport, paid, runner
 from tests.conftest import EngineFactory, allot
 from tests.unit.test_async_jobs import APP, calls, echo, queued
 from tests.unit.test_jobs import ORCH_A, ORCH_B, two_orchestrators
@@ -80,7 +80,7 @@ async def test_a_repeated_submit_returns_the_same_job_in_any_state(
     ("error", "state"),
     [
         (RunnerCallError("http", "boom", payment_sent=True, status_code=500), "failed"),
-        (RunnerCallError("timeout", "slow", payment_sent=True, manifest_ids=("m-1",)), "uncertain"),
+        (RunnerCallError("timeout", "slow", payment_sent=True, payments=paid("m-1")), "uncertain"),
         (RunnerCallError("unreachable", "cut", payment_sent=False), "failed"),  # it may have run (D57)
     ],
 )
@@ -358,7 +358,7 @@ async def test_an_async_job_fails_over_and_never_pays_the_same_orchestrator_twic
     await allot(engine, alice)
     job = await engine.jobs.submit(alice, queued(max_attempts=2))
     transport.steps = [
-        RunnerCallError("http", "refused", payment_sent=True, manifest_ids=("m-1",), status_code=404),
+        RunnerCallError("http", "refused", payment_sent=True, payments=paid("m-1"), status_code=404),
         ScriptedTransport.ok(manifest_ids=("m-2",)),
     ]
     await engine.jobs.worker.run_once()
@@ -386,7 +386,7 @@ async def test_an_async_job_stops_at_the_paid_attempt_cap(
     await allot(engine, alice)
     job = await engine.jobs.submit(alice, queued())
     transport.steps = [
-        RunnerCallError("http", "refused", payment_sent=True, manifest_ids=("m-1",), status_code=404),
+        RunnerCallError("http", "refused", payment_sent=True, payments=paid("m-1"), status_code=404),
         ScriptedTransport.ok(manifest_ids=("m-2",)),
     ]
     await engine.jobs.worker.run_once()

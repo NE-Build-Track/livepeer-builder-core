@@ -541,3 +541,25 @@ def test_a_report_that_gives_no_counts_says_paid_and_leaves_the_counts_unknown(c
         "unpaid",
         "unknown",
     )
+
+
+def test_a_refusal_takes_both_counts_and_half_of_them_keeps_the_payment_unknown(clock: FixedClock) -> None:
+    """Review of #315. A transport remembers a session, loses the signer's answer, and reports ``answered=0``
+    because it does not count requests with no answer. That read as a refusal, and took an intent that may
+    have been charged out of the job's cost."""
+    from uuid import uuid4
+
+    from livepeer_builder.errors import RunnerCallError
+    from livepeer_builder.services.evidence import _with_session, with_payments
+    from tests.store.conftest import make_attempt
+
+    for half in ({"answered": 0}, {"unanswered": 0}):
+        assert PaymentReport(manifest_id="m", **half).payment_state == "unknown"
+    assert PaymentReport(manifest_id="m", answered=2).payment_state == "paid"
+    lost = PaymentReport(manifest_id="m", answered=0)
+    remembered = _with_session(make_attempt(uuid4(), clock), lost, "unknown")  # the intent, before signing
+    error = RunnerCallError(
+        "timeout", "no answer", payment_sent=False, payments=(lost,), payment_unknown=True
+    )
+    [session] = with_payments(remembered, error, final=True).sessions
+    assert (session.payment_state, session.answered, session.unanswered) == ("unknown", 0, None)

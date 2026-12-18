@@ -613,3 +613,29 @@ async def test_an_ambiguous_payment_takes_no_id_and_stays_uncertain(
         assert cost is not None and cost.billable.fee_eth == 0
         async with books.store.engine.connect() as conn:
             assert (await conn.execute(select(t.payment_answers))).all() == []
+
+
+async def test_a_payment_whose_attempt_records_no_allocation_takes_no_id(books: Books) -> None:
+    """Review of #318. With no allocation the check that the charge is the payment's own was skipped. The id
+    was taken, the charge left the unattributed usage of the allocation it was made to, and it was in no
+    allocation's books, since an attempt with none is in nobody's reconciliation: that allocation no longer
+    balanced. Refused before usage is read, and under the lock."""
+    job = await before_ids(books)
+    async with books.store.engine.begin() as conn:
+        await conn.execute(
+            update(t.attempts).where(t.attempts.c.job_id == str(job)).values(allocation_id=None)
+        )
+    books.ledger.charge("u1", "m", "found", "1", books.clock.now())
+    with pytest.raises(InvalidRequest, match="records no allocation"):
+        await settled(books, job_id=job, payment_session_id="found")
+    async with books.store.engine.connect() as conn:  # refused before the read
+        assert (await conn.execute(select(t.usage_rows))).all() == []
+    await books.sync()
+    async with books.store.engine.begin() as conn:
+        with pytest.raises(InvalidRequest, match="records no allocation"):
+            await payment_answers.give_id(conn, (job, 1, 0), "found", "mike", "why", books.clock.now())
+    books_now = await books.reconcile()
+    assert books_now.balanced is True and books_now.unattributed.fee_eth == 1  # the charge is still counted
+    await settled(books, job_id=job)  # a write-off closes it
+    async with books.store.engine.connect() as conn:
+        assert [row.answer for row in await conn.execute(select(t.payment_answers))] == ["written_off"]

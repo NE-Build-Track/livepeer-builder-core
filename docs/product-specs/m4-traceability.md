@@ -122,10 +122,11 @@ record() {  # record NAME: the states, the costs and the books, as the engine ha
   as "$ADMIN" "$ENGINE/v1/costs/reconciliation?tenant_id=$TENANT&actor_id=alice" > "$EV/$1-books.json"
   curl -sS "$ENGINE/readyz" > "$EV/$1-readyz.json"
 }
-image() { as "$ALICE" "$ENGINE/v1/jobs" -d
-"{\"app\":\"$IMAGE_APP\",\"operation_ref\":\"$1\",\"payload\":{\"prompt\":\"a red kite\"}}"; } docker
-compose exec -T engine lpb payments check   # exit 0 docker compose exec -T engine lpb costs verify     #
-exit 0: start from clean books record before ```
+image() { as "$ALICE" "$ENGINE/v1/jobs" -d "{\"app\":\"$IMAGE_APP\",\"operation_ref\":\"$1\",\"payload\":{\"prompt\":\"a red kite\"}}"; }
+docker compose exec -T engine lpb payments check   # exit 0
+docker compose exec -T engine lpb costs verify     # exit 0: start from clean books
+record before
+```
 
 ### Run 1: the engine is killed during a paid job
 

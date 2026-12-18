@@ -146,14 +146,19 @@ async def check(conn: AsyncConnection, key: Key, *, wants_id: bool) -> None:
     """Refuse what can be refused before usage is read: a payment that is not there, one of a job that has not
     ended, one the signer refused, and an id for one that has its own. It locks nothing and writes nothing."""
     job_id, number, seq = key
-    entry = t.payment_sessions.c
+    entry, attempt = t.payment_sessions.c, t.attempts.c
+    paid_by = and_(attempt.job_id == entry.job_id, attempt.number == entry.attempt_number)
     found = (
         await conn.execute(
-            select(entry.payment_state, entry.payment_session_id, entry.match_status, t.jobs.c.state)
+            select(
+                entry.payment_state, entry.payment_session_id, entry.match_status, t.jobs.c.state,
+                attempt.allocation_id,
+            )
             .join(t.jobs, t.jobs.c.id == entry.job_id)
+            .join(t.attempts, paid_by)
             .where(_mine(key))
         )
-    ).first()
+    ).first()  # fmt: skip
     if found is None:
         raise NotFound(f"job {job_id} has no payment {seq} on attempt {number}")
     if found.state not in ENDED:
@@ -161,10 +166,18 @@ async def check(conn: AsyncConnection, key: Key, *, wants_id: bool) -> None:
     if found.payment_state == "unpaid":
         raise InvalidRequest("the signer refused this payment: there is no charge to settle")
     if wants_id:
-        _takes_an_id(found.payment_session_id, found.match_status)
+        _takes_an_id(found.payment_session_id, found.match_status, found.allocation_id)
 
 
-def _takes_an_id(has: str | None, match: str) -> None:
+def _takes_an_id(has: str | None, match: str, allocation_id: str | None) -> None:
+    if allocation_id is None:
+        # The charge would leave the unattributed usage of the allocation it was made to, and be in no
+        # allocation's books: an attempt with none is in nobody's reconciliation. Nothing says which
+        # allocation paid, so nothing can check that the charge is this payment's either.
+        raise InvalidRequest(
+            "this payment's attempt records no allocation, so no charge can be shown to be its own and it "
+            "would be counted in no allocation's books: it takes no payment session. Write it off"
+        )
     if has is not None:
         raise InvalidRequest(f"this payment has its payment session already: {has}")
     if match == "ambiguous":
@@ -181,7 +194,7 @@ async def give_id(
 ) -> PaymentAnswer:
     """Say which payment session at the provider a payment is. Its charges are the job's from then on."""
     attempt, row = await _held(conn, key)
-    _takes_an_id(row["payment_session_id"], row["match_status"])
+    _takes_an_id(row["payment_session_id"], row["match_status"], attempt["allocation_id"])
     await _check_charge(conn, payment_session_id, attempt["allocation_id"])
     # ``payment_state`` is left as it is. One that is ``unknown`` lost its answer, and its job's cost is
     # ``uncertain`` whatever is found later: with ``paid``, a job that succeeded would be billed for it
@@ -193,7 +206,7 @@ async def give_id(
     return await _answered(conn, key, "payment_session", payment_session_id, by, reason, at)
 
 
-async def _check_charge(conn: AsyncConnection, session: str, allocation_id: str | None) -> None:
+async def _check_charge(conn: AsyncConnection, session: str, allocation_id: str) -> None:
     usage, entry = t.usage_rows.c, t.payment_sessions.c
     taken = (await conn.execute(select(entry.job_id).where(entry.payment_session_id == session))).first()
     if taken is not None:
@@ -223,7 +236,7 @@ async def _check_charge(conn: AsyncConnection, session: str, allocation_id: str 
             "already: it would be counted twice. Write the payment off"
         )
     others = {row.allocation_id for row in found} - {allocation_id}
-    if allocation_id is not None and others:
+    if others:
         raise InvalidRequest(
             f"payment session {session} was charged to allocation {sorted(map(str, others))[0]}, and this "
             f"payment was made from {allocation_id}"

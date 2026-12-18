@@ -1612,8 +1612,10 @@ when it was a purged job's, when its charge was made to another allocation, and 
 charge of it already, because it would be counted twice. That holds while the deleted charge is away too: from
 0027 on the engine keeps the payment session of each usage row it deletes. Write such a payment off.
 
-A payment that was `ambiguous` before the engine recorded ids takes no id: nothing says whose a charge
-was, and its cost is `uncertain` for good.
+A payment whose attempt records no allocation takes no id either: nothing says which allocation paid, so the
+charge cannot be shown to be its own, and it would be in no allocation's books. A payment that was `ambiguous`
+before the engine recorded ids takes no id: nothing says whose a charge was, and its cost is `uncertain` for
+good.
 
 **An id says whose the charges are, and not that the signer answered.** A payment whose answer was lost stays
 `unknown` when it is given its id: its charges are in the job's cost and the books balance, and the cost stays

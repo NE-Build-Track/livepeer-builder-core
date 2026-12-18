@@ -173,8 +173,9 @@ def _with_session(
     once it has one, and its counts never go down: a report made earlier may be read later."""
     sessions = list(attempt.sessions)
     known = payment.seq < len(sessions)
-    if not known and not payment.manifest_id and payment.payment_session_id is None:
-        return attempt  # it names nothing to keep, and no later session needs its place kept
+    said = payment.manifest_id or payment.payment_session_id or payment.answered or payment.unanswered
+    if not known and not said:
+        return attempt  # it names nothing and counts nothing, and no later session needs its place kept
     # A session's place is its ``seq``, so one that was not kept still has its place once a later one is
     # recorded: without it the later one would move, and be recorded twice when it is reported again.
     sessions += [_PLACE] * (payment.seq - len(sessions))

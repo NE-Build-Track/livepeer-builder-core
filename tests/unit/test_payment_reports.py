@@ -490,3 +490,23 @@ async def test_a_scripted_refusal_before_a_signed_session_is_not_told_as_signed(
     job = (await engine.jobs.run(alice, REQUEST)).job
     assert recorded(job) == [[(None, "unpaid", 0, 0), ("ps-2", "paid", 1, 0)]]
     assert engine.health().payments_without_id == 0
+    # as it is stored too: the refusal's place was kept before its report named its manifest
+    stored = await engine.store.get_job(job.id)
+    assert stored is not None and recorded(stored) == recorded(job)
+    assert [session.manifest_id for session in stored.attempts[0].sessions] == ["refused", "m"]
+    assert stored.attempts[0].sessions == job.attempts[0].sessions
+
+
+async def test_a_lone_signing_that_names_nothing_is_kept_with_its_count(
+    make_engine: EngineFactory, alice: ActorContext, transport: Any
+) -> None:
+    """The signer answered, so there is a charge, and nothing says which. With no session kept the attempt
+    looked paid for with nothing to be uncertain about (#315 review)."""
+    transport.steps[:] = [scripted(PaymentReport(manifest_id="", answered=1, seq=0))]
+    engine = await make_engine()
+    await allot(engine, alice)
+    job = (await engine.jobs.run(alice, REQUEST)).job
+    assert recorded(job) == [[(None, "paid", 1, 0)]]
+    assert engine.health().payments_without_id == 1
+    stored = await engine.store.get_job(job.id)
+    assert stored is not None and stored.attempts[0].sessions == job.attempts[0].sessions

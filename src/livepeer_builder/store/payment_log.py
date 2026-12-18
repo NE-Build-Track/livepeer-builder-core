@@ -60,6 +60,8 @@ def _news(stored: Any, session: SignedSession) -> dict[str, Any]:
         news["payment_state"] = case((state == read, session.payment_state), else_=state)
     if stored["payment_session_id"] is None and session.payment_session_id is not None:
         news["payment_session_id"] = session.payment_session_id
+    if not stored["manifest_id"] and session.manifest_id:  # its place was kept before anything named it
+        news["manifest_id"] = session.manifest_id
     for name in _COUNTS:
         count = getattr(session, name)
         if count is not None and (stored[name] is None or stored[name] < count):

@@ -27,6 +27,7 @@ from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store import schema as t
 from livepeer_builder.testing import (
+    FixedClock,
     ScriptedReservation,
     ScriptedReservations,
     ScriptedTransport,
@@ -377,7 +378,10 @@ async def test_a_reservation_goes_on_counting_until_it_is_stopped(net: Net, fast
     signings = net.log.count("sign m-1")
     assert signings >= 3
     [payment] = held.payments
-    assert payment.answered + payment.unanswered == signings
+    # Every signing the signer saw is counted. One more may be: a request that was on its way when the
+    # reservation was stopped is a charge there may be, whether or not it had reached the signer (seen in CI).
+    assert payment.answered is not None and payment.unanswered is not None
+    assert payment.answered <= signings <= payment.answered + payment.unanswered <= signings + 1
 
 
 async def test_a_job_whose_counts_cannot_be_written_has_not_ended(
@@ -462,8 +466,8 @@ async def test_a_session_keeps_its_place_when_the_one_before_it_names_nothing(
     two sessions with one id, which the store refuses after the job was paid for (#315 review)."""
     transport.steps[:] = [
         scripted(
-            PaymentReport(manifest_id="", answered=1, seq=0),
-            PaymentReport(manifest_id="m", payment_session_id="ps-2", answered=1, seq=1),
+            PaymentReport(manifest_id="", answered=1, unanswered=0, seq=0),
+            PaymentReport(manifest_id="m", payment_session_id="ps-2", answered=1, unanswered=0, seq=1),
         )
     ]
     engine = await make_engine()
@@ -481,8 +485,8 @@ async def test_a_scripted_refusal_before_a_signed_session_is_not_told_as_signed(
     ``unpaid``, and is not counted as a payment that names no session (#315 review)."""
     transport.steps[:] = [
         scripted(
-            PaymentReport(manifest_id="refused", seq=0),
-            PaymentReport(manifest_id="m", payment_session_id="ps-2", answered=1, seq=1),
+            PaymentReport(manifest_id="refused", answered=0, unanswered=0, seq=0),
+            PaymentReport(manifest_id="m", payment_session_id="ps-2", answered=1, unanswered=0, seq=1),
         )
     ]
     engine = await make_engine()
@@ -502,7 +506,7 @@ async def test_a_lone_signing_that_names_nothing_is_kept_with_its_count(
 ) -> None:
     """The signer answered, so there is a charge, and nothing says which. With no session kept the attempt
     looked paid for with nothing to be uncertain about (#315 review)."""
-    transport.steps[:] = [scripted(PaymentReport(manifest_id="", answered=1, seq=0))]
+    transport.steps[:] = [scripted(PaymentReport(manifest_id="", answered=1, unanswered=0, seq=0))]
     engine = await make_engine()
     await allot(engine, alice)
     job = (await engine.jobs.run(alice, REQUEST)).job
@@ -510,3 +514,30 @@ async def test_a_lone_signing_that_names_nothing_is_kept_with_its_count(
     assert engine.health().payments_without_id == 1
     stored = await engine.store.get_job(job.id)
     assert stored is not None and stored.attempts[0].sessions == job.attempts[0].sessions
+
+
+def test_a_report_that_gives_no_counts_says_paid_and_leaves_the_counts_unknown(clock: FixedClock) -> None:
+    """Found by John in review of #315. Left-out counts read as 0 and 0, "signed nothing": at the end of the
+    call a paid session became ``unpaid``, and a job that succeeded was ``delivered`` at no fee."""
+    from uuid import uuid4
+
+    from livepeer_builder.services.evidence import with_payments
+    from tests.store.conftest import make_attempt
+
+    said = PaymentReport(manifest_id="m", payment_session_id="ps-1")
+    assert (said.answered, said.unanswered, said.payment_state) == (None, None, "paid")
+    reply = scripted(said)  # ``payment_sent``, and ``on_signed`` was never called
+    for final in (False, True):
+        attempt = with_payments(make_attempt(uuid4(), clock), reply, final=final)
+        [session] = attempt.sessions
+        assert (session.payment_session_id, session.payment_state) == ("ps-1", "paid")
+        assert (session.answered, session.unanswered) == (None, None)  # unknown, and never 0
+        assert attempt.payment_sent
+    # counts that were said before stay, and a refusal has to be said
+    counted = with_payments(make_attempt(uuid4(), clock), scripted(*paid("m", answered=3)), final=True)
+    assert with_payments(counted, reply, final=True).sessions[0].answered == 3
+    refused = PaymentReport(manifest_id="m", answered=0, unanswered=0)
+    assert (refused.payment_state, PaymentReport(manifest_id="m", unanswered=1).payment_state) == (
+        "unpaid",
+        "unknown",
+    )

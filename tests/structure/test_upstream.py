@@ -7,6 +7,7 @@ mean the signer and discovery are not the same node. Failure messages say which 
 from __future__ import annotations
 
 import base64
+import json
 import re
 import runpy
 from dataclasses import replace
@@ -245,7 +246,7 @@ def test_split_node_shas_fail_loudly(tmp_path: Path) -> None:
     compose = tmp_path / "deploy" / "dev-stack"
     compose.mkdir(parents=True)
     (tmp_path / "pyproject.toml").write_text(
-        'livepeer-gateway>=1.0.0\ndependencies = ["livepeer-gateway>=2.0.0"]\n'
+        '[project]\ndependencies = ["livepeer-gateway>=1.0.0", "livepeer-gateway>=2.0.0"]\n'
     )
     (compose / "compose.yaml").write_text(
         "https://github.com/livepeer/node.git#bbbbbbb\n"
@@ -656,7 +657,7 @@ def test_watched_branches_skip_a_ref_with_no_pin_files() -> None:
         {"name": "main"},
         {"name": "releases/empty"},
     ]
-    pyproject = "livepeer-gateway>=1.1.0"
+    pyproject = '[project]\ndependencies = ["livepeer-gateway>=1.1.0"]\n'
     compose = (
         "https://github.com/livepeer/node.git#bbbbbbb\n"
         "https://github.com/livepeer/node.git#bbbbbbb\n"
@@ -704,7 +705,13 @@ def _pin_files(pyproject: str, compose: str) -> dict[str, str]:
     }
 
 
-PYPROJECT = "livepeer-gateway>=1.1.0"
+def _pyproject(*requirements: str, after: str = "") -> str:
+    listed = ", ".join(json.dumps(each) for each in requirements)
+    return f"[project]\ndependencies = [{listed}]{after}\n"
+
+
+SDK_BY_VERSION = "livepeer-gateway>=1.1.0"
+PYPROJECT = _pyproject(SDK_BY_VERSION)
 COMPOSE = (
     "https://github.com/livepeer/node.git#bbbbbbb\n"
     "https://github.com/livepeer/node.git#bbbbbbb\n"
@@ -808,7 +815,7 @@ def test_one_run_reads_a_branch_that_pins_the_sdk_by_sha_and_one_that_pins_it_by
     github = FakeGitHub()
     repo = "owner/project"
     github.gets[f"/repos/{repo}/branches"] = [{"name": "main"}, {"name": "releases/m4"}]
-    _put_pins(github, repo, "main", _pin_files(SDK_BY_SHA, COMPOSE))
+    _put_pins(github, repo, "main", _pin_files(_pyproject(SDK_BY_SHA), COMPOSE))
     _put_pins(github, repo, "releases/m4", _pin_files(PYPROJECT, COMPOSE))
     _wire_known_pins(github)
     sdk = "livepeer/livepeer-python-gateway"
@@ -825,26 +832,58 @@ def test_one_run_reads_a_branch_that_pins_the_sdk_by_sha_and_one_that_pins_it_by
     assert not found["releases/m4"].has_update  # commits with no newer release are none, for a version
 
 
+def _sdk(pyproject: str) -> Any:
+    return CHECK["pins_from_texts"](_pin_files(pyproject, COMPOSE))[0]
+
+
 def test_an_sdk_pinned_both_ways_or_neither_is_an_error() -> None:
-    texts = _pin_files(f"{SDK_BY_SHA}\n{PYPROJECT}", COMPOSE)
     with pytest.raises(SystemExit, match="both by version and by git SHA"):
-        CHECK["pins_from_texts"](texts)
+        _sdk(_pyproject(SDK_BY_SHA, SDK_BY_VERSION))
     with pytest.raises(SystemExit, match="has no livepeer/livepeer-python-gateway version"):
-        CHECK["pins_from_texts"](_pin_files("livepeer-gateway", COMPOSE))
+        _sdk(_pyproject("livepeer-gateway"))
+    with pytest.raises(SystemExit, match="is not valid TOML"):
+        _sdk(f'"{SDK_BY_VERSION}",')
 
 
-def test_a_pin_in_a_comment_is_not_read_and_a_named_ref_is_no_sha() -> None:
+def test_a_pin_in_a_comment_is_not_read() -> None:
+    """Only what TOML says is a string is read. ``]#`` starts a comment too (#314 review)."""
     for commented in (
-        f'# was {SDK_BY_SHA}\n"{PYPROJECT}",',
-        f'"{PYPROJECT}",  # {SDK_BY_SHA}',
-        f'"{PYPROJECT}",# {SDK_BY_SHA}',
+        f"# was {SDK_BY_SHA}\n" + PYPROJECT,
+        _pyproject(SDK_BY_VERSION, after=f"  # was {SDK_BY_SHA}"),
+        _pyproject(SDK_BY_VERSION, after=f"# was {SDK_BY_SHA}"),
+        f'[project]\ndependencies = [\n  "{SDK_BY_VERSION}",# {SDK_BY_SHA}\n]\n',
     ):
-        sdk = CHECK["pins_from_texts"](_pin_files(commented, COMPOSE))[0]
+        sdk = _sdk(commented)
         assert sdk.sha == "1.1.0" and sdk.upstream.version_pin
-    for name in ("-fix", "+fix", "/fix"):
-        with pytest.raises(SystemExit, match="has no livepeer/livepeer-python-gateway"):
-            CHECK["pins_from_texts"](_pin_files(f'"{SDK_BY_SHA}{name}"', COMPOSE))
-    assert CHECK["pins_from_texts"](_pin_files(f'"{SDK_BY_SHA}",', COMPOSE))[0].sha == SDK_BY_SHA[-40:]
+    assert _sdk(_pyproject(SDK_BY_SHA)).sha == SDK_BY_SHA[-40:]
+
+
+def test_only_the_arrays_that_install_something_are_read() -> None:
+    """A string elsewhere in the file installs nothing, and an extra or a dependency group does (#314 review)."""
+    noted = PYPROJECT + f'[tool.migration]\nprevious = "{SDK_BY_SHA}"\n'
+    sdk = _sdk(noted)
+    assert sdk.sha == "1.1.0" and sdk.upstream.version_pin
+    for elsewhere in (
+        f'[project]\ndependencies = []\n[project.optional-dependencies]\nsdk = ["{SDK_BY_VERSION}"]\n',
+        f'[project]\ndependencies = []\n[dependency-groups]\ndev = ["{SDK_BY_VERSION}"]\n',
+    ):
+        assert _sdk(elsewhere).sha == "1.1.0"
+    with pytest.raises(SystemExit, match="has no livepeer/livepeer-python-gateway version"):
+        _sdk(f'[tool.note]\nwas = "{SDK_BY_VERSION}"\n')
+
+
+def test_a_named_ref_is_no_sha_and_its_start_is_not_probed() -> None:
+    """``2017a80'fix`` is a legal ref name, and inside a double-quoted TOML string the apostrophe ends
+    nothing. Reading ``2017a80`` from it would compare an unrelated commit (#314 review)."""
+    for name in ("-fix", "+fix", "/fix", "'fix", "#fix", " fix"):
+        with pytest.raises(SystemExit, match="has no livepeer/livepeer-python-gateway git SHA"):
+            _sdk(_pyproject(SDK_BY_SHA + name))
+    short = SDK_BY_SHA[:-33]  # seven characters of the SHA
+    with pytest.raises(SystemExit, match="is a named ref"):
+        _sdk(_pyproject(short + "'fix"))
+    assert _sdk(_pyproject(short)).sha == SDK_BY_SHA[-40:-33]
+    with pytest.raises(SystemExit, match="is a named ref"):
+        _sdk(_pyproject(SDK_BY_SHA.rpartition("@")[0] + "@main"))
 
 
 def test_restoring_a_deleted_branch_reopens_the_tracker() -> None:

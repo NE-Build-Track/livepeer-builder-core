@@ -20,7 +20,11 @@ def paid(*manifest_ids: str, answered: int = 1) -> tuple[PaymentReport, ...]:
     """What a transport reports of sessions the signer signed, ``answered`` times each."""
     return tuple(
         PaymentReport(
-            manifest_id=name, payment_session_id=payment_session_of(name), answered=answered, seq=seq
+            manifest_id=name,
+            payment_session_id=payment_session_of(name),
+            answered=answered,
+            unanswered=0,
+            seq=seq,
         )
         for seq, name in enumerate(manifest_ids)
     )

@@ -270,7 +270,8 @@ like a source checkout. Version table: `lpb_alembic_version`.
   had lost a row or a job to retention. This release keeps no such record, so a downgrade can only rebuild one
   from usage rows that are still cached, and one payment session for each manifest. With retention on, a job
   that later signs under a purged manifest could then be matched with an old charge. Go back by restoring the
-  backup taken before the upgrade when a retention setting is on.
+  backup taken before the upgrade when jobs or usage rows **have ever been purged** from this database, and
+  when that is not known. A retention setting that is off now does not undo an earlier purge.
 
 ## Retention
 

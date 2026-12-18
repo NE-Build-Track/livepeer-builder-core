@@ -196,27 +196,74 @@ async def test_a_charge_stored_while_its_job_s_cost_is_worked_out_is_not_missed(
     books: Books, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The charge is read before the payment has its id. While its page is being stored the job ends and its
-    cost is worked out, without the row: ``pending``, from evidence that looks current. Nothing would change
-    it afterwards, since the row is new to no later sync, so the store looks for its job again once the row
-    is committed (#316 review)."""
+    cost is worked out, without the row: ``pending``, from evidence that looks current. The row is new to no
+    later sync, so the stored charges are compared with the stored cost at every read (#316 review)."""
     from livepeer_builder.store import sql as sql_module
 
     books.ledger.charge("u1", "m", "s1", "1", books.clock.now())
     looked = sql_module.bump_evidence_on_new_rows
     jobs: list[UUID] = []
 
-    async def then_the_job_ends(conn: Any, rows: Any, told: Any = ()) -> set[str]:
-        found_then = await looked(conn, rows, told)  # the first look finds no job: the id is not there yet
+    async def then_the_job_ends(conn: Any, rows: Any) -> None:
+        await looked(conn, rows)  # it finds no job: the id is not there yet
         if not jobs:
             jobs.append(await books.job("s1"))  # the payment gets its id, and the job ends
             # another connection works its cost out now; this transaction's row is not committed yet
             found = await books.store.job_for_projection(jobs[0])
             assert found is not None
             await books.costs._refresh_projection(*found)
-        return found_then
 
     monkeypatch.setattr(sql_module, "bump_evidence_on_new_rows", then_the_job_ends)
     if books.store.engine.dialect.name == "sqlite":
         pytest.skip("SQLite has one writer at a time: the job cannot end while a page is being stored")
     await books.sync()
     assert (await status(books, jobs[0]), await books.fee(jobs[0])) == ("observed", 1)
+
+
+async def test_a_charge_whose_job_was_never_told_is_found_at_the_next_read(
+    books: Books, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However that came about: the process stopped right after it stored the charge, or its cost was stored
+    over by another's. Nothing has to have been written for the next read to find it, and that read may bring
+    no new row at all."""
+    from livepeer_builder.store import sql as sql_module
+
+    job = await books.job("s1")
+    await books.sync()
+    assert await status(books, job) == "pending"
+    books.ledger.charge("u1", "m", "s1", "1", books.clock.now())
+
+    async def told_nobody(*_: object) -> None:
+        return None
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(sql_module, "bump_evidence_on_new_rows", told_nobody)
+        stopped.setattr(sql_module, "reopen_missed", told_nobody)
+        await books.sync()
+    assert (await status(books, job), await books.fee(job)) == ("pending", 0)  # the charge is stored
+    await books.sync()
+    assert (await status(books, job), await books.fee(job)) == ("observed", 1)
+    version = await evidence_version(books, job)
+    await books.sync()  # and a cost that is final is not looked at again
+    assert await evidence_version(books, job) == version
+
+
+async def evidence_version(books: Books, job: UUID) -> int:
+    found = await books.store.job_for_projection(job)
+    assert found is not None
+    return found[1]
+
+
+async def test_two_sessions_of_one_attempt_under_one_manifest_keep_their_ids_and_counts(books: Books) -> None:
+    """Asked for in review of #315: the matching by manifest cleared both ids when a sync found applied usage
+    for a manifest that two sessions shared. Nothing derived is written over what the signer said any more."""
+    job = await books.job("s1", "s2")  # one attempt, one allocation, and both name the manifest ``m``
+    books.ledger.charge("u1", "m", "s1", "1", books.clock.now())
+    books.ledger.charge("u2", "m", "s2", "2", books.clock.now())
+    await books.sync()
+    await books.sync()
+    stored = await books.store.get_job(job)  # read again from the database
+    assert stored is not None
+    kept = [(s.payment_session_id, s.match, s.answered, s.unanswered) for s in stored.attempts[0].sessions]
+    assert kept == [("s1", "matched", 1, 0), ("s2", "matched", 1, 0)]
+    assert (await status(books, job), await books.fee(job)) == ("observed", 3)

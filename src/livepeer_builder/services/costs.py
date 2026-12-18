@@ -189,6 +189,17 @@ class CostService:
         async with self._reading:
             return await self._sync_noted(self._worker)
 
+    async def sync_if_none_since(self, decided_at: datetime) -> None:
+        """The schedule's read: one that was due at ``decided_at``. If another read began since then (an
+        admin's, while this one waited its turn), that one was the read that was due, and the provider is not
+        asked a second time. An admin's own request is always made (``sync_once``)."""
+        if self._worker is None:
+            raise ProviderUnavailable("no usage source is configured")
+        async with self._reading:
+            if self.read_began is not None and self.read_began >= decided_at:
+                return
+            await self._sync_noted(self._worker)
+
     async def _sync_noted(self, worker: CostSyncWorker) -> SyncReport:
         try:
             return await self._sync(worker)

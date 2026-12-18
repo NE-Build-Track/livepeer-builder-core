@@ -396,3 +396,28 @@ async def test_an_alert_another_process_settled_is_cleared_without_a_read(books:
     await live(books, 61)
     assert books.costs.pending_too_long == (0, None)
     assert asked.times == before  # and the provider was not asked
+
+
+async def test_an_admin_s_read_while_the_schedule_waits_its_turn_is_the_read_that_was_due(
+    books: Books, asked: Asked
+) -> None:
+    """Found in review of #317: the schedule decided that a read was due, an admin's sync took the lock first,
+    and the schedule then read the provider a second time straight after it."""
+    await live(books, 0)
+    await books.job("s1")
+    books.costs.schedule.job_ended()
+    books.clock.advance(5)
+    still_due = books.costs.schedule._still_due
+
+    async def an_admin_syncs_meanwhile(now: Any) -> bool:
+        due = await still_due(now)
+        await books.costs.sync_once()  # it ends before the schedule gets its turn
+        return due
+
+    books.costs.schedule._still_due = an_admin_syncs_meanwhile  # type: ignore[method-assign]
+    again = await books.costs.schedule.step()
+    assert asked.times == [0, 5]  # and not 5 twice
+    assert again == books.clock.now() + timedelta(seconds=60)  # the minute's count; the next read is at 300
+    books.clock.advance(1)
+    await books.costs.sync_once()  # an admin's own request is always made
+    assert asked.times == [0, 5, 6]

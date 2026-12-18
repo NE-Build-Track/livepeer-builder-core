@@ -45,7 +45,7 @@ class Costs(Protocol):
     @property
     def pending_too_long(self) -> tuple[int, float | None] | None: ...
 
-    async def sync_once(self) -> object: ...
+    async def sync_if_none_since(self, decided_at: datetime) -> None: ...
 
     async def work_out(self) -> int:
         """Store the cost of every job whose evidence is newer, from the charges that are stored."""
@@ -113,7 +113,7 @@ class CostSchedule:
         now = self._clock.now()  # read once: a clock that moves must not make a due read look early
         if await self._read_is_due(now) and await self._still_due(now):
             with contextlib.suppress(Exception):  # keep going: ``sync_once`` noted the failure
-                await self._costs.sync_once()
+                await self._costs.sync_if_none_since(now)
         open_since = await self._store.first_open_cost(_EVER)
         if open_since is None:
             if (self._costs.pending_too_long or (0, None))[0]:  # another process settled what was overdue

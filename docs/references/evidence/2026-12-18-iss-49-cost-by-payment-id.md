@@ -29,6 +29,16 @@ recovery runs](2026-12-16-iss-35-recovery.md) on the new code, with these jobs i
 | **The books** | `lpb costs verify` after each step, and reconciliation of both actors at the end | Exit 0 each time. At the end: 21 jobs, 50 usage rows, no difference, nothing set aside, nothing open, both allocations `balanced` with nothing unattributed | pass |
 | **The costs are rebuilt** (ISS-35 run 4) | The database was copied with the engine stopped, and `lpb costs verify` run on the copy | Exit 0: 21 jobs, 50 usage rows, no difference | pass |
 
+## The same again, on the last commit
+
+The review found three more things after this run, and their fixes changed how a cost is saved and when the
+schedule reads. So the checks were run a third time that day, on `f2a19bf6`, for $0.000002: a paid job
+(final 5.4 seconds after the reply), a 60-second session (`succeeded`, 20 signings, 20 charges, `delivered`
+6 seconds after it closed), Batteries away with a write-off and the charge after it (`corrected`), the
+engine killed in a paid session (`uncertain`, five charges, decided by the read exactly 5 minutes after the
+job ended), the books (`lpb costs verify` exit 0 with 25 jobs and 77 usage rows, nothing open, both
+allocations balanced) and the restore check (exit 0). Every one passed, as in the table above.
+
 ## What the run showed that the plan did not say
 
 - **A session is charged once for each signing, and the counts match exactly.** 20 signings in 60 seconds, 20 usage

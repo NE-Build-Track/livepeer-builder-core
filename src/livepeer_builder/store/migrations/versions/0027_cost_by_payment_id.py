@@ -121,6 +121,9 @@ def _refuse_after_a_purge() -> None:
     keeps no such record, so none can be rebuilt, and that release could then bill a job for a charge that
     is in the purged total already. So a database that anything was ever purged from is not downgraded: it
     is restored from the backup taken before the upgrade. Asked before anything is changed."""
+    config = op.get_context().config
+    if config is not None and config.attributes.get("despite_purge"):  # ``migrate.downgrade``
+        return
     conn = op.get_bind()
     held = [
         name

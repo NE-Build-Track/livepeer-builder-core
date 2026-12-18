@@ -272,7 +272,9 @@ like a source checkout. Version table: `lpb_alembic_version`.
   from is not downgraded:** the command stops before it changes anything, and says so. The release before
   refused to match a manifest that had lost a row or a job to retention, this release keeps no record that
   could tell it which, and without one it could bill a job for a charge that is in the purged total already.
-  Go back by restoring the backup taken before the upgrade.
+  Go back by restoring the backup taken before the upgrade. (`migrate.downgrade(engine, "0026",
+  despite_purge=True)` takes the step anyway. It is for a test that builds an older schema, and never for a
+  database the earlier release will work out costs on.)
 
 ## Retention
 

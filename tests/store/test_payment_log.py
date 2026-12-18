@@ -216,6 +216,8 @@ async def test_a_database_that_anything_was_purged_from_is_not_downgraded(
     async with engine.connect() as conn:  # and nothing of the downgrade was done
         tables = await conn.run_sync(lambda sync: set(inspect(sync).get_table_names()))
     assert "lpb_purged_sessions" in tables and "lpb_purged_keys" not in tables
+    await downgrade(engine, "0026", despite_purge=True)  # said outright, for a test that builds an old schema
+    assert await current_revision(engine) == "0026"
 
 
 async def test_the_downgrade_marks_a_final_cost_whose_payment_has_no_match(

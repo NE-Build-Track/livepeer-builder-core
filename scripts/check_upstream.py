@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -69,6 +70,9 @@ class Upstream:
     # A version pin (PyPI requirement) has no git SHA to compare against: the checker watches
     # the repo's latest release tag instead of a pinned commit.
     version_pin: bool = False
+    # How a watched branch that has not moved to the form above still pins the same dependency. One
+    # run reads every branch with one copy of this script, so it has to know both forms.
+    earlier: Upstream | None = None
 
 
 # The node this engine pays is livepeer/node (D2), not go-livepeer. Each pattern captures the SHA
@@ -82,6 +86,18 @@ UPSTREAMS: tuple[Upstream, ...] = (
         pin_pattern=r"livepeer-gateway>=(\d+\.\d+\.\d+(?:rc\d+)?)",
         why="Installed from PyPI (1.1.0 is the first release with the payment-session callback; T1 closed)",
         version_pin=True,
+        earlier=Upstream(  # main and releases/final
+            key="sdk",
+            repo="livepeer/livepeer-python-gateway",
+            title="Python gateway SDK",
+            pin_file="pyproject.toml",
+            pin_pattern=(
+                # everything after the ``@``, to the end of the requirement string: it is checked to be a SHA
+                r"^\s*livepeer-gateway\s*@\s*git\+https://github\.com/livepeer/livepeer-python-gateway\.git"
+                r"@(.+?)(?:\s+;.*)?$"  # an environment marker may follow, after a space
+            ),
+            why="Installed by git SHA (PyPI 1.0.0 lacks on_payment_session; tech debt T1)",
+        ),
     ),
     Upstream(
         key="node",
@@ -234,13 +250,61 @@ class GitHub:
             ) from None
 
 
+def _strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [found for each in value.values() for found in _strings(each)]
+    if isinstance(value, list):
+        return [found for each in value for found in _strings(each)]
+    return []
+
+
+def _requirements(document: Mapping[str, Any]) -> list[str]:
+    """The requirement strings that decide what is installed: the project's dependencies, its extras and its
+    dependency groups. A string anywhere else (a note of an earlier pin under ``[tool]``) installs nothing."""
+    project = document.get("project")
+    project = project if isinstance(project, dict) else {}
+    return _strings(
+        [project.get("dependencies"), project.get("optional-dependencies"), document.get("dependency-groups")]
+    )
+
+
 def _pin_in_text(
     upstream: Upstream,
     text: str,
     where: str,
 ) -> tuple[Pin | None, str | None]:
-    found = re.findall(upstream.pin_pattern, text)
+    """The pin of ``upstream`` in one file. A TOML file is parsed, and only its strings are read: what a
+    string holds cannot be told from the raw text (a ``#`` or a quote in it, a comment after a ``]``)."""
+    if where.endswith(".toml"):
+        try:
+            texts = _requirements(tomllib.loads(text))
+        except tomllib.TOMLDecodeError as exc:
+            return None, f"{where} is not valid TOML: {exc}"
+    else:
+        # a comment may name a pin that is not built
+        texts = [re.sub(r"(?m)(^|[ \t,])#.*$", "", text)]
+    return _pin_in_strings(upstream, texts, where)
+
+
+def _pin_in_strings(
+    upstream: Upstream,
+    texts: Sequence[str],
+    where: str,
+) -> tuple[Pin | None, str | None]:
+    found = [each for text in texts for each in re.findall(upstream.pin_pattern, text)]
+    earlier = upstream.earlier
+    if earlier is not None and any(re.search(earlier.pin_pattern, text) for text in texts):
+        if found:
+            return None, f"{where} pins {upstream.repo} both by version and by git SHA"
+        return _pin_in_strings(earlier, texts, where)
     kind = "version" if upstream.version_pin else "git SHA"
+    if where.endswith(".toml") and not upstream.version_pin:
+        # the whole revision of the requirement: a tag or a branch is no SHA, and its start is not one either
+        named = [rev for rev in found if not re.fullmatch(r"[0-9a-f]{7,40}", rev)]
+        if named:
+            return None, f"{where} has no {upstream.repo} {kind}: {sorted(set(named))} is a named ref"
     if not found:
         return None, f"{where} has no {upstream.repo} {kind}: {upstream.pin_pattern}"
     unique = set(found)

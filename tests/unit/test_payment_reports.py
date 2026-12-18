@@ -35,7 +35,7 @@ from livepeer_builder.testing import (
     payment_session_of,
     runner,
 )
-from tests.conftest import EngineFactory
+from tests.conftest import EngineFactory, allot
 from tests.unit.livepeer_net import Net, Reply, start
 from tests.unit.test_signing_intent import paid_engine, settled
 
@@ -448,3 +448,45 @@ async def test_one_error_scripted_for_several_calls_gives_each_its_own_session()
     assert [p.payment_session_id for p in told] == [payment_session_of("m", n) for n in range(1, 6)]
     assert refused.payments == paid("m") and all(error is not refused for error in raised)
     assert (raised[0].kind, raised[0].status_code, str(raised[0])) == ("refused", 503, "full")
+
+
+def scripted(*payments: PaymentReport) -> Any:
+    return ScriptedTransport.ok().model_copy(update={"payments": payments, "payment_sent": True})
+
+
+async def test_a_session_keeps_its_place_when_the_one_before_it_names_nothing(
+    make_engine: EngineFactory, alice: ActorContext, transport: Any
+) -> None:
+    """A transport of a builder's own may say so: one signing with no manifest and no id, and then a session.
+    The second was recorded in the first's place, and once more when the call ended and it was reported again:
+    two sessions with one id, which the store refuses after the job was paid for (#315 review)."""
+    transport.steps[:] = [
+        scripted(
+            PaymentReport(manifest_id="", answered=1, seq=0),
+            PaymentReport(manifest_id="m", payment_session_id="ps-2", answered=1, seq=1),
+        )
+    ]
+    engine = await make_engine()
+    await allot(engine, alice)
+    job = (await engine.jobs.run(alice, REQUEST)).job
+    assert recorded(job) == [[(None, "paid", 1, 0), ("ps-2", "paid", 1, 0)]]
+    assert [session.manifest_id for session in job.attempts[0].sessions] == ["", "m"]
+    assert engine.health().payments_without_id == 1  # the signing that named no session
+
+
+async def test_a_scripted_refusal_before_a_signed_session_is_not_told_as_signed(
+    make_engine: EngineFactory, alice: ActorContext, transport: Any
+) -> None:
+    """As a real transport: ``on_signed`` is for what the signer signed. The refused session is in the result,
+    ``unpaid``, and is not counted as a payment that names no session (#315 review)."""
+    transport.steps[:] = [
+        scripted(
+            PaymentReport(manifest_id="refused", seq=0),
+            PaymentReport(manifest_id="m", payment_session_id="ps-2", answered=1, seq=1),
+        )
+    ]
+    engine = await make_engine()
+    await allot(engine, alice)
+    job = (await engine.jobs.run(alice, REQUEST)).job
+    assert recorded(job) == [[(None, "unpaid", 0, 0), ("ps-2", "paid", 1, 0)]]
+    assert engine.health().payments_without_id == 0

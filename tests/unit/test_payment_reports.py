@@ -589,3 +589,69 @@ def test_a_refusal_is_not_taken_back_by_a_report_that_gives_no_counts(clock: Fix
     # and a report that counts says what it says
     counted = scripted(*paid("m"))
     assert with_payments(refused, counted, final=True).sessions[0].payment_state == "paid"
+
+
+async def test_a_paid_call_whose_report_names_nothing_is_not_delivered_at_no_cost(
+    make_engine: EngineFactory, alice: ActorContext, transport: Any
+) -> None:
+    """Found by John in review of #316. A transport of a builder's own pays, and reports a session with no
+    manifest, no id and no counts. The contract reads that as paid, and the recorder dropped it: a paid
+    attempt with no session, which a job that succeeded turned into a delivery at no cost."""
+    transport.steps[:] = [scripted(PaymentReport(manifest_id=""))]
+    engine = await make_engine()
+    await allot(engine, alice)
+    job = (await engine.jobs.run(alice, REQUEST)).job
+    assert job.state == "succeeded" and recorded(job) == [[(None, "paid", None, None)]]
+    stored = await engine.store.get_job(job.id)
+    assert stored is not None and stored.attempts[0].sessions == job.attempts[0].sessions
+    cost = await engine.costs.for_job(alice, job.id)
+    assert [each.cost_class for each in cost.attempts] == ["uncertain"]  # a charge that nothing can find
+    assert cost.billable.fee_eth == 0 and engine.health().payments_without_id == 1
+
+
+def test_a_report_that_names_nothing_on_a_call_that_did_not_pay_is_nothing(clock: FixedClock) -> None:
+    from uuid import uuid4
+
+    from livepeer_builder.services.evidence import with_payments
+    from tests.store.conftest import make_attempt
+
+    unpaid = scripted(PaymentReport(manifest_id="")).model_copy(update={"payment_sent": False})
+    for final in (False, True):
+        attempt = with_payments(make_attempt(uuid4(), clock), unpaid, final=final)
+        assert attempt.sessions == () and not attempt.payment_sent
+
+
+def test_a_renewal_that_ends_while_a_paid_call_is_closed_is_counted_once(clock: FixedClock) -> None:
+    """Found by John in review of #316. The error of a paid 503 is made while a renewal is on its way: one
+    answered, and one that may be a charge. Closed, the call reports two answered. Each counter's greatest
+    value gave two and one: a signing counted twice, and a cost that waited five minutes with both its
+    charges stored."""
+    from uuid import uuid4
+
+    from livepeer_builder.services.cost_classes import waits
+    from livepeer_builder.services.evidence import with_payments
+    from tests.store.conftest import make_attempt
+
+    def said(answered: int | None, unanswered: int | None) -> Any:
+        report = PaymentReport(
+            manifest_id="m", payment_session_id="ps-1", answered=answered, unanswered=unanswered
+        )
+        return scripted(report)
+
+    def counts_after(*reports: Any) -> tuple[int | None, int | None]:
+        attempt = make_attempt(uuid4(), clock)
+        for report in reports:
+            attempt = with_payments(attempt, report, final=True)
+        [session] = attempt.sessions
+        return session.answered, session.unanswered
+
+    assert counts_after(said(1, 1), said(2, 0)) == (2, 0)
+    assert counts_after(said(2, 0), said(1, 1)) == (2, 0)  # whichever is read first
+    assert counts_after(said(1, 0), said(1, 1)) == (1, 1)  # one more signing, with no answer
+    assert counts_after(said(1, 1), said(1, 1), said(3, 0)) == (3, 0)
+    assert counts_after(said(2, None), said(1, 1)) == (2, 1)  # a count that is not said: each as before
+    attempt = with_payments(
+        with_payments(make_attempt(uuid4(), clock), said(1, 1), final=True), said(2, 0), final=True
+    )
+    [session] = attempt.sessions
+    assert not waits(session, 2) and waits(session, 1)  # final as soon as both charges are in

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.evidence import ENDED, bump_evidence
+from livepeer_builder.store.evidence import bump_evidence, open_and_ended
 
 # How long after a job ended a charge that may never have been made is waited for.
 WAIT = timedelta(minutes=5)
@@ -65,9 +65,7 @@ async def settle_waited(conn: AsyncConnection, read_began: datetime) -> list[str
     charge is stored, and whose job ended long enough before, wait no longer for one that may never have been
     made. The decision is stored, and the job's evidence changes with it. Returns the jobs."""
     entry, job = t.payment_sessions.c, t.jobs.c
-    due = exists().where(
-        job.id == entry.job_id, job.cost_open, job.state.in_(ENDED), job.completed_at <= read_began - WAIT
-    )
+    due = exists().where(job.id == entry.job_id, open_and_ended(), job.completed_at <= read_began - WAIT)
     settle = (
         update(t.payment_sessions)
         .where(

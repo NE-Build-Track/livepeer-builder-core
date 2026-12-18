@@ -18,7 +18,14 @@ from decimal import Decimal
 import pytest
 
 from livepeer_builder import BuilderEngine, EngineSupply
-from livepeer_builder.contracts import Job, JobRequest, PaymentReport, Runner, RunnerReply, SessionRequest
+from livepeer_builder.contracts import (
+    Job,
+    JobRequest,
+    PaymentReport,
+    Runner,
+    RunnerReply,
+    SessionRequest,
+)
 from livepeer_builder.protocols import OnSigned
 from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import (
@@ -207,6 +214,8 @@ async def test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_is_never
         assert [s.payment_state for a in job.attempts for s in a.sessions] == list(point.payment)
         cost = await engine.costs.for_job(ALICE, job.id)
         assert cost.status == point.cost
+        if point.payment == ("unknown",):  # final at once: with no id, no charge can ever be told to be its
+            assert [a.cost_class for a in cost.attempts] == ["uncertain"] and cost.billable.fee_eth == 0
         if mode == "session":
             for listed in await engine.sessions.list_sessions(ALICE):
                 assert listed.state in ("closed", "failed")
@@ -224,6 +233,9 @@ async def test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_is_never
             assert (cost.status, cost.fees.fee_eth) == ("observed", Decimal("0.5") if told else 0)
             assert [a.cost_class for a in cost.attempts] == ["uncertain"]
             assert cost.billable.fee_eth == 0
+            # a charge that is no job's is not lost: it is kept as unattributed, for the books to count
+            left = await engine.store.unattributed_usage(allocation)
+            assert [each.fee_eth for each in left] == ([] if told else [Decimal("0.5")] * len(first.signed))
         await asyncio.sleep(0.05)  # several turns of the worker's loop
         assert (len(first.calls), second.calls) == (ran_before, [])
     await store.close()

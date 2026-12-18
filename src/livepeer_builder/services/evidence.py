@@ -162,20 +162,27 @@ def _merged(attempt: Attempt, payments: Sequence[PaymentReport], *, final: bool)
     return attempt
 
 
+_PLACE = SignedSession(manifest_id="", payment_state="unpaid")  # a session nothing was said of yet
+
+
 def _with_session(
     attempt: Attempt, payment: PaymentReport, state: PaymentState, *, final: bool = False
 ) -> Attempt:
     """The attempt with one payment session as reported. Its place is its ``seq``: two sessions of a call may
     share a manifest. A known one's state moves on unless it is ``paid``, which is final (D54), its id stays
     once it has one, and its counts never go down: a report made earlier may be read later."""
-    if not payment.manifest_id and payment.payment_session_id is None:
-        return attempt  # it names nothing to keep
     sessions = list(attempt.sessions)
     known = payment.seq < len(sessions)
+    if not known and not payment.manifest_id and payment.payment_session_id is None:
+        return attempt  # it names nothing to keep, and no later session needs its place kept
+    # A session's place is its ``seq``, so one that was not kept still has its place once a later one is
+    # recorded: without it the later one would move, and be recorded twice when it is reported again.
+    sessions += [_PLACE] * (payment.seq - len(sessions))
     session = sessions[payment.seq] if known else SignedSession(manifest_id=payment.manifest_id)
     session = session.model_copy(
         update={
             "payment_state": "paid" if known and session.payment_state == "paid" else state,
+            "manifest_id": session.manifest_id or payment.manifest_id,
             "payment_session_id": session.payment_session_id or payment.payment_session_id,
         }
     )

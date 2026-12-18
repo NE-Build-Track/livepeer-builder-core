@@ -28,7 +28,13 @@ from livepeer_builder.store import actors, cost_reads
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.charges import settle_waited
 from livepeer_builder.store.event_log import SqlEvents
-from livepeer_builder.store.evidence import bump_evidence_on_new_rows, costs_to_work_out, lock_books
+from livepeer_builder.store.evidence import (
+    bump_evidence_on_new_rows,
+    costs_to_work_out,
+    lock_books,
+    open_costs_ended_after,
+    reopen_missed,
+)
 from livepeer_builder.store.job_queue import SqlJobQueue
 from livepeer_builder.store.jobs import SqlJobs
 from livepeer_builder.store.keys import SqlKeys
@@ -140,7 +146,6 @@ class SqlStore(
         A row id seen before keeps its stored copy; delivered again with another fee, it is logged (D61).
         Two syncs may write one page at once (the loop and an admin's): each row is new to one of them."""
         new: list[UsageRow] = []
-        told: set[str] = set()
         synced_at = datetime.now(UTC)
         fees = (t.usage_rows.c.id, t.usage_rows.c.computed_fee_eth, t.usage_rows.c.computed_fee_usd)
         async with self.engine.begin() as conn:
@@ -157,24 +162,12 @@ class SqlStore(
                 values = _usage_values(row) | {"synced_at": synced_at}
                 if (await conn.execute(insert_once(conn, t.usage_rows).values(values))).rowcount:
                     new.append(row)  # not new when another sync stored it since this one looked
-            told = await bump_evidence_on_new_rows(conn, new)
+            await bump_evidence_on_new_rows(conn, new)
             cursor = {"resume_cursor": checkpoint.resume_cursor, "filters": checkpoint.filters}
             moved = await conn.execute(update(t.cost_cursor).where(t.cost_cursor.c.id == 1).values(cursor))
             if moved.rowcount == 0:  # the first sync; of two at once, one cursor is kept
                 await conn.execute(insert_once(conn, t.cost_cursor).values(id=1, **cursor))
-        if new:
-            await self._owners_told(new, told)
         return new
-
-    async def _owners_told(self, rows: Sequence[UsageRow], told: set[str]) -> None:
-        """Once the rows are committed, look for their jobs again. A charge can be stored before its payment
-        has its id (the signer stores its event before it answers), so the look inside the transaction can
-        find no job. If that job then ended and had its cost worked out while the rows were not committed
-        yet, its cost was ``pending`` from evidence that looked current, and nothing would change it: the rows
-        are not new to any later sync. An id that is committed after this look belongs to a job whose cost
-        is worked out later than now, with the rows there to be read (#316 review)."""
-        async with self.engine.begin() as conn:
-            await bump_evidence_on_new_rows(conn, rows, told)
 
     async def set_aside_usage(self, rows: Sequence[SetAsideUsage]) -> list[SetAsideUsage]:
         """Record rows cost sync left out, once per id (#114, C13). Returns the ones not recorded before;
@@ -209,20 +202,22 @@ class SqlStore(
             return len(await settle_waited(conn, read_began))
 
     async def first_open_cost(self, ended_after: datetime) -> datetime | None:
-        job = t.jobs.c
-        query = select(func.min(job.completed_at)).where(job.cost_open, job.completed_at > ended_after)
         async with self.engine.connect() as conn:
+            query = open_costs_ended_after(ended_after)
             first: datetime | None = (await conn.execute(query)).scalar_one()
         return first
 
     async def jobs_for_projection(self) -> list[UUID]:
+        """The costs to work out, the oldest first. A cost that stands without a charge that is stored is one
+        of them again (``reopen_missed``)."""
         query = (
             select(t.jobs.c.id)
             .outerjoin(t.cost_projections, t.cost_projections.c.job_id == t.jobs.c.id)
             .where(costs_to_work_out())
             .order_by(t.jobs.c.completed_at, t.jobs.c.id)
         )
-        async with self.engine.connect() as conn:
+        async with self.engine.begin() as conn:
+            await reopen_missed(conn)
             return [UUID(job_id) for job_id in (await conn.execute(query)).scalars()]
 
     async def job_for_projection(self, job_id: UUID) -> tuple[Job, int] | None:

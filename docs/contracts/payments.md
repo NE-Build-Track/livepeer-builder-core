@@ -22,17 +22,17 @@ network-accounting ledger. The engine projects cost per job and never keeps a se
    `LivePaymentSession.manifest_id` on the attempt as an `unknown` session (D54); if that write fails,
    nothing is signed, and a cancel during it stores the session `unpaid`, since the signer was never
    asked. `on_signed` makes it `paid` once the signer validates the manifest, and marks
-   the attempt paid before the paid request goes out. Batteries' `payment_session_id`, the `auth_id` of step 2, is in the
-   signer's answer, and is stored with it (D88). How often the signer signed under it is stored as each
-   attempt ends and with the job's end: `answered` signings, each of which is a charge, and `unanswered`
-   ones, each of which may be. Both are `null`, which is unknown and never 0, for a payment from before
-   migration 0027 and for a call the engine did not see the end of. An expired challenge (a signer
-   480) and a 400, 401, 402, 403 or 481 refusal make the session `unpaid`. If the signer charged an
-   unpaid manifest anyway, the debit is unattributed on the allocation and the customer is not
-   billed. A connection the signer refused, or a signer name that did not resolve, is `unpaid` too:
-   that request never reached the signer (D58, Q3). A lost reply, a timeout, a dropped connection, a
-   signer 5xx, a cancel during `get_payment`, or the engine dying then leaves the session `unknown`:
-   there is no id, so the cost is `uncertain`, and the job pays no other orchestrator.
+   the attempt paid before the paid request goes out. Batteries' `payment_session_id`, the `auth_id` of step
+   2, is in the signer's answer, and is stored with it (D88). How often the signer signed under it is stored
+   as each attempt ends and with the job's end: `answered` signings, each of which is a charge, and
+   `unanswered` ones, each of which may be. Both are `null`, which is unknown and never 0, for a payment
+   from before migration 0027 and for a call the engine did not see the end of. An expired challenge (a
+   signer 480) and a 400, 401, 402, 403 or 481 refusal make the session `unpaid`. If the signer charged an
+   unpaid manifest anyway, the debit is unattributed on the allocation and the customer is not billed. A
+   connection the signer refused, or a signer name that did not resolve, is `unpaid` too: that request never
+   reached the signer (D58, Q3). A lost reply, a timeout, a dropped connection, a signer 5xx, a cancel
+   during `get_payment`, or the engine dying then leaves the session `unknown`: there is no id, so the cost
+   is `uncertain`, and the job pays no other orchestrator.
 
 ## Who answers what
 
@@ -85,10 +85,10 @@ and has to: the signer writes the same body, "Service Unavailable Error", for ev
 outbox's counters; when that read fails it answers 503, and the stored event is charged all the same
 (`signer/outbox.go`, `enqueue`). Read as a refusal, that job would be sent again and paid twice.
 
-**What an operator does.** Batteries answers this way from its start until it has read its accounting topic, and
-whenever accounting falls behind. Let it catch up before the engine takes jobs. Jobs that ran into it stay
-`uncertain`, with a `pending` cost that no usage row will settle. `authorization_decisions_total` at Batteries
-names the reason, `kafka_lag_unavailable` or `kafka_lag_exceeded`.
+**What an operator does.** Batteries answers this way from its start until it has read its accounting topic,
+and whenever accounting falls behind. Let it catch up before the engine takes jobs. Jobs that ran into it
+stay `uncertain`, with a `pending` cost that no usage row will settle. `authorization_decisions_total` at
+Batteries names the reason, `kafka_lag_unavailable` or `kafka_lag_exceeded`.
 
 ## Allocation modes
 
@@ -175,9 +175,9 @@ the signer itself, with the allocation's key ([payment keys](#payment-keys)).
 
 **The tenant desk.** Onboarding, the tenant list, the grant read and the tenant's status use the grants
 credential (`LPB_BATTERIES_GRANTS_TOKEN`: `grants.read`, `grants.create`, `grants.fund`, `grants.status`,
-`allocations.read` and, for [the wallet report](#the-wallet-report), `escrow.read`). The token is optional. Without it the desk is off: `engine.payments.tenants` is
-`None` and those four routes are absent. A grant's top-up uses `LPB_BATTERIES_TOKEN` (`grants.fund`) and
-stays.
+`allocations.read` and, for [the wallet report](#the-wallet-report), `escrow.read`). The token is optional.
+Without it the desk is off: `engine.payments.tenants` is `None` and those four routes are absent. A grant's
+top-up uses `LPB_BATTERIES_TOKEN` (`grants.fund`) and stays.
 
 **The unallocated balance is a figure to read, never one the engine refuses by.** Batteries serves a
 grant's total and no unallocated balance. The engine reads the grant, then the grant's allocations, and
@@ -226,8 +226,9 @@ the payment provider"), from Batteries' own 404, and so are its grant read, top-
 
 `GET /v1/clearinghouse/usage` returns the tenant's payment records to its admin or auditor, the tenant
 being the credential's, and `GET /v1/clearinghouse/tenants/{tenant_id}/usage` returns them to a
-clearinghouse admin. Neither returns another tenant's (#166). It is what an enterprise's engine reads in place of Batteries' usage feed (the
-`UsageSource` port, #168), so it answers with that port's own page, `UsagePage`, and not a summary of it.
+clearinghouse admin. Neither returns another tenant's (#166). It is what an enterprise's engine reads in
+place of Batteries' usage feed (the `UsageSource` port, #168), so it answers with that port's own page,
+`UsagePage`, and not a summary of it.
 
 | Field | What it holds |
 | --- | --- |
@@ -282,8 +283,8 @@ Batteries. Cost sync attributes a fee by its `payment_session_id`
   fetch it. An enterprise's engine has the orchestrator on its own attempt record, which cost sync joins
   the row to.
 - **Records from before a tenant's id was its grant's id** are the grant's: the route reads the grant
-  whose id the path, or the credential, names. A free-named tenant (`default`) is no grant, so its page is empty, and its
-  allocations' records are read under the id of the grant they were allotted from
+  whose id the path, or the credential, names. A free-named tenant (`default`) is no grant, so its page is
+  empty, and its allocations' records are read under the id of the grant they were allotted from
   ([below](#records-from-before-a-tenants-id-was-its-grants-id)).
 - **Optional.** The route is present with a usage source that reads one tenant's records
   (`TenantUsageSource` in `protocols`, which `BatteriesUsageSource` has), and absent without one:
@@ -431,10 +432,10 @@ checks stop that:
   payment provider and the built-in secret store refuses to start when that store cannot write, which
   is when `LPB_SECRET_KEY` is not set, and the error names the setting. An engine in its
   `clearinghouse` role stores none and is not asked (#169); `lpb purge` and `lpb bootstrap-admin`,
-  which never allot, give the store a key for their run only (#106 review). The check runs on the parts the engine will run with, after `decorate`: a
-  decorator that turns the provider off, or installs a store of its own, is not refused, and one that
-  adds a provider is. Only the built-in store is asked at startup. A supplied store that cannot write
-  at boot, such as a sealed vault, still starts and is asked per request.
+  which never allot, give the store a key for their run only (#106 review). The check runs on the parts the
+  engine will run with, after `decorate`: a decorator that turns the provider off, or installs a store of
+  its own, is not refused, and one that adds a provider is. Only the built-in store is asked at startup. A
+  supplied store that cannot write at boot, such as a sealed vault, still starts and is asked per request.
 - **Per request.** Allotment and key rotation ask the secret store whether it can write in the step
   that mints the key, just before the provider is called. The check is the store's optional
   `writable()` (`WritableSecretStore`); a supplied store that leaves it out is not asked. A `False` is
@@ -513,17 +514,17 @@ checks stop that:
   No command moves an actor out of `revoked`; only a new allotment gives the actor an allocation
   again. A top-up of an actor that is not `exhausted` writes nothing, `updated_at` included, and answers
   with the actor as stored. When a revoke finishes while another command is at
-  the provider, the actor stays `revoked`: `set_status` and `rotate_payment_key` then answer 404 as for an actor
-  that has no allocation (the rotation's new key is on a revoked allocation, and its secret is
+  the provider, the actor stays `revoked`: `set_status` and `rotate_payment_key` then answer 404 as for an
+  actor that has no allocation (the rotation's new key is on a revoked allocation, and its secret is
   deleted), and a top-up, whose money was already sent, answers with the revoked actor. A revoke also
-  deletes the secret of a key a rotation stored meanwhile. A revoke that another revoke overtook
-  answers with the revoked actor as stored, as a repeat does. If the actor was allotted again
-  before it wrote, it writes nothing and answers with the allocation it revoked, `revoked`: the
-  answer to a revoke is never an active actor, and the new allocation is read with
-  the actor's allocation route (`GET /v1/clearinghouse/actors/{actor_id}/allocation`, or under
-  `/v1/clearinghouse/tenants/{tenant_id}` for a clearinghouse admin). Before, each of these commands saved the
-  whole row it had read: a pause during a rotation put back the old key, which the rotation had just
-  revoked, and any of them could put a revoked actor back to `active`.
+  deletes the secret of a key a rotation stored meanwhile. A revoke that another revoke overtook answers
+  with the revoked actor as stored, as a repeat does. If the actor was allotted again before it wrote, it
+  writes nothing and answers with the allocation it revoked, `revoked`: the answer to a revoke is never an
+  active actor, and the new allocation is read with the actor's allocation route (`GET
+  /v1/clearinghouse/actors/{actor_id}/allocation`, or under `/v1/clearinghouse/tenants/{tenant_id}` for a
+  clearinghouse admin). Before, each of these commands saved the whole row it had read: a pause during a
+  rotation put back the old key, which the rotation had just revoked, and any of them could put a revoked
+  actor back to `active`.
 
   **A top-up acts only on the allocation it began on** (Mike, 29 November 2026; #158). Its record
   notes the actor as the top-up read it when the record begins, before any provider call (`began_as`
@@ -697,22 +698,21 @@ checks stop that:
   command's reference stays held. The error is `SecretReferenceNotKept` (exported from
   `livepeer_builder`), and over REST it is HTTP 500 with a problem in the shape of the service's
   other errors ([engine.md](engine.md#problems)): code `secret_reference_not_kept`, and `detail` is the
-  error's own text, which says what was done and what to do next, and quotes no reference and no id; the service
-  logs it at ERROR (`payments.secret_reference_not_kept`). The error has a code of its own for that
-  body: an error the engine does not name is answered `internal`, with none of its words, and a caller
-  over REST would read none of what to do next (Mike, 1 December 2026; ISS-29). An error a supplied store raises itself
-  is still that bare 500. What follows depends on the provider, and the error says which. Batteries replays
-  the key to a repeat, so the same `operation_ref` finishes once the store returns text. A payment
-  clearinghouse handed the key over once, so there the key is lost and no repeat of that reference
-  finishes: the error names the way out of
-  [a key that never arrived](#the-key-an-enterprises-engine-is-handed), a revoke at the clearinghouse
-  and a new allotment, or another rotation, each under a new `operation_ref` once the store returns
-  text, and the repeat of the first reference is answered as that lost key is. After such a rotation
-  the actor cannot pay until the next one: the key the engine holds is ended at the clearinghouse. When
-  the store fails the delete too, its error is the command's answer and the copy stays in the store,
-  under a reference nothing names. A key
-  handed to an enterprise's engine goes into no store: the actor then holds a receipt in place of a
-  store handle, and `credential_custody` says which it is ([payment keys](#payment-keys)).
+  error's own text, which says what was done and what to do next, and quotes no reference and no id; the
+  service logs it at ERROR (`payments.secret_reference_not_kept`). The error has a code of its own for that
+  body: an error the engine does not name is answered `internal`, with none of its words, and a caller over
+  REST would read none of what to do next (Mike, 1 December 2026; ISS-29). An error a supplied store raises
+  itself is still that bare 500. What follows depends on the provider, and the error says which. Batteries
+  replays the key to a repeat, so the same `operation_ref` finishes once the store returns text. A payment
+  clearinghouse handed the key over once, so there the key is lost and no repeat of that reference finishes:
+  the error names the way out of [a key that never arrived](#the-key-an-enterprises-engine-is-handed), a
+  revoke at the clearinghouse and a new allotment, or another rotation, each under a new `operation_ref`
+  once the store returns text, and the repeat of the first reference is answered as that lost key is. After
+  such a rotation the actor cannot pay until the next one: the key the engine holds is ended at the
+  clearinghouse. When the store fails the delete too, its error is the command's answer and the copy stays
+  in the store, under a reference nothing names. A key handed to an enterprise's engine goes into no store:
+  the actor then holds a receipt in place of a store handle, and `credential_custody` says which it is
+  ([payment keys](#payment-keys)).
 - **A reference names one secret, for good (#158).** Every `put` of a `SecretStore` returns a
   reference that no earlier `put` returned: for the same name too, and whether or not the earlier
   secret was deleted since. The engine deletes a secret by its reference (the key a rotation
@@ -920,8 +920,8 @@ left unfinished; a replay of a finished command is not a resume.
   again after `LPB_OPERATION_STALE_S`. The one exception is `already_allotted`, below. A provider error
   an admin command answers with ("provider HTTP 409: ...") carries Batteries' own error text: the `error`
   of its JSON body, else the body as text, and at most 4096 characters of either, the limit a runner's
-  or a signer's error body has (`BODY_LIMIT`, #158). Whether a 400 on the usage feed refuses the cursor is read
-  from all of that text, before the cut: a refusal that names the cursor further on is still a
+  or a signer's error body has (`BODY_LIMIT`, #158). Whether a 400 on the usage feed refuses the cursor is
+  read from all of that text, before the cut: a refusal that names the cursor further on is still a
   `CursorMismatch`, which is what restarts cost sync from the beginning.
 - **A provider answer the engine cannot read (#114, C21).** One strict reader takes every Batteries
   answer that is not an error status. It must be a JSON object: a body that is not JSON, not UTF-8, or
@@ -940,48 +940,47 @@ left unfinished; a replay of a finished command is not a resume.
   408, an unknown outcome otherwise (#158). A malformed page
   never reads as an empty one, and one malformed item fails its page. A page whose `next_cursor` is the
   cursor it was asked with is the same `ProviderError` ("cursor did not advance"), from a grant list, a
-  resumed create's search, cost sync and [a tenant's usage page](#a-tenants-usage) alike: before, the engine asked for that page again without end,
-  and the grant list (`GET /v1/clearinghouse/tenants` since #165) and `POST /v1/costs/sync` never answered. A longer cycle (a cursor that
-  comes back after other pages: A, B, A) is that `ProviderError` too, from the first three of those readers (#158; a tenant's usage page reads one page for each request).
-  A cursor that does not advance is refused at once, the first
-  time its page is read. A longer cycle is found after at most a few turns of it and not always at its
-  first repeat, because the engine keeps one earlier cursor to compare with, not every cursor; pages
-  read twice meanwhile store no usage row twice. A grant, in a list or read alone,
-  must have a non-empty string `id` and a `currency` of `usd` or `eth`, and its `name`, `status`, total
-  and `metadata` must be strings where present: an object that is not that (`{}`, an error object, `metadata` as `null` or as a
-  JSON object) is the same `ProviderError`, never a grant with no tag, and nothing is turned into text
-  (`null` was read as the name `"None"`). `metadata` that is free text, or `""`, is a grant the engine did
-  not create, and so is `metadata` whose JSON is nested deeper than the decoder reads (#158): a resumed onboarding's
-  search of the grants reads past it. The same holds for every value a command's result is built from: the `id` a grant create
-  answers with, the `id`, `allocation_id` and `api_key` of a new key, and an allocation's `id` must each
-  be a non-empty string, an allocation's `currency` `usd` or `eth`, and its `status` a string where
-  present. Before, a
-  `null` there was recorded as the text `"None"` in a finished command (allotment answered 201 with
-  `allocation_id: "None"`), and an answer that lacked the key answered 500. Each of those values must
-  also be Unicode text: one with a lone surrogate is the same `ProviderError` (#158), so no such id is
-  put in the path of a later call, the read-back of a new grant included.
-  One id is read as the provider served it: that of a grant on a page a resumed onboarding searches
-  for its tag. A grant there whose id has a lone surrogate is read past like any other grant without
-  the tag (#158). Before, it failed its page on every resume: the tagged grant on that page was never
-  found, and the search never recorded a cursor past it. The id of the grant the search takes is
-  checked then, as a new grant's is, before a record or a path names it.
-  A grant's `name` and `status` are held to the same on every read that passes them on (#158): the
-  tenant list, the wallet report, a tenant's own grant and the read-back of a new one. One with a lone
-  surrogate is the same `ProviderError`; before, the name reached the JSON answer of the tenant list,
-  which could not hold it, a bare 500. One such grant, by its id, its name or its status, fails the
-  whole tenant list and the whole wallet report with that 502, and is not left out of them (Mike,
-  2 December 2026): a list with a grant missing would add up to less than the wallet holds and say
-  nothing of it. Only the page a resumed onboarding searches reads past such a grant. An
-  allocation's `status` is held to it too, since `GET /v1/allowance` and an actor's read pass it on,
-  and so are the `chain_id`, `contract_address` and `sender` of an escrow account on the wallet report.
-  A grant's or an allocation's `currency` is read as text before it names the amount the engine
-  reads (`total_usd`, `allocated_usd`): the error for an amount it cannot read names that key, and a
-  currency with a lone surrogate was in an error no JSON answer could hold. A currency that is not
-  `usd` or `eth` in any case, a missing or empty one included, is the same `ProviderError` (502) on
-  every read that reports a grant or an allocation: the tenant list, the wallet report, a tenant's own
-  grant, the grant list and `GET /v1/allowance`. The page a resumed onboarding searches reads past such
-  a grant, as it reads past an odd name (#201): it reads the tag alone. Before, each reader chose
-  its own currency for such a grant, so one served with `total_usd` and no currency was listed in ETH.
+  resumed create's search, cost sync and [a tenant's usage page](#a-tenants-usage) alike: before, the engine
+  asked for that page again without end, and the grant list (`GET /v1/clearinghouse/tenants` since #165) and
+  `POST /v1/costs/sync` never answered. A longer cycle (a cursor that comes back after other pages: A, B, A)
+  is that `ProviderError` too, from the first three of those readers (#158; a tenant's usage page reads one
+  page for each request). A cursor that does not advance is refused at once, the first time its page is
+  read. A longer cycle is found after at most a few turns of it and not always at its first repeat, because
+  the engine keeps one earlier cursor to compare with, not every cursor; pages read twice meanwhile store no
+  usage row twice. A grant, in a list or read alone, must have a non-empty string `id` and a `currency` of
+  `usd` or `eth`, and its `name`, `status`, total and `metadata` must be strings where present: an object
+  that is not that (`{}`, an error object, `metadata` as `null` or as a JSON object) is the same
+  `ProviderError`, never a grant with no tag, and nothing is turned into text (`null` was read as the name
+  `"None"`). `metadata` that is free text, or `""`, is a grant the engine did not create, and so is
+  `metadata` whose JSON is nested deeper than the decoder reads (#158): a resumed onboarding's search of the
+  grants reads past it. The same holds for every value a command's result is built from: the `id` a grant
+  create answers with, the `id`, `allocation_id` and `api_key` of a new key, and an allocation's `id` must
+  each be a non-empty string, an allocation's `currency` `usd` or `eth`, and its `status` a string where
+  present. Before, a `null` there was recorded as the text `"None"` in a finished command (allotment
+  answered 201 with `allocation_id: "None"`), and an answer that lacked the key answered 500. Each of those
+  values must also be Unicode text: one with a lone surrogate is the same `ProviderError` (#158), so no such
+  id is put in the path of a later call, the read-back of a new grant included. One id is read as the
+  provider served it: that of a grant on a page a resumed onboarding searches for its tag. A grant there
+  whose id has a lone surrogate is read past like any other grant without the tag (#158). Before, it failed
+  its page on every resume: the tagged grant on that page was never found, and the search never recorded a
+  cursor past it. The id of the grant the search takes is checked then, as a new grant's is, before a record
+  or a path names it. A grant's `name` and `status` are held to the same on every read that passes them on
+  (#158): the tenant list, the wallet report, a tenant's own grant and the read-back of a new one. One with
+  a lone surrogate is the same `ProviderError`; before, the name reached the JSON answer of the tenant list,
+  which could not hold it, a bare 500. One such grant, by its id, its name or its status, fails the whole
+  tenant list and the whole wallet report with that 502, and is not left out of them (Mike, 2 December
+  2026): a list with a grant missing would add up to less than the wallet holds and say nothing of it. Only
+  the page a resumed onboarding searches reads past such a grant. An allocation's `status` is held to it
+  too, since `GET /v1/allowance` and an actor's read pass it on, and so are the `chain_id`,
+  `contract_address` and `sender` of an escrow account on the wallet report. A grant's or an allocation's
+  `currency` is read as text before it names the amount the engine reads (`total_usd`, `allocated_usd`): the
+  error for an amount it cannot read names that key, and a currency with a lone surrogate was in an error no
+  JSON answer could hold. A currency that is not `usd` or `eth` in any case, a missing or empty one
+  included, is the same `ProviderError` (502) on every read that reports a grant or an allocation: the
+  tenant list, the wallet report, a tenant's own grant, the grant list and `GET /v1/allowance`. The page a
+  resumed onboarding searches reads past such a grant, as it reads past an odd name (#201): it reads the tag
+  alone. Before, each reader chose its own currency for such a grant, so one served with `total_usd` and no
+  currency was listed in ETH.
   **An id the engine keeps** has to fit its records as well: a new key's `allocation_id` and `id`, and
   the `id` of a tenant's grant, are each at most 200 characters, with no NUL. A key or a grant with any
   other id is the same `ProviderError` ("an allocation id the engine cannot store"), whoever answered it:
@@ -1001,28 +1000,26 @@ left unfinished; a replay of a finished command is not a resume.
   words. What follows when a payment clearinghouse answered it
   is under [the key an enterprise's engine is handed](#the-key-an-enterprises-engine-is-handed).
   **A grant's id is its tenant's id** (D83), and the routes that act on a tenant's grant (its read, its
-  top-up, its status and its usage) read that id as one path segment ([allotment](#allotment), #113, C10). So a grant the engine onboards a tenant
-  as, a new one or one a resume finds by its tag, must have an id those routes can name it by: no `/`, `\`,
-  `?`, `#`, `%` or control character, not `.` or `..`, not empty, and no white space around it, which
-  a route removes. A grant with any other id is the same `ProviderError`, with the same outcome: 502,
-  nothing noted, no tenant admin key issued, the reference held, the id not quoted (#158). A tenant
-  under such an id could be listed and never topped up, paused or read, and one with white space
-  around its id would be named as another grant. The rule is on the id the engine takes as a new
-  tenant's: a grant made elsewhere under such an id is still listed by `GET /v1/clearinghouse/tenants`,
-  as the provider names it, and no route names that tenant's grant. It is a grant id's rule alone. An
-  allocation's id and a key's id are in no route of the engine, and each goes into the provider's path
-  as one percent-encoded segment, whatever it holds. An
-  allocation's `allocated`,
-  `spent` and `available` amounts are each `null` in the `Allowance` where the answer states none
-  (`null`, `""`, `"[error]"`) or the engine reads none: unknown, never zero. One stated as `NaN` or
-  `Infinity` is the same `ProviderError` ("no usable `available_usd`"), as a grant's total is (#158):
-  502 from `GET /v1/allowance` and from reconciliation. So is an amount of more than 64 digits written
-  out, whatever form it is stated in, in an allocation or in a grant's total: `9E+999999` is nine
-  characters and a million digits, and two such amounts cannot be added, so the tenant list and the
-  wallet report, which add what a grant's allocations hold and have spent, failed with a 500.
-  Batteries writes no exponent. The error does not quote the
-  body. A usage item that is an object the engine cannot read as a usage row is not malformed in this
-  sense: it is set aside ([cost classification](#cost-classification)).
+  top-up, its status and its usage) read that id as one path segment ([allotment](#allotment), #113, C10).
+  So a grant the engine onboards a tenant as, a new one or one a resume finds by its tag, must have an id
+  those routes can name it by: no `/`, `\`, `?`, `#`, `%` or control character, not `.` or `..`, not empty,
+  and no white space around it, which a route removes. A grant with any other id is the same
+  `ProviderError`, with the same outcome: 502, nothing noted, no tenant admin key issued, the reference
+  held, the id not quoted (#158). A tenant under such an id could be listed and never topped up, paused or
+  read, and one with white space around its id would be named as another grant. The rule is on the id the
+  engine takes as a new tenant's: a grant made elsewhere under such an id is still listed by `GET
+  /v1/clearinghouse/tenants`, as the provider names it, and no route names that tenant's grant. It is a
+  grant id's rule alone. An allocation's id and a key's id are in no route of the engine, and each goes into
+  the provider's path as one percent-encoded segment, whatever it holds. An allocation's `allocated`,
+  `spent` and `available` amounts are each `null` in the `Allowance` where the answer states none (`null`,
+  `""`, `"[error]"`) or the engine reads none: unknown, never zero. One stated as `NaN` or `Infinity` is the
+  same `ProviderError` ("no usable `available_usd`"), as a grant's total is (#158): 502 from `GET
+  /v1/allowance` and from reconciliation. So is an amount of more than 64 digits written out, whatever form
+  it is stated in, in an allocation or in a grant's total: `9E+999999` is nine characters and a million
+  digits, and two such amounts cannot be added, so the tenant list and the wallet report, which add what a
+  grant's allocations hold and have spent, failed with a 500. Batteries writes no exponent. The error does
+  not quote the body. A usage item that is an object the engine cannot read as a usage row is not malformed
+  in this sense: it is set aside ([cost classification](#cost-classification)).
 - **Fencing.** A resume takes the record over with a compare-and-set that bumps its `fencing_token`.
   Every later write of the slower run (its context, its result, its abandonment) checks the token and
   is refused, so a run presumed dead that was only slow answers with the recorded result instead. A
@@ -1037,11 +1034,11 @@ left unfinished; a replay of a finished command is not a resume.
   ordinary command (two calls) fits in a run's half. Its limit is a process paused
   longer than the window, which only a provider idempotency key on grant creation would close.
 - **Rotating the payment key** records the old key's id and secret reference when it begins, with the
-  allocation, and every step reads them from there, never from the actor as it is now. A resume after the new key was stored
-  still revokes the old one, and a repeat never revokes the live key (B1). The new key's secret
-  reference is recorded before the actor points at it, so a resume reuses that copy. A rotation that
-  another rotation of the same actor overtook, or that is resumed on an allocation allotted since
-  it began, is refused and keeps its reference ([two rotations](#allotment)).
+  allocation, and every step reads them from there, never from the actor as it is now. A resume after the
+  new key was stored still revokes the old one, and a repeat never revokes the live key (B1). The new key's
+  secret reference is recorded before the actor points at it, so a resume reuses that copy. A rotation that
+  another rotation of the same actor overtook, or that is resumed on an allocation allotted since it began,
+  is refused and keeps its reference ([two rotations](#allotment)).
 - **Topping up an allocation** records the actor when it begins, and acts only on the allocation
   that actor held. A resume that finds the actor on another allocation, allotted since, makes no
   provider call and ends the command with the allocation it began on, `revoked`
@@ -1142,8 +1139,8 @@ left unfinished; a replay of a finished command is not a resume.
   never deleted here: it names the live key's secret. A store that keeps [its rule](#allotment)
   returns no reference twice, so the check only protects the row from a store that breaks it. When a
   delete fails the command is not refused yet: it answers with the store's error, the record stays
-  `started` and the reference is not freed, and a repeat deletes what is left and refuses. A second allotment after a
-  revoke is a new command: it needs a new reference.
+  `started` and the reference is not freed, and a repeat deletes what is left and refuses. A second
+  allotment after a revoke is a new command: it needs a new reference.
 - **Onboarding a tenant** is two steps on one record: create the grant, then issue the tenant's first
   admin key.
   - **Its scope.** The record is scoped to the caller and the reference, as every command's is, so it
@@ -1282,9 +1279,11 @@ What a rate means, and what it does not:
    `currency` / `unit`, or a `price` above `0` but below `1e-300`, or from `1e300`), a free rate (`0`),
    or a rate in any currency and unit but `wei` per `seconds` or `fixed`. The currency and the unit are
    checked when the runner asks for payment, not before: a runner that answers without a 402 is not
-   refused for them. Paid jobs try runners with a usable rate first ([engine.md](engine.md#behavior-the-contract-fixes)). A `price_usd` the reader cannot hold is absent on `price_info`. The wei
-   price is still what is paid when `payable_rate` accepts it. The node signer checks no price at all when it gets no ceiling, and refuses (400) one that is
-   not a positive `wei` price in the payment type's unit.
+   refused for them. Paid jobs try runners with a usable rate first
+   ([engine.md](engine.md#behavior-the-contract-fixes)). A `price_usd` the reader cannot hold is absent on
+   `price_info`. The wei price is still what is paid when `payable_rate` accepts it. The node signer checks
+   no price at all when it gets no ceiling, and refuses (400) one that is not a positive `wei` price in the
+   payment type's unit.
 6. **Tickets are probabilistic.** The reported cost is the expected value at signing. A single job's
    settled on-chain cost can differ; settlement is an operator-level figure.
 7. **`price_usd` is the advertiser's figure, not a conversion.** livepeer-node advertises the runner's
@@ -1324,7 +1323,8 @@ transport did not say. An id then still means that one signing was answered.
 | None, and the signer's first answer was lost or named no payment session | Final at once, and `uncertain`: if there is a charge, nothing says it is this job's. It stays `unattributed`, nobody is billed, and the totals balance. A payment that named no session is also counted in health (`payments_without_id`) |
 
 A charge that Batteries sets aside (quarantine) is not applied, now or later, and names no payment session.
-With fewer charges than `answered` left, the cost stays `pending` until an operator writes the missing one off.
+With fewer charges than `answered` left, the cost stays `pending` until an operator writes the missing one
+off.
 
 **Payments from before migration 0027** have no counts, and an id only where the matching of those releases
 had found one (`recorded` is `false`). They are held to none: a `matched` one is final with any charge, an
@@ -1356,8 +1356,8 @@ The engine asks Batteries for new charges when a job's cost needs one, and once 
 | `LPB_COST_SYNC_INTERVAL_S` after the last read (3600) | A charge later than that, and one that is no job's |
 | The engine starts, or an admin asks (`POST /v1/costs/sync`) | Everything new |
 
-A job has ended when its funding has stopped and its end is written: a stream when it is closed, a session when
-it has ended, an async job when its result is stored. Nothing is read for it before that.
+A job has ended when its funding has stopped and its end is written: a stream when it is closed, a session
+when it has ended, an async job when its result is stored. Nothing is read for it before that.
 
 - **A read is for all jobs.** It brings every new charge, so whatever caused it, it is the follow-up and the
   retry of every job that has reached one of its times. One runs at a time, and two that the engine starts by
@@ -1406,18 +1406,17 @@ Each value is judged as it was received, and that value is the one stored: apart
 The reasons are a closed set (`SetAsideReason` in `contracts`): a record with any other code is refused
 where it is built. The record is one row of `lpb_usage_set_aside`: the provider's row id, the reason, and
 `computed_fee_eth` and `computed_fee_usd` as the provider stated them, whatever the row's status. A fee
-the engine does not read (`unreadable_fee`, above), or whose digits are longer than the column, is recorded as `null`. A row with no id the
-table can keep is recorded under `sha256:` and a digest of its content, so such a row whose content
-differs on every read (a field the provider fills in as it serves the row) is recorded once per read.
-A row is recorded, counted and logged once, however often its page is read again; the first record of
-an id is kept. The record also keeps up to 2000 characters of the row as received, in `content`, written in
-its own transaction (ISS-35; for a row another `UsageSource` delivered as a `UsageRow` and the store
-cannot keep, the row as that source read it). A character no text column takes is kept as U+FFFD, and a
-record from before migration 0026 has no content. One WARNING `costs.usage_set_aside` says the same, after
-the record is written.
-`SyncReport.rows_set_aside` counts the rows a sync recorded, and `EngineHealth.cost_sync_set_aside`
-(`GET /readyz`) the rows left out in all, as of the last sync, including one that failed after it set
-rows aside.
+the engine does not read (`unreadable_fee`, above), or whose digits are longer than the column, is recorded
+as `null`. A row with no id the table can keep is recorded under `sha256:` and a digest of its content, so
+such a row whose content differs on every read (a field the provider fills in as it serves the row) is
+recorded once per read. A row is recorded, counted and logged once, however often its page is read again;
+the first record of an id is kept. The record also keeps up to 2000 characters of the row as received, in
+`content`, written in its own transaction (ISS-35; for a row another `UsageSource` delivered as a `UsageRow`
+and the store cannot keep, the row as that source read it). A character no text column takes is kept as
+U+FFFD, and a record from before migration 0026 has no content. One WARNING `costs.usage_set_aside` says the
+same, after the record is written. `SyncReport.rows_set_aside` counts the rows a sync recorded, and
+`EngineHealth.cost_sync_set_aside` (`GET /readyz`) the rows left out in all, as of the last sync, including
+one that failed after it set rows aside.
 
 ### Rows an earlier release stored
 
@@ -1486,8 +1485,9 @@ delivered, while its allocation was debited for both (D52). Both are final once 
 `observed` or `corrected`.
 
 **Reconciliation:** provider `spent` = `delivered` + `failed_after_payment` + `uncertain` +
-`pending` (fees matched to jobs still running) + `unattributed` + `purged`. `GET /v1/costs/reconciliation?tenant_id=...` returns each class and `balanced`; the tenant is required (#163 review). Each
-actor has its own allocation, so it balances exactly per user.
+`pending` (fees matched to jobs still running) + `unattributed` + `purged`. `GET
+/v1/costs/reconciliation?tenant_id=...` returns each class and `balanced`; the tenant is required (#163
+review). Each actor has its own allocation, so it balances exactly per user.
 
 **One allocation at a time (#115, C9).** The provider reports `spent` per allocation, and an actor
 revoked and allotted again has a new one. The engine side therefore counts only the attempts the
@@ -1537,19 +1537,20 @@ Settlement (winning-ticket redemption) is a separate operator-level figure and n
 ### Job cost status
 
 `none` (the job ended and no attempt recorded a session), `pending` (the job is still running, or a
-recorded session has a charge to come, or may have), `observed`, `corrected` (the total changed after it was first observed, for
-example by a charge that came after it was waited for).
+recorded session has a charge to come, or may have), `observed`, `corrected` (the total changed after it was
+first observed, for example by a charge that came after it was waited for).
 
 A cost that stays `pending` after its job ended waits for a charge that has not arrived. That
 is normal for a while; past `LPB_COST_PENDING_ALERT_S` (an hour by default) it is reported (ISS-28, D71
 Q4): health counts such jobs and the oldest's age (`costs_pending_too_long`, `oldest_pending_cost_s`,
-counted from the store every minute while a cost is open, with no request to the provider), and reconciliation lists the reconciled allocation's, the oldest first and at
-most 100 (`pending_too_long`, each `reporting` / `admin`, and `pending_too_long_count`): the jobs whose waiting
-payment session is on an attempt that allocation paid, read in the same snapshot as its classes (both
-`null` when a supplied store's snapshot cannot read them). Neither changes the job
-or its cost class: the usage may still come, and an operator looks at the usage feed when it does not.
-Pending here is what a cost read answers, so a job whose projection covers it and is not `pending` is not
-counted after usage retention (`LPB_RETENTION_USAGE_DAYS`) deleted its rows.
+counted from the store about once a minute while a cost is open, with no request to the provider; a read of
+usage that is under way is finished first), and reconciliation lists the reconciled allocation's, the oldest
+first and at most 100 (`pending_too_long`, each `reporting` / `admin`, and `pending_too_long_count`): the
+jobs whose waiting payment session is on an attempt that allocation paid, read in the same snapshot as its
+classes (both `null` when a supplied store's snapshot cannot read them). Neither changes the job or its cost
+class: the usage may still come, and an operator looks at the usage feed when it does not. Pending here is
+what a cost read answers, so a job whose projection covers it and is not `pending` is not counted after
+usage retention (`LPB_RETENTION_USAGE_DAYS`) deleted its rows.
 
 Only cost sync stores projections (`lpb_cost_projections`), and only for jobs that have ended: a
 running job may still pay, so a projection of it would go stale (#33). Every read (`for_job`,
@@ -1561,12 +1562,13 @@ meanwhile can never make it count a usage row twice or nowhere.
 Sync commits usage rows, then the payments that wait no longer, then projections, one transaction each. Within
 an engine one sync runs at a time. Each job has an evidence version: a new usage row of one of its payment
 sessions, a decision that a payment waits no longer, or a late report of a payment increments it in the same
-transaction, and opens the job's cost again. A projection records the version it was computed from, read before the job's evidence,
-and stands for the job only while that version is current; a save never replaces a projection computed
-from newer evidence. Two syncs that store a job's first projection at the same moment both end: one row
-is kept, from the newer evidence of the two (#158). Reads compute an out-of-date job live, and the next sync stores it again, even
-when a sync stopped (a crash, an error) before it reached that job, or a concurrent sync saved an older
-classification. A state between two of sync's commits therefore still counts every row once.
+transaction, and opens the job's cost again. A projection records the version it was computed from, read
+before the job's evidence, and stands for the job only while that version is current; a save never replaces
+a projection computed from newer evidence. Two syncs that store a job's first projection at the same moment
+both end: one row is kept, from the newer evidence of the two (#158). Reads compute an out-of-date job live,
+and the next sync stores it again, even when a sync stopped (a crash, an error) before it reached that job,
+or a concurrent sync saved an older classification. A state between two of sync's commits therefore still
+counts every row once.
 
 ### Settling what stays open
 
@@ -1702,12 +1704,13 @@ not reserve funds, so accounting lag can take a balance slightly negative. Guara
 stretch scope.
 
 The actor's allocation route answers the same amounts: `GET /v1/clearinghouse/actors/{actor_id}/allocation`
-for the tenant's admin or auditor, and `GET /v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation`
-for a clearinghouse admin (#168). Its answer is `AllocationRead`: every
-field of the allocation's record, where it was, and `allowance`, which is what `GET /v1/allowance`
-answers for that actor (`allocation_id`, `status`, `granted`, `spent`, `available`). Both routes make
-the one read of the provider through the same `AllowanceReader` member, so an amount means the same on
-both. `granted` is what was allotted, top-ups included, and a revoke lowers it by what it returns.
+for the tenant's admin or auditor, and `GET
+/v1/clearinghouse/tenants/{tenant_id}/actors/{actor_id}/allocation` for a clearinghouse admin (#168). Its
+answer is `AllocationRead`: every field of the allocation's record, where it was, and `allowance`, which is
+what `GET /v1/allowance` answers for that actor (`allocation_id`, `status`, `granted`, `spent`,
+`available`). Both routes make the one read of the provider through the same `AllowanceReader` member, so an
+amount means the same on both. `granted` is what was allotted, top-ups included, and a revoke lowers it by
+what it returns.
 
 | The allocation... | `allowance` |
 | --- | --- |
@@ -1820,7 +1823,8 @@ selects the remote adapters (#169), and three settings, set together, say which 
   ([who the engine is at the clearinghouse](#who-the-engine-is-at-the-clearinghouse)), is none of the
   three: a command makes it before its record is begun, so it spends none of that half.
 - **`LPB_DISCOVERY_URL` defaults to the clearinghouse's runner list** (D87), and the reader carries the
-  tenant admin key there and to no other address ([discovery.md](discovery.md#the-clearinghouses-runner-list)).
+  tenant admin key there and to no other address
+  ([discovery.md](discovery.md#the-clearinghouses-runner-list)).
 - A caller who supplies a part through `EngineSupply` keeps it: a supplied part is never replaced.
 
 ### Each port and its route

@@ -78,6 +78,13 @@ def upgrade() -> None:
         "INSERT INTO lpb_purged_sessions (id) SELECT DISTINCT payment_session_id FROM lpb_purged_keys "
         "WHERE payment_session_id IS NOT NULL"
     )
+    # An allocation that lost a job or a row to a purge keeps a mark of it, at zero when it has no purged fee:
+    # a key with no payment session leaves nothing else, and the downgrade has to know to refuse.
+    op.execute(
+        "INSERT INTO lpb_purged_fees (allocation_id, fee_eth, fee_usd, row_count) "
+        "SELECT DISTINCT allocation_id, '0', '0', 0 FROM lpb_purged_keys "
+        "WHERE allocation_id NOT IN (SELECT allocation_id FROM lpb_purged_fees)"
+    )
     op.drop_table("lpb_purged_keys")
     op.create_table(
         "lpb_payment_answers",

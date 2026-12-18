@@ -566,3 +566,26 @@ def test_a_refusal_takes_both_counts_and_half_of_them_keeps_the_payment_unknown(
         )
         [session] = with_payments(remembered, error, final=True).sessions
         assert (session.payment_state, session.answered, session.unanswered) == ("unknown", *kept)
+
+
+def test_a_refusal_is_not_taken_back_by_a_report_that_gives_no_counts(clock: FixedClock) -> None:
+    """Found by John in review of #315 (#320). The signer refused the session, and it was stored ``unpaid``.
+    A transport that does not count lists it at the end of the call, and a report with no counts reads as
+    ``paid``: the cost then waited for a charge that never comes."""
+    from uuid import uuid4
+
+    from livepeer_builder.services.evidence import _with_session, with_payments
+    from tests.store.conftest import make_attempt
+
+    listed = PaymentReport(manifest_id="m")
+    refused = _with_session(_with_session(make_attempt(uuid4(), clock), listed, "unknown"), listed, "unpaid")
+    for sent in (False, True):
+        reply = scripted(listed).model_copy(update={"payment_sent": sent})
+        [session] = with_payments(refused, reply, final=True).sessions
+        assert (session.payment_state, session.answered, session.unanswered) == ("unpaid", None, None)
+    # an intent whose answer never came is not a refusal: a call that lists it paid it, as before
+    waiting = _with_session(make_attempt(uuid4(), clock), listed, "unknown")
+    assert with_payments(waiting, scripted(listed), final=True).sessions[0].payment_state == "paid"
+    # and a report that counts says what it says
+    counted = scripted(*paid("m"))
+    assert with_payments(refused, counted, final=True).sessions[0].payment_state == "paid"

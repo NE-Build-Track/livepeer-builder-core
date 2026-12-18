@@ -67,21 +67,43 @@ async def bump_evidence(conn: AsyncConnection, job_ids: Iterable[str]) -> None:
         )
 
 
-async def bump_evidence_on_new_rows(
-    conn: AsyncConnection, rows: Sequence[UsageRow], told: Iterable[str] = ()
-) -> set[str]:
-    """A new applied row on a job's payment session adds to that job's fee. Returns the jobs that have such a
-    session. Those in ``told`` have been told of these rows before, and are not told again."""
-    owners: set[str] = set()
+async def bump_evidence_on_new_rows(conn: AsyncConnection, rows: Sequence[UsageRow]) -> None:
+    """A new applied row on a job's payment session adds to that job's fee."""
     sessions = sorted(
         {row.payment_session_id for row in rows if row.status == "applied" and row.payment_session_id}
     )
     for chunk in chunks(sessions):
         entry = t.payment_sessions.c
         found = await conn.execute(select(entry.job_id).where(entry.payment_session_id.in_(chunk)))
-        owners.update(found.scalars())
-    await bump_evidence(conn, owners - set(told))
-    return owners
+        await bump_evidence(conn, found.scalars())
+
+
+async def reopen_missed(conn: AsyncConnection) -> None:
+    """An open cost that stands from the job's current evidence, and counts fewer charges than are stored for
+    the job's payment sessions, is worked out again.
+
+    A charge can be stored before its payment has its id: the signer stores its event before it answers. The
+    sync that stores the charge then finds no job to tell. If that job ends and its cost is worked out before
+    the charge is committed, the cost is ``pending`` from evidence that looks current, and the charge is new
+    to no later sync. So the stored charges are compared with the stored cost at every read, before the costs
+    to work out are listed. Nothing has to have been written in between, so a process that stopped at any
+    point loses nothing (#316 review). Only open costs are looked at, and a cost that is final is not open."""
+    usage, entry = t.usage_rows.c, t.payment_sessions.c
+    stored = (
+        select(func.count())
+        .select_from(
+            t.usage_rows.join(t.payment_sessions, entry.payment_session_id == usage.payment_session_id)
+        )
+        .where(entry.job_id == t.jobs.c.id, usage.status == "applied")
+        .scalar_subquery()
+    )
+    missed = (
+        select(t.jobs.c.id)
+        .join(t.cost_projections, t.cost_projections.c.job_id == t.jobs.c.id)
+        .where(t.jobs.c.cost_open, t.jobs.c.state.in_(ENDED), projection_stands())
+        .where(t.cost_projections.c.row_count < stored)
+    )
+    await bump_evidence(conn, list((await conn.execute(missed)).scalars()))
 
 
 def costs_to_work_out() -> ColumnElement[bool]:

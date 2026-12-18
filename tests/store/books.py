@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -63,23 +64,48 @@ class Ledger(FakeUsageSource):
 class Books:
     """One engine's records over a ``Ledger``, and the questions the tests ask of them."""
 
+    alice = ActorContext(actor_id="alice", permissions=frozenset({"costs.read"}))
+
     def __init__(self, store: SqlStore, clock: FixedClock, ledger: Ledger) -> None:
         self.store, self.clock, self.ledger = store, clock, ledger
         self.costs = CostService(store, DefaultPolicy(), clock, CostSyncWorker(ledger, store), ledger)
 
     async def job(
-        self, *manifests: str, state: str = "succeeded", payment: str = "paid", allocation: str = ALLOCATION
+        self,
+        *sessions: str,
+        state: str = "succeeded",
+        payment: str = "paid",
+        allocation: str = ALLOCATION,
+        **fields: Any,
     ) -> UUID:
-        """A job that ended now, with one attempt that signed ``manifests``."""
+        """A job that ended now, with one attempt that paid these payment sessions, each signed once unless
+        ``fields`` say otherwise. Every one names the manifest ``m``: it tells nothing apart."""
         job = make_job(self.clock, state=state)
-        sessions = tuple(SignedSession(manifest_id=m, payment_state=payment) for m in manifests)  # type: ignore[arg-type]
+        named = fields.pop("named", ...)  # the id, when it is not the session's name
+        signed = {"paid": (1, 0), "unknown": (0, 1), "unpaid": (0, 0)}[payment]
+        told = {
+            "payment_state": payment, "match": "matched" if payment == "paid" else "unmatched",
+            "answered": signed[0], "unanswered": signed[1],
+        }  # fmt: skip
+        paid = tuple(
+            SignedSession(
+                manifest_id="m",
+                payment_session_id=(name if payment == "paid" else None) if named is ... else named,
+                **(told | fields),
+            )
+            for name in sessions
+        )
         attempt = make_attempt(job.id, self.clock, allocation_id=allocation).model_copy(
-            update={"sessions": sessions, "payment_sent": payment == "paid"}
+            update={"sessions": paid, "payment_sent": payment == "paid"}
         )
         await self.store.create_job(job, None)
         await self.store.start_attempt(attempt)
         await self.store.finish_attempt(attempt)
         return job.id
+
+    async def sync_rows(self) -> None:
+        """Store the ledger's rows, and work out nothing."""
+        await CostSyncWorker(self.ledger, self.store).sync_once()
 
     async def sync(self) -> None:
         await self.costs.sync_once()

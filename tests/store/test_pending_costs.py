@@ -1,8 +1,7 @@
 """ISS-28, D71 Q4: the ended jobs whose cost is still pending (``PendingCostReads``). SQLite and PostgreSQL.
 
-Pending is what cost classification says of an ended job: one of its manifests that may have charged
-(not ``unpaid``) waits for usage, ``unmatched`` or ``matched`` with no ``applied`` row yet. A running job
-is not counted (its cost is pending until it ends), nor one that ended after the cut-off. Like
+Pending is what cost classification says of an ended job: one of its payment sessions has a charge to come,
+or may have (``cost_classes.waits``). A running job is not counted (its cost is pending until it ends), nor one that ended after the cut-off. Like
 classification, a stored projection that still stands for the job is read in place of its rows.
 """
 
@@ -15,7 +14,7 @@ from sqlalchemy import update
 
 from livepeer_builder.contracts import CostStatus, Fees, JobCost, SyncCheckpoint, UsageRow
 from livepeer_builder.store import SqlStore, schema
-from livepeer_builder.testing import FixedClock
+from livepeer_builder.testing import FixedClock, payment_session_of
 from tests.store.conftest import make_attempt, make_job
 
 
@@ -37,7 +36,7 @@ async def ended(
     return job.id
 
 
-async def set_session(sql: SqlStore, job_id: UUID, **columns: str) -> None:
+async def set_session(sql: SqlStore, job_id: UUID, **columns: object) -> None:
     sessions = schema.payment_sessions
     async with sql.engine.begin() as conn:
         await conn.execute(update(sessions).where(sessions.c.job_id == str(job_id)).values(**columns))
@@ -51,29 +50,30 @@ def applied(row_id: str, session: str, manifest: str, clock: FixedClock) -> Usag
     )  # fmt: skip
 
 
-async def test_only_ended_jobs_whose_usage_has_not_arrived_are_pending(
-    sql: SqlStore, clock: FixedClock
-) -> None:
-    unmatched = await ended(sql, clock, "m-unmatched")
+async def test_only_ended_jobs_with_a_charge_to_come_are_pending(sql: SqlStore, clock: FixedClock) -> None:
+    waits = await ended(sql, clock, "m-waits")
     clock.advance(60)
     arrived = await ended(sql, clock, "m-arrived")
     await sql.apply_usage(
-        [applied("u-1", "s-arrived", "m-arrived", clock)], SyncCheckpoint(resume_cursor="c1")
+        [applied("u-1", payment_session_of("m-arrived"), "m-arrived", clock)],
+        SyncCheckpoint(resume_cursor="c1"),
     )
-    await sql.match_sessions(())
-    matched_waiting = await ended(sql, clock, "m-matched")
-    await set_session(sql, matched_waiting, match_status="matched", payment_session_id="s-none-yet")
+    may_come = await ended(sql, clock, "m-may-come")
+    await set_session(sql, may_come, unanswered=1)
     refused = await ended(sql, clock, "m-refused")
-    await set_session(sql, refused, payment_state="unpaid")
+    await set_session(sql, refused, payment_state="unpaid", payment_session_id=None)
     free = await ended(sql, clock, None)  # nothing signed: no cost at all
-    ambiguous = await ended(sql, clock, "m-ambiguous")
-    await set_session(sql, ambiguous, match_status="ambiguous")  # usage came; the join was not unique
+    lost = await ended(sql, clock, "m-lost")
+    await set_session(sql, lost, payment_state="unknown", payment_session_id=None)  # no charge can be told
+    written_off = await ended(sql, clock, "m-written-off")
+    await set_session(sql, written_off, settled="written_off")
     running = await ended(sql, clock, "m-running", state="running")
     clock.advance(60)
 
     count, listed = await sql.pending_costs_ended_before(clock.now())
-    assert count == 2 and [job_id for job_id, _ in listed] == [unmatched, matched_waiting]  # oldest first
-    assert {arrived, refused, free, ambiguous, running}.isdisjoint(job_id for job_id, _ in listed)
+    assert count == 2 and [job_id for job_id, _ in listed] == [waits, may_come]  # oldest first
+    others = {arrived, refused, free, lost, written_off, running}
+    assert others.isdisjoint(job_id for job_id, _ in listed)
     assert listed[0][1] < listed[1][1]  # when each ended
 
 
@@ -109,8 +109,6 @@ async def test_a_projection_that_stands_for_the_job_is_read_in_place_of_its_rows
     """Usage retention deletes a matched session's rows and keeps the job (#231 review): its projection,
     stored after it ended from its current evidence, still says what classification says."""
     observed, pending, stale = [await ended(sql, clock, f"m-{n}") for n in range(3)]
-    for job_id in (observed, pending, stale):
-        await set_session(sql, job_id, match_status="matched", payment_session_id=f"s-{job_id}")
     clock.advance(60)
     await project(sql, clock, observed, "observed")
     await project(sql, clock, pending, "pending")
@@ -118,7 +116,9 @@ async def test_a_projection_that_stands_for_the_job_is_read_in_place_of_its_rows
     jobs = schema.jobs
     async with sql.engine.begin() as conn:  # evidence changed since: the projection no longer stands
         await conn.execute(
-            update(jobs).where(jobs.c.id == str(stale)).values(evidence_version=jobs.c.evidence_version + 1)
+            update(jobs)
+            .where(jobs.c.id == str(stale))
+            .values(evidence_version=jobs.c.evidence_version + 1, cost_open=True)
         )
 
     count, listed = await sql.pending_costs_ended_before(clock.now())

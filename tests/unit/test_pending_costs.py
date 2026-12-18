@@ -17,7 +17,7 @@ from livepeer_builder import BuilderEngine, EngineSupply
 from livepeer_builder.contracts import ActorContext, JobRequest
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store import schema as t
-from livepeer_builder.testing import FixedClock, ScriptedStreamTransport
+from livepeer_builder.testing import FixedClock, ScriptedStreamTransport, payment_session_of
 from tests.conftest import EngineFactory, allot
 from tests.unit.test_usage_set_aside import batteries, item
 
@@ -62,7 +62,9 @@ async def test_usage_that_arrives_takes_a_job_off_the_count(
     await engine.costs.sync_once()
     assert engine.health().costs_pending_too_long == 1
     paid_by = (await engine.jobs.get(OPERATOR, done.id)).attempts[0].allocation_id
-    page.append(item("u-1", manifest_id="m-1", allocation_id=paid_by))  # the usage arrives
+    page.append(
+        item("u-1", manifest_id="m-1", payment_session_id=payment_session_of("m-1"), allocation_id=paid_by)
+    )  # the usage arrives
     await engine.costs.sync_once()
     assert engine.health().costs_pending_too_long == 0
     assert (await engine.costs.for_job(ALICE, done.id)).status == "observed"
@@ -81,7 +83,9 @@ async def test_usage_retention_does_not_put_an_observed_cost_back_on_the_count(
     transport.steps = [transport.ok(manifest_ids=("m-1",))]
     done = (await engine.jobs.run(ALICE, JobRequest(app="example/echo"))).job
     paid_by = (await engine.jobs.get(OPERATOR, done.id)).attempts[0].allocation_id
-    page.append(item("u-1", manifest_id="m-1", allocation_id=paid_by))
+    page.append(
+        item("u-1", manifest_id="m-1", payment_session_id=payment_session_of("m-1"), allocation_id=paid_by)
+    )
     await engine.costs.sync_once()
     page.clear()  # the feed has moved on
 
@@ -137,7 +141,9 @@ async def pending_with_one_session_matched(
     done = (await engine.jobs.run(ALICE, JobRequest(app="example/echo"))).job
     paid_by = (await engine.jobs.get(OPERATOR, done.id)).attempts[0].allocation_id
     assert paid_by is not None
-    page.append(item("u-1", manifest_id="m-1", payment_session_id="s-1", allocation_id=paid_by))
+    page.append(
+        item("u-1", manifest_id="m-1", payment_session_id=payment_session_of("m-1"), allocation_id=paid_by)
+    )
     await engine.costs.sync_once()
     return done.id, paid_by
 
@@ -160,13 +166,17 @@ async def test_a_pending_job_is_projected_again_when_its_evidence_changes(
     version, status = await evidence(store, job_id)
     assert status == "pending"
 
-    page.append(item("u-2", manifest_id="m-1", payment_session_id="s-1", allocation_id=paid_by))  # a new row
+    page.append(
+        item("u-2", manifest_id="m-1", payment_session_id=payment_session_of("m-1"), allocation_id=paid_by)
+    )  # a new row
     assert (await engine.costs.sync_once()).jobs_updated == 1
     moved, status = await evidence(store, job_id)
     assert moved > version and status == "pending"  # m-2 is still waiting
     assert (await engine.costs.for_job(ALICE, job_id)).fees.fee_eth == 1  # both of m-1's rows
 
-    page.append(item("u-3", manifest_id="m-2", payment_session_id="s-2", allocation_id=paid_by))  # a match
+    page.append(
+        item("u-3", manifest_id="m-2", payment_session_id=payment_session_of("m-2"), allocation_id=paid_by)
+    )  # a match
     assert (await engine.costs.sync_once()).jobs_updated == 1
     matched, status = await evidence(store, job_id)
     assert matched > moved and status == "observed"

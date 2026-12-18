@@ -18,7 +18,14 @@ from decimal import Decimal
 import pytest
 
 from livepeer_builder import BuilderEngine, EngineSupply
-from livepeer_builder.contracts import Job, JobRequest, PaymentReport, Runner, RunnerReply, SessionRequest
+from livepeer_builder.contracts import (
+    Job,
+    JobRequest,
+    PaymentReport,
+    Runner,
+    RunnerReply,
+    SessionRequest,
+)
 from livepeer_builder.protocols import OnSigned
 from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import (
@@ -132,7 +139,9 @@ POINTS = {
     # an attempt is under way as far as the records say, so it may have run; the signer was not asked
     "attempt-written": Point(("start_attempt",), written=True, payment=(), cost="none"),
     # D54: the signer may or may not have charged
-    "intent-written": Point(("record_payment_evidence",), written=True, payment=("unknown",)),
+    "intent-written": Point(
+        ("record_payment_evidence",), written=True, payment=("unknown",), cost="observed"
+    ),
     "signed": Point(("record_payment_evidence",), 1, written=True),
     "answered-not-recorded": Point(("finish_attempt",)),
     # the answer may never have reached its caller (D71, G3)
@@ -179,7 +188,7 @@ async def the_job(engine: BuilderEngine) -> Job:
 
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("name", POINTS)
-async def test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_waits(
+async def test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_is_never_lost(
     database_url: str, clock: FixedClock, mode: str, name: str
 ) -> None:
     point = POINTS[name]
@@ -205,19 +214,35 @@ async def test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_waits(
         assert [s.payment_state for a in job.attempts for s in a.sessions] == list(point.payment)
         cost = await engine.costs.for_job(ALICE, job.id)
         assert cost.status == point.cost
+        if point.payment == ("unknown",):  # final at once: with no id, no charge can ever be told to be its
+            assert [a.cost_class for a in cost.attempts] == ["uncertain"] and cost.billable.fee_eth == 0
         if mode == "session":
             for listed in await engine.sessions.list_sessions(ALICE):
                 assert listed.state in ("closed", "failed")
 
         # The signer's charge arrives. The job keeps its end, and the fee is its own.
         allocation = (await engine.store.list_actors("default"))[0].allocation_id
-        usage.rows = [row("u", "s", "0.5", manifest=m, allocation=allocation) for m in first.signed]
+        # Also when the engine died as it stored the intent, before the signer was asked in this test: the
+        # signer may have been asked all the same, and its charge is under the manifest that was stored.
+        lost = [s.manifest_id for a in job.attempts for s in a.sessions if s.payment_state == "unknown"]
+        charged = first.signed or lost
+        usage.rows = [row("u", "s", "0.5", manifest=m, allocation=allocation) for m in charged]
+        await engine.costs.sync_once()
+        clock.advance(300)  # the counts of a call that was cut off are unknown: another charge may come
         await engine.costs.sync_once()
         cost = await engine.costs.for_job(ALICE, job.id)
-        if first.signed:
-            assert (cost.status, cost.fees.fee_eth) == ("observed", Decimal("0.5"))
+        if charged:
+            # with no id stored, nothing says whose the charge is
+            told = any(s.payment_session_id for a in job.attempts for s in a.sessions)
+            assert (cost.status, cost.fees.fee_eth) == ("observed", Decimal("0.5") if told else 0)
             assert [a.cost_class for a in cost.attempts] == ["uncertain"]
             assert cost.billable.fee_eth == 0
+            # a charge that is no job's is not lost: it is kept as unattributed, for the books to count
+            left = await engine.store.unattributed_usage(allocation)
+            assert [each.computed_fee_eth for each in left] == (
+                [] if told else [Decimal("0.5")] * len(charged)
+            )
+            assert not (point.payment == ("unknown",) and told)  # that case is the one with no id
         await asyncio.sleep(0.05)  # several turns of the worker's loop
         assert (len(first.calls), second.calls) == (ran_before, [])
     await store.close()

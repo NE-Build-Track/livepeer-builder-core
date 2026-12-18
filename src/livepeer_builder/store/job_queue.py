@@ -109,8 +109,8 @@ async def end_running(
     attempts: Sequence[Attempt] = (),
 ) -> bool:
     """``running`` to an ended state, and the stored request deleted. ``False`` when it was not running,
-    or not under ``claim`` when one is named. With it go what its ``attempts`` paid and the mark that its
-    cost is open (``store/payment_log.py``): if they cannot be written, the job has not ended. The caller
+    or not under ``claim`` when one is named. With it goes what its ``attempts`` paid
+    (``store/payment_log.py``): if they cannot be written, the job has not ended. The caller
     writes the job's event, after its own last write."""
     await lock_attempts(conn, job_id)
     which = t.jobs.c.id == str(job_id)
@@ -118,7 +118,7 @@ async def end_running(
         which = and_(which, t.jobs.c.claims == claim)
     if not await _end(conn, which, RUNNING, state, failure, result, completed_at):
         return False
-    await close_payments(conn, job_id, attempts)
+    await close_payments(conn, attempts)
     return True
 
 
@@ -139,6 +139,7 @@ async def _end(
         "failure": failure.model_dump(mode="json") if failure else None,
         "result": result.model_dump(mode="json") if result else None,
         "completed_at": completed_at,
+        "cost_open": True,  # until its final cost is stored: "none" too, for a job that paid nobody (ISS-49)
     }
     move = update(t.jobs).where(which, t.jobs.c.state == from_state).values(values)
     moved = sorted((await conn.execute(move.returning(t.jobs.c.created_at, t.jobs.c.id))).all())

@@ -44,6 +44,7 @@ from livepeer_builder.testing import (
     ScriptedStreamTransport,
     ScriptedTransport,
     paid,
+    payment_session_of,
     runner,
 )
 from tests.conftest import EngineFactory, allot, settings
@@ -146,7 +147,7 @@ class Stack:
         number = len(self.usage.rows) + 1
         return UsageRow(
             id=f"row-{number}", event_id=f"event-{number}", status="applied", manifest_id=manifest,
-            allocation_id=self.allocation, payment_session_id=session or f"session-{manifest}",
+            allocation_id=self.allocation, payment_session_id=session or payment_session_of(manifest),
             request_id=None, pipeline="fixed", computed_fee_eth=Decimal("0.000000000012"),
             computed_fee_usd=usd, currency="usd", created_at=self.clock.now(),
         )  # fmt: skip
@@ -225,7 +226,9 @@ async def test_an_observed_job_s_outcome_7_lists_exactly_its_session_s_rows(stac
     assert code == 0
     charge = record["outcomes"]["7_usage_and_charge"]
     assert [row["id"] for row in charge["usage_rows"]] == ["row-1", "row-2"]
-    assert {row["payment_session_id"] for row in charge["usage_rows"]} == {"session-manifest-aa11"}
+    assert {row["payment_session_id"] for row in charge["usage_rows"]} == {
+        payment_session_of("manifest-aa11")
+    }
     [cost] = charge["jobs"]
     assert (cost["job"], cost["status"]) == (job, "observed")
     assert cost["attempts"] == [
@@ -276,7 +279,7 @@ async def test_the_record_has_all_seven_outcomes(stack: Stack) -> None:
     [attempt] = pay["attempts"]
     assert attempt["allocation_id"] == stack.allocation and attempt["payment_sent"] is True
     assert attempt["sessions"] == [
-        {"manifest": "<manifest-1>", "payment_session_id": "session-manifest-aa11",
+        {"manifest": "<manifest-1>", "payment_session_id": payment_session_of("manifest-aa11"),
          "payment_state": "paid", "match": "matched"}
     ]  # fmt: skip
     assert record["limitations"] == []
@@ -395,7 +398,7 @@ async def test_a_pending_cost_fails_and_says_which_session_waits(
     assert (code, record) == (1, None)
     out = capsys.readouterr().out
     assert f"job {job}: its cost is still pending" in out
-    assert "attempt 1, <manifest-1> (unmatched, paid)" in out
+    assert "attempt 1, <manifest-1> (matched, paid)" in out
     assert "POST /v1/costs/sync" in out
     assert "manifest-aa11" not in out
 

@@ -111,17 +111,20 @@ async def test_a_signer_that_gives_no_answer_keeps_the_manifest_and_an_uncertain
     attempt = stored.attempts[0]
     assert attempt.outcome == "payment_unknown"
     assert states(attempt) == [("m-1", "unknown")] and not attempt.payment_sent
-    assert (await engine.costs.for_job(alice, job.id)).status == "pending"  # until usage says
+    cost = await engine.costs.for_job(alice, job.id)  # at once: with no id there is nothing to wait for
+    assert (cost.status, [a.cost_class for a in cost.attempts]) == ("observed", ["uncertain"])
 
     usage.rows = [row("u1", "s1", "0.002", usd="0.2", allocation=allocation, manifest="m-1")]
     await engine.costs.sync_once()
-    cost = await engine.costs.for_job(alice, job.id)
-    assert cost.status == "observed" and cost.fees.fee_eth == Decimal("0.002")
-    assert cost.attempts[0].cost_class == "uncertain" and cost.billable.fee_eth == 0
-    confirmed = await engine.jobs.get(alice, job.id)
-    assert states(confirmed.attempts[0]) == [("m-1", "paid")]  # unique usage confirms the payment
-    # usage confirms the payment, not that the work succeeded
-    assert (confirmed.state, confirmed.category, confirmed.recovery) == ("uncertain", "payment", "check")
+    cost = await engine.costs.for_job(
+        alice, job.id
+    )  # the charge there was is nobody's, and nobody's bill (D88)
+    assert (cost.fees.fee_eth, cost.billable.fee_eth) == (0, 0)
+    unattributed = await engine.store.unattributed_usage(allocation)
+    assert [item.computed_fee_eth for item in unattributed] == [Decimal("0.002")]
+    kept = await engine.jobs.get(alice, job.id)
+    assert states(kept.attempts[0]) == [("m-1", "unknown")]
+    assert (kept.state, kept.category, kept.recovery) == ("uncertain", "payment", "check")
 
 
 async def test_a_refused_manifest_is_stored_unpaid_and_never_billed(

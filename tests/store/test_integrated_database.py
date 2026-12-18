@@ -53,7 +53,7 @@ async def test_the_database_has_every_kind_of_record(database_url: str, world: W
 
     assert values("lpb_jobs", "state") == {"queued", "running", "succeeded", "failed", "uncertain"}
     assert values("lpb_jobs", "mode") == {"immediate", "async", "session"}
-    assert values("lpb_payment_sessions", "match_status") == {"matched", "unmatched", "ambiguous"}
+    assert values("lpb_payment_sessions", "match_status") == {"matched", "unmatched"}
     assert values("lpb_payment_sessions", "payment_state") >= {"paid", "unknown"}
     assert values("lpb_cost_projections", "status") == {"none", "pending", "observed", "corrected"}
     assert {row["revoked_at"] is None for row in rows["lpb_access_keys"]} == {True, False}
@@ -72,15 +72,21 @@ async def test_every_record_survives_the_upgrade_from_each_older_revision(
 ) -> None:
     """The database is stepped back to each revision in turn, which leaves what that release could hold, and
     upgraded from there. Every column the two have in common still says what it said, but for the sync cursor,
-    which 0025 clears."""
+    which 0025 clears, and the evidence of a job whose cost 0027 has worked out again."""
     store = await filled(database_url, world)
     for revision in revisions():
-        await downgrade(store.engine, revision)
+        # the filled database has purge records, and 0027 refuses to step such a one back: here nothing
+        # works costs out at the older revision, which is only what the upgrade starts from
+        await downgrade(store.engine, revision, despite_purge=True)
         before = await everything(store.engine)
         await upgrade(store.engine)
         after = await everything(store.engine)
         for table, rows in before.items():
             if not rows:
+                continue
+            if table == "lpb_purged_keys":  # 0027 keeps the payment sessions, by their ids
+                sessions = {row["payment_session_id"] for row in rows} - {None}
+                assert {row["id"] for row in after["lpb_purged_sessions"]} == sessions
                 continue
             now = after[table]
             if (
@@ -92,7 +98,9 @@ async def test_every_record_survives_the_upgrade_from_each_older_revision(
             shared = [
                 (old, RENAMED.get(old, old))
                 for old in rows[0]
-                if RENAMED.get(old, old) in now[0] and not (revision < "0014" and (table, old) in REWORDED)
+                if RENAMED.get(old, old) in now[0]
+                and not (revision < "0014" and (table, old) in REWORDED)
+                and old != "evidence_version"
             ]
             was = sorted(repr([row[old] for old, _ in shared]) for row in rows)
             assert was == sorted(repr([row[new] for _, new in shared]) for row in now), (revision, table)
@@ -118,7 +126,7 @@ async def restored(tmp_path: Path, world: World) -> AsyncIterator[tuple[SqlStore
     async def page(cursor: str | None, limit: int = 1000) -> UsagePage:
         nonlocal pages
         pages += 1
-        if pages == 2:  # the sync has stored its first page and moved its cursor, and matched nothing yet
+        if pages == 2:  # the sync has stored its first page and moved its cursor, and worked out no cost yet
             await backup(live_url, copy)
             held.update(await everything(live.engine))
         return await read(cursor, limit)
@@ -171,8 +179,8 @@ async def test_an_engine_starts_on_a_restored_database_and_its_reads_are_equal(
         assert now.keys() == jobs.keys()
         was = {job.state: now[job.id].state for job in jobs.values() if job.state in ("running", "queued")}
         assert was == {"running": "uncertain", "queued": "succeeded"}
-        for job in ended:  # cost sync owns the matches, and the live engine's sync went on after the backup
-            assert _without_matches(now[job.id]) == _without_matches(job)
+        for job in ended:  # cost sync may settle a payment, and the live engine's went on after the backup
+            assert _without_decisions(now[job.id]) == _without_decisions(job)
         for job_id, result in results.items():
             assert await after.jobs.result(ALICE, job_id) == result
         assert await after.keys.list_keys(ADMIN) == keys
@@ -180,11 +188,11 @@ async def test_an_engine_starts_on_a_restored_database_and_its_reads_are_equal(
         assert await after.sessions.list_sessions(ALICE) == sessions
 
 
-def _without_matches(job: Any) -> Any:
+def _without_decisions(job: Any) -> Any:
     dumped = job.model_dump()
     for attempt in dumped["attempts"]:
         for session in attempt["sessions"]:
-            for name in ("match", "payment_session_id", "payment_state"):
+            for name in ("settled",):
                 session.pop(name)
     return dumped
 

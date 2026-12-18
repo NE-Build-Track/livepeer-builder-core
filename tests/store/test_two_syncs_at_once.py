@@ -32,7 +32,7 @@ from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store import schema as t
 from livepeer_builder.testing import FixedClock
-from tests.store.conftest import make_attempt, make_job
+from tests.store.conftest import make_attempt, make_job, signed_session
 from tests.store.test_usage_set_aside import stored_usage, usage_row
 
 ADMIN = ActorContext(actor_id="operator", credential_kind="clearinghouse_admin")
@@ -71,7 +71,11 @@ async def test_an_admin_s_sync_and_the_loop_s_over_the_same_page_both_end_and_co
     job = make_job(clock)
     await sql.create_job(job, None)
     await sql.start_attempt(make_attempt(job.id, clock))
-    await sql.finish_attempt(make_attempt(job.id, clock, manifest_ids=("m-u1",), allocation_id="a1"))
+    await sql.finish_attempt(
+        make_attempt(job.id, clock, allocation_id="a1").model_copy(
+            update={"sessions": (signed_session("m-u1", payment_session_id="s-u1"),)}
+        )
+    )
     left_out = SetAsideUsage(id="bad", reason="unknown_status", raw='{"id": "bad", "status": "mystery"}')
     page = UsagePage(items=(usage_row(clock, "u1"), usage_row(clock, "u2")), set_aside=(left_out,))
     costs = CostService(sql, DefaultPolicy(), clock, CostSyncWorker(OnePageForBoth(page), sql))
@@ -89,7 +93,7 @@ async def test_an_admin_s_sync_and_the_loop_s_over_the_same_page_both_end_and_co
     cost = await sql.get_projection(job.id)
     assert cost is not None
     assert (cost.status, cost.fees.row_count, cost.fees.fee_eth) == ("observed", 1, Decimal("1E-18"))
-    assert await sql.jobs_for_projection([]) == []  # the stored projection is the job's current one
+    assert await sql.jobs_for_projection() == []  # the stored projection is the job's current one
 
 
 def projection(job_id: UUID, clock: FixedClock, fee: str) -> JobCost:

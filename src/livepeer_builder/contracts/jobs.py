@@ -118,16 +118,16 @@ AttemptOutcome = Literal[
 
 
 class SignedSession(Contract):
-    """One manifest an attempt asked the signer to sign, stored before the signer is asked (D54).
+    """One payment session of an attempt, stored before the signer is asked (D54).
 
-    ``manifest_id`` is the orchestrator's label from the 402 challenge. Cost sync resolves it to
-    the Batteries ``payment_session_id`` on ``(allocation_id, manifest_id)``. ``match`` stays
-    ``unmatched`` until that resolution, becomes ``matched`` when exactly one Batteries session
-    and one log entry share the key, and ``ambiguous`` when they do not.
+    ``manifest_id`` is the orchestrator's label from the 402 challenge. ``payment_session_id`` is the payment
+    provider's id of the session, from the signer's answer: every charge of the session carries it, and it is
+    how the job's charges are found (D88). ``match`` is ``matched`` once the id is known and ``unmatched``
+    until then. ``ambiguous`` is only on payments from before migration 0027: more than one session or entry
+    shared the manifest, which is how charges were found then.
 
     ``payment_state`` is ``unknown`` until the signer answers: it may have charged. A validated
-    reply makes it ``paid`` and a refusal ``unpaid``; unique usage also confirms an ``unknown`` one
-    as ``paid``. ``paid`` is final, and an ``unpaid`` manifest is never matched to usage.
+    reply makes it ``paid``, which is final, and a refusal ``unpaid``, which has no charge.
 
     ``answered`` and ``unanswered`` count its signings (``PaymentReport``), once its paying is over. ``None``
     is unknown and never 0: the engine stopped during the call, or the transport did not say.
@@ -139,6 +139,11 @@ class SignedSession(Contract):
     payment_state: PaymentState = "paid"  # rows from before D54 are signatures the signer confirmed
     answered: int | None = None
     unanswered: int | None = None
+    # False for a payment from before the engine recorded ids and counts (migration 0027): it is held to none
+    recorded: bool = True
+    # Why no further charge is waited for (D88): ``waited``, a charge that may never have been made did not
+    # come in time; ``written_off``, an operator said so. ``None``: the charges that are stored decide
+    settled: Literal["waited", "written_off"] | None = None
 
 
 class PaymentReport(Contract):

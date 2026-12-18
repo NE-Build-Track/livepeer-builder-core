@@ -49,7 +49,7 @@ from livepeer_builder.store import SqlStore, create_engine, current_revision, he
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import MIGRATIONS_DIR, downgrade
 from livepeer_builder.testing import FakeUsageSource, FixedClock, make_engine
-from tests.store.conftest import before_purges_were_recorded, before_the_event_log, make_attempt, make_job
+from tests.store.conftest import before_the_event_log, make_attempt, make_job, signed_session
 from tests.store.test_domain_language_names import interrupted
 
 ALLOCATION = "alloc_1"  # the first allocation the fake provider allots
@@ -102,7 +102,13 @@ async def paid_job(sql: SqlStore, clock: FixedClock, manifest: str) -> Job:
     with before_the_event_log():
         await sql.create_job(job, None)
     await sql.start_attempt(make_attempt(job.id, clock))
-    await sql.finish_attempt(make_attempt(job.id, clock, manifest_ids=(manifest,), allocation_id=ALLOCATION))
+    await sql.finish_attempt(
+        make_attempt(job.id, clock, allocation_id=ALLOCATION).model_copy(
+            update={
+                "sessions": (signed_session(manifest, payment_session_id=f"p{manifest.replace('m', 's')}"),)
+            }
+        )
+    )
     return job
 
 
@@ -136,8 +142,6 @@ async def as_the_earlier_release_left_it(engine: AsyncEngine, clock: FixedClock)
     job, ordinary = await paid_job(sql, clock, "m-1"), await paid_job(sql, clock, "m-2")
     first = [ON_THE_JOB[0], *ORDINARY, NO_CHARGE]
     await sql.apply_usage(first, SyncCheckpoint(resume_cursor=None))  # the sync reads its page again
-    with before_purges_were_recorded():
-        assert await sql.match_sessions(first) == {job.id, ordinary.id}
     await project(sql, job, clock)  # one such fee is a number: the projection was stored
     await project(sql, ordinary, clock)
     await sql.apply_usage([ON_THE_JOB[1], *UNCLAIMED], SyncCheckpoint(resume_cursor=None))
@@ -145,13 +149,15 @@ async def as_the_earlier_release_left_it(engine: AsyncEngine, clock: FixedClock)
     return job, ordinary  # the second row is stored: from here on the job's fees could not be added
 
 
-LATER = ("revision", "content", "cost_open", "answered", "unanswered")
+LATER = ("revision", "content", "cost_open", "answered", "unanswered", "recorded", "settled")
 
 
 async def table(engine: AsyncEngine, of: Any, *columns: Any) -> list[tuple[Any, ...]]:
     async with engine.connect() as conn:
-        # without the columns of 0024, 0026 and 0027: this reads the tables before and after them
-        every = columns or [column for column in of.c if column.name not in LATER]
+        # without the columns of 0024, 0026 and 0027: this reads the tables before and after them. Nor a job's
+        # evidence, which 0027 raises where a cost is to be worked out again
+        later = {*LATER, "evidence_version"} if of is t.jobs else LATER
+        every = columns or [column for column in of.c if column.name not in later]
         found = await conn.execute(select(*every).order_by(*of.primary_key.columns))
         return [tuple(row) for row in found]
 
@@ -342,8 +348,6 @@ async def projected_from(sql: SqlStore, clock: FixedClock, n: int, *fees: str) -
     job = await paid_job(sql, clock, f"m-{n}")
     rows = [usage_row(f"p{n}-{i}", f"ps-{n}", fee, manifest_id=f"m-{n}") for i, fee in enumerate(fees)]
     await sql.apply_usage(rows, SyncCheckpoint(resume_cursor=None))
-    with before_purges_were_recorded():
-        assert await sql.match_sessions(rows) == {job.id}
     await project(sql, job, clock)
     return job
 

@@ -29,7 +29,14 @@ from livepeer_builder.errors import (
 )
 from livepeer_builder.http import create_app
 from livepeer_builder.runtime import BuilderEngine
-from livepeer_builder.testing import FakeUsageSource, FixedClock, ScriptedTransport, paid, runner
+from livepeer_builder.testing import (
+    FakeUsageSource,
+    FixedClock,
+    ScriptedTransport,
+    paid,
+    payment_session_of,
+    runner,
+)
 from tests.conftest import EngineFactory
 
 APP = "example/echo"
@@ -108,7 +115,7 @@ RUNNERS = (
 def charge(row_id: str, manifest: str, eth: str, allocation: str) -> UsageRow:
     return UsageRow(
         id=row_id, event_id=f"ev-{row_id}", status="applied", manifest_id=manifest, allocation_id=allocation,
-        payment_session_id=f"sess-{manifest}", request_id=None, pipeline="live", computed_fee_eth=Decimal(eth),
+        payment_session_id=payment_session_of(manifest), request_id=None, pipeline="live", computed_fee_eth=Decimal(eth),
         computed_fee_usd=None, currency="eth", created_at=FixedClock().now(),
     )  # fmt: skip
 

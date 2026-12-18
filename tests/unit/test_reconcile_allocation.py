@@ -29,7 +29,13 @@ from livepeer_builder.http import create_app
 from livepeer_builder.protocols import AllocationCostSnapshot
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store import schema as t
-from livepeer_builder.testing import FakeAllocationManager, FakeUsageSource, FixedClock, ScriptedTransport
+from livepeer_builder.testing import (
+    FakeAllocationManager,
+    FakeUsageSource,
+    FixedClock,
+    ScriptedTransport,
+    payment_session_of,
+)
 from tests.conftest import EngineFactory
 
 APP = "example/echo"
@@ -38,7 +44,7 @@ APP = "example/echo"
 def row(row_id: str, eth: str, allocation: str, manifest: str) -> UsageRow:
     return UsageRow(
         id=row_id, event_id=f"ev-{row_id}", status="applied", manifest_id=manifest, allocation_id=allocation,
-        payment_session_id=f"sess-{row_id}", request_id=None, pipeline="live", computed_fee_eth=Decimal(eth),
+        payment_session_id=payment_session_of(manifest), request_id=None, pipeline="live", computed_fee_eth=Decimal(eth),
         computed_fee_usd=None, currency="usd", created_at=FixedClock().now(),
     )  # fmt: skip
 

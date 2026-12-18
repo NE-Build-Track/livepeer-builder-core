@@ -67,9 +67,13 @@ async def upgrade(engine: AsyncEngine, revision: str = "head") -> None:
         await conn.run_sync(_upgrade, revision)
 
 
-async def downgrade(engine: AsyncEngine, revision: str) -> None:
+async def downgrade(engine: AsyncEngine, revision: str, *, despite_purge: bool = False) -> None:
+    """Step the database back to ``revision``. A step that would lose something an earlier release needs
+    refuses, and names what to do instead. ``despite_purge`` takes the one of 0027 anyway (it refuses a
+    database that retention has purged anything from): for building an older schema in a test, and never
+    for a database the earlier release will work out costs on."""
     async with engine.begin() as conn:
-        await conn.run_sync(_downgrade, revision)
+        await conn.run_sync(_downgrade, revision, despite_purge)
 
 
 async def current_revision(engine: AsyncEngine) -> str | None:
@@ -81,8 +85,10 @@ def _upgrade(connection: Connection, revision: str) -> None:
     command.upgrade(alembic_config(connection), revision)
 
 
-def _downgrade(connection: Connection, revision: str) -> None:
-    command.downgrade(alembic_config(connection), revision)
+def _downgrade(connection: Connection, revision: str, despite_purge: bool = False) -> None:
+    config = alembic_config(connection)
+    config.attributes["despite_purge"] = despite_purge
+    command.downgrade(config, revision)
 
 
 def _current(connection: Connection) -> str | None:

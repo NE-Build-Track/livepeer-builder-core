@@ -7,14 +7,14 @@ from typing import Any, Literal
 
 from livepeer_builder.contracts.common import Contract
 
-DifferenceKind = Literal["job_cost", "match", "allocation", "usage_row"]
+DifferenceKind = Literal["job_cost", "allocation", "usage_row"]
 
 
 class CostDifference(Contract):
     """One thing the engine keeps that a rebuild does not give. ``None`` on a side says it has none."""
 
     kind: DifferenceKind
-    # job_cost: the job. match: "{job}/{attempt}/{manifest}". allocation: the allocation, for its fees that no
+    # job_cost: the job. allocation: the allocation, for its fees that no
     # kept job's cost has (unattributed, and purged). usage_row: the provider's row id.
     id: str
     stored: dict[str, Any] | None

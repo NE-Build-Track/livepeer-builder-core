@@ -10,7 +10,7 @@
 - **Branches:** one feature branch, `tasks/mz/iss-49-cost-by-id`, which merges into `releases/m4` whole. One pull
   request per slice goes into it. It starts from `releases/m4` with #312, #313 and #314 merged in, so it cannot
   merge before they do.
-- **Progress:** slice 1 is built.
+- **Progress:** slices 1 and 2 are built.
 
 ## Goal
 
@@ -45,10 +45,12 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
   the reservation, and stored with the attempt and with the job's end (`store/payment_log.py`, migration 0027).
   Cost sync still matches by manifest. Shown by `tests/unit/test_payment_reports.py` and
   `tests/store/test_payment_log.py`.
-- [ ] **Slice 2: look up.** Costs by id and by count, the stored decision that a cost is final, and the end of the
-  matching, with purge and `lpb costs verify` reworked for it.
-  Until it is in, slice 1 must not be released alone (#315 review): the matching still clears the id of an entry it
-  calls `ambiguous`, and it locks attempts in the order of their manifests, where a job's end locks them by number.
+- [x] **17 December 2026, slice 2: look up.** Costs by id and by count (`services/cost_classes.py`,
+  `store/charges.py`), the stored decision that a payment waits no longer, and the end of the matching, with purge
+  and `lpb costs verify` reworked for it. Slice 1 must not be released without it (#315 review): the matching
+  cleared the id of an entry it called `ambiguous`, and locked attempts in another order than a job's end does.
+  Shown by `tests/store/test_charges.py`, `tests/store/test_replay_properties.py` and
+  `tests/store/test_retention_effects.py`.
 - [ ] **Slice 3: when to ask.** The follow-up, its two retries, the hourly read, and the alert on a timer.
 - [ ] **Slice 4: operate.** The command that settles what stays open, the report before and after the upgrade, and the
   contracts.
@@ -74,3 +76,12 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
 - **17 December 2026, final decisions are kept with the payment, not with the stored cost.** John's plan put them on
   the cost. `lpb costs verify` deletes every stored cost and works it out again, so they would be lost there.
 - **17 December 2026, a downgrade is written and tested.** Restoring a backup would lose every job since.
+- **17 December 2026, every ended job's cost is open, not a paid one's alone.** The design marks paid jobs. With the
+  mark on all, the stored cost of a free job (`none`) is worked out by the same worker, and nothing else has to look
+  for jobs without one. It asks nobody: there is no charge to look for.
+- **17 December 2026, the rule of a final cost exists twice and is tested as one.** `cost_classes.waits` judges one
+  payment session, `charges.waiting` asks the database of all of them, and `tests/store/test_charges.py` puts every
+  kind of session to both.
+- **17 December 2026, a charge counted as purged must not get an owner.** The property test found it: a charge
+  that retention deleted and the last page brought back would be counted in the purged total and on the job. A charge
+  precedes its id by seconds, so only an operator's answer could do it. The settle command has to refuse it.

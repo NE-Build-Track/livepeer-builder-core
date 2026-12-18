@@ -18,6 +18,7 @@ import contextlib
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -68,8 +69,9 @@ async def verify_books(database_url: str, source: UsageSource, clock: Clock) -> 
             await replay.reset_derived(rebuilt.engine)
 
             whole = _Whole(source)
-            await _sync(rebuilt, whole, clock)
-            newer = await _sync(stored, _Listed(source, whole.listed), clock)
+            now = _Moment(clock.now())  # one for both, or a payment could be waited for in one copy only
+            await _sync(rebuilt, whole, now)
+            newer = await _sync(stored, _Listed(source, whole.listed), now)
             differences = await replay.compare(stored.engine, rebuilt.engine)
             # the engine's own record of a row first; only the rebuild meets one that is behind the cursor
             aside = {row.id: row for side in (rebuilt, stored) for row in await replay.set_aside(side.engine)}
@@ -99,6 +101,14 @@ async def _sync(store: "SqlStore", source: UsageSource, clock: Clock) -> int:
     """One cost sync of this release over ``store``. How many rows were new to it."""
     costs = CostService(store, DefaultPolicy(), clock, CostSyncWorker(source, store))
     return (await costs.sync_once()).rows_new
+
+
+class _Moment:
+    def __init__(self, at: datetime) -> None:
+        self._at = at
+
+    def now(self) -> datetime:
+        return self._at
 
 
 class _Whole:

@@ -47,6 +47,7 @@ REQUEST = JobRequest(app=APP)
 @pytest.fixture
 async def net() -> AsyncIterator[Net]:
     async for value in start():
+        value.auth_id = "ps-{}".format
         yield value
 
 
@@ -279,7 +280,7 @@ async def test_a_lost_first_answer_leaves_no_id_and_one_charge_there_may_be(
     assert await is_open(store, job)
 
 
-async def test_a_job_the_signer_refused_has_no_open_cost(
+async def test_a_job_the_signer_refused_keeps_the_session_unpaid(
     make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, net: Net, store: SqlStore
 ) -> None:
     engine, _ = await paid_engine(make_engine, admin, net)
@@ -288,7 +289,6 @@ async def test_a_job_the_signer_refused_has_no_open_cost(
         await engine.jobs.run(alice, REQUEST)
     stored = await store.get_job(failed.value.job.id)
     assert stored is not None and recorded(stored) == [[(None, "unpaid", 0, 0)]]
-    assert not await is_open(store, stored)
 
 
 @pytest.fixture
@@ -566,3 +566,26 @@ def test_a_refusal_takes_both_counts_and_half_of_them_keeps_the_payment_unknown(
         )
         [session] = with_payments(remembered, error, final=True).sessions
         assert (session.payment_state, session.answered, session.unanswered) == ("unknown", *kept)
+
+
+def test_a_refusal_is_not_taken_back_by_a_report_that_gives_no_counts(clock: FixedClock) -> None:
+    """Found by John in review of #315 (#320). The signer refused the session, and it was stored ``unpaid``.
+    A transport that does not count lists it at the end of the call, and a report with no counts reads as
+    ``paid``: the cost then waited for a charge that never comes."""
+    from uuid import uuid4
+
+    from livepeer_builder.services.evidence import _with_session, with_payments
+    from tests.store.conftest import make_attempt
+
+    listed = PaymentReport(manifest_id="m")
+    refused = _with_session(_with_session(make_attempt(uuid4(), clock), listed, "unknown"), listed, "unpaid")
+    for sent in (False, True):
+        reply = scripted(listed).model_copy(update={"payment_sent": sent})
+        [session] = with_payments(refused, reply, final=True).sessions
+        assert (session.payment_state, session.answered, session.unanswered) == ("unpaid", None, None)
+    # an intent whose answer never came is not a refusal: a call that lists it paid it, as before
+    waiting = _with_session(make_attempt(uuid4(), clock), listed, "unknown")
+    assert with_payments(waiting, scripted(listed), final=True).sessions[0].payment_state == "paid"
+    # and a report that counts says what it says
+    counted = scripted(*paid("m"))
+    assert with_payments(refused, counted, final=True).sessions[0].payment_state == "paid"

@@ -158,8 +158,19 @@ def with_payments(attempt: Attempt, source: Pays, *, final: bool, **fields: obje
 def _merged(attempt: Attempt, payments: Sequence[PaymentReport], *, final: bool) -> Attempt:
     for payment in payments:
         if final or payment.payment_state == "paid":
-            attempt = _with_session(attempt, payment, payment.payment_state, final=final)
+            attempt = _with_session(attempt, payment, _state(attempt, payment), final=final)
     return attempt
+
+
+def _state(attempt: Attempt, payment: PaymentReport) -> PaymentState:
+    """What the report says of the session's state. One that gives no counts says that the call paid it, and
+    that is not enough to take back a refusal the signer gave: a session stored ``unpaid`` stays so (#320).
+    A place that was only kept for a later session (``_PLACE``) holds no refusal."""
+    counted = payment.answered is not None or payment.unanswered is not None
+    if counted or payment.seq >= len(attempt.sessions):
+        return payment.payment_state
+    stored = attempt.sessions[payment.seq]
+    return "unpaid" if stored.payment_state == "unpaid" and stored != _PLACE else payment.payment_state
 
 
 def _counted(known: int | None, said: int | None) -> int | None:
@@ -181,7 +192,9 @@ def _with_session(
     sessions = list(attempt.sessions)
     known = payment.seq < len(sessions)
     said = payment.manifest_id or payment.payment_session_id or payment.answered or payment.unanswered
-    if not known and not said:
+    # half of the counts, and no signing answered: a charge there may be, though nothing names it
+    half = (payment.answered is None) != (payment.unanswered is None)
+    if not known and not said and not half:
         return attempt  # it names nothing and counts nothing, and no later session needs its place kept
     # A session's place is its ``seq``, so one that was not kept still has its place once a later one is
     # recorded: without it the later one would move, and be recorded twice when it is reported again.
@@ -194,6 +207,8 @@ def _with_session(
             "payment_session_id": session.payment_session_id or payment.payment_session_id,
         }
     )
+    if session.payment_session_id is not None:
+        session = session.model_copy(update={"match": "matched"})
     if final:
         session = session.model_copy(
             update={

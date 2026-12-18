@@ -5,16 +5,16 @@ manifest, and each has its own charges (ISS-49). A row is written before the sig
 at each later report. What is known is never taken back: ``paid`` is final, the provider's id stays once it
 is there, and the counts of signings never go down.
 
-**A job's end and what it paid are one write.** ``close_payments`` stores the final counts and marks the job's
-cost as open, in the transaction that ends the job. So a job that has ended always says what charges to
-expect, and a restart forgets no cost that is still to come.
+**A job's end and what it paid are one write.** ``close_payments`` stores the final counts in the transaction
+that ends the job and opens its cost. So a job that has ended always says what charges to expect, and a
+restart forgets no cost that is still to come.
 """
 
 from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, case, exists, insert, or_, select, update
+from sqlalchemy import and_, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from livepeer_builder.contracts import Attempt, SignedSession
@@ -24,8 +24,7 @@ _COUNTS = ("answered", "unanswered")
 
 
 async def append_sessions(conn: AsyncConnection, attempt: Attempt) -> None:
-    """Add the attempt's sessions not stored yet, and move the stored ones on. Cost sync owns the match
-    column, which this writes only for a new row (D39)."""
+    """Add the attempt's sessions not stored yet, and move the stored ones on."""
     table = t.payment_sessions
     mine = and_(table.c.job_id == str(attempt.job_id), table.c.attempt_number == attempt.number)
     stored = {row["seq"]: row for row in (await conn.execute(select(table).where(mine))).mappings()}
@@ -44,10 +43,12 @@ def _values(session: SignedSession) -> dict[str, Any]:
     return {
         "manifest_id": session.manifest_id,
         "payment_session_id": session.payment_session_id,
-        "match_status": session.match,
+        "match_status": "matched" if session.payment_session_id else session.match,
         "payment_state": session.payment_state,
         "answered": session.answered,
         "unanswered": session.unanswered,
+        "recorded": session.recorded,
+        "settled": session.settled,
     }
 
 
@@ -55,11 +56,9 @@ def _news(stored: Any, session: SignedSession) -> dict[str, Any]:
     """What the report adds to the stored row."""
     news: dict[str, Any] = {}
     if stored["payment_state"] not in (session.payment_state, "paid"):
-        # cost sync may have confirmed it since it was read: ``paid`` is final (D54)
-        state, read = t.payment_sessions.c.payment_state, stored["payment_state"]
-        news["payment_state"] = case((state == read, session.payment_state), else_=state)
+        news["payment_state"] = session.payment_state  # ``paid`` is final (D54)
     if stored["payment_session_id"] is None and session.payment_session_id is not None:
-        news["payment_session_id"] = session.payment_session_id
+        news |= {"payment_session_id": session.payment_session_id, "match_status": "matched"}
     if not stored["manifest_id"] and session.manifest_id:  # its place was kept before anything named it
         news["manifest_id"] = session.manifest_id
     for name in _COUNTS:
@@ -78,15 +77,8 @@ async def lock_attempts(conn: AsyncConnection, job_id: UUID) -> None:
     await conn.execute(mine.order_by(t.attempts.c.number).with_for_update())
 
 
-async def close_payments(conn: AsyncConnection, job_id: UUID, attempts: Sequence[Attempt]) -> None:
-    """In the transaction that ended the job: store what its attempts paid, and mark its cost as open when
-    any of them paid or may have."""
+async def close_payments(conn: AsyncConnection, attempts: Sequence[Attempt]) -> None:
+    """In the transaction that ends the job: store what its attempts paid, with the final counts."""
     for attempt in attempts:
         if attempt.sessions:
             await append_sessions(conn, attempt)
-    sessions, tries = t.payment_sessions.c, t.attempts.c
-    paid = or_(
-        exists().where(sessions.job_id == str(job_id), sessions.payment_state != "unpaid"),
-        exists().where(tries.job_id == str(job_id), tries.payment_sent),
-    )
-    await conn.execute(update(t.jobs).where(t.jobs.c.id == str(job_id), paid).values(cost_open=True))

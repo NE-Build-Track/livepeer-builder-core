@@ -19,6 +19,7 @@ from aiohttp.test_utils import TestServer
 from multidict import CIMultiDict
 
 from livepeer_builder.contracts import PaymentReport, PriceInfo, Runner
+from livepeer_builder.testing import payment_session_of
 
 # What the signer does with one /generate-live-payment request: "ok", an HTTP status, "malformed" (no
 # segCreds), "drop" (the connection closes before the reply) or a number of seconds to hang.
@@ -74,7 +75,9 @@ class Net:
     stop_status: int = 200  # what a session's stop route answers (ISS-27)
     stops: list[str] = field(default_factory=list)  # each stop's request target, as sent (raw_path)
     gone: set[str] = field(default_factory=set)  # sessions the node answers "session not found" for
-    auth_id: Callable[[str], object] = "ps-{}".format  # the payment session the signer names for a manifest
+    auth_id: Callable[[str], object] = (
+        payment_session_of  # the payment session the signer names for a manifest
+    )
     _challenges: int = 0
 
     async def hang(self, seconds: float) -> None:

@@ -19,7 +19,6 @@ from livepeer_builder.contracts import (
     Operation,
     ResourceRef,
     ResultRef,
-    SignedSession,
 )
 from livepeer_builder.contracts.http import response_content_type
 from livepeer_builder.errors import InvalidCursor, InvalidRequest, JobFailed, NotFound
@@ -44,6 +43,7 @@ from livepeer_builder.testing.scripts import (
     Reply,
     attempt_outcome,
 )
+from livepeer_builder.testing.signing import signed_once
 
 RESULTS_KEPT = timedelta(days=7)  # the engine's default LPB_RETENTION_RESULTS_DAYS; the fake has no settings
 
@@ -175,7 +175,7 @@ class FakeJobs(FakeQueue):
         used = job_runners(self.discovery.candidates(app))[:1] if dispatched else []
         outcome, status = _outcome(state, failure), _status(reply, failure)
         answered = failure is None or outcome == "succeeded"  # also an answer the engine did not keep
-        sessions = (SignedSession(manifest_id="manifest-1"),) if answered else ()
+        sessions = (signed_once("manifest-1"),) if answered else ()
         return tuple(
             Attempt(
                 job_id=job_id,

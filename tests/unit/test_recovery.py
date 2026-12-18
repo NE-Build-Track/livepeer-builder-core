@@ -41,7 +41,9 @@ NOW = datetime(2026, 12, 2, tzinfo=UTC)
 def attempt(
     number: int, outcome: AttemptOutcome, *, paid: bool = False, status: int | None = None
 ) -> Attempt:
-    sessions = (SignedSession(manifest_id=f"m{number}", payment_session_id=f"ps{number}", match="matched"),)
+    sessions = (
+        SignedSession(manifest_id=f"m{number}", payment_session_id=f"ps{number}", answered=1, unanswered=0),
+    )
     return Attempt(
         job_id=uuid4(), number=number, runner_url=f"https://r{number}", orchestrator_url=f"https://o{number}",
         allocation_id="alloc-1" if paid else None, sessions=sessions if paid else (), payment_sent=paid,

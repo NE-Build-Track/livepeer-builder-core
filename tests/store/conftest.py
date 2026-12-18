@@ -10,6 +10,7 @@ import contextlib
 import os
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -20,8 +21,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.sql.expression import TableClause
 
 from livepeer_builder.contracts import Attempt, Job, SignedSession
-from livepeer_builder.store import events, matching
-from livepeer_builder.testing import FixedClock
+from livepeer_builder.store import events
+from livepeer_builder.testing import FixedClock, payment_session_of
 
 
 def _worker_database(url: str, worker_id: str) -> str:
@@ -132,6 +133,17 @@ def make_job(
     )  # fmt: skip
 
 
+def signed_session(manifest_id: str, **fields: Any) -> SignedSession:
+    """A payment session the signer signed once, under the id a script would give it."""
+    known = {
+        "payment_session_id": payment_session_of(manifest_id),
+        "match": "matched",
+        "answered": 1,
+        "unanswered": 0,
+    }
+    return SignedSession(manifest_id=manifest_id, **(known | fields))
+
+
 def make_attempt(
     job_id: UUID,
     clock: FixedClock,
@@ -145,7 +157,7 @@ def make_attempt(
         runner_url="https://r",
         orchestrator_url="https://o",
         allocation_id=allocation_id,
-        sessions=tuple(SignedSession(manifest_id=manifest_id) for manifest_id in manifest_ids),
+        sessions=tuple(signed_session(manifest_id) for manifest_id in manifest_ids),
         payment_sent=bool(manifest_ids),
         outcome="succeeded",
         status_code=200,
@@ -167,17 +179,3 @@ def before_the_event_log() -> Iterator[None]:
         yield
     finally:
         events._append = written
-
-
-@contextlib.contextmanager
-def before_purges_were_recorded() -> Iterator[None]:
-    """Match through this release's store on a database that has no ``lpb_purged_keys`` yet (before 0025)."""
-
-    async def never(*_: object) -> bool:
-        return False
-
-    asked, matching.key_was_purged = matching.key_was_purged, never
-    try:
-        yield
-    finally:
-        matching.key_was_purged = asked

@@ -46,6 +46,7 @@ from livepeer_builder.testing import (
     FixedClock,
     MemorySecretStore,
     make_engine,
+    payment_session_of,
 )
 from tests.unit.livepeer_net import Net, Reply, start
 from tests.unit.paying_ports import FIXED_APP, LIVE_APP, Listening, listening, open_paying_ports, runners
@@ -210,7 +211,11 @@ async def charged(arrangement: Arrangement, manifest_id: str, fee: str) -> None:
     accounting event arrives: a usage row, and what the allocation has spent."""
     allocation_id = arrangement.alice_allocation
     usage_row = row(len(arrangement.provider_usage.rows) + 1, allocation_id).model_copy(
-        update={"manifest_id": manifest_id, "computed_fee_usd": Decimal(fee)}
+        update={
+            "manifest_id": manifest_id,
+            "payment_session_id": payment_session_of(manifest_id),
+            "computed_fee_usd": Decimal(fee),
+        }
     )
     arrangement.provider_usage.rows.append(usage_row)
     arrangement.provider_usage.grant_of[allocation_id] = arrangement.one.id
@@ -297,6 +302,9 @@ async def test_a_work_engine_runs_a_paid_fixed_job_and_a_paid_live_job_with_a_cl
     # The job's cost, once Batteries has charged it and the enterprise's engine has synced its usage.
     await charged(house, "m-1", "0.25")
     await charged(house, "m-2", "0.5")
+    [paid] = live["attempts"][0]["sessions"]
+    for _ in range(paid["answered"] + paid["unanswered"] - 1):  # one charge for each signing
+        await charged(house, "m-2", "0")
     synced = await house.work.post("/v1/costs/sync", headers=house.enterprise_admin)
     assert synced.status_code == 200, synced.text
     cost = (await house.work.get(f"/v1/jobs/{fixed['id']}/cost", headers=house.alice)).json()

@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import literal, select, update
+from sqlalchemy import and_, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from livepeer_builder.contracts import AttemptCost, CostStatus, Fees, JobCost
@@ -74,6 +74,8 @@ class SqlProjections:
         query = select(table).where(table.c.job_id == str(cost.job_id))
         async with self.engine.begin() as conn:
             row = (await conn.execute(query)).mappings().first()
+            if _goes_back(cost, evidence_version, row):
+                return projection(row), None
             revision, label, is_news = await _judge(conn, cost, row)
             kept = cost.model_copy(update={"status": label})
             values = _values(kept) | {"evidence_version": evidence_version, "revision": revision}
@@ -83,9 +85,21 @@ class SqlProjections:
                 write = update(table).where(table.c.job_id == str(cost.job_id), *as_read).values(values)
             if not (await conn.execute(write)).rowcount:
                 return None, (await conn.execute(query)).mappings().first()
+            if kept.status != "pending":
+                mine = and_(t.jobs.c.id == str(cost.job_id), t.jobs.c.evidence_version == evidence_version)
+                await conn.execute(update(t.jobs).where(mine).values(cost_open=False))
             if is_news and cost.updated_at is not None:
                 await events.cost_said(conn, kept, revision, cost.updated_at)
             return kept, None
+
+
+def _goes_back(cost: JobCost, evidence_version: int, row: Mapping[Any, Any] | None) -> bool:
+    """A ``pending`` cost over a final one from the same evidence. A final cost had every charge it needed, so
+    the pending one was worked out before a charge was committed that the other read. Its save came second,
+    and would leave a closed job with a cost that waits: nothing looks at a closed job again (#316 review)."""
+    if row is None or cost.status in FINAL:
+        return False
+    return row["status"] in FINAL and row["evidence_version"] == evidence_version
 
 
 def _first_row(conn: AsyncConnection, job_id: UUID, values: Mapping[str, Any]) -> Any:

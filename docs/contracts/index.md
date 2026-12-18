@@ -36,6 +36,12 @@ public and its private listener's routes in one document, each tagged with its l
 | `JobRepo.finish_job`, `finish_job_with_result` (a supplied store) | | Also take `attempts`, a keyword: store their sessions and final counts, and that the cost is open, in the same transaction |
 | `SignedSession` | | Also `answered` and `unanswered`, `null` when unknown. `payment_session_id` is there as soon as the payment is signed |
 | `EngineHealth` | | Also `payments_without_id`. Alert above zero: those jobs are paid and cannot be billed |
+| How a charge finds its job | By its manifest, when one payment and one session shared it | By its `payment_session_id` ([payments.md](payments.md#correlation)). Nothing new is `ambiguous` |
+| A long call's cost | `observed` at its first charge, then `corrected` as the others came | `pending` until every answered signing has its charge, then `observed` once |
+| A lost first answer | `pending` until usage matched it | `uncertain` at once, and the charge, if there is one, `unattributed` |
+| `CostRepo` (a supplied store) | `match_sessions`; `jobs_for_projection(job_ids)` gives jobs | No `match_sessions`. New: `settle_waited(read_began)`. `jobs_for_projection()` gives the ids of the open costs |
+| `SignedSession` | | Also `recorded` (`false` from before this) and `settled` |
+| `CostDifference.kind` (`lpb costs verify`) | Also `match` | No `match`: which job a payment belongs to is a record |
 | An SDK without `LivePaymentSession._state` | | An engine that pays does not start. The package takes `livepeer-gateway` below 1.2 |
 | Schema | Revision 0026 | 0027 ([persistence.md](persistence.md#migrations)). Stop every process of the earlier release first |
 

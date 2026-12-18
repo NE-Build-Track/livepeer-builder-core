@@ -1,10 +1,11 @@
 """The books rebuilt in a copy, and compared (ISS-35, D79; docs/contracts/payments.md#checking-the-books).
 
 The engine's records and the provider's ledger decide every cost. What is derived from them is the cached
-usage rows, the sync cursor, each log entry's match and the stored costs. ``runtime/cost_verification.py``
-runs the cost sync of this release over two copies made here: one as the engine left it, and one whose
-derived data was deleted (``reset_derived``), which reads the whole ledger again. ``compare`` says where they
-differ.
+usage rows, the sync cursor and the stored costs. Which payment sessions a job has is a record: the engine
+wrote it when it paid (D88), so this does not check that a payment is the right job's.
+``runtime/cost_verification.py`` runs the cost sync of this release over two copies made here: one as the
+engine left it, and one whose derived data was deleted (``reset_derived``), which reads the whole ledger
+again. ``compare`` says where they differ.
 
 **The live database is only read.** It is opened so that the database itself refuses a write
 (``open_read_only``), and the copies are SQLite files of their own whatever it is. ``copy_books`` takes the
@@ -18,8 +19,7 @@ the right to write the file, and leaves nothing beside a stopped engine's databa
 meanwhile shares the files under SQLite's own locks, as with any other connection.
 
 Left out of the comparison, because they say how a cost came about and not what it is: a stored cost's
-``status`` (``corrected`` depends on what it was before), ``revision`` and timestamps (D79 point 2). Also an
-``unpaid`` entry's match, which no cost reads.
+``status`` (``corrected`` depends on what it was before), ``revision`` and timestamps (D79 point 2).
 """
 
 import os
@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
-from sqlalchemy import ColumnElement, Select, String, Table, cast, delete, event, func, insert, select, update
+from sqlalchemy import ColumnElement, Select, Table, delete, event, func, insert, select, update
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
@@ -39,13 +39,15 @@ from livepeer_builder.errors import InvalidRequest
 from livepeer_builder.store import purged
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.backup import sqlite_path
+from livepeer_builder.store.charges import attributed
 from livepeer_builder.store.cost_reads import consistent_reads
+from livepeer_builder.store.evidence import ENDED
 from livepeer_builder.store.migrate import current_revision, head_revision
 from livepeer_builder.store.rows import projection
 
 COPIED: tuple[Table, ...] = (  # a job before its rows
     t.jobs, t.attempts, t.payment_sessions, t.cost_projections, t.usage_rows, t.cost_cursor,
-    t.usage_set_aside, t.purged_fees, t.purged_usage, t.purged_keys,
+    t.usage_set_aside, t.purged_fees, t.purged_usage, t.purged_sessions,
 )  # fmt: skip
 PAGE = 1000
 
@@ -104,14 +106,13 @@ async def copy_books(live: AsyncEngine, copy: AsyncEngine) -> None:
 
 
 async def reset_derived(copy: AsyncEngine) -> None:
-    """Delete what cost sync derived. What the signer answered (``payment_state``, ``payment_sent``), what
-    was set aside and what retention purged are records, and stay."""
+    """Delete what cost sync derived, and open every ended job's cost. What each job paid (the ids, the
+    counts, the decisions that a payment waits no longer and an operator's answers), what was set aside and
+    what retention purged are records, and stay (D88)."""
     async with copy.begin() as conn:
         for table in (t.usage_rows, t.cost_cursor, t.cost_projections):
             await conn.execute(delete(table))
-        await conn.execute(
-            update(t.payment_sessions).values(match_status="unmatched", payment_session_id=None)
-        )
+        await conn.execute(update(t.jobs).where(t.jobs.c.state.in_(ENDED)).values(cost_open=True))
 
 
 async def count(copy: AsyncEngine, table: Table) -> int:
@@ -131,7 +132,6 @@ async def compare(stored: AsyncEngine, rebuilt: AsyncEngine) -> list[CostDiffere
     async with stored.connect() as left, rebuilt.connect() as right:
         return [
             *await _side_by_side("job_cost", _costs(left), _costs(right)),
-            *await _side_by_side("match", _matches(left), _matches(right)),
             *await _allocations(left, right),
             *[
                 found
@@ -142,7 +142,7 @@ async def compare(stored: AsyncEngine, rebuilt: AsyncEngine) -> list[CostDiffere
 
 
 async def _side_by_side(
-    kind: Literal["job_cost", "match", "usage_row"],
+    kind: Literal["job_cost", "usage_row"],
     stored: AsyncIterator[tuple[str, Row]],
     rebuilt: AsyncIterator[tuple[str, Row]],
 ) -> list[CostDifference]:
@@ -182,17 +182,6 @@ async def _costs(conn: AsyncConnection) -> AsyncIterator[tuple[str, Row]]:
         )
 
 
-async def _matches(conn: AsyncConnection) -> AsyncIterator[tuple[str, Row]]:
-    entries = t.payment_sessions.c
-    name = entries.job_id + "/" + cast(entries.attempt_number, String) + "/" + entries.manifest_id
-    query = select(name.label("name"), entries.match_status, entries.payment_session_id)
-    async for row in _rows(conn, query.where(entries.payment_state != "unpaid").order_by(name)):
-        yield (
-            row["name"],
-            {"match": row["match_status"], "payment_session_id": row["payment_session_id"]},
-        )
-
-
 async def _usage(conn: AsyncConnection) -> AsyncIterator[tuple[str, Row]]:
     """What of a cached row decides a cost."""
     usage = t.usage_rows.c
@@ -227,7 +216,7 @@ async def _allocations(left: AsyncConnection, right: AsyncConnection) -> list[Co
 async def _unclaimed(conn: AsyncConnection, *also: ColumnElement[bool]) -> dict[str, list[Fees]]:
     usage = t.usage_rows.c
     query = select(usage.allocation_id, usage.computed_fee_eth, usage.computed_fee_usd).where(
-        usage.status == "applied", usage.allocation_id.is_not(None), ~purged.attributed(), *also
+        usage.status == "applied", usage.allocation_id.is_not(None), ~attributed(), *also
     )
     sums: dict[str, list[Fees]] = {}
     async for row in _rows(conn, query):

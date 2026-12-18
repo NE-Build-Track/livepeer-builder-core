@@ -114,6 +114,13 @@ def _open_costs() -> None:
 
 
 def downgrade() -> None:
+    # A cost that is ``pending`` here may wait by a rule the release before does not have (a signing with no
+    # answer, the five minutes). Its selector takes up only a cost whose evidence moved, so each is marked for
+    # it to work out again, by its own rule.
+    op.execute(
+        "UPDATE lpb_jobs SET evidence_version = evidence_version + 1 WHERE id IN "
+        "(SELECT job_id FROM lpb_cost_projections WHERE status = 'pending')"
+    )
     op.create_table(
         "lpb_purged_keys",
         sa.Column("allocation_id", _ID, primary_key=True),

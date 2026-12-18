@@ -112,7 +112,8 @@ class SignedSessionRecorder:
     def ended(self, payments: Sequence[PaymentReport]) -> None:
         """Nothing more will be signed for this call: its counts are final. In memory only, so a transport
         that is being cancelled can say it. The writes that end the attempt and the job store them."""
-        self._attempts[self._index] = _merged(self._attempts[self._index], payments, final=True)
+        attempt = self._attempts[self._index]
+        self._attempts[self._index] = _merged(attempt, payments, final=True, paid=attempt.payment_sent)
 
     async def _record(self, payment: PaymentReport, *, payment_sent: bool, state: PaymentState) -> None:
         attempt = _with_session(self._attempts[self._index], payment, state)
@@ -151,15 +152,24 @@ def with_payments(attempt: Attempt, source: Pays, *, final: bool, **fields: obje
     """The attempt with what its transport says it paid, and ``fields`` set. ``final`` says the paying is
     over, so the counts are the last: until then they are left unknown. ``payment_sent`` never goes back to
     ``False``: a transport that reports otherwise after the signer signed does not unpay the call."""
-    fields["payment_sent"] = attempt.payment_sent or source.payment_sent
-    return _merged(attempt, source.payments, final=final).model_copy(update=fields)
+    paid = fields["payment_sent"] = attempt.payment_sent or source.payment_sent
+    return _merged(attempt, source.payments, final=final, paid=paid).model_copy(update=fields)
 
 
-def _merged(attempt: Attempt, payments: Sequence[PaymentReport], *, final: bool) -> Attempt:
+def _merged(attempt: Attempt, payments: Sequence[PaymentReport], *, final: bool, paid: bool) -> Attempt:
+    """``paid`` says whether the call paid at all. A report that names nothing and counts nothing says "paid"
+    by what it leaves out, which holds only for a call that did pay."""
     for payment in payments:
+        if _says_nothing(payment) and not paid:
+            continue
         if final or payment.payment_state == "paid":
             attempt = _with_session(attempt, payment, _state(attempt, payment), final=final)
     return attempt
+
+
+def _says_nothing(payment: PaymentReport) -> bool:
+    named = payment.manifest_id or payment.payment_session_id
+    return not named and payment.answered is None and payment.unanswered is None
 
 
 def _state(attempt: Attempt, payment: PaymentReport) -> PaymentState:
@@ -180,6 +190,22 @@ def _counted(known: int | None, said: int | None) -> int | None:
     return max(known or 0, said)
 
 
+def _counts(session: SignedSession, payment: PaymentReport) -> tuple[int | None, int | None]:
+    """The session's counts with those of a report of the end of its call.
+
+    Two such reports of one call can differ: the error of a paid call is made while a renewal is still on its
+    way, which counts as one that may be a charge, and the report made once the call is closed has it as
+    answered. Each counter's greatest value would keep both, one signing counted twice, and the cost would
+    wait five minutes for a charge that is there. So when both give both counts, the later one stands whole.
+    Signings are only ever added and an answered one stays answered, so the later is the one with more
+    signings, and of two with as many the one with more answered. Either may be read first."""
+    known = (session.answered, session.unanswered)
+    said = (payment.answered, payment.unanswered)
+    if None in known or None in said:
+        return _counted(known[0], said[0]), _counted(known[1], said[1])
+    return max(known, said, key=lambda each: (each[0] + each[1], each[0]))  # type: ignore[operator]
+
+
 _PLACE = SignedSession(manifest_id="", payment_state="unpaid")  # a session nothing was said of yet
 
 
@@ -194,8 +220,11 @@ def _with_session(
     said = payment.manifest_id or payment.payment_session_id or payment.answered or payment.unanswered
     # half of the counts, and no signing answered: a charge there may be, though nothing names it
     half = (payment.answered is None) != (payment.unanswered is None)
-    if not known and not said and not half:
+    if not known and not said and not half and state != "paid":
         return attempt  # it names nothing and counts nothing, and no later session needs its place kept
+    # One that names nothing and is ``paid`` is kept: the signer signed, or the call paid and its transport
+    # said no more. With no session the attempt would look paid for with nothing to be uncertain about, and a
+    # job that succeeded would be delivered at no cost.
     # A session's place is its ``seq``, so one that was not kept still has its place once a later one is
     # recorded: without it the later one would move, and be recorded twice when it is reported again.
     sessions += [_PLACE] * (payment.seq - len(sessions))
@@ -210,11 +239,7 @@ def _with_session(
     if session.payment_session_id is not None:
         session = session.model_copy(update={"match": "matched"})
     if final:
-        session = session.model_copy(
-            update={
-                "answered": _counted(session.answered, payment.answered),
-                "unanswered": _counted(session.unanswered, payment.unanswered),
-            }
-        )
+        answered, unanswered = _counts(session, payment)
+        session = session.model_copy(update={"answered": answered, "unanswered": unanswered})
     sessions[payment.seq : payment.seq + 1] = [session]
     return attempt.model_copy(update={"sessions": tuple(sessions)})

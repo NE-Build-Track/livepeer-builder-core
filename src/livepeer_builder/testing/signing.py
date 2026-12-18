@@ -58,7 +58,10 @@ class Signer:
             return tuple(payments)
         signed = tuple(self._signed(payment) for payment in payments)
         if on_signed is not None:
-            for payment in signed or (PaymentReport(manifest_id=""),):
+            # as a real transport does: only a session the signer signed is told, the others are in the result
+            for payment in (signed and [each for each in signed if each.payment_state == "paid"]) or (
+                () if signed else (PaymentReport(manifest_id=""),)
+            ):
                 await on_signed(payment)
         return signed
 

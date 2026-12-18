@@ -58,10 +58,13 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
   and `lpb costs settle` (`runtime/cost_settlement.py`, `store/payment_answers.py`), with the upgrade from 0026
   and the contracts. Shown by `tests/store/test_payment_answers.py` and `tests/unit/test_costs_settle.py`.
 - [ ] **The books lock:** removed only if a purge and a sync at once lose nothing without it on PostgreSQL.
-- [ ] **The paid run.** A first part was run on 17 December 2026, at Mike's word, for $0.0000019
-  ([evidence](../../references/evidence/2026-12-17-iss-49-cost-by-payment-id.md)): the upgrade of a real database, an
-  id stored, the reads at 5 seconds, 5 minutes and 30 minutes, an outage of Batteries, a refusal, and the books. Still
-  to show: a paid job that succeeds, several signings in one job, a lost answer, `lpb costs settle`, PostgreSQL.
+- [x] **The paid run.** Twice, at Mike's word. On 17 December 2026 for $0.0000019
+  ([evidence](../../references/evidence/2026-12-17-iss-49-cost-by-payment-id.md)): the upgrade of a real database,
+  an id stored, the reads at 5 seconds, 5 minutes and 30 minutes, an outage of Batteries, a refusal. On 18 December
+  for $0.000005, after the review ([evidence](../../references/evidence/2026-12-18-iss-49-cost-by-payment-id.md)):
+  a session that succeeds with 20 signings and 20 charges, an engine killed in a paid job and the five minute
+  rule, a write-off on the real ledger and the charge that came after it, and the restore check. Not shown on
+  real components: an image job, an id accepted by `lpb costs settle`, and PostgreSQL.
 
 ## Decision log
 

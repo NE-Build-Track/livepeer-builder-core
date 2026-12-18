@@ -15,7 +15,7 @@ from livepeer_builder.contracts import OpenPayments
 from livepeer_builder.errors import InvalidRequest, NotFound
 from livepeer_builder.runtime.cost_settlement import open_costs, settle
 from livepeer_builder.runtime.cost_verification import verify_books
-from livepeer_builder.store import SqlStore, create_engine
+from livepeer_builder.store import SqlStore, create_engine, payment_answers
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import downgrade, upgrade
 from livepeer_builder.testing import FixedClock, ScriptedTransport
@@ -589,3 +589,27 @@ async def test_the_report_leaves_a_stopped_sqlite_database_as_it_was(tmp_path: A
     with pytest.raises(InvalidRequest, match="no database at"):
         await open_costs(f"sqlite+aiosqlite:///{tmp_path / 'mistyped.db'}")
     assert not (tmp_path / "mistyped.db").exists()
+
+
+async def test_an_ambiguous_payment_takes_no_id_and_stays_uncertain(
+    database_url: str, clock: FixedClock
+) -> None:
+    """The upgrade says that its cost is uncertain for good. An id made it ``matched``, and its job, which
+    succeeded, billable. It is refused before usage is read, and under the lock too."""
+    jobs, ledger = await at_0026(database_url, clock)
+    async with open_books(database_url, clock) as books:
+        books = Books(books.store, clock, ledger)
+        ledger.charge("u-other", "m-ambiguous", "s-other", "0.3", clock.now(), usd=None)
+        await books.sync()
+        with pytest.raises(InvalidRequest, match="takes no payment session"):
+            await settled(books, job_id=jobs["ambiguous"], payment_session_id="s-other")
+        async with books.store.engine.begin() as conn:
+            key = (jobs["ambiguous"], 1, 0)
+            with pytest.raises(InvalidRequest, match="takes no payment session"):
+                await payment_answers.give_id(conn, key, "s-other", "mike", "why", clock.now())
+        await books.sync()
+        assert await status(books, jobs["ambiguous"]) == ("observed", 0, "uncertain")
+        cost = await books.store.get_projection(jobs["ambiguous"])
+        assert cost is not None and cost.billable.fee_eth == 0
+        async with books.store.engine.connect() as conn:
+            assert (await conn.execute(select(t.payment_answers))).all() == []

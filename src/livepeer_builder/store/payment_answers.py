@@ -149,7 +149,7 @@ async def check(conn: AsyncConnection, key: Key, *, wants_id: bool) -> None:
     entry = t.payment_sessions.c
     found = (
         await conn.execute(
-            select(entry.payment_state, entry.payment_session_id, t.jobs.c.state)
+            select(entry.payment_state, entry.payment_session_id, entry.match_status, t.jobs.c.state)
             .join(t.jobs, t.jobs.c.id == entry.job_id)
             .where(_mine(key))
         )
@@ -160,8 +160,20 @@ async def check(conn: AsyncConnection, key: Key, *, wants_id: bool) -> None:
         raise InvalidRequest(f"job {job_id} has not ended: its payments are not final yet")
     if found.payment_state == "unpaid":
         raise InvalidRequest("the signer refused this payment: there is no charge to settle")
-    if wants_id and found.payment_session_id is not None:
-        raise InvalidRequest(f"this payment has its payment session already: {found.payment_session_id}")
+    if wants_id:
+        _takes_an_id(found.payment_session_id, found.match_status)
+
+
+def _takes_an_id(has: str | None, match: str) -> None:
+    if has is not None:
+        raise InvalidRequest(f"this payment has its payment session already: {has}")
+    if match == "ambiguous":
+        # two payments had one id, or one manifest, and nothing said whose a charge was. That is not known
+        # any better now, and its cost is ``uncertain`` for good: an id would make it billable
+        raise InvalidRequest(
+            "this payment was ambiguous before the engine recorded ids, and its cost is uncertain for good: "
+            "it takes no payment session"
+        )
 
 
 async def give_id(
@@ -169,8 +181,7 @@ async def give_id(
 ) -> PaymentAnswer:
     """Say which payment session at the provider a payment is. Its charges are the job's from then on."""
     attempt, row = await _held(conn, key)
-    if row["payment_session_id"] is not None:
-        raise InvalidRequest(f"this payment has its payment session already: {row['payment_session_id']}")
+    _takes_an_id(row["payment_session_id"], row["match_status"])
     await _check_charge(conn, payment_session_id, attempt["allocation_id"])
     # ``payment_state`` is left as it is. One that is ``unknown`` lost its answer, and its job's cost is
     # ``uncertain`` whatever is found later: with ``paid``, a job that succeeded would be billed for it

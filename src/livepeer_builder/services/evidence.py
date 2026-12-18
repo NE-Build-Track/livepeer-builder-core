@@ -162,6 +162,13 @@ def _merged(attempt: Attempt, payments: Sequence[PaymentReport], *, final: bool)
     return attempt
 
 
+def _counted(known: int | None, said: int | None) -> int | None:
+    """A count never goes down, and one that was not said changes nothing: unknown stays unknown."""
+    if said is None:
+        return known
+    return max(known or 0, said)
+
+
 _PLACE = SignedSession(manifest_id="", payment_state="unpaid")  # a session nothing was said of yet
 
 
@@ -192,8 +199,8 @@ def _with_session(
     if final:
         session = session.model_copy(
             update={
-                "answered": max(session.answered or 0, payment.answered),
-                "unanswered": max(session.unanswered or 0, payment.unanswered),
+                "answered": _counted(session.answered, payment.answered),
+                "unanswered": _counted(session.unanswered, payment.unanswered),
             }
         )
     sessions[payment.seq : payment.seq + 1] = [session]

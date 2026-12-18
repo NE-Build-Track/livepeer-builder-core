@@ -240,7 +240,25 @@ async def test_the_downgrade_drops_what_it_added_and_the_release_before_can_go_o
     job, attempt = await running(sql, clock, paid(answered=2, unanswered=0))
     await sql.finish_job(job.id, "succeeded", None, None, clock.now(), attempts=[attempt])
     await sql.apply_usage([usage_row("u1", "ps-1", "0.1")], SyncCheckpoint(resume_cursor=None))
+    found = await sql.job_for_projection(job.id)
+    assert found is not None
+    async with engine.begin() as conn:  # it waits for the second charge, from the job's current evidence
+        await conn.execute(
+            text(
+                "INSERT INTO lpb_cost_projections (job_id, status, fee_eth, row_count, attempts, updated_at, "
+                "evidence_version, revision) VALUES (:job, 'pending', '0.1', 1, '[]', :at, :version, 0)"
+            ),
+            {"job": str(job.id), "at": clock.now(), "version": found[1]},
+        )
     await downgrade(engine, "0026")
+    async with engine.connect() as conn:  # the release before works it out again, by its own rule
+        ahead = await conn.execute(
+            text(
+                "SELECT j.evidence_version > p.evidence_version FROM lpb_jobs j "
+                "JOIN lpb_cost_projections p ON p.job_id = j.id"
+            )
+        )
+        assert [bool(each) for each in ahead.scalars()] == [True]
     async with engine.connect() as conn:
         jobs, sessions, indexes = await conn.run_sync(
             lambda sync: (

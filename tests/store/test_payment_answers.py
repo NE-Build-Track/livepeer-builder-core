@@ -738,3 +738,50 @@ async def test_a_read_of_the_ledger_that_goes_round_settles_nothing(books: Books
         kept = await conn.execute(select(t.payment_sessions.c.payment_session_id))
         assert list(kept.scalars()) == [None]  # the payment has no id
     assert first  # the scan from the start was made
+
+
+async def test_a_write_off_does_not_make_a_lost_answer_billable(books: Books) -> None:
+    """Review of #318. The answer was lost and the count of what got no answer was left out, so the payment
+    waits. An operator gives it its id, and writes it off. The write-off came before the check for a lost
+    answer, and a job that succeeded was billed for the charge."""
+    job = await books.job("lost", payment="unknown", state="succeeded", answered=0, unanswered=None)
+    books.ledger.charge("u1", "m", "found", "0.4", books.clock.now())
+    await books.sync()
+    await settled(books, job_id=job, payment_session_id="found")
+    await books.sync()
+    assert await status(books, job) == ("pending", Decimal("0.4"), "pending")  # the count is not known
+    written = await settled(books, job_id=job)
+    assert [each.answer for each in written.answers] == ["written_off"]
+    await books.sync()
+    cost = await books.store.get_projection(job)
+    assert cost is not None and [each.cost_class for each in cost.attempts] == ["uncertain"]
+    assert (cost.fees.fee_eth, cost.billable.fee_eth) == (Decimal("0.4"), 0)
+    assert (await books.reconcile()).balanced is True
+
+
+async def test_the_report_before_the_upgrade_names_a_payment_that_waits_for_its_first_charge(
+    database_url: str, clock: FixedClock
+) -> None:
+    """Review of #318. It has a payment session of its own, no charge yet, and a cost that is pending. The
+    upgrade keeps it open, and the report before the upgrade left it out: it listed only payments with no
+    payment session. The same payment, before and after."""
+    async with open_books(database_url, clock) as books:
+        waiting = await books.job("s-waiting")
+        done = await books.job("s-done")
+        books.ledger.charge("u1", "m", "s-done", "1", clock.now())
+        await books.sync()
+        assert await status(books, waiting) == ("pending", 0, "pending")
+        after = await open_costs(database_url)
+        assert [(p.job_id, p.open_for, p.payment_session_id) for p in after.payments] == [
+            (waiting, "charge", "s-waiting")
+        ]
+        await downgrade(books.store.engine, "0026")
+    before = await open_costs(database_url)
+    assert before.revision == "0026" and before.becomes_uncertain == 0
+    assert [(p.job_id, p.open_for, p.payment_session_id, p.charges) for p in before.payments] == [
+        (waiting, "charge", "s-waiting", 0)
+    ]
+    assert done not in [p.job_id for p in before.payments]
+    async with open_books(database_url, clock):  # upgrades again
+        again = await open_costs(database_url)
+    assert [(p.job_id, p.open_for) for p in again.payments] == [(waiting, "charge")]

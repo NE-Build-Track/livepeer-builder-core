@@ -301,6 +301,29 @@ WHERE j.state IN ('succeeded', 'failed', 'uncertain') AND s.payment_state <> 'un
 """
 
 
+# Those that have a payment session of their own and no charge of it, on a job whose cost is not final. The
+# upgrade keeps the id, and such a payment waits for its first charge.
+_NAMED = """
+SELECT s.job_id, s.attempt_number, s.seq, s.manifest_id, s.payment_session_id, a.allocation_id,
+       j.tenant_id, j.actor_id, j.completed_at
+FROM lpb_payment_sessions s
+JOIN lpb_attempts a ON a.job_id = s.job_id AND a.number = s.attempt_number
+JOIN lpb_jobs j ON j.id = s.job_id
+WHERE j.state IN ('succeeded', 'failed', 'uncertain') AND s.payment_state <> 'unpaid'
+  AND s.payment_session_id IS NOT NULL
+  AND s.payment_session_id NOT IN (
+    SELECT payment_session_id FROM lpb_payment_sessions WHERE payment_session_id IS NOT NULL
+    GROUP BY payment_session_id HAVING count(*) > 1)
+  AND NOT EXISTS (
+    SELECT 1 FROM lpb_usage_rows u
+    WHERE u.payment_session_id = s.payment_session_id AND u.status = 'applied')
+  AND NOT EXISTS (
+    SELECT 1 FROM lpb_cost_projections p
+    WHERE p.job_id = s.job_id AND p.status <> 'pending' AND p.evidence_version = j.evidence_version)
+ORDER BY j.completed_at, s.job_id, s.attempt_number, s.seq
+"""
+
+
 async def report(engine: AsyncEngine) -> OpenPayments:
     """What is open, read and nothing else. Of a database before 0027: what that migration will leave open."""
     revision, head = await current_revision(engine), head_revision()
@@ -314,18 +337,23 @@ async def report(engine: AsyncEngine) -> OpenPayments:
             return OpenPayments(revision=revision, payments=tuple(await open_payments(conn)))
         rows = (await conn.execute(text(_BEFORE))).mappings().all()
         shared = (await conn.execute(text(_SHARED))).scalar_one()
+        named = (await conn.execute(text(_NAMED))).mappings().all()
     confirmed = [row for row in rows if row["payment_state"] == "paid" and row["match_status"] == "unmatched"]
-    payments = tuple(
+    found = [(row, None, "operator") for row in confirmed]
+    found += [(row, row["payment_session_id"], "charge") for row in named]
+    payments = [
         OpenPayment(
             job_id=UUID(row["job_id"]), attempt_number=row["attempt_number"], seq=row["seq"],
             tenant_id=row["tenant_id"], actor_id=row["actor_id"], allocation_id=row["allocation_id"],
-            manifest_id=row["manifest_id"], payment_session_id=None, ended_at=_time(row["completed_at"]),
-            answered=None, unanswered=None, charges=0, open_for="operator",
+            manifest_id=row["manifest_id"], payment_session_id=session, ended_at=_time(row["completed_at"]),
+            answered=None, unanswered=None, charges=0, open_for=open_for,
         )
-        for row in confirmed
-    )  # fmt: skip
+        for row, session, open_for in found
+    ]  # fmt: skip
+    # the oldest first, as the report after the upgrade has them
+    payments.sort(key=lambda each: (str(each.ended_at), str(each.job_id), each.attempt_number, each.seq))
     uncertain = len(rows) - len(confirmed) + shared
-    return OpenPayments(revision=revision, payments=payments, becomes_uncertain=uncertain)
+    return OpenPayments(revision=revision, payments=tuple(payments), becomes_uncertain=uncertain)
 
 
 def _time(stored: object) -> datetime | None:

@@ -74,10 +74,13 @@ def _cannot_be_told(session: SignedSession) -> bool:
 
     A payment whose answer was lost (``unknown``) stays so when an operator gives it its id afterwards
     (``lpb costs settle``). The id puts its charges in the job's cost, and the books balance, but the engine
-    still never saw the signer answer, and a job is billed only for what it did see."""
-    if session.payment_state == "unpaid" or session.settled == "written_off":
+    still never saw the signer answer, and a job is billed only for what it did see. A write-off does not
+    change that either: it says that no further charge is waited for, and not that the signer answered."""
+    if session.payment_state == "unpaid":
         return False
-    return session.payment_session_id is None or session.payment_state == "unknown"
+    if session.payment_state == "unknown":
+        return True
+    return session.payment_session_id is None and session.settled != "written_off"
 
 
 def _attempt_cost(

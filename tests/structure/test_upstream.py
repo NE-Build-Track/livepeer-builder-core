@@ -858,6 +858,20 @@ def test_a_pin_in_a_comment_is_not_read() -> None:
     assert _sdk(_pyproject(SDK_BY_SHA)).sha == SDK_BY_SHA[-40:]
 
 
+def test_only_the_arrays_that_install_something_are_read() -> None:
+    """A string elsewhere in the file installs nothing, and an extra or a dependency group does (#314 review)."""
+    noted = PYPROJECT + f'[tool.migration]\nprevious = "{SDK_BY_SHA}"\n'
+    sdk = _sdk(noted)
+    assert sdk.sha == "1.1.0" and sdk.upstream.version_pin
+    for elsewhere in (
+        f'[project]\ndependencies = []\n[project.optional-dependencies]\nsdk = ["{SDK_BY_VERSION}"]\n',
+        f'[project]\ndependencies = []\n[dependency-groups]\ndev = ["{SDK_BY_VERSION}"]\n',
+    ):
+        assert _sdk(elsewhere).sha == "1.1.0"
+    with pytest.raises(SystemExit, match="has no livepeer/livepeer-python-gateway version"):
+        _sdk(f'[tool.note]\nwas = "{SDK_BY_VERSION}"\n')
+
+
 def test_a_named_ref_is_no_sha_and_its_start_is_not_probed() -> None:
     """``2017a80'fix`` is a legal ref name, and inside a double-quoted TOML string the apostrophe ends
     nothing. Reading ``2017a80`` from it would compare an unrelated commit (#314 review)."""

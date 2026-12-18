@@ -260,6 +260,16 @@ def _strings(value: object) -> list[str]:
     return []
 
 
+def _requirements(document: Mapping[str, Any]) -> list[str]:
+    """The requirement strings that decide what is installed: the project's dependencies, its extras and its
+    dependency groups. A string anywhere else (a note of an earlier pin under ``[tool]``) installs nothing."""
+    project = document.get("project")
+    project = project if isinstance(project, dict) else {}
+    return _strings(
+        [project.get("dependencies"), project.get("optional-dependencies"), document.get("dependency-groups")]
+    )
+
+
 def _pin_in_text(
     upstream: Upstream,
     text: str,
@@ -269,7 +279,7 @@ def _pin_in_text(
     string holds cannot be told from the raw text (a ``#`` or a quote in it, a comment after a ``]``)."""
     if where.endswith(".toml"):
         try:
-            texts = _strings(tomllib.loads(text))
+            texts = _requirements(tomllib.loads(text))
         except tomllib.TOMLDecodeError as exc:
             return None, f"{where} is not valid TOML: {exc}"
     else:

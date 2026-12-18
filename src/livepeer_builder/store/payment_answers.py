@@ -17,7 +17,7 @@ than the attempt's.
 right place in the books.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -187,6 +187,21 @@ def _takes_an_id(has: str | None, match: str, allocation_id: str | None) -> None
             "this payment was ambiguous before the engine recorded ids, and its cost is uncertain for good: "
             "it takes no payment session"
         )
+
+
+async def purged_unnamed(conn: AsyncConnection) -> set[str]:
+    """The usage rows that were deleted before 0027, which kept no payment session of them. Until each has
+    one, nothing says whether a payment session lost a charge to retention."""
+    unnamed = select(t.purged_usage.c.id).where(t.purged_usage.c.payment_session_id.is_(None))
+    return set((await conn.execute(unnamed)).scalars())
+
+
+async def name_purged(conn: AsyncConnection, sessions: Mapping[str, str]) -> None:
+    """Give deleted usage rows the payment session the provider lists them under. One that has its own
+    keeps it."""
+    for row_id in sorted(sessions):  # one lock order
+        mine = and_(t.purged_usage.c.id == row_id, t.purged_usage.c.payment_session_id.is_(None))
+        await conn.execute(update(t.purged_usage).where(mine).values(payment_session_id=sessions[row_id]))
 
 
 async def give_id(

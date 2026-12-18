@@ -639,3 +639,63 @@ async def test_a_payment_whose_attempt_records_no_allocation_takes_no_id(books: 
     await settled(books, job_id=job)  # a write-off closes it
     async with books.store.engine.connect() as conn:
         assert [row.answer for row in await conn.execute(select(t.payment_answers))] == ["written_off"]
+
+
+async def test_a_charge_purged_before_the_upgrade_still_stops_its_payment_session_being_given(
+    books: Books,
+) -> None:
+    """Found by John in review of #318. Retention deleted the first charge of a payment session before 0027,
+    which kept the row's id and not its payment session. A later charge of the session is cached. The id was
+    taken on the strength of that one, and a read of the whole ledger then gave the job both, with the first
+    still in the purged total. The provider lists every row with its payment session, so its usage is read
+    whole before an id is taken, and what it says of the deleted rows is kept."""
+    from livepeer_builder.contracts import SyncCheckpoint
+
+    old = await before_ids(books)
+    long_ago = books.clock.now() - timedelta(days=10)
+    books.ledger.page_size = 1
+    books.ledger.charge("u1", "m", "found", "1", long_ago)
+    books.ledger.charge("u-other", "m", "another", "4", long_ago)  # so the cursor is past the first page
+    await books.sync()
+    assert await books.purge(usage=5) == (0, 2)
+    async with books.store.engine.begin() as conn:  # as the release before left them
+        await conn.execute(update(t.purged_usage).values(payment_session_id=None))
+    books.ledger.charge("u2", "m", "found", "2", books.clock.now())
+    await books.sync()
+    async with books.store.engine.connect() as conn:
+        cached = set((await conn.execute(select(t.usage_rows.c.id))).scalars())
+    assert "u1" not in cached and "u2" in cached  # only the later charge is there to be looked at
+
+    with pytest.raises(InvalidRequest, match="counted twice"):
+        await settled(books, job_id=old, payment_session_id="found")
+    async with books.store.engine.connect() as conn:
+        named = dict(
+            (await conn.execute(select(t.purged_usage.c.id, t.purged_usage.c.payment_session_id))).all()
+        )
+        assert named == {"u1": "found", "u-other": "another"}
+        assert (await conn.execute(select(t.payment_answers))).all() == []
+
+    # the provider's usage is read from the start, as after a cursor it refuses: nothing is counted twice
+    await books.store.apply_usage((), SyncCheckpoint(resume_cursor=None))
+    await books.sync()
+    after = await books.reconcile()
+    assert after.balanced is True and (after.purged.fee_eth, after.unattributed.fee_eth) == (5, 2)
+    assert await status(books, old) == ("pending", 0, "pending")
+    await settled(books, job_id=old)  # written off instead
+    await books.sync()
+    assert (await books.reconcile()).balanced is True
+
+
+async def test_no_id_is_taken_when_what_was_purged_cannot_be_looked_up(books: Books) -> None:
+    """With rows deleted before 0027 and no provider to read, the question has no answer."""
+    old = await before_ids(books)
+    books.ledger.charge("u1", "m", "found", "1", books.clock.now() - timedelta(days=10))
+    await books.sync()
+    assert await books.purge(usage=5) == (0, 1)
+    async with books.store.engine.begin() as conn:
+        await conn.execute(update(t.purged_usage).values(payment_session_id=None))
+    books.ledger.charge("u2", "m", "found", "2", books.clock.now())
+    await books.sync()
+    with pytest.raises(InvalidRequest, match="cannot be told"):
+        await settle(books.store, None, books.clock, job_id=old, payment_session_id="found", **WHO)
+    assert (await settle(books.store, None, books.clock, job_id=old, **WHO)).answers  # a write-off needs none

@@ -106,6 +106,43 @@ async def settle_costs(
         )  # fmt: skip
 
 
+async def _name_what_was_purged(store: "SqlStore", source: UsageSource | None) -> None:
+    """Before an id is taken: find the payment session of each usage row that retention deleted before 0027.
+
+    Such a row is in the purged total, and the engine kept only its id. If the payment session that is about
+    to be given to a job had one, the job would count that charge a second time, once the provider's usage is
+    read from the start and the row is cached again. The provider still lists the row with its payment
+    session, so its whole usage is read here, once, and what it says is kept: the check that follows then
+    finds it. A row the provider no longer lists can never be cached again, and stays as it is. Nothing of
+    the read is stored as usage. Without a provider to read, the question cannot be answered, and no id is
+    taken."""
+    from livepeer_builder.store import payment_answers as answers
+
+    async with store.engine.connect() as conn:
+        unnamed = await answers.purged_unnamed(conn)
+    if not unnamed:
+        return
+    if source is None:
+        raise InvalidRequest(
+            "retention deleted usage rows from this database before it recorded their payment sessions, and "
+            "there is no payment provider to read them from: whether this payment session lost a charge to "
+            "it cannot be told. Write the payment off"
+        )
+    cursor: str | None = None
+    seen: set[str] = set()
+    while True:
+        page = await source.page(cursor, limit=1000)
+        listed = [row for row in page.items if row.id in unnamed and row.payment_session_id]
+        found = {row.id: cast(str, row.payment_session_id) for row in listed}
+        if found:
+            async with store.engine.begin() as conn:
+                await answers.name_purged(conn, found)
+        if not page.next_cursor or page.next_cursor in seen:
+            return
+        seen.add(page.next_cursor)
+        cursor = page.next_cursor
+
+
 async def settle(
     store: "SqlStore",
     source: UsageSource | None,
@@ -129,6 +166,8 @@ async def settle(
             wants_id = payment_session_id is not None
             await answers.check(conn, (job_id, attempt_number, seq), wants_id=wants_id)
     read = 0 if source is None else (await CostSyncWorker(source, store).sync_once()).rows_new
+    if job_id is not None and payment_session_id is not None:
+        await _name_what_was_purged(store, source)
     said: list[PaymentAnswer]
     async with store.engine.begin() as conn:
         await lock_books(conn)  # no purge takes a charge between the look at it and the answer

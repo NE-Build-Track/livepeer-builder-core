@@ -113,13 +113,39 @@ def _open_costs() -> None:
     )
 
 
+_PURGE_RECORDS = ("lpb_purged_sessions", "lpb_purged_usage", "lpb_purged_fees")
+
+
+def _refuse_after_a_purge() -> None:
+    """The release before would not match a manifest that had lost a row or a job to retention. This one
+    keeps no such record, so none can be rebuilt, and that release could then bill a job for a charge that
+    is in the purged total already. So a database that anything was ever purged from is not downgraded: it
+    is restored from the backup taken before the upgrade. Asked before anything is changed."""
+    conn = op.get_bind()
+    held = [
+        name
+        for name in _PURGE_RECORDS
+        if conn.execute(sa.select(sa.literal(1)).select_from(sa.table(name)).limit(1)).first()
+    ]
+    if held:
+        raise RuntimeError(
+            "this database cannot be downgraded below 0027: retention has purged jobs or usage rows from it "
+            f"({', '.join(held)}), and revision 0026 needs records of that which 0027 does not keep. Restore "
+            "the backup taken before the upgrade"
+        )
+
+
 def downgrade() -> None:
-    # A cost that is ``pending`` here may wait by a rule the release before does not have (a signing with no
-    # answer, the five minutes). Its selector takes up only a cost whose evidence moved, so each is marked for
-    # it to work out again, by its own rule.
+    _refuse_after_a_purge()
+    # A cost here may stand by a rule the release before does not have: one that waits (a signing with no
+    # answer, the five minutes), and one that is final though a payment has no match (a lost first answer is
+    # ``uncertain`` at once here, and waits there). Its selector takes up only a cost whose evidence moved, so
+    # each is marked for it to work out again, by its own rule.
     op.execute(
         "UPDATE lpb_jobs SET evidence_version = evidence_version + 1 WHERE id IN "
-        "(SELECT job_id FROM lpb_cost_projections WHERE status = 'pending')"
+        "(SELECT job_id FROM lpb_cost_projections WHERE status = 'pending') OR id IN "
+        "(SELECT job_id FROM lpb_payment_sessions WHERE payment_state <> 'unpaid' "
+        "AND payment_session_id IS NULL)"
     )
     op.create_table(
         "lpb_purged_keys",

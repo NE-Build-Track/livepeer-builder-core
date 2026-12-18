@@ -146,6 +146,35 @@ async def engine(database_url: str) -> Any:
     await made.dispose()
 
 
+async def test_a_session_recorded_after_a_later_one_is_stored_with_its_manifest(
+    engine: AsyncEngine, clock: FixedClock
+) -> None:
+    """Found by John in review of #315. The later session is recorded first, so the earlier one's place is
+    stored with no manifest. Its own report then brought the manifest in memory only, and the stored row kept
+    none: in this slice its charges were never matched."""
+    from livepeer_builder.contracts import PaymentReport
+    from livepeer_builder.services.evidence import _with_session
+
+    await upgrade(engine)
+    sql = SqlStore(engine)
+    job, attempt = await running(sql, clock)
+    later = PaymentReport(manifest_id="m1", payment_session_id="ps-1", answered=1, seq=1)
+    attempt = _with_session(attempt, later, "paid").model_copy(update={"payment_sent": True})
+    await sql.record_payment_evidence(attempt)
+    assert [(s.manifest_id, s.payment_state) for s in await stored(sql, job)] == [
+        ("", "unpaid"),
+        ("m1", "paid"),
+    ]
+    earlier = PaymentReport(manifest_id="m0", payment_session_id="ps-0", answered=1, seq=0)
+    attempt = _with_session(attempt, earlier, "paid", final=True)
+    await sql.record_payment_evidence(attempt)
+    kept = [
+        (s.manifest_id, s.payment_session_id, s.payment_state, s.answered) for s in await stored(sql, job)
+    ]
+    assert kept == [("m0", "ps-0", "paid", 1), ("m1", "ps-1", "paid", None)]
+    assert [s.manifest_id for s in attempt.sessions] == ["m0", "m1"]
+
+
 async def session_rows(engine: AsyncEngine) -> list[tuple[str, str | None]]:
     async with engine.connect() as conn:
         rows = await conn.execute(

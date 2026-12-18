@@ -32,7 +32,7 @@ public and its private listener's routes in one document, each tagged with its l
 | --- | --- | --- |
 | `OnSigned` (a supplied transport) | Called with a `manifest_id` | Called with a `PaymentReport`: the manifest, the provider's `payment_session_id` and the session's place in the call ([extending-the-engine.md](../design-docs/extending-the-engine.md)) |
 | The recorder's `remember` and `refused` | Took a `manifest_id` | Take a `PaymentReport`. New: `ended(payments)`, called once nothing more will be signed |
-| `RunnerReply`, `RunnerCallError`, `RunnerStream`, `Reservation` | `manifest_ids` | `payments`, one `PaymentReport` per session with its counts of signings |
+| `RunnerReply`, `RunnerCallError`, `RunnerStream`, `Reservation` | `manifest_ids` | `payments`, one `PaymentReport` per session with its counts of signings. A count that is left out is not said, and is not 0: the session is `paid` and its counts stay unknown. A session the signer refused has both counts 0 |
 | `JobRepo.finish_job`, `finish_job_with_result` (a supplied store) | | Also take `attempts`, a keyword: store their sessions and final counts, and that the cost is open, in the same transaction |
 | `SignedSession` | | Also `answered` and `unanswered`, `null` when unknown. `payment_session_id` is there as soon as the payment is signed |
 | `EngineHealth` | | Also `payments_without_id`. Alert above zero: those jobs are paid and cannot be billed |

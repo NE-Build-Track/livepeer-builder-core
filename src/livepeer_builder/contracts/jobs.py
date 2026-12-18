@@ -150,17 +150,22 @@ class PaymentReport(Contract):
     signings the signer answered with a payment: each is a charge. ``unanswered`` counts those that may be
     one: no usable answer, any 5xx, or a call that ended while it waited. One the signer refused is in
     neither. ``seq`` is the session's place among those of its call, from 0: two may share a manifest.
+
+    **A count that is left out is not said, and is not 0.** A transport that lists a session and gives no
+    counts says that the call paid it and that it did not count: the session is ``paid``, its counts stay
+    unknown, and its cost waits for its charge as one from before the counts did. To say that the signer
+    refused a session, give both counts as 0.
     """
 
     manifest_id: str
     payment_session_id: str | None = None
-    answered: int = Field(default=0, ge=0)
-    unanswered: int = Field(default=0, ge=0)
+    answered: int | None = Field(default=None, ge=0)
+    unanswered: int | None = Field(default=None, ge=0)
     seq: int = Field(default=0, ge=0)
 
     @property
     def payment_state(self) -> PaymentState:
-        if self.answered:
+        if self.answered or (self.answered is None and self.unanswered is None):
             return "paid"
         return "unknown" if self.unanswered else "unpaid"
 

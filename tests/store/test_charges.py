@@ -220,6 +220,43 @@ async def test_a_charge_stored_while_its_job_s_cost_is_worked_out_is_not_missed(
     assert (await status(books, jobs[0]), await books.fee(jobs[0])) == ("observed", 1)
 
 
+async def test_a_pending_cost_saved_after_a_final_one_from_the_same_evidence_is_not_kept(
+    books: Books, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reversed order of the case above (#316 review). One sync worked the cost out before the charge was
+    committed, and saves it last: after another stored the charge, saved ``observed`` and closed the job. The
+    pending save found the other's revision and wrote over it, and a closed job is not looked at again."""
+    from livepeer_builder.store import sql as sql_module
+
+    async def told_nobody(*_: object) -> None:
+        return None
+
+    job = await books.job("s1")
+    books.ledger.charge("u1", "m", "s1", "1", books.clock.now())
+    save, others = books.store.save_projection, Books(books.store, books.clock, books.ledger)
+    late: list[str] = []
+
+    async def the_other_sync_ends_first(cost: Any, *args: Any, **said: Any) -> Any:
+        if not late:
+            late.append(cost.status)  # worked out with no charge stored
+            with (
+                monkeypatch.context() as before_the_id
+            ):  # the charge was stored before the payment had its id
+                before_the_id.setattr(sql_module, "bump_evidence_on_new_rows", told_nobody)
+                await others.sync()  # stores the charge, saves ``observed`` from the same evidence, closes
+        return await save(cost, *args, **said)
+
+    found = await books.store.job_for_projection(job)
+    assert found is not None
+    monkeypatch.setattr(books.store, "save_projection", the_other_sync_ends_first)
+    kept = await books.costs._refresh_projection(*found)
+    assert late == ["pending"] and kept.status == "observed"
+    for _ in range(2):
+        assert (await status(books, job), await books.fee(job)) == ("observed", 1)
+        await books.sync()
+    assert await books.store.jobs_for_projection() == []
+
+
 async def test_a_charge_whose_job_was_never_told_is_found_at_the_next_read(
     books: Books, monkeypatch: pytest.MonkeyPatch
 ) -> None:

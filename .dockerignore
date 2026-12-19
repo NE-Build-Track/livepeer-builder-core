@@ -6,7 +6,12 @@ deploy/dev-stack/config/pinned-certs/
 deploy/clearinghouse/secrets/
 deploy/clearinghouse/config/discovery.toml
 deploy/enterprise/secrets/
+# A local stack beside the dev stack, such as a real-money one, holds its own secrets and env files.
+deploy/dev-stack/paid/
+# Any secrets folder or env file the lines above do not name.
+**/secrets/
 **/.env
+**/*.env
 .venv/
 dist/
 build/

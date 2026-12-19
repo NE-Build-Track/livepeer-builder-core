@@ -37,10 +37,17 @@ be run again after it. This is that run, and it closes the rows.
 
 ## The image runner
 
-The runbook's `image` body had no path and no model, and a request with no `model` is answered 400 after it is
-paid: the two image jobs of runs 2 and 3 ended so, `failed_after_payment`, $0.020 each. The body is corrected in
-the runbook. With `model` given, the runner (`text-to-image`, FLUX.2 klein 4B, on one orchestrator) answered 502
-after 15 seconds, twice: `uncertain`, $0.020 each, billable 0. No picture was drawn that day. The refusal of
-16 December ("quote cannot be paid within ticket EV and funding limits") was not seen: every payment was signed.
+The two image jobs of runs 2 and 3 were paid, then answered 400 within half a second, `invalid_request_error`
+"Unsupported or invalid input": `failed_after_payment`, $0.020 each. The runbook's `image` body had no path and no
+`model`, and it now names both. **Why the runner refused is not known.** It gives the same answer to a first
+request that it draws when asked again (T13 in ChatLPT's tracker), and to a field it does not take. Each job was
+asked once (`max_attempts` 1), and only the runner's own log says which it was. *Corrected on 19 December 2026:
+this page first gave the missing `model` as the cause.*
+
+With `model` given, the runner (`text-to-image`, FLUX.2 klein 4B, on one orchestrator) answered 502 after 15
+seconds, twice: `uncertain`, $0.020 each, billable 0. No picture was drawn in these runs. The refusal of 16
+December ("quote cannot be paid within ticket EV and funding limits") was not seen: every payment was signed.
+Later that day a new build of the runner was deployed, and the same request drew a picture at its first ask
+(20:46 UTC, $0.0201, `delivered`).
 
 No address, credential or tenant id is recorded here.

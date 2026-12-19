@@ -32,8 +32,11 @@ than once. See "Not shown".
   after Batteries. In the stack the signer uses Batteries' network, which a restart replaces. An operator
   who restarts only Batteries sees costs stay `pending`, with the alert after an hour. The charge is not
   lost: the event is in the signer's outbox.
-- **`blueclaw/chat/qwen3.8-27b` is gone.** Its successor is priced per token, which the engine does not pay. No chat
-  app that the engine can pay was offered that evening.
+- **`blueclaw/chat/qwen3.8-27b` was not in the dev stack's list.** Only its successor was, priced per token, which
+  the engine does not pay. The dev stack finds runners through the chain's registrations and two aggregators,
+  and `open-pool`'s own list was not read. *Corrected on 19 December 2026: this page first said the app was gone.
+  That day `open-pool`'s own list offered it, priced per second, while the dev stack's list still had no entry of
+  `open-pool`.*
 
 ## Not shown
 

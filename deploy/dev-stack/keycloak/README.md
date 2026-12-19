@@ -22,9 +22,10 @@ Both clients' tokens carry `discover`, `jobs.run`, `jobs.read` and `costs.read`,
 `builder` role may hold. The MCP host's client offers those as optional scopes, because Keycloak
 rejects an authorization request that names a default scope, and Claude Code asks for them by name.
 It also offers `offline_access`, which Claude Code asks for so it can refresh the token. A user
-holds that scope only with the realm role of the same name, which alice and bob have. The users are `alice` and `bob` (role `builder`, password `DEMO_PASSWORD`).
-Their engine actor is the token's `sub`: alice is `3c446b40-7123-45f1-bbdd-482f8025d1d5`, bob is
-`14a5c7ce-7de4-44a0-a1fd-b5855d63116f`. Every token's tenant is `LPB_JWT_TENANT_ID`.
+holds that scope only with the realm role of the same name, which alice and bob have. The users are
+`alice` and `bob` (role `builder`, password `DEMO_PASSWORD`). Their engine actor is the token's `sub`:
+alice is `3c446b40-7123-45f1-bbdd-482f8025d1d5`, bob is `14a5c7ce-7de4-44a0-a1fd-b5855d63116f`. Every
+token's tenant is `LPB_JWT_TENANT_ID`.
 
 ## Start
 

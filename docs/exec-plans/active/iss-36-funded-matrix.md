@@ -45,7 +45,7 @@ drive rows A to D with a documented `curl` against the dev stack's engine server
 | A | Chat, streamed; immediate; REST (console); service; engine key; configuration 1 | Chat, streamed; immediate; REST (**`curl`**); service; engine key; configuration 1 |
 | B | Image, FLUX schnell; immediate; REST (console); service; enterprise sign-in through the console; configuration 1 | Image, **FLUX.2 klein**; immediate; REST (**`curl`**); service; enterprise sign-in (**an access token from the dev stack's Keycloak**); configuration 1 |
 | C | Image, FLUX schnell; async; REST (console); service; engine key; configuration 1 | Image, **FLUX.2 klein**; async; REST (**`curl`**); service; engine key; configuration 1 |
-| D | `realtime-transcription`, or the CPU fallback; persistent; REST (console); service; engine key; configuration 1 | **`live/voice-agent`**; persistent; REST (**`curl`**); service; engine key; configuration 1 |
+| D | `realtime-transcription`, or the CPU fallback; persistent; REST (console); service; engine key; configuration 1 | **`media/ffmpeg-live`** (until 19 December, `live/voice-agent`); persistent; REST (**`curl`**); service; engine key; configuration 1 |
 | E | Chat; immediate; MCP (Claude Code); service; JWT; configuration 1 | Unchanged |
 | F | Image, FLUX schnell; async; MCP (status and result tools); service; JWT; configuration 2 | Image, **FLUX.2 klein**; async; MCP (status and result tools, **queued over REST**); service; **engine key**; configuration 2 |
 | G | Chat, streamed; immediate; facade; embedded (ChatLPT); ChatLPT's own sign-in; configuration 2 | Unchanged |
@@ -67,6 +67,8 @@ Why the other changes:
 - **Row D.** D70 point 4 was amended on 9 December: `live/voice-agent` is accepted in place of
   `realtime-transcription`. With `curl` alone the row opens, uses, holds and ends a session but speaks no
   turn. Spoken turns are in [the evidence of 9 December](../../references/evidence/2026-12-09-iss-27-live-sessions.md).
+  On 19 December no orchestrator offered `live/voice-agent`, and Mike moved row D to `media/ffmpeg-live`, a
+  persistent app at the same price on `ai1` (see the decision log).
 - **Row F.** No MCP tool queues an async job ([mcp.md](../../contracts/mcp.md#tools)), so the job is queued
   over REST and read back through MCP. With sign-in that needs two tokens of one person, because a token for
   the MCP endpoint is refused at REST, and the local realm issues no REST token to a person. An engine key
@@ -89,7 +91,7 @@ Read on 15 December 2026. The prices are from the orchestrators' public `/discov
 | --- | --- |
 | **The image runner may refuse a first paid request, and charges for it** (T13 in ChatLPT's tracker). It answered 400 and then drew in both sessions of 9 December and in ISS-32's proof; on 15 December it also drew a first request | Rows B, C and F: expect two charges of $0.02. The refusal is `failed_after_payment` and not billable. `max_attempts` is 1 and one resubmit is allowed |
 | **The image runner was reported to answer 404 on `/generate`, also charged** ([#285](https://github.com/NE-Build-Track/livepeer-builder-core/issues/285), not reproduced) | The image job **can be used**, at `/v1/images/generations`: ISS-32's proof drew there on 15 December. Never use `/generate`. A 404 is a stop |
-| **A session is billed about 14 seconds whatever its length** ([#282](https://github.com/NE-Build-Track/livepeer-builder-core/issues/282)) | Row D: a 60-second session costs what a 14-second one does. That is the expected observation, and the page says so |
+| **A session is billed about 14 seconds whatever its length** ([#282](https://github.com/NE-Build-Track/livepeer-builder-core/issues/282)) | Row D on `live/voice-agent`: a 60-second session costs what a 14-second one does. `media/ffmpeg-live`, which row D uses since 19 December, pays per signing instead: 20 usage rows in 60 seconds |
 | **A closed session's slot is offered again only after discovery refreshes** ([#283](https://github.com/NE-Build-Track/livepeer-builder-core/issues/283)), and the runner takes one session | Row D: wait a minute between the dry run and the final run. A refused open is `no_capacity` and unpaid |
 | **Chat priced per token cannot be paid**: the engine refuses the unit. `hky` offers only that | Rows A, E and G use `blueclaw/chat/qwen3.8-27b` on `open-pool` ($0.0000138889 a second, at least 10 seconds), or `chat` on `ai1` (a fixed $0.00012). The `chat` server was reported stopped on 15 December while it was still listed |
 | **Each chat app has one runner** that the engine can pay | No failover. If it is down, the row waits |
@@ -106,7 +108,7 @@ Stated per row before it runs. "Likely" counts the image runner's refusal.
 | A | $0.00014 | $0.00014 | 10 seconds at `open-pool`'s rate; a reply over 10 seconds was $0.00021. The second job, with the allocation paused, is $0 |
 | B | $0.0201 | $0.0402 | `text-to-image`, a fixed $0.02, charged as $0.020002 to $0.020175 |
 | C | $0.0201 | $0.0402 | as B |
-| D | $0.000000004 | $0.000000004 | `live/voice-agent`, about 14 seconds billed at $0.00000000028 a second |
+| D | $0.000000024 | $0.000000024 | `media/ffmpeg-live` at $0.00000000028 a second, paid as the session runs: a 60-second session was $0.000000024 in 20 usage rows on 19 December |
 | E | $0.00014 | $0.00014 | as A |
 | F | $0.0201 | $0.0402 | as B |
 | G | $0.00014 | $0.00014 | as A, with the image tool off |
@@ -287,21 +289,21 @@ queued with no attempt before the restart and succeeds after it, and the file's 
 
 ### 5. Row D: a persistent session
 
-**Expected: $0.000000004**, whatever its length (#282).
+**Expected: $0.000000024** for 60 seconds, paid as the session runs. `media/ffmpeg-live` is on `ai1`.
 
 ```sh
-KEY_D=$(key actor iss36-d-$PASS); fund iss36-d-$PASS 0.01; catalog $ENGINE live/voice-agent D
-as "$KEY_D" $ENGINE/v1/sessions -d '{"app":"live/voice-agent","operation_ref":"iss36-d-'$PASS'","max_duration_s":60,"keepalive_path":"/healthz"}' | tee $EV/D1 | jq '{id, state}'
+KEY_D=$(key actor iss36-d-$PASS); fund iss36-d-$PASS 0.01; catalog $ENGINE media/ffmpeg-live D
+as "$KEY_D" $ENGINE/v1/sessions -d '{"app":"media/ffmpeg-live","operation_ref":"iss36-d-'$PASS'","max_duration_s":60,"keepalive_path":"/healthz"}' | tee $EV/D1 | jq '{id, state}'
 SESSION=$(jq -r .id $EV/D1)
-as "$KEY_D" $ENGINE/v1/sessions/$SESSION/app/status | jq '{capacity}'      # within 10 seconds, or it ends idle
+as "$KEY_D" $ENGINE/v1/sessions/$SESSION/app/status | jq '{state, capacity}'   # the app's own status, through the proxy
 sleep 65; as "$KEY_D" $ENGINE/v1/sessions/$SESSION | jq '{state, ending, opened_at, closed_at}'
 collect D allot-iss36-d-$PASS --job $SESSION                              # a session's id is its job's
 ```
 
 See: the app answers through the proxy, the session ends `max_duration` by itself, its job is `succeeded`,
 and it pays as it runs: one usage row per signing, 20 in 60 seconds on `media/ffmpeg-live`.
-`live/voice-agent` billed about 14 seconds in two rows (#282). Do not save the answer of the app's
-`POST /session`: it holds a secret.
+`live/voice-agent`, which row D used until 19 December, billed about 14 seconds in two rows (#282), and the
+answer of its `POST /session` holds a secret: do not save it.
 
 ### 6. Row E: chat through MCP, signed in
 

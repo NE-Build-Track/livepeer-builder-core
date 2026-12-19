@@ -13,8 +13,8 @@
 - **Current state:** the evidence collector, its tests and the [runbook](#runbook) below are built, and Mike
   approved the [seven rows](#the-rows) on 16 December 2026, with row D on `media/ffmpeg-live` since 19
   December. On 19 December 2026 [the dry run](#the-dry-run-of-19-december-2026) and then the final run passed
-  all seven rows on `v0.4.0`: [the evidence](../../references/evidence/2026-12-19-m4-matrix.md). Left: Mike's
-  review, then John's.
+  all seven rows on `v0.4.0`: [the evidence](../../references/evidence/2026-12-19-m4-matrix.md). Row G was run
+  again in a browser that day, for its two observations. Left: John's review of the written evidence.
 - **Depends on:** ISS-33, ISS-34 and ISS-35, all closed; the final run is on merged code.
 
 ## Goal
@@ -299,7 +299,9 @@ collect D allot-iss36-d-$PASS --job $SESSION                              # a se
 ```
 
 See: the app answers through the proxy, the session ends `max_duration` by itself, its job is `succeeded`,
-and it has two usage rows. Do not save the answer of the app's `POST /session`: it holds a secret.
+and it pays as it runs: one usage row per signing, 20 in 60 seconds on `media/ffmpeg-live`.
+`live/voice-agent` billed about 14 seconds in two rows (#282). Do not save the answer of the app's
+`POST /session`: it holds a secret.
 
 ### 6. Row E: chat through MCP, signed in
 
@@ -375,8 +377,12 @@ about 620 KB, over Claude Code's limit for a tool's output, so Claude Code keeps
 tenant two's key and id, `LPB_CLEARINGHOUSE_URL=$PUBLIC`, `LPB_SIGNER_URL=$SIGNER`,
 `CHATLPT_TOOLS_ENABLED=false` (one reply is then one job), `CHATLPT_USER_ALLOTMENT_USD=0.01` and an
 `LPB_DATABASE_URL` that names a file. Save the rate from the enterprise's engine, which reads the same
-runner list: `catalog $WORK $CHAT_APP G`. Sign up a new user for each pass, send one message, and read the
-job id from the reply (`job_id` in `GET /api/conversations/{id}`).
+runner list: `catalog $WORK $CHAT_APP G`. Serve ChatLPT's web pages built from the pinned commit
+(`pnpm build` in `web/`). In a browser, sign up a new user for each pass and send one message. If its reply
+is too short to see it stream, send one longer message with the developer tools open. Read the job ids from
+the conversation (`job_id` in `GET /api/conversations/{id}`), and list each one. Then make the account an
+admin (`uv run chatlpt make-admin <email> --allow-unverified`, with the worker's settings), and open the admin
+page.
 
 The collector runs in **ChatLPT's** environment, so that it reads the database with the engine ChatLPT runs:
 
@@ -388,6 +394,7 @@ LPB_EVIDENCE_DATABASE=<the file> LPB_EVIDENCE_CLEARINGHOUSE_URL=$PUBLIC LPB_EVID
 ```
 
 See: the reply arrives in pieces in the browser, and ChatLPT's admin page shows the record's network cost.
+`curl` shows neither: a reply read with it is the collector's check alone.
 
 ### 10. Afterwards
 
@@ -466,7 +473,8 @@ records are not evidence, and they are not kept.
 - **A row run again takes a new actor.** Row A ran as `iss36-a-dry2`, because `iss36-a-dry` was used on 16
   December.
 - **Not checked:** row G's reply was read as a stream with `curl`, not in a browser, and ChatLPT's admin page
-  was not opened to see its network cost.
+  was not opened to see its network cost. The final run of row G was at first read the same way, and was run
+  again in a browser (below).
 
 ## Progress
 
@@ -482,9 +490,10 @@ records are not evidence, and they are not kept.
 - [x] **19 December 2026.** The dry run of every row, and what it fixes
   ([above](#the-dry-run-of-19-december-2026)). Row D ran last, on `media/ffmpeg-live`.
 - [x] **19 December 2026.** The final run on `v0.4.0`, the seven records and
-  [the evidence page](../../references/evidence/2026-12-19-m4-matrix.md): $0.060382, and $0.121312 for ISS-36
-  in all.
-- [ ] Mike's review, then John's. The plan moves to `completed/`.
+  [the evidence page](../../references/evidence/2026-12-19-m4-matrix.md): $0.060798, and $0.121868 for ISS-36
+  in all. Row G was run again in a browser, after the review of #326 found its observations missing.
+- [x] **19 December 2026.** Mike's review.
+- [ ] John's review. The plan moves to `completed/`.
 
 ## Decision log
 
@@ -509,3 +518,9 @@ records are not evidence, and they are not kept.
   `media/ffmpeg-live` is a persistent app at the same price on `ai1`, and its session is opened, used through
   the proxy, paid for and closed as row D's was to be. The collector's `ROWS` names no app, so it is unchanged.
   Source: Mike.
+- **19 December 2026, row D's observation.** On `media/ffmpeg-live` a session pays as it runs, one usage row
+  per signing, and not the two rows of `live/voice-agent`. Source: Mike.
+- **19 December 2026, row G is seen in a browser.** The review of #326 found that row G was counted as passed
+  with its reply read by `curl` and the admin page never opened. Mike ran it again in a browser and read the
+  admin page. A row passes only when its own observation is seen, and a clean record is not that. Source:
+  the review of #326, and Mike.

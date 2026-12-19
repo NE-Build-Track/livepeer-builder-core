@@ -13,7 +13,7 @@ same change that adds, renames or removes a check.
 | Evidence | Meaning |
 | --- | --- |
 | `injected` | A failure, a ledger or a caller the test makes. It shows what the engine does, given that. It runs in CI |
-| `observed` | Seen once on real components, and recorded. It shows what they do. **ISS-35's four were run once, on 16 December 2026, on `ec6df607`, and passed** ([the record](../references/evidence/2026-12-16-iss-35-recovery.md)). Their rows stay "to do" until they are run again on the release candidate, after ISS-49 replaced the code that finds a job's charge. The [steps are below](#observed-runs-still-to-do) and wait for Mike, because they spend money |
+| `observed` | Seen once on real components, and recorded. It shows what they do. **ISS-35's four were run on the release, `v0.4.0`, on 19 December 2026, and passed** ([the record](../references/evidence/2026-12-19-iss-35-recovery.md); a first pass on 16 December was made before ISS-49). The [steps are below](#observed-runs-still-to-do), and spend money |
 
 Checks are cited as `tests/<path>.py::<test name>`. `scripts/check_docs.py` (check 7) fails when a cited test
 does not exist, and `tests/structure/test_traceability.py` when a row has neither tag. A check under
@@ -47,8 +47,8 @@ does not exist, and `tests/structure/test_traceability.py` when a row has neithe
 | A session open at a restart is stopped from its stored address and ends `interrupted`, its cost kept | `tests/unit/test_sessions.py::test_a_restart_stops_what_it_finds_open_from_the_stored_address`; its cost: the `session` cases of `tests/store/test_recovery_points.py::test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_is_never_lost` | injected |
 | Every failure says what it is about and what is safe next, whatever the mode | `tests/unit/test_recovery.py::test_each_failure_reads_its_category_and_recovery`, `tests/unit/test_stream_recovery.py::test_each_stream_end_reads_its_category_and_recovery`, `tests/unit/test_session_recovery.py::test_a_session_a_restart_found_is_checked_never_resumed` | injected |
 | A client that disconnects from a streamed job ends it `uncertain` (`abandoned`), its runner stream closed and its slot freed, before the headers or after them; one that disconnects as the runner finishes still gets `succeeded` | `tests/unit/test_stream_http.py::test_a_client_disconnect_ends_the_job_and_frees_the_slot`, `tests/unit/test_stream_http.py::test_a_disconnect_before_the_headers_settles_like_any_other`, `tests/unit/test_stream_http.py::test_a_client_that_disconnects_as_the_runner_finishes_still_succeeds` | injected |
-| On real components: the engine is killed during a paid job | [run 1](#run-1-the-engine-is-killed-during-a-paid-job) | observed, **to do** |
-| On real components: the signer is killed with a signed ticket it may not have delivered | [run 3](#run-3-the-signer-is-killed-after-it-signed) | observed, **to do** |
+| On real components: the engine is killed during a paid job | [run 1](#run-1-the-engine-is-killed-during-a-paid-job); seen on [19 December](../references/evidence/2026-12-19-iss-35-recovery.md) | observed |
+| On real components: the signer is killed with a signed ticket it may not have delivered | [run 3](#run-3-the-signer-is-killed-after-it-signed); seen on [19 December](../references/evidence/2026-12-19-iss-35-recovery.md) | observed |
 
 ## Accounting replay
 
@@ -68,7 +68,7 @@ does not exist, and `tests/structure/test_traceability.py` when a row has neithe
 | A cost is final when every charge is in, by one rule in Python and in SQL | `tests/store/test_charges.py::test_the_store_and_the_classification_agree_on_every_payment_session`, `tests/store/test_charges.py::test_a_cost_is_final_when_no_other_charge_can_come_or_one_was_waited_for` | injected |
 | Usage is read 5 seconds after a job, at 5 and 30 minutes while it is open, and hourly | `tests/store/test_cost_schedule.py::test_a_missing_charge_is_looked_for_twice_more_and_then_every_hour`, `tests/store/test_cost_schedule.py::test_jobs_that_end_all_the_time_share_reads_five_seconds_apart`, `tests/store/test_cost_schedule.py::test_an_idle_engine_asks_once_an_hour` | injected |
 | The engine starts after the upgrade, and an operator settles what stays open | `tests/store/test_payment_answers.py::test_an_engine_starts_on_the_upgraded_database_and_reads_its_costs` (the engine itself), `tests/store/test_payment_answers.py::test_the_engine_starts_after_the_upgrade_and_each_old_payment_has_its_rule` (the store and the cost service: each rule, and the settlement), `tests/store/test_payment_answers.py::test_an_id_is_refused_when_its_charge_is_not_this_payment_s_to_take`, `tests/store/test_payment_answers.py::test_an_id_for_a_lost_answer_on_a_job_that_succeeded_bills_nobody`, `tests/store/test_payment_answers.py::test_an_id_is_refused_when_retention_counted_one_of_its_charges_that_is_gone` | injected |
-| On real components: Batteries is away during a sync, and the costs rebuild from its real ledger | [run 2](#run-2-batteries-is-away-during-a-sync), [run 4](#run-4-the-costs-rebuild-from-the-real-ledger) | observed, **to do** |
+| On real components: Batteries is away during a sync, and the costs rebuild from its real ledger | [run 2](#run-2-batteries-is-away-during-a-sync), [run 4](#run-4-the-costs-rebuild-from-the-real-ledger); seen on [19 December](../references/evidence/2026-12-19-iss-35-recovery.md) | observed |
 
 ## Migration and restore
 
@@ -100,14 +100,13 @@ Limits of what the engine is told. No check here removes them.
 
 ## Observed runs, still to do
 
-**Run once, and to be run again.** A first pass on `ec6df607` is recorded in
-[the evidence of 16 December](../references/evidence/2026-12-16-iss-35-recovery.md), with chat jobs in place of
-image jobs. The rows stay open for the run on the release candidate, after ISS-49. Each needs the paid [dev
-stack](../../deploy/dev-stack/README.md) and a funded wallet, so it is run with Mike, once, and recorded as
-`docs/references/evidence/<date>-iss-35-recovery.md`. The four cost about three image jobs together: $0.06
-at the prices of 15 December, and up to twice that if the image runner refuses first requests ([ISS-36's
-cost table](../exec-plans/active/iss-36-funded-matrix.md)). Stop if a step does not do what it says, and
-write down what was seen.
+**Run on the release, `v0.4.0`, on 19 December 2026:** all four passed
+([the record](../references/evidence/2026-12-19-iss-35-recovery.md)). A first pass on `ec6df607` is in
+[the evidence of 16 December](../references/evidence/2026-12-16-iss-35-recovery.md), from before ISS-49. The steps
+stay here for the next release. Each needs the paid [dev stack](../../deploy/dev-stack/README.md) and a funded
+wallet. The four cost about four image jobs together, $0.08 at the prices of 19 December
+([ISS-36's cost table](../exec-plans/active/iss-36-funded-matrix.md)). Stop if a step does not do what it says,
+and write down what was seen.
 
 Before the first run, with the stack up and alice allotted as its README says. `ADMIN`, `TENANT` and `ALICE`
 are the README's:
@@ -115,6 +114,7 @@ are the README's:
 ```sh
 cd deploy/dev-stack
 ENGINE=http://127.0.0.1:8080; EV=$(mktemp -d); IMAGE_APP=text-to-image
+IMAGE_MODEL=black-forest-labs/FLUX.2-klein-4B   # the runner's own, from discovery: without it the paid request is a 400
 as() { curl -sS -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "${@:2}"; }
 record() {  # record NAME: the states, the costs and the books, as the engine has them now
   as "$ALICE" "$ENGINE/v1/jobs" > "$EV/$1-jobs.json"
@@ -122,7 +122,7 @@ record() {  # record NAME: the states, the costs and the books, as the engine ha
   as "$ADMIN" "$ENGINE/v1/costs/reconciliation?tenant_id=$TENANT&actor_id=alice" > "$EV/$1-books.json"
   curl -sS "$ENGINE/readyz" > "$EV/$1-readyz.json"
 }
-image() { as "$ALICE" "$ENGINE/v1/jobs" -d "{\"app\":\"$IMAGE_APP\",\"operation_ref\":\"$1\",\"payload\":{\"prompt\":\"a red kite\"}}"; }
+image() { as "$ALICE" "$ENGINE/v1/jobs" -d "{\"app\":\"$IMAGE_APP\",\"path\":\"/v1/images/generations\",\"max_attempts\":1,\"operation_ref\":\"$1\",\"payload\":{\"model\":\"$IMAGE_MODEL\",\"prompt\":\"a red kite\",\"n\":1,\"size\":\"512x512\"}}"; }
 docker compose exec -T engine lpb payments check   # exit 0
 docker compose exec -T engine lpb costs verify     # exit 0: start from clean books
 record before
@@ -137,8 +137,9 @@ record before
 4. **Expect:** the job is `uncertain`, `interrupted` / `restart`, `check`; one attempt, `paid`; its cost
    `pending`. `docker compose logs engine` shows no second call to the runner.
 5. `as "$ALICE" "$ENGINE/v1/jobs" -d <the same body>`: 409, naming that job. Nothing is paid.
-6. Wait for the charge (two sync intervals, a minute), then `record killed-settled`. **Expect:** the cost is
-   final, class `uncertain`, billable 0, and the books `balanced`.
+6. Wait for the read 5 minutes after the job ended (its counts are unknown, so its cost waits that long for a
+   charge there may still be), then `record killed-settled`. **Expect:** the cost is final, class `uncertain`,
+   billable 0, and the books `balanced`.
 
 ### Run 2: Batteries is away during a sync
 
@@ -148,7 +149,9 @@ record before
 3. `docker compose exec -T engine lpb costs verify; echo $?`. **Expect:** 2, not 1: it could not say.
 4. `docker compose start clearinghouse`, then, because the signer shares its network,
    `docker compose up -d --force-recreate --no-build signer`.
-5. After a minute, `record back`. **Expect:** the cost is final and the books `balanced`. Note whether
+5. Wait for the read 5 minutes after the job ended (a read that failed is not tried again sooner; an admin's
+   `POST /v1/costs/sync` reads at once), then `record back`. **Expect:** the cost is final and the books
+   `balanced`. Until then the books of that allocation do not balance: the provider has the charge. Note whether
    Batteries refused payments with 503 while its Kafka caught up (T28), and for how long.
 
 ### Run 3: the signer is killed after it signed
@@ -158,8 +161,8 @@ record before
    was still in the signer's outbox. If the charge is there already, the event had been delivered: say so,
    and try once more at most.
 3. `docker compose up -d --force-recreate --no-build signer`. Its outbox is in the `paid-state` volume.
-4. After a minute, `record signer-back`. **Expect:** exactly one charge for the job (`row_count` 1), and the
-   books `balanced`.
+4. After the read 5 minutes after the job ended, `record signer-back`. **Expect:** exactly one charge for the
+   job (`row_count` 1), and the books `balanced`.
 
 ### Run 4: the costs rebuild from the real ledger
 

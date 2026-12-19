@@ -360,3 +360,12 @@ def test_a_raw_path_byte_a_header_cannot_hold_is_escaped() -> None:
     response = Response()
     link_next(request, response, count=1, limit=1, cursor="CUR")
     assert response.headers["Link"] == '</v1/a%20b%7F/%41/%C3%A9?limit=1&cursor=CUR>; rel="next"'
+
+
+def test_a_uri_delimiter_a_server_put_in_the_path_is_escaped() -> None:
+    """Review of #332: uvicorn prepends its decoded ``--root-path``, so ``/team%231`` arrives as ``/team#1``. A
+    literal ``#`` or ``?`` made the rest of the job's path a fragment or a query; they are escaped."""
+    request = _link_request(b"/team#1?x/v1/jobs", b"limit=1", root_path="/team#1?x", path="/team#1?x/v1/jobs")
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    assert response.headers["Link"] == '</team%231%3Fx/v1/jobs?limit=1&cursor=CUR>; rel="next"'

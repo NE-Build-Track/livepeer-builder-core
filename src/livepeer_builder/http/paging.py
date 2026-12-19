@@ -12,6 +12,7 @@ from fastapi import Query, Request, Response
 
 from livepeer_builder.contracts.common import CursorText
 
+_DELIMITERS = frozenset(b"#?")  # would end the path: a fragment, or a query
 _PATH_SAFE = "/:@!$&'()*+,;="  # what RFC 3986 lets a path segment hold as it is, besides letters and digits
 
 QueryCursor = Annotated[
@@ -62,8 +63,11 @@ def public_path(request: Request) -> str:
 def _escaped(raw: bytes) -> str:
     """``raw_path`` as text a header can hold: its escapes as they are, and every byte that is not a visible
     ASCII character escaped. uvicorn puts its ``--root-path`` into it as raw UTF-8, and decoding that as
-    ASCII raised (review of #332)."""
-    return "".join(chr(byte) if 0x20 < byte < 0x7F else f"%{byte:02X}" for byte in raw)
+    ASCII raised; and decoded, so ``#`` or ``?`` from it would end the path. A request's own path holds
+    neither, so both are escaped (review of #332)."""
+    return "".join(
+        chr(byte) if 0x20 < byte < 0x7F and byte not in _DELIMITERS else f"%{byte:02X}" for byte in raw
+    )
 
 
 def _one_leading_slash(path: str) -> str:

@@ -42,7 +42,8 @@ the clearinghouse's public listener is `http://clearinghouse:8080` and its signe
 ```sh
 cd deploy/enterprise
 cp .env.example .env && chmod 600 .env   # LPB_CLEARINGHOUSE_TOKEN and LPB_CLEARINGHOUSE_TENANT_ID from
-                                         # onboarding, and a new LPB_SECRET_KEY
+                                         # onboarding, and a new LPB_SECRET_KEY (uv run lpb
+                                         # gen-secret-key)
 docker compose up -d --build
 docker compose exec engine lpb payments check   # its grant, its usage and the runner list at the
                                                 # clearinghouse, and the published signer, with GET

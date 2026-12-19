@@ -17,7 +17,7 @@ services:
     image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-roles/engine:local
     environment:
       LPB_ROLE: work
-      LPB_ENGINE_ID: lpb-enterprise
+      LPB_ENGINE_ID: lpb-enterprise  # namespaces its provider idempotency keys (docs/RELIABILITY.md)
       # The clearinghouse's public listener: a scheme, a host and a port, and nothing after them.
       LPB_CLEARINGHOUSE_URL: ${LPB_CLEARINGHOUSE_URL:-http://clearinghouse:8080}
       LPB_CLEARINGHOUSE_TOKEN: ${LPB_CLEARINGHOUSE_TOKEN:?set LPB_CLEARINGHOUSE_TOKEN in .env to the tenant admin key from onboarding}

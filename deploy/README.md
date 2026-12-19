@@ -66,8 +66,8 @@ adds Keycloak and turns on the MCP endpoint with OAuth (ISS-30).
   network would publish Batteries' management API too. So `signer-relay`, a TCP relay, forwards one port
   to the signer, `8937`, and is the only thing of that pair on the edge network.
 - **What crosses the edge network.** To the engine: the tenant's own routes (allotment, the allowance,
-  usage), which name no tenant, and the runner list. To the signer: the two signing calls. A prompt or a result crosses to
-  neither: the enterprise's engine sends each job straight to an orchestrator.
+  usage), which name no tenant, and the runner list. To the signer: the two signing calls. A prompt or a
+  result crosses to neither: the enterprise's engine sends each job straight to an orchestrator.
 - **The private listener is on the clearinghouse engine's own loopback.** No network reaches it, the
   enterprise project included. The clearinghouse admin reaches it with the `private` service, a curl
   that runs in the engine's network namespace:
@@ -227,8 +227,9 @@ docker volume ls --format '{{.Name}}' | grep -E '^lpb-(clearinghouse|enterprise(
 
 Check: the last line prints `no volumes left`. The second line is for a project whose `.env` is gone,
 which `down` cannot read, and for the second enterprise, whose settings are files of an earlier run;
-it removes the same four volumes by name, and says nothing when they are already gone. If a volume is still listed, a container of an earlier run still holds it:
-`docker ps -a --filter name=lpb-` shows it, and `docker rm -f` removes it.
+it removes the same four volumes by name, and says nothing when they are already gone. If a volume is
+still listed, a container of an earlier run still holds it: `docker ps -a --filter name=lpb-` shows
+it, and `docker rm -f` removes it.
 
 Then the files `clearinghouse/` needs. If `clearinghouse/.env`, `clearinghouse/secrets/` and
 `clearinghouse/config/discovery.toml` are there from an earlier run, they still fit: keep them and skip
@@ -563,5 +564,5 @@ ch down
 
 `down` keeps the named volumes: the clearinghouse's ledger and both engines' records, which are the
 evidence. To remove them as well, once the evidence is written down: `ent2 down -v`, `ent down -v` and
-`ch down -v`, then delete each project's `.env` and `secrets/`. Start the stacks that were stopped in step 0 again
-only after the clearinghouse's signer is down.
+`ch down -v`, then delete each project's `.env` and `secrets/`. Start the stacks that were stopped in
+step 0 again only after the clearinghouse's signer is down.

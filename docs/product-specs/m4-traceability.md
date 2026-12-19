@@ -114,7 +114,7 @@ are the README's:
 ```sh
 cd deploy/dev-stack
 ENGINE=http://127.0.0.1:8080; EV=$(mktemp -d); IMAGE_APP=text-to-image
-IMAGE_MODEL=black-forest-labs/FLUX.2-klein-4B   # the runner's own, from discovery: without it the paid request is a 400
+IMAGE_MODEL=black-forest-labs/FLUX.2-klein-4B   # the runner's own, from discovery (two paid requests without it got a 400 on 19 December, cause unknown)
 as() { curl -sS -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "${@:2}"; }
 record() {  # record NAME: the states, the costs and the books, as the engine has them now
   as "$ALICE" "$ENGINE/v1/jobs" > "$EV/$1-jobs.json"

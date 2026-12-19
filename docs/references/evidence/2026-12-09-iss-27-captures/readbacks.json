@@ -1,0 +1,45 @@
+{
+  "closed_socket_capture": "m4-closed-socket-run.json",
+  "authorization_readbacks": [
+    {
+      "other_actor": {
+        "job": 404,
+        "session": 404
+      },
+      "job_id": "a368d9ed-e088-46c8-8e98-9b9f6db105bd",
+      "capture": "m4-closed-socket-run.json",
+      "session_owner": {
+        "job": 200,
+        "session": 200
+      }
+    },
+    {
+      "other_actor": {
+        "job": 404,
+        "session": 404
+      },
+      "job_id": "4001af16-3818-4237-8dd8-8da177605b35",
+      "capture": "m4-renewal-run.json",
+      "session_owner": {
+        "job": 200,
+        "session": 200
+      }
+    },
+    {
+      "other_actor": {
+        "job": 404,
+        "session": 404
+      },
+      "job_id": "473c7e6e-2cae-470d-8c21-b11098eddc0c",
+      "capture": "renewal-run-473c7e6e.json",
+      "session_owner": {
+        "job": 200,
+        "session": 200
+      }
+    }
+  ],
+  "operator_version": "livepeer v1.0.10 (889d0fa4a5c35808032e42d0983f5d6f03ced7ff)",
+  "observed_at": "2026-12-09T01:06:43.7946145Z",
+  "individual_fee_rows_verified": false,
+  "d70_result": "interrupted about 12 s after the client closed its WebSocket; consistent with the runner stopping the reservation on hang-up (corrected classification, 9 December)"
+}

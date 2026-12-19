@@ -8,11 +8,12 @@ deployments use pg_dump/pg_restore; these commands refuse non-SQLite URLs with t
 import asyncio
 import sqlite3
 from pathlib import Path
+from uuid import uuid4
 
 from sqlalchemy.engine import make_url
 
 from livepeer_builder.errors import InvalidRequest, UnsupportedForBackend
-from livepeer_builder.store.schema import VERSION_TABLE
+from livepeer_builder.store.schema import VERSION_TABLE, event_log
 
 
 def sqlite_path(database_url: str) -> Path:
@@ -36,10 +37,13 @@ async def backup(database_url: str, destination: Path) -> Path:
 
 
 async def restore(database_url: str, backup_file: Path) -> None:
-    """Replace the database with a verified backup. Stop the engine first."""
+    """Replace the database with a verified backup. Stop the engine first.
+
+    The restored event log is behind its readers, so it gets a new epoch and they resync (ISS-46)."""
     target = sqlite_path(database_url)
     await asyncio.to_thread(verify, backup_file)
     await asyncio.to_thread(_copy, backup_file, target)
+    await asyncio.to_thread(_new_epoch, target)
 
 
 def verify(path: Path) -> str:
@@ -70,3 +74,13 @@ def _copy(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(source) as src, sqlite3.connect(destination) as dst:
         src.backup(dst)
+
+
+def _new_epoch(path: Path) -> None:
+    with sqlite3.connect(path) as conn:
+        try:
+            conn.execute(f"UPDATE {event_log.name} SET epoch = ?", (str(uuid4()),))  # noqa: S608 - constant
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+            # a backup from before migration 0024, which gives the log its first epoch

@@ -9,6 +9,8 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 from fastapi import FastAPI, Request
+from starlette.applications import Starlette
+from starlette.routing import Mount
 
 from livepeer_builder import EngineSettings
 from livepeer_builder.http import create_app
@@ -19,7 +21,7 @@ from tests.conftest import EngineFactory
 LIMIT = 1024
 
 
-async def client_for(app: FastAPI) -> httpx.AsyncClient:
+async def client_for(app: FastAPI | Starlette) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine")
 
 
@@ -46,7 +48,7 @@ def refused(response: httpx.Response) -> None:
     assert response.status_code == 413, response.text
     body = response.json()
     assert (body["code"], body["limit_bytes"]) == ("request_too_large", LIMIT)
-    assert str(LIMIT) in body["error"]
+    assert str(LIMIT) in body["detail"]
 
 
 async def test_a_declared_length_over_the_limit_is_413_before_anything_else(
@@ -78,6 +80,20 @@ async def test_a_body_at_the_limit_is_read_as_usual(limited: httpx.AsyncClient) 
     assert response.status_code == 401  # read and parsed; refused for the missing credential, not the size
 
 
+async def test_an_app_mounted_under_a_prefix_limits_its_own_v1_routes(make_engine: EngineFactory) -> None:
+    """Under a ``Mount`` the path keeps the prefix and ``root_path`` holds it: ``/engine/v1/jobs`` is the
+    engine's ``/v1/jobs`` and is limited all the same (A8)."""
+    engine = await make_engine()
+    outer = Starlette(
+        routes=[Mount("/engine", app=create_app(engine, manage_lifecycle=False, max_request_bytes=LIMIT))]
+    )
+    async with await client_for(outer) as client:
+        response = await client.post(
+            "/engine/v1/jobs", content=job(LIMIT + 1), headers={"content-type": "application/json"}
+        )
+    refused(response)
+
+
 async def test_routes_outside_v1_are_not_limited(limited: httpx.AsyncClient) -> None:
     response = await limited.post("/custom/echo", content=b"x" * (LIMIT * 4))
     assert response.status_code == 200
@@ -93,9 +109,7 @@ def test_the_default_admits_the_largest_raw_body_a_job_may_carry() -> None:
             "raw_body": base64.b64encode(b"\0" * (8 * 1024 * 1024)).decode(),
         }
     )
-    default = EngineSettings.model_validate(
-        {"database_url": "sqlite+aiosqlite:///:memory:", "discovery_url": "http://127.0.0.1:9/discovery"}
-    )
+    default = EngineSettings.model_validate({"database_url": "sqlite+aiosqlite:///:memory:"})
     assert len(largest.encode()) < default.http_max_request_bytes == 16 * 1024 * 1024
 
 

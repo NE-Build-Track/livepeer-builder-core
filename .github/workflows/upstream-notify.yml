@@ -1,0 +1,60 @@
+# Open or refresh one upstream-update issue per branch and dependency that has moved.
+#
+# GitHub runs schedule, and offers workflow_dispatch, only from the default branch.
+# This job checks out that commit and reads pins on main and every releases/* branch
+# through the GitHub API. One tracker per branch, so releases/m4 and main do not share
+# an issue. The workflow file has to be present on main for the cron to be registered.
+#
+# pull_request and push stay in upstream.yml. They compare the branch they run on, and
+# they must not gain issues: write or UPSTREAM_GITHUB_TOKEN: a same-repo pull request
+# executes the workflow from its head.
+name: upstream pin notifications
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      notify:
+        description: Open or update tracking issues
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-notify
+  cancel-in-progress: false
+
+jobs:
+  pins:
+    name: notify on main and releases/*
+    # Dispatch on any other ref must not receive the upstream PAT or issues: write.
+    # schedule always runs from the default branch.
+    if: >-
+      github.event_name == 'schedule' ||
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare pins on main and releases/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional. The three upstreams are public and work with GITHUB_TOKEN.
+          # If one is made private, set this repository secret to a PAT that can read it.
+          # Issue writes and this repository's branch contents always use GITHUB_TOKEN.
+          UPSTREAM_GITHUB_TOKEN: ${{ secrets.UPSTREAM_GITHUB_TOKEN }}
+          NOTIFY: ${{ github.event_name == 'schedule' || inputs.notify }}
+        run: |
+          notify=""
+          if [ "$NOTIFY" = "true" ]; then
+            notify=--notify
+          fi
+          python3 scripts/check_upstream.py --branches $notify

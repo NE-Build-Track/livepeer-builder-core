@@ -20,7 +20,8 @@ fails when a cited test does not exist, so a rename fails CI until this file fol
 
 **Evidence** is `fixture` for every level but L, and `live` for L. **Ticket** is ISS-23 for its own
 checks, or the guide that owns the row: ISS-11/14 (repeat-safe commands, D57), ISS-12 (payment
-failures, D58). Funded paid-job proof is ISS-25; broader recovery is ISS-35.
+failures, D58). Funded paid-job proof is ISS-25; broader recovery is ISS-35
+([m4-traceability.md](m4-traceability.md)).
 
 ## Cross-actor access
 
@@ -31,8 +32,8 @@ failures, D58). Funded paid-job proof is ISS-25; broader recovery is ISS-35.
 | The same over REST | `tests/unit/test_http_routes.py::test_a_missing_permission_is_403_and_another_actors_job_404_over_rest` | H | fixture | ISS-23 |
 | `FakeEngine` answers the same | `tests/unit/test_fake_engine_contract.py::test_another_actors_job_is_not_found` | U | fixture | ISS-23 |
 | The policy refuses another actor's or application's resource | `tests/unit/test_access.py::test_policy_needs_permission_and_ownership` | U | fixture | ISS-23 |
-| An admin sees every actor's jobs in its application; an auditor reads them and changes nothing | `tests/unit/test_ownership.py::test_an_admin_lists_every_actors_jobs_in_its_application`, `tests/unit/test_ownership.py::test_an_auditor_reads_every_actor_in_its_application_and_changes_nothing` | U | fixture | ISS-23 |
-| An auditor sees only its own application's keys, actors and grants | `tests/unit/test_access.py::test_an_auditor_reads_only_its_own_applications_keys`, `tests/unit/test_payments.py::test_an_auditor_lists_only_its_applications_actors`, `tests/unit/test_payments.py::test_an_auditor_never_sees_the_operators_grants` | U | fixture | ISS-23 |
+| An admin sees every actor's jobs in its application; an auditor reads them and changes nothing | `tests/unit/test_ownership.py::test_an_admin_lists_every_actors_jobs_in_its_tenant`, `tests/unit/test_ownership.py::test_an_auditor_reads_every_actor_in_its_tenant_and_changes_nothing` | U | fixture | ISS-23 |
+| An auditor sees only its own application's keys, actors and grants | `tests/unit/test_access.py::test_an_auditor_reads_only_its_own_tenants_keys`, `tests/unit/test_payments.py::test_an_auditor_lists_only_its_tenants_actors`, `tests/unit/test_payments.py::test_an_auditor_never_lists_the_tenants` | U | fixture | ISS-23 |
 | An `operation_ref` is scoped to its actor | `tests/store/test_contract.py::test_operation_ref_is_unique_per_actor` | S | fixture | ISS-23 |
 | Bob reusing Alice's `operation_ref` runs his own job; Alice's job never appears | `tests/unit/test_verification_access.py::test_another_actors_operation_ref_runs_their_own_job_and_never_shows_the_first` | U | fixture | ISS-23 |
 | The same over REST | `tests/unit/test_verification_access.py::test_another_actors_operation_ref_over_rest_never_shows_the_first_job` | H | fixture | ISS-23 |
@@ -54,7 +55,7 @@ failures, D58). Funded paid-job proof is ISS-25; broader recovery is ISS-35.
 | Revoking an allocation forgets its payment key; rotation revokes the old key | `tests/unit/test_payments.py::test_revoke_forgets_the_key`, `tests/unit/test_payments.py::test_rotation_replaces_the_key_and_revokes_the_old_one` | U | fixture | ISS-23 |
 | A job after revoke-allocation fails `not_provisioned` with no runner call | `tests/unit/test_verification_access.py::test_a_job_after_the_allocation_is_revoked_fails_not_provisioned_without_a_runner_call` | U | fixture | ISS-23 |
 | `not_provisioned` stays 402 with no reason | `tests/unit/test_payment_failures_http.py::test_not_provisioned_stays_402_and_has_no_reason` | H | fixture | ISS-12 |
-| Re-provisioning after a revoke is a new operation | `tests/unit/test_service_edges.py::test_reprovisioning_after_revoke_is_a_new_operation` | U | fixture | ISS-11/14 |
+| Re-provisioning after a revoke is a new operation | `tests/unit/test_service_edges.py::test_allotting_again_after_revoke_is_a_new_operation` | U | fixture | ISS-11/14 |
 | On a live stack: a revoked actor key answers 401 | `scripts/live_probe.py` (revocation checks) | L | live | ISS-23 |
 | On a live stack: a revoked auditor key is 401 on admin reads | [M3 live suite](../references/evidence/2026-10-30-m3-live-suite.md), run B | L | live | ISS-23 |
 | On a live stack: a job after revoke-allocation fails `not_provisioned` (402) with no reason | [M3 live suite](../references/evidence/2026-10-30-m3-live-suite.md), run A | L | live | ISS-23 |
@@ -81,10 +82,10 @@ failures, D58). Funded paid-job proof is ISS-25; broader recovery is ISS-35.
 
 | Behavior | Check | Level | Evidence | Ticket |
 | --- | --- | --- | --- | --- |
-| A repeated fund is answered from the ledger without calling the provider again | `tests/unit/test_admin_repeats.py::test_funding_repeated_with_one_ref_is_answered_without_calling_the_provider_again` | U | fixture | ISS-11/14 |
-| The same reference with another amount, or on another command, is a conflict | `tests/unit/test_admin_repeats.py::test_funding_with_one_ref_and_another_amount_is_a_conflict_before_the_provider_call`, `tests/unit/test_admin_repeats.py::test_one_ref_used_for_another_command_is_a_conflict` | U | fixture | ISS-11/14 |
+| A repeated fund is answered from the ledger without calling the provider again | `tests/unit/test_admin_repeats.py::test_top_up_repeated_with_one_ref_is_answered_without_calling_the_provider_again` | U | fixture | ISS-11/14 |
+| The same reference with another amount, or on another command, is a conflict | `tests/unit/test_admin_repeats.py::test_top_up_with_one_ref_and_another_amount_is_a_conflict_before_the_provider_call`, `tests/unit/test_admin_repeats.py::test_one_ref_used_for_another_command_is_a_conflict` | U | fixture | ISS-11/14 |
 | A repeat while the first may still run is in progress; after it went stale, a resume applies once | `tests/unit/test_admin_repeats.py::test_a_repeat_while_the_first_run_may_still_be_going_is_in_progress`, `tests/unit/test_admin_repeats.py::test_a_repeat_after_the_first_run_went_stale_resumes_it_and_applies_once` | U | fixture | ISS-11/14 |
-| Two concurrent provisions with one reference create one allocation | `tests/unit/test_admin_repeats.py::test_two_concurrent_provisions_with_one_ref_create_one_allocation` | U | fixture | ISS-11/14 |
+| Two concurrent provisions with one reference create one allocation | `tests/unit/test_admin_repeats.py::test_two_concurrent_allots_with_one_ref_create_one_allocation` | U | fixture | ISS-11/14 |
 | A repeated payment-key rotation keeps the new key live (B1) | `tests/unit/test_payments.py::test_repeating_a_rotation_with_the_same_ref_keeps_the_new_key_live` | U | fixture | ISS-11/14 |
 | Issuing or rotating an access key twice with one reference does it once; the replay has no token (B4) | `tests/unit/test_admin_repeats.py::test_issuing_a_key_twice_with_one_ref_issues_one_key_and_the_replay_has_no_token`, `tests/unit/test_admin_repeats.py::test_rotating_a_key_repeated_after_success_rotates_once_and_the_replay_has_no_token` | U | fixture | ISS-11/14 |
 | One key per reference, even when two issues race | `tests/store/test_operation_ledger.py::test_two_concurrent_issues_under_one_reference_store_one_key` | S | fixture | ISS-11/14 |
@@ -101,11 +102,11 @@ failures, D58). Funded paid-job proof is ISS-25; broader recovery is ISS-35.
 | --- | --- | --- | --- | --- |
 | Every `/v1/admin/*` route answers 401 with no credential and 403 to an actor key; every admin write answers 403 to an auditor key; nothing changes | `tests/unit/test_admin_route_sweep.py::test_every_admin_route_is_denied_to_actor_and_auditor_keys_and_needs_a_credential` | H | fixture | ISS-23 |
 | Admin operations need an admin credential; only admins issue keys | `tests/unit/test_access.py::test_admin_operations_need_an_admin_credential`, `tests/unit/test_access.py::test_only_admins_issue_keys` | U | fixture | ISS-23 |
-| An auditor reads, in its application only | `tests/unit/test_access.py::test_an_auditor_reads_every_actor_in_its_application` | U | fixture | ISS-23 |
+| An auditor reads, in its application only | `tests/unit/test_access.py::test_an_auditor_reads_every_actor_in_its_tenant` | U | fixture | ISS-23 |
 | A missing permission is 403 before any lookup, on every job and cost route | `tests/unit/test_ownership.py::test_a_missing_permission_is_403_before_any_lookup`, `tests/unit/test_ownership.py::test_a_missing_permission_is_403_on_the_list_routes` | U | fixture | ISS-23 |
 | A usage report needs `jobs.run`, not `jobs.read` | `tests/unit/test_ownership.py::test_a_usage_report_needs_jobs_run_and_not_jobs_read` | U | fixture | ISS-23 |
 | Unknown credentials fall through; invalid ones stop; request fields never establish identity | `tests/unit/test_access.py::test_unrecognized_credentials_fall_through_but_invalid_ones_stop`, `tests/unit/test_access.py::test_request_fields_cannot_establish_identity` | U | fixture | ISS-23 |
-| JWT: only the admin scope makes an admin; `actors.assert` and unknown scopes are never granted | `tests/unit/test_jwt.py::test_only_the_admin_scope_makes_an_admin`, `tests/unit/test_jwt.py::test_actors_assert_and_unknown_scopes_are_never_granted` | U | fixture | ISS-23 |
+| JWT: only the role claim makes an admin, and no scope does (D77; an admin scope did in M3); `actors.assert` and unknown scopes are never granted | `tests/unit/test_jwt.py::test_the_role_claim_names_the_kind_of_credential`, `tests/unit/test_jwt.py::test_no_scope_makes_an_admin`, `tests/unit/test_jwt.py::test_actors_assert_and_unknown_scopes_are_never_granted` | U | fixture | ISS-23 |
 | An unauthenticated request gets a challenge | `tests/unit/test_http.py::test_unauthenticated_requests_get_a_challenge` | H | fixture | ISS-23 |
 | `FakeEngine` denies the same | `tests/unit/test_fake_engine_contract.py::test_a_missing_permission_is_access_denied_before_any_lookup` | U | fixture | ISS-23 |
 | The signer's refusal is told apart: not authorized 403, allowance exhausted 402, signer unavailable 503 | `tests/unit/test_payment_failures.py::test_a_signer_refusal_says_why_is_unpaid_and_does_not_fail_over`, `tests/unit/test_payment_failures_http.py::test_each_payment_reason_has_its_own_status` | U, H | fixture | ISS-12 |
@@ -119,20 +120,20 @@ failures, D58). Funded paid-job proof is ISS-25; broader recovery is ISS-35.
 | --- | --- | --- | --- | --- |
 | Every cost class, and only applied rows count | `tests/unit/test_costs.py::test_classification_covers_every_class` | U | fixture | ISS-23 |
 | A row seen again is never applied twice; a new row on the job marks it `corrected` | `tests/unit/test_costs.py::test_sync_attributes_by_payment_session_and_marks_corrections` | U | fixture | ISS-23 |
-| Rows that arrive before the attempt match on the next sync | `tests/unit/test_costs.py::test_rows_that_arrive_before_the_attempt_match_on_the_next_sync` | U | fixture | ISS-23 |
-| A manifest shared by two sessions is uncertain and its rows unattributed | `tests/unit/test_costs.py::test_a_manifest_shared_by_two_sessions_is_uncertain_and_unattributed` | U | fixture | ISS-23 |
+| A charge that arrives before the job paid is the job's, as soon as the payment has its id | `tests/unit/test_costs.py::test_a_charge_that_arrives_before_the_job_paid_is_the_job_s` | U | fixture | ISS-23 |
+| Two jobs under one manifest each have their own cost, by their payment sessions (D88), and a charge of a session no job paid is unattributed | `tests/unit/test_costs.py::test_two_jobs_under_one_manifest_each_have_their_own_cost` | U | fixture | ISS-23 |
 | A rejected cursor restarts from the beginning without double counting; a second rejection is raised | `tests/unit/test_costs.py::test_cursor_mismatch_restarts_from_the_beginning`, `tests/unit/test_service_edges.py::test_a_second_cursor_rejection_is_raised` | U | fixture | ISS-23 |
 | A row committed while a sync classifies the job is never lost | `tests/unit/test_costs.py::test_a_row_committed_while_a_sync_classifies_the_job_is_never_lost` | U | fixture | ISS-23 |
 | Usage rows, the cursor and attribution round-trip on both stores | `tests/store/test_contract.py::test_usage_rows_cursor_projection_and_attribution` | S | fixture | ISS-23 |
 | Late evidence never reopens a finished attempt, and puts an ended job's projection out of date | `tests/store/test_contract.py::test_a_late_evidence_report_never_reopens_a_finished_attempt`, `tests/store/test_contract.py::test_a_late_evidence_report_on_an_ended_job_puts_its_projection_out_of_date` | S | fixture | ISS-23 |
-| A refused manifest is never matched or billed | `tests/store/test_contract.py::test_a_refused_intent_is_never_matched`, `tests/store/test_contract.py::test_a_refusal_that_lands_during_matching_is_never_billed` | S | fixture | ISS-23 |
+| A refused manifest is never matched or billed | `tests/unit/test_signing_intent.py::test_a_refused_manifest_is_stored_unpaid_and_never_billed`, `tests/unit/test_signing_intent.py::test_an_expired_manifest_is_stored_unpaid_and_never_billed` | N | fixture | ISS-23 |
 | An expired manifest is stored unpaid and never billed | `tests/unit/test_signing_intent.py::test_an_expired_manifest_is_stored_unpaid_and_never_billed` | N | fixture | ISS-23 |
 | Fees add up however rows are split; every attributed charge counts exactly once | `tests/unit/test_properties.py::test_fees_add_up_however_the_rows_are_split`, `tests/unit/test_properties.py::test_every_attributed_charge_is_counted_exactly_once` | P | fixture | ISS-23 |
 | Measured usage is reported once, by the owner | `tests/unit/test_jobs.py::test_usage_is_reported_once_by_the_owner` | U | fixture | ISS-23 |
 | Rows Batteries marks `duplicate` or `ignored` are never counted, on the job or as unattributed | `tests/unit/test_cost_observations.py::test_rows_batteries_marks_duplicate_or_ignored_are_never_counted` | U | fixture | ISS-23 |
 | A row id delivered again with another fee is ignored and logged (`costs.usage_redelivered`), never a correction (Q2) | `tests/unit/test_cost_observations.py::test_a_redelivered_row_with_another_fee_is_ignored_and_logged` | U | fixture | ISS-23 |
 | The same, when a new row id comes twice on one page: the first copy is stored, the second logged | `tests/unit/test_cost_observations.py::test_a_row_id_twice_on_one_page_with_another_fee_keeps_the_first_and_is_logged` | U | fixture | ISS-23 |
-| A late row for a job retention purged stays unattributed, and reconciliation still balances | `tests/unit/test_cost_observations.py::test_a_late_row_for_a_job_retention_purged_stays_unattributed` | U | fixture | ISS-23 |
+| A late row for a job retention purged is counted as purged, not as unattributed, and reconciliation still balances | `tests/unit/test_cost_observations.py::test_a_late_row_for_a_job_retention_purged_is_that_purged_job_s` | U | fixture | ISS-23 |
 | On a live stack: three syncs and an engine restart change no total, and reconciliation stays balanced | [M3 live suite](../references/evidence/2026-10-30-m3-live-suite.md), run G | L | live | ISS-23 |
 | On a live stack: with Batteries down a paid job stays succeeded, its cost `pending`, and `/readyz` names the sync error; it settles once Batteries is back | [M3 live suite](../references/evidence/2026-10-30-m3-live-suite.md), run F | L | live | ISS-23 |
 | On a live stack: a long stream's cost is `pending` mid-stream and settles with several rows; after an engine restart mid-stream the job is `interrupted`, `uncertain`, and its cost still settles | [M3 live suite](../references/evidence/2026-10-30-m3-live-suite.md), run E | L | live | ISS-23 |
@@ -171,7 +172,7 @@ Without `--yes` it spends nothing. It issues two actor keys and an auditor key f
 `lpb-probe-<run>` actors and revokes them at the end, records two failed `no_offering` jobs for them (no
 payment), never provisions, and runs no paid job. Its jobs name the run's own app, `lpb-probe/<run>`;
 it sends none if the catalog lists that app, and fails unless both end `no_offering` with nothing paid:
-in `per_application` mode the shared key would pay for an advertised app on the POST itself. It prints PASS, FAIL or SKIP per check and a summary,
+an engine from before `per_actor` was the only allocation mode (#162) may hold a shared key, which would pay for an advertised app on the POST itself. It prints PASS, FAIL or SKIP per check and a summary,
 and exits 1 when a check failed. Its logic is checked without a network against the engine in-process:
 `tests/unit/test_live_probe.py::test_every_check_passes_against_the_engine_and_the_fund_applies_once`.
 

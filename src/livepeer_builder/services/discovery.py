@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timedelta
 
 from livepeer_builder.contracts import (
@@ -15,18 +15,47 @@ from livepeer_builder.contracts import (
     Operation,
     Runner,
 )
-from livepeer_builder.contracts.discovery import ObservedBy
+from livepeer_builder.contracts.discovery import ObservedBy, UnreadableInventory, is_kept, route_of
 from livepeer_builder.contracts.payments import is_payable, payable_rate, signable
 from livepeer_builder.protocols import AccessPolicy, Clock, DiscoverySource
+from livepeer_builder.services.failure_codes import source_failure
 
 _LOG = logging.getLogger(__name__)
 # livepeer-node's collectors reject a stamp this far ahead (discovery/shared/inventory.go, ClockSkew).
 # The engine is deliberately looser: such a rate is kept, with the poll time instead of the stamp.
 _CLOCK_SKEW = timedelta(seconds=30)
+PERSISTENT = "persistent"  # the Runner.mode of a runner that a session reserves (ISS-27)
+
+
+def job_runners(runners: Sequence[Runner], listed: Sequence[Runner] = ()) -> list[Runner]:
+    """The runners a job may be sent to: all but the persistent ones (ISS-27, defect P1).
+
+    A persistent runner's URL is its orchestrator's reserve route (livepeer/node
+    ``/apps/{runner_id}/session``): a job sent there would reserve a paid session and hand its caller the
+    session's addresses. A URL that any record of ``runners`` or ``listed`` marks ``persistent`` is that
+    route whatever another record for it says, so every record for it is left out: discovery keeps every
+    record, and one that names no mode is no proof. Any other ``mode``, none included, runs jobs as it
+    always has. Until a job for a persistent app takes the session path, such a job is not served."""
+    reserved = {route_of(runner.url) for runner in (*runners, *listed) if runner.mode == PERSISTENT}
+    return [runner for runner in runners if route_of(runner.url) not in reserved]
+
+
+def persistent_only(app: str) -> str:
+    """The ``no_offering`` message for an app only persistent runners serve: not served as a job yet."""
+    return (
+        f"only persistent runners serve app {app!r}, and a job for a persistent app is not served yet: "
+        "open a session to use it (ISS-27)"
+    )
+
+
+def session_runners(runners: Sequence[Runner]) -> list[Runner]:
+    """The runners a session may reserve: the persistent ones (ISS-27)."""
+    return [runner for runner in runners if runner.mode == PERSISTENT]
 
 
 class MostCapacityFirst:
-    """Default SelectionPolicy: most free capacity first; unknown capacity counts as ready."""
+    """Default SelectionPolicy: most free capacity first; unknown capacity counts as one free slot. A
+    runner advertising zero stays, tried last: the hint can lag, so the engine still asks (#114, C17)."""
 
     def order(self, candidates: Sequence[Runner], request: JobRequest) -> Sequence[Runner]:
         del request
@@ -38,10 +67,84 @@ def capped_first(runners: tuple[Runner, ...]) -> tuple[Runner, ...]:
     return tuple(sorted(runners, key=lambda runner: not _paid_ready(runner)))  # stable: the policy's order
 
 
+def paid_candidates(runners: Sequence[Runner]) -> list[Runner]:
+    """The runners a job that pays may try (#114, C17): all of them, unless every one advertises zero
+    capacity. An attempt is charged when the signer returns a ticket, and a full runner can refuse the
+    paid request after that: a livepeer/node without the capacity check (node #67) asks for payment
+    before it looks at capacity, and with the check reserves no slot. The engine cannot tell the two
+    apart. Then only the runners an attempt signs nothing for are left, and none left is the job's
+    ``no_capacity``.
+
+    With any runner that has room, a full one the job would pay stays, on purpose: the hint can lag, and
+    it is the last resort when the others failed. Failover can then reach it and pay for its refusal
+    when the signer returns a ticket, and ``capped_first`` can put it ahead of a runner with room whose
+    price the signer does not take."""
+    if any(_is_ready(runner) for runner in runners):
+        return list(runners)
+    return [runner for runner in runners if not _signs_for(runner)]
+
+
+def _signs_for(runner: Runner) -> bool:
+    """A paid attempt on this runner signs a payment: it advertises a price the signer takes a ceiling for.
+    The engine signs for no other runner: a free one is never asked to pay, and a 402 from a runner with
+    any other price, or none, is refused unsigned (D62)."""
+    rate = payable_rate(runner.price_info)
+    return rate is not None and signable(rate.amount, rate.currency, rate.unit)
+
+
 def _paid_ready(runner: Runner) -> bool:
     # a free runner is never asked to pay; a 402 from it is still refused
     rate = payable_rate(runner.price_info)
     return rate is not None and (rate.amount == 0 or signable(rate.amount, rate.currency, rate.unit))
+
+
+class NotRunners(TypeError):
+    """What a source returned is not runners (#158): no collection of ``Runner`` objects. A supplied
+    source builds its answer itself, so the engine checks it where it takes it. The refresh fails as
+    it does when the source raises, and the last good snapshot stays. The text names the type that
+    came and quotes nothing of it."""
+
+
+def _runners(answer: object) -> tuple[Runner, ...]:
+    """A source's answer as the runners it holds, or ``NotRunners``. A tuple or a list is what a source
+    returns; any other sized collection of runners reads the same. Text, bytes, a view of bytes and a
+    mapping are none, empty ones included: they would read as an empty inventory and replace the
+    snapshot."""
+    if isinstance(answer, str | bytes | bytearray | memoryview | Mapping) or not isinstance(
+        answer, Collection
+    ):
+        raise NotRunners(f"discovery source returned {_kind(answer)}, not a list of runners")
+    items = tuple(answer)
+    strangers = [item for item in items if not isinstance(item, Runner)]
+    if strangers:
+        raise NotRunners(
+            f"discovery source returned {len(strangers)} of {len(items)} items that are not runners; "
+            f"the first is {_kind(strangers[0])}"
+        )
+    return items
+
+
+def _kind(value: object) -> str:
+    return "None" if value is None else f"a {type(value).__name__}"
+
+
+def _kept(runners: tuple[Runner, ...]) -> tuple[Runner, ...]:
+    """The runners of a source's answer that the engine keeps (``is_kept``, #158): the reader's rules
+    for a runner's text, URLs and ``app``, asked of every source. The built-in reader has skipped such a
+    runner already; one a supplied source built is skipped here, and counted as the reader counts its
+    own. With runners in the answer and none kept, it is an answer the engine could not read, as the
+    reader's is (#114, C28): ``UnreadableInventory``, so the refresh fails and the snapshot stays. An
+    answer with no runner in it is an empty inventory."""
+    kept = tuple(runner for runner in runners if is_kept(runner))
+    skipped = len(runners) - len(kept)
+    if skipped:
+        _LOG.warning(
+            "discovery source returned runners the engine does not keep",
+            extra={"event": "discovery.inventory_skipped", "entries": 0, "runners": skipped},
+        )
+        if not kept:
+            raise UnreadableInventory(0, skipped)
+    return kept
 
 
 class DiscoveryService:
@@ -75,15 +178,22 @@ class DiscoveryService:
     async def refresh(self) -> DiscoverySnapshot:
         attempted = self._clock.now()
         try:
-            runners = await self._source.fetch()
-        except Exception as exc:  # any source failure keeps the last good snapshot
-            _LOG.warning("discovery failed", extra={"event": "discovery.failed", "error": str(exc)})
-            self._snapshot = self._snapshot.model_copy(
-                update={"last_attempt_at": attempted, "last_error": str(exc)}
+            kept = _kept(_runners(await self._source.fetch()))
+        except Exception as exc:  # any failure keeps the last good snapshot: an answer that is not
+            # runners (NotRunners), or one whose runners were all skipped (UnreadableInventory), too
+            code = source_failure(exc)  # /readyz shows the code; the text is logged (#113, C7)
+            _LOG.warning(
+                "discovery failed", extra={"event": "discovery.failed", "code": code, "error": str(exc)}
+            )
+            self._snapshot = DiscoverySnapshot(  # built, not copied: a copy would not check the code
+                runners=self._snapshot.runners,
+                observed_at=self._snapshot.observed_at,
+                last_attempt_at=attempted,
+                last_error=code,
             )
             return self._snapshot
         self._snapshot = DiscoverySnapshot(
-            runners=runners, observed_at=attempted, last_attempt_at=attempted, last_error=None
+            runners=kept, observed_at=attempted, last_attempt_at=attempted, last_error=None
         )
         return self._snapshot
 

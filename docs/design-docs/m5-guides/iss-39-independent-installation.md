@@ -196,7 +196,7 @@ authority and process for sign-off.
 
 The console is the reference app the reviewer installs: its artifacts and its journey guide must be at
 the matching tag (ISS-34, ISS-38). ChatLPT can serve as the embedded example only if ISS-36's matrix
-names it. The enterprise desk is not involved.
+names it.
 
 ## Alternatives considered
 
@@ -206,6 +206,19 @@ names it. The enterprise desk is not involved.
   rehearsal. Whether it satisfies "a reviewer" for H6 is Q1.
 - **Hand the reviewer the team's payer keystore.** Rejected: a secret would leave its custody, and the
   builder-holds-no-crypto outcome would be muddied.
+
+## Amended on 18 November 2026
+
+ISS-31 was replaced on 18 November (D82 to D86 in [m4-decisions.md](../m4-decisions.md)). It changes the
+payment arrangement of the proof.
+
+- **The payment arrangement (Q2).** The reviewer installs an engine in its `work` role and pays through
+  Mike's payment clearinghouse with a tenant admin key. The reviewer is given the clearinghouse's address
+  and its signer's address, and no Batteries management credential: allotment hands the reviewer's engine
+  each actor's payment key, and that engine signs at the signer itself (D85 point 1, as amended on 19
+  November 2026).
+- **Self-hosted payments** are rechecked up to readiness, as before.
+- **The bundle check** also rejects payment keys.
 
 ## Open questions to lock
 

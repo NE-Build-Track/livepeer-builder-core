@@ -22,6 +22,7 @@ from livepeer_builder.errors import NotAuthenticated, ProviderUnavailable
 
 ISSUER = "https://idp.example.com/"
 AUDIENCE = "https://engine.example.com"
+TENANT = "default"  # every token's tenant when no claim names one
 DISCOVERY = "https://idp.example.com/.well-known/openid-configuration"
 JWKS_URL = "https://idp.example.com/keys"
 JWKS_URL_2 = "https://idp.example.com/keys-v2"
@@ -114,7 +115,8 @@ Make = Callable[..., JwtBearerAuthenticator]
 def make(provider: Provider, clock: Clock) -> Make:
     def build(**overrides: Any) -> JwtBearerAuthenticator:
         jwks_url = overrides.pop("jwks_url", None)
-        settings = JwtSettings(issuer=ISSUER, audience=AUDIENCE, **overrides)
+        tenant = {} if "tenant_claim" in overrides else {"tenant_id": TENANT}  # exactly one (#163 review)
+        settings = JwtSettings(issuer=ISSUER, audience=AUDIENCE, **tenant, **overrides)
         client = httpx.AsyncClient(transport=httpx.MockTransport(provider.handler))
         return JwtBearerAuthenticator(settings, JwksCache(client, ISSUER, jwks_url, monotonic=clock))
 
@@ -141,7 +143,7 @@ def bearer(token: str) -> AuthRequest:
 async def test_a_valid_token_becomes_an_actor(make: Make, provider: Provider) -> None:
     actor = await make().authenticate(bearer(provider.token()))
     assert actor is not None
-    assert (actor.actor_id, actor.application_id, actor.credential_kind) == ("alice", "default", "actor")
+    assert (actor.actor_id, actor.tenant_id, actor.credential_kind) == ("alice", "default", "actor")
     assert actor.permissions == frozenset({"jobs.run", "jobs.read"})
     assert actor.auth == AuthProvenance(method="jwt", issuer=ISSUER, credential_id="t-1")
     assert provider.requests == [DISCOVERY, JWKS_URL]  # found through the issuer's discovery document
@@ -149,7 +151,7 @@ async def test_a_valid_token_becomes_an_actor(make: Make, provider: Provider) ->
 
 async def test_claims_are_mapped_as_configured(make: Make, provider: Provider) -> None:
     authenticator = make(
-        actor_claim="email", application_claim="tenant", scope_claim="scp", scope_prefix="api://engine/"
+        actor_claim="email", tenant_claim="tenant", scope_claim="scp", scope_prefix="api://engine/"
     )
     token = provider.token(
         email="alice@example.com",
@@ -158,16 +160,75 @@ async def test_claims_are_mapped_as_configured(make: Make, provider: Provider) -
     )
     actor = await authenticator.authenticate(bearer(token))
     assert actor is not None
-    assert (actor.actor_id, actor.application_id) == ("alice@example.com", "acme")
+    assert (actor.actor_id, actor.tenant_id) == ("alice@example.com", "acme")
     assert actor.permissions == frozenset({"costs.read", "discover"})
 
 
-async def test_only_the_admin_scope_makes_an_admin(make: Make, provider: Provider) -> None:
-    authenticator = make(admin_scope="livepeer:admin")
-    admin = await authenticator.authenticate(bearer(provider.token(scope="livepeer:admin")))
-    assert admin is not None and admin.credential_kind == "admin"
-    actor = await authenticator.authenticate(bearer(provider.token(scope="admin.keys admin.allocations")))
-    assert actor is not None and actor.credential_kind == "actor"  # admin is a kind, never a scope string
+# -- the role claim (ISS-33, D77 point 4) ----------------------------------------------------------------
+
+ROLE = "https://engine.example.com/role"
+ADMIN_ROLES = ["clearinghouse_admin", "tenant_admin", "auditor"]
+
+
+@pytest.mark.parametrize("role", ADMIN_ROLES)
+async def test_the_role_claim_names_the_kind_of_credential(make: Make, provider: Provider, role: str) -> None:
+    authenticator = make(role_claim=ROLE, tenant_claim="org")
+    token = provider.token(org="acme", **{ROLE: role})
+    actor = await authenticator.authenticate(bearer(token))
+    assert actor is not None
+    assert (actor.credential_kind, actor.actor_id, actor.tenant_id) == (role, "alice", "acme")
+    assert actor.permissions == frozenset({"jobs.run", "jobs.read"})  # from the scopes, as for anyone
+
+
+async def test_a_token_without_the_role_claim_is_an_ordinary_actors(make: Make, provider: Provider) -> None:
+    actor = await make(role_claim=ROLE).authenticate(bearer(provider.token()))
+    assert actor is not None and actor.credential_kind == "actor"
+
+
+@pytest.mark.parametrize("role", [*ADMIN_ROLES, "unknown"])
+async def test_with_no_role_claim_configured_no_token_is_an_admin(
+    make: Make, provider: Provider, role: str
+) -> None:
+    """The engine reads no claim it was not told to: one named ``role`` may be the provider's own."""
+    token = provider.token(role=role, **{ROLE: role}, scope="jobs.run")
+    actor = await make().authenticate(bearer(token))
+    assert actor is not None and actor.credential_kind == "actor"
+
+
+@pytest.mark.parametrize("configured", [{}, {"role_claim": ROLE}], ids=["no role claim", "a role claim"])
+async def test_no_scope_makes_an_admin(make: Make, provider: Provider, configured: dict[str, str]) -> None:
+    scope = " ".join(["livepeer:admin", "admin.keys", "admin.allocations", "admin.read", *ADMIN_ROLES])
+    actor = await make(**configured).authenticate(bearer(provider.token(scope=scope)))
+    assert actor is not None
+    assert (actor.credential_kind, actor.permissions) == ("actor", frozenset())
+
+
+@pytest.mark.parametrize(
+    "role",
+    [
+        "operator", "admin", "actor", "service", "", "Auditor", " auditor", "auditor tenant_admin",
+        None, True, 1, [], ["auditor"], ["tenant_admin", "auditor"], {"auditor": True},
+    ],
+    ids=repr,
+)  # fmt: skip
+async def test_a_role_the_engine_does_not_know_refuses_the_token(
+    make: Make, provider: Provider, role: object
+) -> None:
+    """Never an ordinary actor instead: the provider said something about this token that the engine cannot
+    read, and only a token with no such claim is an actor's."""
+    with pytest.raises(NotAuthenticated, match="role") as refused:
+        await make(role_claim=ROLE).authenticate(bearer(provider.token(**{ROLE: role})))
+    assert "clearinghouse_admin, tenant_admin or auditor" in str(refused.value)
+    assert "operator" not in str(refused.value)  # the value is not repeated
+
+
+async def test_a_role_does_not_spare_a_token_any_other_check(make: Make, provider: Provider) -> None:
+    authenticator = make(role_claim=ROLE, tenant_claim="org")
+    admin = {ROLE: "clearinghouse_admin"}
+    with pytest.raises(NotAuthenticated, match="audience"):
+        await authenticator.authenticate(bearer(provider.token(aud="https://other/", org="acme", **admin)))
+    with pytest.raises(NotAuthenticated, match="org"):  # a tenant admin of no tenant is nobody
+        await authenticator.authenticate(bearer(provider.token(**{ROLE: "tenant_admin"})))
 
 
 async def test_actors_assert_and_unknown_scopes_are_never_granted(make: Make, provider: Provider) -> None:
@@ -357,7 +418,9 @@ async def test_a_provider_that_publishes_nothing_usable_is_unavailable(
         return httpx.Response(200, json=discovery if str(request.url) == DISCOVERY else jwks)
 
     keys = JwksCache(httpx.AsyncClient(transport=httpx.MockTransport(handler)), ISSUER)
-    authenticator = JwtBearerAuthenticator(JwtSettings(issuer=ISSUER, audience=AUDIENCE), keys)
+    authenticator = JwtBearerAuthenticator(
+        JwtSettings(issuer=ISSUER, audience=AUDIENCE, tenant_id=TENANT), keys
+    )
     with pytest.raises(ProviderUnavailable, match=FIXED):
         await authenticator.authenticate(bearer(provider.token()))
     assert complaint in unavailable_reason(caplog)
@@ -489,15 +552,6 @@ async def test_a_key_url_that_worked_and_then_fails_is_discovered_again(
     assert provider.requests[-2:] == [DISCOVERY, JWKS_URL_2]
 
 
-async def test_the_admin_read_scope_makes_an_auditor_and_admin_wins(make: Make, provider: Provider) -> None:
-    """A dashboard's service account gets a read-only credential (#52, D46)."""
-    authenticator = make(admin_scope="livepeer:admin", admin_read_scope="livepeer:read")
-    reader = await authenticator.authenticate(bearer(provider.token(scope="livepeer:read")))
-    assert reader is not None and reader.credential_kind == "auditor"
-    both = await authenticator.authenticate(bearer(provider.token(scope="livepeer:read livepeer:admin")))
-    assert both is not None and both.credential_kind == "admin"
-
-
 # -- PR #50, John's review (D47) ---------------------------------------------------------------------------
 
 
@@ -590,7 +644,7 @@ async def test_an_http_key_url_needs_the_dev_override(
     def build(**options: Any) -> JwtBearerAuthenticator:
         client = httpx.AsyncClient(transport=httpx.MockTransport(provider.handler))
         keys = JwksCache(client, ISSUER, monotonic=clock, **options)
-        return JwtBearerAuthenticator(JwtSettings(issuer=ISSUER, audience=AUDIENCE), keys)
+        return JwtBearerAuthenticator(JwtSettings(issuer=ISSUER, audience=AUDIENCE, tenant_id=TENANT), keys)
 
     with pytest.raises(ProviderUnavailable):
         await build().authenticate(bearer(provider.token()))
@@ -614,7 +668,9 @@ async def test_an_rfc_8414_issuer_with_a_path_is_discovered(clock: Clock) -> Non
         return httpx.Response(404)  # no OpenID configuration
 
     keys = JwksCache(httpx.AsyncClient(transport=httpx.MockTransport(handler)), issuer, monotonic=clock)
-    authenticator = JwtBearerAuthenticator(JwtSettings(issuer=issuer, audience=AUDIENCE), keys)
+    authenticator = JwtBearerAuthenticator(
+        JwtSettings(issuer=issuer, audience=AUDIENCE, tenant_id=TENANT), keys
+    )
     now = int(time.time())
     claims = {
         "iss": issuer,
@@ -675,9 +731,9 @@ async def test_rfc_8414_is_tried_only_when_the_openid_document_cannot_be_fetched
 
     keys = JwksCache(httpx.AsyncClient(transport=httpx.MockTransport(handler)), ISSUER, monotonic=clock)
     with pytest.raises(ProviderUnavailable):
-        await JwtBearerAuthenticator(JwtSettings(issuer=ISSUER, audience=AUDIENCE), keys).authenticate(
-            bearer(provider.token())
-        )
+        await JwtBearerAuthenticator(
+            JwtSettings(issuer=ISSUER, audience=AUDIENCE, tenant_id=TENANT), keys
+        ).authenticate(bearer(provider.token()))
     assert provider.requests == [DISCOVERY]
 
 
@@ -720,7 +776,9 @@ async def test_closing_cancels_a_refresh_the_provider_never_answers(provider: Pr
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     keys = JwksCache(client, ISSUER, monotonic=clock)
-    authenticator = JwtBearerAuthenticator(JwtSettings(issuer=ISSUER, audience=AUDIENCE), keys)
+    authenticator = JwtBearerAuthenticator(
+        JwtSettings(issuer=ISSUER, audience=AUDIENCE, tenant_id=TENANT), keys
+    )
     assert await authenticator.authenticate(bearer(provider.token())) is not None
     hang.set()
     clock.now += 601
@@ -752,14 +810,23 @@ async def test_the_name_claim_becomes_the_display_name(make: Make, provider: Pro
 async def test_an_identity_longer_than_the_engine_stores_is_a_401(
     make: Make, provider: Provider, claim: str
 ) -> None:
-    """Actor and application ids are stored in 200 characters on every record. A longer subject or
-    application claim is refused when the token is checked, not on each write: cutting it would merge
+    """Actor and tenant ids are stored in 200 characters on every record. A longer subject or
+    tenant claim is refused when the token is checked, not on each write: cutting it would merge
     two people (John, #53 review)."""
-    authenticator = make(application_claim="tenant")
-    with pytest.raises(NotAuthenticated, match=f"{claim} claim is longer than 200"):
+    authenticator = make(tenant_claim="tenant")
+    with pytest.raises(NotAuthenticated, match=f"{claim} claim is no id a record can keep"):
         await authenticator.authenticate(bearer(provider.token(**{"tenant": "acme", claim: "x" * 201})))
     fits = await authenticator.authenticate(bearer(provider.token(**{"tenant": "acme", claim: "x" * 200})))
     assert fits is not None
+
+
+@pytest.mark.parametrize("claim", ["sub", "tenant"])
+async def test_an_identity_holding_a_nul_is_a_401(make: Make, provider: Provider, claim: str) -> None:
+    """A NUL is text no record keeps (``StoredText``): PostgreSQL refuses it in any text column. It is
+    refused when the token is checked, as a long id is, before anything is written (A14)."""
+    authenticator = make(tenant_claim="tenant")
+    with pytest.raises(NotAuthenticated, match=f"{claim} claim is no id a record can keep"):
+        await authenticator.authenticate(bearer(provider.token(**{"tenant": "acme", claim: "a\x00b"})))
 
 
 # -- PR #50 review, round 2 (D49) ----------------------------------------------------------------------------
@@ -794,7 +861,9 @@ async def test_the_pause_starts_when_a_slow_fetch_fails_not_before_it(clock: Clo
         return httpx.Response(503)
 
     keys = JwksCache(httpx.AsyncClient(transport=httpx.MockTransport(handler)), ISSUER, monotonic=clock)
-    authenticator = JwtBearerAuthenticator(JwtSettings(issuer=ISSUER, audience=AUDIENCE), keys)
+    authenticator = JwtBearerAuthenticator(
+        JwtSettings(issuer=ISSUER, audience=AUDIENCE, tenant_id=TENANT), keys
+    )
     provider = Provider()
     with pytest.raises(ProviderUnavailable):
         await authenticator.authenticate(bearer(provider.token()))
@@ -859,16 +928,16 @@ async def test_a_document_that_trickles_is_cut_off_at_the_deadline(
     )
     started = time.monotonic()
     with pytest.raises(ProviderUnavailable):
-        await JwtBearerAuthenticator(JwtSettings(issuer=ISSUER, audience=AUDIENCE), keys).authenticate(
-            bearer(provider.token())
-        )
+        await JwtBearerAuthenticator(
+            JwtSettings(issuer=ISSUER, audience=AUDIENCE, tenant_id=TENANT), keys
+        ).authenticate(bearer(provider.token()))
     assert time.monotonic() - started < 2  # two documents (OpenID, RFC 8414), 0.3 s each
     assert "TimeoutError" in unavailable_reason(caplog)
 
 
 async def test_a_prefixed_operation_scope_is_a_permission_never_admin(make: Make, provider: Provider) -> None:
-    """With LPB_JWT_SCOPE_PREFIX=api:, api:jobs.run is jobs.run; only the configured admin scope is admin."""
-    configured = make(scope_prefix="api:", admin_scope="api:operators")
+    """With LPB_JWT_SCOPE_PREFIX=api:, api:jobs.run is jobs.run; only the role claim makes an admin."""
+    configured = make(scope_prefix="api:", role_claim=ROLE)
     actor = await configured.authenticate(bearer(provider.token(scope="api:jobs.run")))
     assert (
         actor is not None
@@ -890,7 +959,9 @@ async def test_any_unexpected_failure_reading_keys_is_a_503_and_a_pause(
         raise RuntimeError("the transport broke")
 
     keys = JwksCache(httpx.AsyncClient(transport=httpx.MockTransport(handler)), ISSUER, monotonic=clock)
-    authenticator = JwtBearerAuthenticator(JwtSettings(issuer=ISSUER, audience=AUDIENCE), keys)
+    authenticator = JwtBearerAuthenticator(
+        JwtSettings(issuer=ISSUER, audience=AUDIENCE, tenant_id=TENANT), keys
+    )
     with pytest.raises(ProviderUnavailable):
         await authenticator.authenticate(bearer(provider.token()))
     assert "RuntimeError" in unavailable_reason(caplog)
@@ -951,7 +1022,9 @@ async def test_unknown_kids_during_an_outage_leave_the_provider_alone(
         return provider.handler(request)
 
     keys = JwksCache(httpx.AsyncClient(transport=httpx.MockTransport(handler)), ISSUER, monotonic=clock)
-    authenticator = JwtBearerAuthenticator(JwtSettings(issuer=ISSUER, audience=AUDIENCE), keys)
+    authenticator = JwtBearerAuthenticator(
+        JwtSettings(issuer=ISSUER, audience=AUDIENCE, tenant_id=TENANT), keys
+    )
     assert await authenticator.authenticate(bearer(provider.token())) is not None  # k1 cached
     for kid in ("random-1", "random-2", "random-3"):
         provider.add_key(kid, publish=False)  # signed with a key the provider never publishes

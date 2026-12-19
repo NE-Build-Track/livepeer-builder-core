@@ -1,0 +1,32 @@
+# Compare the SDK, livepeer/node and Batteries pins on this branch with upstream.
+# Runs for pull requests and for pushes to main and releases/*. It does not open issues
+# and it does not read UPSTREAM_GITHUB_TOKEN: a same-repo pull request runs this file
+# from the PR head. The daily notifier is .github/workflows/upstream-notify.yml, which
+# reads main and every releases/* branch.
+name: upstream pins
+
+on:
+  pull_request:
+  push:
+    branches: [main, "releases/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-report-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pins:
+    name: compare pinned SHAs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare pins with upstream
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/check_upstream.py

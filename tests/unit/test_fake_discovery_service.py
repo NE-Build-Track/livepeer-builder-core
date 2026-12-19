@@ -27,6 +27,7 @@ async def test_every_runner_field_survives_the_document_and_the_reader() -> None
         version="1.2.3",
         metadata='{"model":{"name":"example"}}',
         gpu=RunnerGPU(id="GPU-0", name="RTX 4090", vram_mb=24564),
+        openapi_url="https://docs.example/openapi.json?version=2",
     )
     client = FakeDiscoveryService([advertised]).client()
     try:

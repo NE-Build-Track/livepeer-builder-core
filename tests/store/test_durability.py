@@ -25,7 +25,7 @@ from livepeer_builder.store import (
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import downgrade
 from livepeer_builder.testing import FixedClock
-from tests.store.conftest import make_attempt, make_job
+from tests.store.conftest import as_before_0014, make_attempt, make_job
 
 
 async def test_upgrade_preserves_records_written_at_each_revision(
@@ -35,7 +35,7 @@ async def test_upgrade_preserves_records_written_at_each_revision(
     await upgrade(engine, "0001")
     job = make_job(clock)
     async with engine.begin() as conn:  # a record written by revision 0001's schema
-        await conn.execute(insert(t.jobs).values(
+        await conn.execute(insert(as_before_0014(t.jobs)).values(
             id=str(job.id), application_id="default", actor_id="alice", operation_ref="r", mode="immediate",
             app="a/b", state="succeeded", created_at=clock.now(), completed_at=clock.now(),
         ))  # fmt: skip
@@ -231,7 +231,11 @@ async def test_the_payment_intent_migration_keeps_every_old_session_paid(
     await upgrade(engine, "0005")
     job = make_job(clock)
     store = SqlStore(engine)
-    await store.create_job(job, None)
+    async with engine.begin() as conn:  # a job written by revision 0005's schema
+        await conn.execute(insert(as_before_0014(t.jobs)).values(
+            id=str(job.id), application_id="default", actor_id="alice", mode="immediate", app="a/b",
+            capability="cap", state="succeeded", created_at=clock.now(), completed_at=clock.now(),
+        ))  # fmt: skip
     await store.start_attempt(make_attempt(job.id, clock, manifest_ids=("old",)))
     async with engine.begin() as conn:
         await conn.execute(
@@ -248,9 +252,10 @@ async def test_the_payment_intent_migration_keeps_every_old_session_paid(
     await store.close()
 
 
-async def test_a_crash_while_signing_leaves_the_cost_pending(database_url: str, clock: FixedClock) -> None:
+async def test_a_crash_while_signing_leaves_the_cost_uncertain(database_url: str, clock: FixedClock) -> None:
     """What the database holds when the engine dies during ``get_payment``: the intent, written first.
-    After a real restart the job is ``uncertain`` and its cost ``pending``, never ``none`` at 0 (#61)."""
+    After a real restart the job is ``uncertain`` and so is its cost, never ``none`` (#61): with no id, no charge can be told
+    to be the job's (D88)."""
     store = await SqlStore.connect(database_url)
     job = make_job(clock, state="running")
     attempt = make_attempt(job.id, clock, allocation_id="alloc").model_copy(
@@ -278,7 +283,8 @@ async def test_a_crash_while_signing_leaves_the_cost_pending(database_url: str, 
         assert [s.payment_state for s in recovered.attempts[0].sessions] == ["unknown"]
         assert not recovered.attempts[0].payment_sent
         cost = await engine.costs.refresh_projection(job.id)
-        assert cost is not None and cost.status == "pending"
+        assert cost is not None and cost.status == "observed"
+        assert [a.cost_class for a in cost.attempts] == ["uncertain"]
     finally:
         await engine.stop()
 
@@ -294,9 +300,9 @@ async def test_the_retry_migration_keeps_references_and_downgrades(
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "INSERT INTO lpb_jobs (id, application_id, actor_id, operation_ref, request_fingerprint, mode, "
-                "app, state, created_at) VALUES (:id, 'default', 'alice', 'order-1', 'fp', 'immediate', 'a/b', "
-                "'failed', :at)"
+                "INSERT INTO lpb_jobs (id, application_id, actor_id, operation_ref, request_fingerprint, "
+                "mode, app, state, created_at) VALUES (:id, 'default', 'alice', 'order-1', 'fp', 'immediate', "
+                "'a/b', 'failed', :at)"
             ),
             {"id": str(old.id), "at": clock.now()},
         )
@@ -341,7 +347,7 @@ async def test_the_operation_ledger_outlives_retention_and_downgrades(
     await upgrade(engine)
     store = SqlStore(engine)
     record = OperationRecord(
-        application_id="default", actor_id="operator", operation_ref="op-1", command="fund",
+        tenant_id="default", actor_id="operator", operation_ref="op-1", command="top_up",
         fingerprint="f", state="started", started_at=clock.now(),
     )  # fmt: skip
     await store.begin_operation(record)

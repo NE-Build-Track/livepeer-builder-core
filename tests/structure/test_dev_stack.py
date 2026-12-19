@@ -53,9 +53,9 @@ def _engine_url_port(text: str, setting: str, host: str) -> int:
 
 
 def test_the_signer_and_discovery_listen_where_the_engine_calls_them() -> None:
-    """livepeer/node f45d83f (boa v1.0.4) refuses a non-loopback bind without ``unsafe@`` and exits. The
-    engine calls both over the compose network, so neither may listen on loopback. Their metrics stay on
-    loopback: those ports are not published."""
+    """livepeer/node (boa v1.0.4 at f45d83f, v1.0.5 at eee09c4) refuses a non-loopback bind without
+    ``unsafe@`` and exits. The engine calls both over the compose network, so neither may listen on
+    loopback. Their metrics stay on loopback: those ports are not published."""
     engine_calls = {
         "signer": _engine_url_port((STACK / ".env.example").read_text(), "LPB_SIGNER_URL", "clearinghouse"),
         "discovery": _engine_url_port((STACK / "compose.yaml").read_text(), "LPB_DISCOVERY_URL", "discovery"),
@@ -70,6 +70,44 @@ def test_the_signer_and_discovery_listen_where_the_engine_calls_them() -> None:
         assert _host_port(metrics)[0].is_loopback, (
             f"{name}.toml MetricsListen {metrics!r} must stay on loopback"
         )
+
+
+def _service(compose: str, name: str) -> str:
+    """The block of one compose service."""
+    return re.split(r"\n(?=  [\w-]+:)", compose.split(f"\n  {name}:", 1)[1], maxsplit=1)[0]
+
+
+def test_a_service_that_reads_an_owner_only_secret_runs_as_root() -> None:
+    """``secrets/`` is owner-only on the host (init-secrets.py writes mode 0600), and the signer's image
+    runs as its own user, which could not read it."""
+    block = _service((STACK / "compose.yaml").read_text(), "signer")
+    assert "/run/secrets" in block, "the signer reads no secret; this check is stale"
+    assert 'user: "0:0"' in block, "the signer cannot read its owner-only secret"
+
+
+def test_onchain_discoverys_rpc_url_comes_from_env_not_the_command_line() -> None:
+    """The RPC URL carries a provider key. onchain-discovery reads it from its environment, interpolated
+    from .env, never from an argument, which the process list and compose.yaml would show."""
+    block = _service((STACK / "compose.yaml").read_text(), "onchain-discovery")
+    assert "LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL: ${LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL" in block
+    assert "--rpc-url" not in block, "onchain-discovery takes the RPC URL as an argument"
+    assert "LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL=" in (STACK / ".env.example").read_text()
+
+
+def test_only_discovery_reaches_onchain_discovery() -> None:
+    """onchain-discovery shares discovery's network namespace and binds its loopback. node refuses a
+    loopback source unless it is granted, so discovery lists that address and grants exactly it."""
+    block = _service((STACK / "compose.yaml").read_text(), "onchain-discovery")
+    assert "network_mode: service:discovery" in block, "onchain-discovery is not in discovery's namespace"
+    listen = re.search(r"--listen=(\S+)", block)
+    assert listen, "onchain-discovery starts without --listen"
+    host, port = _host_port(listen.group(1))
+    assert host.is_loopback, f"onchain-discovery listens on {listen.group(1)!r}; keep it on loopback"
+    config = tomllib.loads((STACK / "config" / "discovery.toml").read_text())
+    assert f"http://{host}:{port}" in config["Nodes"], "discovery.toml does not poll onchain-discovery"
+    assert config["Grants"] == [f"{host}:{port}"], (
+        "discovery.toml grants more, or other, than onchain-discovery"
+    )
 
 
 def _batteries_bind(bind: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int]:

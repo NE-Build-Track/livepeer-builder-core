@@ -90,7 +90,8 @@ Configuration, backup/restore and retention are covered in
 
 See [AGENTS.md](AGENTS.md) for the repository map and commands, and
 [ARCHITECTURE.md](ARCHITECTURE.md) for the layers. To run a real node stack locally, see
-[deploy/dev-stack](deploy/dev-stack/README.md). This repository does not deploy.
+[deploy/dev-stack](deploy/dev-stack/README.md); for a payment clearinghouse and an enterprise that uses
+it, see [deploy/](deploy/README.md). This repository does not deploy.
 
 ## License
 

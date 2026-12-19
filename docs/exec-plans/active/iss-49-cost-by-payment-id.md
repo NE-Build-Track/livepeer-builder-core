@@ -10,7 +10,9 @@
 - **Branches:** one feature branch, `tasks/mz/iss-49-cost-by-id`, which merges into `releases/m4` whole. One pull
   request per slice goes into it. It starts from `releases/m4` with #312, #313 and #314 merged in, so it cannot
   merge before they do.
-- **Progress:** all four slices are built. The books lock and the paid run are left.
+- **Progress:** all four slices are built and merged into `releases/m4` (#315 to #318), released in `v0.4.0`,
+  and the paid run is done. ISS-49 is closed (by 19 December 2026). The books lock stays (below, open). This
+  plan moves to `completed/` after Mike's review.
 
 ## Goal
 

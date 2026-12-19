@@ -11,7 +11,7 @@ issues and gate evidence are accepted. Nothing closes without Mike's review.
 | M1: Define and approve the architecture | September planning evidence; architecture and executive summary approved | Done (30 Sep) |
 | M2: Foundation and integration contracts | Source baseline, shared/access/payment contracts, importable core, SQLite evidence, and development build checks are reviewable | Done (19 Oct; target 16 Oct). Carried-forward items: [m2-traceability](m2-traceability.md#carried-forward-to-m3) |
 | M3: Complete builder journey | One minimum-app journey demonstrates all seven outcomes, with funded execution and correlated network-cost evidence | Done (9 Nov; target 20 Nov). [Tickets](#m3-tickets-and-where-each-is-met); carried-forward items: [below](#carried-forward-to-m4) |
-| **M4: Reuse and reliability** | **Remaining execution modes, REST/MCP and embedded/service coverage, enterprise auth replacement, both payment configurations, failure/recovery evidence** | **Next** |
+| **M4: Reuse and reliability** | **Remaining execution modes, REST/MCP and embedded/service coverage, enterprise auth replacement, both payment configurations, failure/recovery evidence** | **Open** |
 | M5: Independent installation and release | Final artifacts, documentation, clean-environment reproduction, acceptance evidence | — |
 
 ## M2 acceptance criteria (verbatim) and where each is met
@@ -84,9 +84,10 @@ The release is the merge of `releases/m3` into `releases/final`
 | ISS-31 Both payment configurations | M4 | **Built**, merged on 24 November 2026 and closed, with paid proofs on 26 November: self-hosted payments, and a payment clearinghouse in place of Mode B (D82) ([payments.md](../contracts/payments.md#who-answers-what), [the evidence](../references/evidence/2026-11-26-payment-clearinghouse-proofs.md)) |
 | ISS-32 Embedding, service consumption, enterprise extensions | M4 | Protocols and both integration modes |
 | ISS-33 Replace the reference app's access flow | M4 | `Authenticator` / `AccessPolicy` protocols; JWT bearer implemented (D45, #49), with admin by a role claim (D77). The reference app is ChatLPT ([plan](../exec-plans/active/iss-33-access-flow.md)) |
-| ISS-34 Reference-app coverage | M4 | Store and cost tests are the foundation |
-| ISS-35 Isolation, recovery and accounting replay | M4 | Built: `lpb costs verify`, books that balance after a purge, and the checks in [m4-traceability.md](m4-traceability.md). The four observed runs passed on the release, `v0.4.0` ([19 December](../references/evidence/2026-12-19-iss-35-recovery.md)) |
+| ISS-34 Reference-app coverage | M4 | **Closed** by 19 December 2026. Store and cost tests are the foundation here; the coverage is the reference app's ([guide](../design-docs/m4-guides/iss-34-reference-app-coverage.md)) |
+| ISS-35 Isolation, recovery and accounting replay | M4 | **Closed** by 19 December 2026. Built: `lpb costs verify`, books that balance after a purge, and the checks in [m4-traceability.md](m4-traceability.md). The four observed runs passed on the release, `v0.4.0` ([19 December](../references/evidence/2026-12-19-iss-35-recovery.md)) |
 | ISS-36 Funded acceptance matrix | M4 | **Done** (19 December 2026): all seven rows passed on `v0.4.0`, a dry run and then the final run, $0.121868 against the $3 cap ([the evidence](../references/evidence/2026-12-19-m4-matrix.md), [the exec plan](../exec-plans/completed/iss-36-funded-matrix.md)). Row D runs on `media/ffmpeg-live` (Mike, 19 December) |
+| ISS-49 Match every charge to its job by the payment's own id | M4 | **Closed** by 19 December 2026: merged into `releases/m4` (#315 to #318) and released in `v0.4.0`. A charge belongs to the attempt that holds its payment session's id; `lpb costs open` and `lpb costs settle` (D88, [payments.md](../contracts/payments.md#correlation), [the plan](../exec-plans/active/iss-49-cost-by-payment-id.md)) |
 | ISS-37–39 Docs, release artifacts, independent installation | M5 | `docs/`, CI dev builds, `lpb smoke` |
 
 ## Upstream interfaces (H1–H6)

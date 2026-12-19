@@ -129,7 +129,7 @@ services:
     image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-roles/engine:local
     environment:
       LPB_ROLE: clearinghouse
-      LPB_ENGINE_ID: lpb-clearinghouse
+      LPB_ENGINE_ID: lpb-clearinghouse  # namespaces its provider idempotency keys (docs/RELIABILITY.md)
       # The public listener (the image sets LPB_HTTP_HOST=0.0.0.0 and LPB_HTTP_PORT=8080), and the
       # private one, which stays on this container's loopback: LPB_HTTP_PRIVATE_HOST is left at 127.0.0.1.
       LPB_HTTP_PRIVATE_PORT: "8081"

@@ -381,6 +381,7 @@ async def test_a_restore_that_stops_before_the_new_epoch_leaves_the_live_databas
     later = make_job(clock)
     await store.create_job(later, None)  # written after the backup
     await store.close()
+    before = await asyncio.to_thread(lambda: sorted(p.name for p in tmp_path.iterdir()))
 
     def stopped(path: Path) -> None:
         raise KeyboardInterrupt("stopped before the epoch changed")
@@ -389,15 +390,14 @@ async def test_a_restore_that_stops_before_the_new_epoch_leaves_the_live_databas
     with pytest.raises(KeyboardInterrupt):
         await restore(url, copy)
     monkeypatch.undo()
+    # Whatever the staging copy is named: nothing is left beside the database (review of #332).
+    after = await asyncio.to_thread(lambda: sorted(p.name for p in tmp_path.iterdir()))
+    assert after == before
 
     store = await SqlStore.connect(url)
     jobs = await store.list_jobs("default", "alice")
     await store.close()
     assert later.id in {job.id for job in jobs}  # still the live database, not the backup
-    left = await asyncio.to_thread(
-        lambda: [p.name for p in tmp_path.iterdir() if p.name.startswith(".live.db")]
-    )
-    assert left == []  # no staging copy is left beside the database
 
 
 async def test_a_restore_stages_its_copy_where_only_the_owner_can_read_it(

@@ -5,6 +5,7 @@ other parameter as the caller sent it and the ``cursor`` that continues after th
 with fewer items is the last, and has none. Only the engine reads a cursor (``contracts/paging.py``).
 """
 
+import string
 from typing import Annotated
 from urllib.parse import quote
 
@@ -12,7 +13,8 @@ from fastapi import Query, Request, Response
 
 from livepeer_builder.contracts.common import CursorText
 
-_DELIMITERS = frozenset(b"#?")  # would end the path: a fragment, or a query
+# What RFC 3986 lets a path hold as it is (unreserved, sub-delims, ":", "@", "/"), and "%" for its escapes.
+_PATH_BYTES = frozenset(string.ascii_letters.encode() + string.digits.encode() + b"-._~!$&'()*+,;=:@/%")
 _PATH_SAFE = "/:@!$&'()*+,;="  # what RFC 3986 lets a path segment hold as it is, besides letters and digits
 
 QueryCursor = Annotated[
@@ -61,13 +63,11 @@ def public_path(request: Request) -> str:
 
 
 def _escaped(raw: bytes) -> str:
-    """``raw_path`` as text a header can hold: its escapes as they are, and every byte that is not a visible
-    ASCII character escaped. uvicorn puts its ``--root-path`` into it as raw UTF-8, and decoding that as
-    ASCII raised; and decoded, so ``#`` or ``?`` from it would end the path. A request's own path holds
-    neither, so both are escaped (review of #332)."""
-    return "".join(
-        chr(byte) if 0x20 < byte < 0x7F and byte not in _DELIMITERS else f"%{byte:02X}" for byte in raw
-    )
+    """``raw_path`` with only what RFC 3986 lets a path hold kept as it is, and its escapes: every other
+    byte is escaped. uvicorn puts its decoded ``--root-path`` into it, as raw UTF-8, so it can hold what a
+    request's own path never does: bytes above 0x7F, which raised; ``#`` and ``?``, which end a path; and
+    ``\\``, which a browser reads as ``/`` (review of #332)."""
+    return "".join(chr(byte) if byte in _PATH_BYTES else f"%{byte:02X}" for byte in raw)
 
 
 def _one_leading_slash(path: str) -> str:

@@ -369,3 +369,14 @@ def test_a_uri_delimiter_a_server_put_in_the_path_is_escaped() -> None:
     response = Response()
     link_next(request, response, count=1, limit=1, cursor="CUR")
     assert response.headers["Link"] == '</team%231%3Fx/v1/jobs?limit=1&cursor=CUR>; rel="next"'
+
+
+def test_only_what_a_path_may_hold_is_kept_as_it_is() -> None:
+    """Review of #332: a backslash a server put in the path made browsers read the next segment as a host.
+    Every byte RFC 3986 does not allow in a path is escaped; its own characters and existing escapes stay."""
+    raw = b"/\\team.example/<a>\"b`{c}|^[d]/%41-._~!$&'()*+,;=:@/v1/jobs"
+    request = _link_request(raw, b"limit=1", path="/v1/jobs")  # no root: the raw path is the public path
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    kept = "/%5Cteam.example/%3Ca%3E%22b%60%7Bc%7D%7C%5E%5Bd%5D/%41-._~!$&'()*+,;=:@/v1/jobs"
+    assert response.headers["Link"] == f'<{kept}?limit=1&cursor=CUR>; rel="next"'

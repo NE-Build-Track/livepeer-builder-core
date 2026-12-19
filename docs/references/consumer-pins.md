@@ -4,6 +4,9 @@ Which engine each consumer runs, for ISS-32's candidate
 ([exec plan](../exec-plans/active/iss-32-embedding-and-extensions.md), slice 5). A row is true for the
 commit named under "Last verified", and only for that commit.
 
+**Since then,** `v0.3.0` (17 December 2026) and `v0.4.0` (`898d4c6b`, 19 December 2026), the current release,
+have been tagged. This page is the record of 14 December: no row was checked again against them.
+
 ## The candidate
 
 `v0.3.0rc3`, an annotated tag on `releases/m4` at `c180610` (14 December 2026), after #259, #265 and #266
@@ -17,7 +20,7 @@ merged. `v0.3.0rc2` (`a326d0d`, 9 December) predates two of them and is not the 
 - **Release.** The tag's `release` run
   ([49396697616](https://github.com/NE-Build-Track/livepeer-builder-core/actions/runs/49396697616))
   passed: the wheel built as `0.3.0rc3`, and the publish job put it on PyPI as `livepeer-builder 0.3.0rc3`,
-  the package's only release there.
+  then the package's only release there.
 
 ## How a consumer pins it
 
@@ -26,10 +29,10 @@ and checked against the tag, with its hash. A git URL (`livepeer-builder @ git+â
 no longer needed: it was the only way while the engine took the SDK by git commit, which PyPI refuses
 (tech debt T1, closed).
 
-A bare `livepeer-builder` resolves to `0.3.0rc3` today only because it is the sole release, and uv and
-pip take a pre-release when no final release exists. It names no engine, so this table cannot read it,
+On 14 December a bare `livepeer-builder` resolved to `0.3.0rc3` only because it was the sole release, and uv
+and pip take a pre-release when no final release exists. It names no engine, so this table cannot read it,
 and the next `uv lock --upgrade` moves to whatever is newest. A range must name a pre-release
-(`>=0.3.0rc3,<0.4`) to keep accepting one once a final release exists.
+(`>=0.3.0rc3,<0.4`) to keep accepting one once a final release exists, as one now does.
 
 Both embedded consumers pass their own checks on the release: inference-gateway's 809 tests in #24, and
 ChatLPT's 630 tests, `mypy` and `chatlpt smoke` in a throwaway copy of its `main` (`d036ff4`) with the

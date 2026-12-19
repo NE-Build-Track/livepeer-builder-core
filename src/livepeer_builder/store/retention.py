@@ -39,6 +39,7 @@ from livepeer_builder.store.rows import CHUNK, chunks
 _JOB_ROWS = (t.payment_sessions, t.attempts, t.cost_projections, t.job_results, t.job_requests, t.sessions)
 _COUNTED = (
     t.usage_rows.c.id,
+    t.usage_rows.c.payment_session_id,
     t.usage_rows.c.status,
     t.usage_rows.c.allocation_id,
     t.usage_rows.c.computed_fee_eth,

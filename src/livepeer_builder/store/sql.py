@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 from weakref import WeakValueDictionary
@@ -24,6 +25,7 @@ from livepeer_builder.contracts import (
     UsageRow,
 )
 from livepeer_builder.contracts.costs import storable_content
+from livepeer_builder.errors import InvalidRequest
 from livepeer_builder.store import actors, cost_reads
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.charges import settle_waited
@@ -49,12 +51,16 @@ from livepeer_builder.store.sessions import SqlSessions
 _LOG = logging.getLogger(__name__)
 
 
-def create_engine(url: str) -> AsyncEngine:
-    """An async engine with the pragmas SQLite needs (WAL, foreign keys, busy timeout)."""
+def create_engine(url: str, *, read_only: bool = False) -> AsyncEngine:
+    """An async engine with the pragmas SQLite needs (WAL, foreign keys, busy timeout). ``read_only`` is for a
+    report on a database that may belong to a stopped engine: on SQLite it changes nothing of the file, not
+    its journal mode either (``PRAGMA journal_mode=WAL`` is kept in the file), and creates none."""
     parsed = make_url(url)
     if parsed.get_backend_name() != "sqlite":
         return create_async_engine(url, pool_pre_ping=True)
     memory = parsed.database in (None, "", ":memory:")
+    if read_only and not memory and not Path(str(parsed.database)).is_file():
+        raise InvalidRequest(f"there is no database at {parsed.database}")
     # An in-memory database is its one connection. Its users take turns: two transactions at once on it would
     # commit or roll back each other's writes.
     one = {"poolclass": AsyncAdaptedQueuePool, "pool_size": 1, "max_overflow": 0} if memory else {}
@@ -65,7 +71,9 @@ def create_engine(url: str) -> AsyncEngine:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=5000")
-        if not memory:
+        if read_only:
+            cursor.execute("PRAGMA query_only=ON")
+        elif not memory:
             cursor.execute("PRAGMA journal_mode=WAL")
         cursor.close()
 

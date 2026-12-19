@@ -69,13 +69,17 @@ def waits(session: SignedSession, charges: int) -> bool:
 
 
 def _cannot_be_told(session: SignedSession) -> bool:
-    """It may have a charge that nothing ties to the job: the signer's first answer was lost or named no
-    payment session, or the payment is from before the ids and its manifest was not its own."""
-    return (
-        session.payment_session_id is None
-        and session.payment_state != "unpaid"
-        and session.settled != "written_off"
-    )
+    """It may have a charge that nothing the engine recorded ties to the job: the signer's first answer was
+    lost or named no payment session, or the payment is from before the ids and its manifest was not its own.
+
+    A payment whose answer was lost (``unknown``) stays so when an operator gives it its id afterwards
+    (``lpb costs settle``). The id puts its charges in the job's cost, and the books balance, but the engine
+    still never saw the signer answer, and a job is billed only for what it did see. A write-off does not
+    change that either: it says that no further charge is waited for, and not that the signer answered."""
+    if session.payment_state == "unknown":
+        return True
+    named_or_settled = session.payment_session_id is not None or session.settled == "written_off"
+    return session.payment_state != "unpaid" and not named_or_settled
 
 
 def _attempt_cost(

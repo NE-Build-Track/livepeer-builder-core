@@ -143,6 +143,17 @@ erDiagram
         datetime started_at
         datetime completed_at
     }
+    lpb_payment_answers {
+        integer id PK
+        string job_id
+        integer attempt_number
+        integer seq
+        string answer
+        string payment_session_id
+        string answered_by
+        text reason
+        datetime answered_at
+    }
     lpb_payment_sessions {
         string job_id PK
         integer attempt_number PK
@@ -167,6 +178,8 @@ erDiagram
     }
     lpb_purged_usage {
         string id PK
+        string payment_session_id
+        boolean counted
     }
     lpb_secrets {
         string ref PK
@@ -419,6 +432,24 @@ Indexes:
 | `started_at` | DATETIME | no |  |
 | `completed_at` | DATETIME | yes |  |
 
+## `lpb_payment_answers`
+
+| Column | Type | Null | Key |
+| --- | --- | --- | --- |
+| `id` | INTEGER | no | PK |
+| `job_id` | VARCHAR(36) | no |  |
+| `attempt_number` | INTEGER | no |  |
+| `seq` | INTEGER | no |  |
+| `answer` | VARCHAR(16) | no |  |
+| `payment_session_id` | VARCHAR(200) | yes |  |
+| `answered_by` | VARCHAR(200) | no |  |
+| `reason` | TEXT | no |  |
+| `answered_at` | DATETIME | no |  |
+
+Indexes:
+
+- `lpb_payment_answers_job` (job_id)
+
 ## `lpb_payment_sessions`
 
 | Column | Type | Null | Key |
@@ -459,6 +490,12 @@ Indexes:
 | Column | Type | Null | Key |
 | --- | --- | --- | --- |
 | `id` | VARCHAR(200) | no | PK |
+| `payment_session_id` | VARCHAR(200) | yes |  |
+| `counted` | BOOLEAN | yes |  |
+
+Indexes:
+
+- `lpb_purged_usage_session` (payment_session_id)
 
 ## `lpb_secrets`
 

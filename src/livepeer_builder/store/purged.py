@@ -66,15 +66,30 @@ async def usage_deleted(conn: AsyncConnection, rows: Sequence[Row]) -> None:
     """A purge deleted these usage rows in this transaction: remember each, and add its fee to the total of
     its allocation unless an earlier purge did."""
     new: set[str] = set()
-    for chunk in chunks([row["id"] for row in rows]):
-        values = [{"id": row_id} for row_id in chunk]
-        once = insert_once(conn, t.purged_usage).values(values).returning(t.purged_usage.c.id)
-        new.update((await conn.execute(once)).scalars())
+    kept = {
+        row["id"]: {"id": row["id"], "payment_session_id": row["payment_session_id"], "counted": _counts(row)}
+        for row in rows
+    }
+    for chunk in chunks(list(kept)):
+        once = insert_once(conn, t.purged_usage).values([kept[row_id] for row_id in chunk])
+        new.update((await conn.execute(once.returning(t.purged_usage.c.id))).scalars())
     fees: dict[str, list[Fees]] = {}
     for row in rows:
-        if row["id"] in new and row["status"] == "applied" and row["allocation_id"]:
+        if row["id"] in new and _counts(row):
             fees.setdefault(row["allocation_id"], []).append(fee_of(row))
     await _add(conn, fees)
+
+
+def _counts(row: Row) -> bool:
+    """Whether the row's fee goes into its allocation's total: only a charge that was applied is one. A
+    quarantined row is deleted like any other, and is no charge the books have to account for."""
+    return row["status"] == "applied" and bool(row["allocation_id"])
+
+
+def in_the_total() -> ColumnElement[bool]:
+    """The deleted usage row's fee is in a purged total, or may be: of a row deleted before 0027 it is not
+    known until the provider's usage has said."""
+    return t.purged_usage.c.counted.is_not(False)
 
 
 async def jobs_deleted(conn: AsyncConnection, sessions: Sequence[Row], payers: Sequence[str] = ()) -> None:

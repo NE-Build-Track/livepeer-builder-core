@@ -44,6 +44,7 @@ public and its private listener's routes in one document, each tagged with its l
 | `CostRepo` (a supplied store) | `match_sessions`; `jobs_for_projection(job_ids)` gives jobs | No `match_sessions`. New: `settle_waited(read_began)` and `first_open_cost(ended_after)`. `jobs_for_projection()` gives the ids of the open costs |
 | `SignedSession` | | Also `recorded` (`false` from before this) and `settled` |
 | `CostDifference.kind` (`lpb costs verify`) | Also `match` | No `match`: which job a payment belongs to is a record |
+| A confirmed payment from before, with no match | `pending` until usage matched it | `pending` until an operator says which charge is its own: `lpb costs open` lists it, before the upgrade too, and `lpb costs settle` answers ([payments.md](payments.md#settling-what-stays-open)). **Run `lpb costs open` before you upgrade** |
 | An SDK without `LivePaymentSession._state` | | An engine that pays does not start. The package takes `livepeer-gateway` below 1.2 |
 | Schema | Revision 0026 | 0027 ([persistence.md](persistence.md#migrations)). Stop every process of the earlier release first |
 

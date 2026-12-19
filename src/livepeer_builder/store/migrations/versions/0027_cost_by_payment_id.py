@@ -16,6 +16,9 @@
 not stored. Set here for every ended job with no final cost that stands, and the evidence of one whose cost
 is ``pending`` goes up, so that the first sync works it out by the new rules.
 
+``lpb_payment_answers``: what an operator said of a payment (``lpb costs settle``). The downgrade drops it:
+the release before has no payment an operator settles.
+
 ``lpb_purged_sessions`` replaces ``lpb_purged_keys``: a purged job's payment sessions, by id. The indexes the
 matching looked a manifest up with go.
 
@@ -67,6 +70,11 @@ def upgrade() -> None:
     op.drop_index("lpb_payment_sessions_manifest", table_name=entries)
     op.drop_index("lpb_usage_rows_key", table_name="lpb_usage_rows")
 
+    # the session of a usage row that is deleted from now on: an operator cannot give it to a payment
+    op.add_column("lpb_purged_usage", sa.Column("payment_session_id", _ID, nullable=True))
+    # whether the row's fee is in the purged total; not known of what was deleted before
+    op.add_column("lpb_purged_usage", sa.Column("counted", sa.Boolean(), nullable=True))
+    op.create_index("lpb_purged_usage_session", "lpb_purged_usage", ["payment_session_id"])
     op.create_table("lpb_purged_sessions", sa.Column("id", _ID, primary_key=True))
     op.execute(
         "INSERT INTO lpb_purged_sessions (id) SELECT DISTINCT payment_session_id FROM lpb_purged_keys "
@@ -80,6 +88,19 @@ def upgrade() -> None:
         "WHERE allocation_id NOT IN (SELECT allocation_id FROM lpb_purged_fees)"
     )
     op.drop_table("lpb_purged_keys")
+    op.create_table(
+        "lpb_payment_answers",
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("job_id", sa.String(36), nullable=False),
+        sa.Column("attempt_number", sa.Integer(), nullable=False),
+        sa.Column("seq", sa.Integer(), nullable=False),
+        sa.Column("answer", sa.String(16), nullable=False),
+        sa.Column("payment_session_id", _ID, nullable=True),
+        sa.Column("answered_by", _ID, nullable=False),
+        sa.Column("reason", sa.Text(), nullable=False),
+        sa.Column("answered_at", sa.DateTime(timezone=True), nullable=False),
+    )
+    op.create_index("lpb_payment_answers_job", "lpb_payment_answers", ["job_id"])
     _open_costs()
 
 
@@ -157,6 +178,7 @@ def downgrade() -> None:
         "(SELECT job_id FROM lpb_payment_sessions WHERE payment_state <> 'unpaid' "
         "AND payment_session_id IS NULL)"
     )
+    op.drop_table("lpb_payment_answers")
     op.create_table(
         "lpb_purged_keys",
         sa.Column("allocation_id", _ID, primary_key=True),
@@ -171,6 +193,9 @@ def downgrade() -> None:
         "AND payment_session_id IN (SELECT id FROM lpb_purged_sessions) GROUP BY allocation_id, manifest_id"
     )
     op.drop_table("lpb_purged_sessions")
+    op.drop_index("lpb_purged_usage_session", table_name="lpb_purged_usage")
+    op.drop_column("lpb_purged_usage", "payment_session_id")
+    op.drop_column("lpb_purged_usage", "counted")
     op.create_index("lpb_usage_rows_key", "lpb_usage_rows", ["allocation_id", "manifest_id"])
     op.create_index("lpb_payment_sessions_manifest", "lpb_payment_sessions", ["manifest_id"])
     op.drop_index(_SESSION_INDEX, table_name="lpb_payment_sessions")

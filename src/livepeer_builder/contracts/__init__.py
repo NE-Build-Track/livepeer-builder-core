@@ -119,6 +119,7 @@ from livepeer_builder.contracts.sessions import (
     SessionRequest,
     SessionState,
 )
+from livepeer_builder.contracts.settlement import OpenPayment, OpenPayments, PaymentAnswer, Settlement
 
 __all__ = [
     "CREDENTIAL_CUSTODIES",
@@ -178,11 +179,14 @@ __all__ = [
     "ObservedRate",
     "Offering",
     "OnboardedTenant",
+    "OpenPayment",
+    "OpenPayments",
     "Operation",
     "OperationCommand",
     "OperationRecord",
     "OperationRef",
     "OperationState",
+    "PaymentAnswer",
     "PaymentCheck",
     "PaymentConfiguration",
     "PaymentKey",
@@ -215,6 +219,7 @@ __all__ = [
     "SetAsideReason",
     "SetAsideRecord",
     "SetAsideUsage",
+    "Settlement",
     "SignedSession",
     "SignerNotReady",
     "SignerReadiness",

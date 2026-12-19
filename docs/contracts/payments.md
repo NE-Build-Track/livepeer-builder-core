@@ -1570,12 +1570,70 @@ and the next sync stores it again, even when a sync stopped (a crash, an error) 
 or a concurrent sync saved an older classification. A state between two of sync's commits therefore still
 counts every row once.
 
+### Settling what stays open
+
+Most open costs close by themselves: the charge comes, or the wait for one that may never have been made is
+over. Three kinds do not. They stay `pending`, with the alert, until an operator says what is true (D88):
+
+- **A payment from before migration 0027 that the signer confirmed and that was never matched.** Its job may
+  have been delivered, so the upgrade does not call it `uncertain`.
+- **A payment whose charge the provider set aside.** Batteries never applies it later, and stores it without
+  its payment session, so the engine cannot tell whose it was.
+- **A payment whose charge is gone:** lost at the provider, or older than `LPB_RETENTION_USAGE_DAYS`.
+
+`lpb costs open` lists every payment whose cost is not final, the oldest first, and for each says who closes
+it (`open_for`): `operator`, as above; `charge`, one is known to be missing; `wait`, the next read of usage
+that is late enough settles it. It names the allocation, the manifest and the job, which is what to look for
+in the provider's usage. It only reads the database. It also reads a database that is not upgraded yet
+(revision 0014 or later), and then says what the upgrade will leave open, and how many payments will be
+`uncertain` for good (`becomes_uncertain`).
+
+`lpb costs settle` answers for a payment. It reads usage from the provider first, and then writes one of two
+things, with who said it and why (`--by`, `--reason`), which are kept for good in `lpb_payment_answers`:
+
+| Answer | With | What it does |
+| --- | --- | --- |
+| The payment session | `--job`, `--payment-session`, and `--attempt` and `--seq` when they are not 1 and 0 | The payment has that id from then on, and its charges are the job's. One charge is enough for a payment from before 0027, which has no counts |
+| A write-off | `--job` and `--write-off` | No further charge of it is waited for: the cost is final with the charges that are there |
+| A write-off of many | `--allocation`, `--from`, `--to` and `--write-off` | The same for every open payment the allocation made, of jobs that ended in that time. Batteries sets aside each charge of a USD allocation it has no USD price for, so one failure can leave thousands |
+
+The next sync works the cost out again, and a final cost that changes is a `cost.corrected`. It can run beside
+the engine. Exit 0 says the answer is written, and 2 that it was refused and no answer was.
+
+**The read of usage is a write of its own.** It is stored as any cost sync stores it, before the answer, and
+stays when the answer is refused afterwards. A payment that is not there, one of a job that has not ended, one
+the signer refused and an id for a payment that has its own are refused before usage is read, so those leave
+the database as it was. **Without a payment provider to read, nothing is settled:** a charge that is at the
+provider by now would be written off as missing. Run the command with the engine's own settings.
+
+**An id is taken only with its charge.** It is refused when the engine holds no charge of that payment session
+after reading usage again (a typing error, or a charge that retention deleted), when another payment has it,
+when it was a purged job's, when its charge was made to another allocation, and when retention has counted a
+charge of it already, because it would be counted twice. That holds while the deleted charge is away too: from
+0027 on the engine keeps the payment session of each usage row it deletes. A row deleted before 0027 has none
+kept, so before an id is taken the command reads the provider's usage whole, once, and keeps the payment
+session the provider lists each such row under. Nothing of that read is stored as usage. A row the provider no
+longer lists can never be cached again, and cannot be counted twice. Only a charge that was applied counts
+here: a quarantined row that retention deleted was never in the purged total, and does not stop its payment
+session being given. Write such a payment off.
+
+A payment whose attempt records no allocation takes no id either: nothing says which allocation paid, so the
+charge cannot be shown to be its own, and it would be in no allocation's books. A payment that was `ambiguous`
+before the engine recorded ids takes no id: nothing says whose a charge was, and its cost is `uncertain` for
+good.
+
+**An id says whose the charges are, and not that the signer answered.** A payment whose answer was lost stays
+`unknown` when it is given its id: its charges are in the job's cost and the books balance, and the cost stays
+`uncertain`, billed to nobody, also when the job succeeded.
+
 ### Checking the books
 
 `lpb costs verify` (ISS-35, D79) derives every cost again from nothing and says what differs. Two things
 decide a cost: the engine's records (jobs, attempts, the session log with what the signer answered) and
 the provider's ledger. Everything else is derived from them, a page at a time, over the life of the
-deployment: the cached usage rows, the sync cursor, each entry's match and the stored costs.
+deployment: the cached usage rows, the sync cursor and the stored costs. What each job paid is a record and
+is taken as given: the payment sessions' ids and counts, the decisions that a payment waits no longer, and an
+operator's answers. So the check does not ask whether a payment is the right job's.
 
 1. It copies the tables that decide a cost into two SQLite files of its own, in one snapshot. The
    engine's database is opened so that it refuses a write, and the engine can keep running. No payment
@@ -1597,7 +1655,6 @@ deployment: the cached usage rows, the sync cursor, each entry's match and the s
 | Compared | Reported as |
 | --- | --- |
 | Each ended job's cost: its fees, and each attempt's class and fees | `job_cost` |
-| Each session-log entry's match and payment session, unless the signer refused it | `match` |
 | For each allocation, the fees no kept job's cost has: `unattributed` and `purged` together | `allocation` |
 | Each cached usage row against the provider's: status, keys and fees. A row the provider changed under the same id (T6), or does not list | `usage_row` |
 
@@ -1610,12 +1667,9 @@ difference: both sides leave them out. The event log is a record and is neither 
 Exit 0 says nothing differs and 1 that something does. 2 says the check could not be made: settings it
 refuses, a database at another revision (it migrates nothing), a provider that is away.
 
-A difference stays until somebody resolves it: the command repairs nothing. Two come from releases
-before this one, with retention on. A fee credited to the wrong job after a purge is a `match`, a
-`job_cost` and an `allocation`. Charges whose job and rows were both purged before migration 0025
-are an `allocation` whose stored side is lower. One comes from a signer whose refusal was recorded more
-than a day before the next sync that worked: the other entry on that key stays `ambiguous`, and a rebuild
-matches it.
+A difference stays until somebody resolves it: the command repairs nothing. One comes from releases before
+ISS-35, with retention on: charges whose job and rows were both purged before migration 0025 are an
+`allocation` whose stored side is lower.
 
 ### A persistent session's cost
 

@@ -13,7 +13,7 @@ same change that adds, renames or removes a check.
 | Evidence | Meaning |
 | --- | --- |
 | `injected` | A failure, a ledger or a caller the test makes. It shows what the engine does, given that. It runs in CI |
-| `observed` | Seen once on real components, and recorded. It shows what they do. **None of ISS-35's has been run yet**: the [steps are below](#observed-runs-still-to-do) and wait for Mike, because they spend money |
+| `observed` | Seen once on real components, and recorded. It shows what they do. **ISS-35's four were run once, on 16 December 2026, on `ec6df607`, and passed** ([the record](../references/evidence/2026-12-16-iss-35-recovery.md)). Their rows stay "to do" until they are run again on the release candidate, after ISS-49 replaced the code that finds a job's charge. The [steps are below](#observed-runs-still-to-do) and wait for Mike, because they spend money |
 
 Checks are cited as `tests/<path>.py::<test name>`. `scripts/check_docs.py` (check 7) fails when a cited test
 does not exist, and `tests/structure/test_traceability.py` when a row has neither tag. A check under
@@ -64,6 +64,10 @@ does not exist, and `tests/structure/test_traceability.py` when a row has neithe
 | R1: a purge never moves a fee from one job to another, whatever manifests they share (D88) | `tests/store/test_retention_effects.py::test_r1_two_jobs_under_one_manifest_keep_their_own_fees_whatever_is_purged`, `tests/store/test_retention_effects.py::test_r1_a_charge_stored_before_its_id_is_the_job_s_though_a_purge_runs_between` | injected |
 | R2 and R3: the books balance after any purge, and no row counts twice when the ledger is read again | `tests/store/test_retention_effects.py::test_r2_a_purged_job_s_fees_are_reported_as_such_and_not_as_unattributed`, `tests/store/test_retention_effects.py::test_r3_the_books_balance_after_the_job_and_then_its_rows_are_purged`, `tests/store/test_retention_effects.py::test_r3_a_ledger_read_again_from_the_start_counts_nothing_twice`, `tests/store/test_retention_effects.py::test_r3_two_purges_at_once_count_each_row_once` | injected |
 | R4: a kept job's cost is never computed again from fewer rows | `tests/store/test_retention_effects.py::test_r4_a_kept_job_s_rows_outlive_the_cutoff_and_a_later_charge_adds_to_them` | injected |
+| **Costs by payment id (ISS-49, D88).** The signer's `AuthID` is stored at signing, signings are counted, and both end with the job | `tests/unit/test_payment_reports.py::test_the_id_is_stored_before_the_paid_request_and_the_counts_once_paying_is_over`, `tests/unit/test_payment_reports.py::test_a_renewal_with_no_usable_answer_is_counted_as_a_charge_there_may_be`, `tests/unit/test_payment_reports.py::test_a_job_whose_counts_cannot_be_written_has_not_ended` | injected |
+| A cost is final when every charge is in, by one rule in Python and in SQL | `tests/store/test_charges.py::test_the_store_and_the_classification_agree_on_every_payment_session`, `tests/store/test_charges.py::test_a_cost_is_final_when_no_other_charge_can_come_or_one_was_waited_for` | injected |
+| Usage is read 5 seconds after a job, at 5 and 30 minutes while it is open, and hourly | `tests/store/test_cost_schedule.py::test_a_missing_charge_is_looked_for_twice_more_and_then_every_hour`, `tests/store/test_cost_schedule.py::test_jobs_that_end_all_the_time_share_reads_five_seconds_apart`, `tests/store/test_cost_schedule.py::test_an_idle_engine_asks_once_an_hour` | injected |
+| The engine starts after the upgrade, and an operator settles what stays open | `tests/store/test_payment_answers.py::test_an_engine_starts_on_the_upgraded_database_and_reads_its_costs` (the engine itself), `tests/store/test_payment_answers.py::test_the_engine_starts_after_the_upgrade_and_each_old_payment_has_its_rule` (the store and the cost service: each rule, and the settlement), `tests/store/test_payment_answers.py::test_an_id_is_refused_when_its_charge_is_not_this_payment_s_to_take`, `tests/store/test_payment_answers.py::test_an_id_for_a_lost_answer_on_a_job_that_succeeded_bills_nobody`, `tests/store/test_payment_answers.py::test_an_id_is_refused_when_retention_counted_one_of_its_charges_that_is_gone` | injected |
 | On real components: Batteries is away during a sync, and the costs rebuild from its real ledger | [run 2](#run-2-batteries-is-away-during-a-sync), [run 4](#run-4-the-costs-rebuild-from-the-real-ledger) | observed, **to do** |
 
 ## Migration and restore
@@ -96,11 +100,14 @@ Limits of what the engine is told. No check here removes them.
 
 ## Observed runs, still to do
 
-**Not run.** Each needs the paid [dev stack](../../deploy/dev-stack/README.md) and a funded wallet, so it is
-run with Mike, once, and recorded as `docs/references/evidence/<date>-iss-35-recovery.md`. The four cost
-about three image jobs together: $0.06 at the prices of 15 December, and up to twice that if the image
-runner refuses first requests ([ISS-36's cost table](../exec-plans/active/iss-36-funded-matrix.md)). Stop if
-a step does not do what it says, and write down what was seen.
+**Run once, and to be run again.** A first pass on `ec6df607` is recorded in
+[the evidence of 16 December](../references/evidence/2026-12-16-iss-35-recovery.md), with chat jobs in place of
+image jobs. The rows stay open for the run on the release candidate, after ISS-49. Each needs the paid [dev
+stack](../../deploy/dev-stack/README.md) and a funded wallet, so it is run with Mike, once, and recorded as
+`docs/references/evidence/<date>-iss-35-recovery.md`. The four cost about three image jobs together: $0.06
+at the prices of 15 December, and up to twice that if the image runner refuses first requests ([ISS-36's
+cost table](../exec-plans/active/iss-36-funded-matrix.md)). Stop if a step does not do what it says, and
+write down what was seen.
 
 Before the first run, with the stack up and alice allotted as its README says. `ADMIN`, `TENANT` and `ALICE`
 are the README's:
@@ -157,8 +164,8 @@ record before
 ### Run 4: the costs rebuild from the real ledger
 
 1. `docker compose exec -T engine lpb costs verify > "$EV/verify.json"; echo $?; cat "$EV/verify.json"` (not
-   through `tee`, whose own status `$?` would be). **Expect:** 0, with every job of the runs above in `jobs`, and `set_aside` empty. If it is not empty, each row is named: add
-   them to the evidence.
+   through `tee`, whose own status `$?` would be). **Expect:** 0, with every job of the runs above in
+   `jobs`, and `set_aside` empty. If it is not empty, each row is named: add them to the evidence.
 2. Back up, restore and check again, with the engine stopped for the restore:
    `docker compose exec -T engine lpb backup /data/iss35.db`, `docker compose stop engine`,
    `docker compose run --rm --no-deps engine lpb restore /data/iss35.db --yes`,

@@ -47,7 +47,7 @@ from livepeer_builder.store.rows import projection
 
 COPIED: tuple[Table, ...] = (  # a job before its rows
     t.jobs, t.attempts, t.payment_sessions, t.cost_projections, t.usage_rows, t.cost_cursor,
-    t.usage_set_aside, t.purged_fees, t.purged_usage, t.purged_sessions,
+    t.usage_set_aside, t.purged_fees, t.purged_usage, t.purged_sessions, t.payment_answers,
 )  # fmt: skip
 PAGE = 1000
 

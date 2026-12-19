@@ -389,9 +389,36 @@ purged_fees = Table(
     Column("row_count", BigInteger, nullable=False),
 )
 # The provider's id of each deleted usage row: one that is cached again is in the total already.
-purged_usage = Table("lpb_purged_usage", metadata, Column("id", String(ID), primary_key=True))
+# Its payment session too (0027; unknown for a row deleted before): an operator cannot give it to a payment.
+purged_usage = Table(
+    "lpb_purged_usage",
+    metadata,
+    Column("id", String(ID), primary_key=True),
+    Column("payment_session_id", String(ID), nullable=True),
+    # Whether its fee is in the purged total: an applied row's is, a quarantined one's is not. ``null`` for a
+    # row deleted before 0027, until the provider's usage says (``lpb costs settle``).
+    Column("counted", Boolean, nullable=True),
+)
+Index("lpb_purged_usage_session", purged_usage.c.payment_session_id)
 # The payment sessions of purged jobs (0027; since 0025 under their manifests): their charges, still cached or
 # still to come, are those jobs' fees.
 purged_sessions = Table("lpb_purged_sessions", metadata, Column("id", String(ID), primary_key=True))
+
+# -- 0027: what an operator said of a payment (ISS-49, D88) -----------------------------------------------
+# Kept for good, also after the payment's job is purged: who settled a cost by hand, how and why.
+payment_answers = Table(
+    "lpb_payment_answers",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("job_id", String(36), nullable=False),
+    Column("attempt_number", Integer, nullable=False),
+    Column("seq", Integer, nullable=False),
+    Column("answer", String(16), nullable=False),  # "payment_session" or "written_off"
+    Column("payment_session_id", String(ID), nullable=True),
+    Column("answered_by", String(ID), nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("answered_at", UTCDateTime, nullable=False),
+)
+Index("lpb_payment_answers_job", payment_answers.c.job_id)
 
 VERSION_TABLE = "lpb_alembic_version"

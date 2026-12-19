@@ -81,6 +81,13 @@ async def settle_costs(
         raise InvalidRequest(
             "an allocation's open payments are written off, within a time range that is given"
         )
+    if allocation_id is not None and (attempt_number, seq) != (1, 0):
+        # they name one payment of a job, and an allocation's write-off takes every open payment in the range:
+        # taken silently, the command would write off more than was asked for
+        raise InvalidRequest(
+            "an attempt or a place names one payment of a job: with an allocation every open payment in the "
+            "time range is written off, so give the job, or leave them out"
+        )
     if not settings.runs_jobs:
         raise InvalidRequest("an engine in its clearinghouse role runs no job and keeps no cost to settle")
     async with contextlib.AsyncExitStack() as stack:

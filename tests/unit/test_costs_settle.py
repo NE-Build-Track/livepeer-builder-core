@@ -188,3 +188,15 @@ def test_settle_refuses_settings_that_name_no_provider_to_read(
     assert (code, done) == (2, {}) and "no payment provider to read usage from" in error["error"]
     assert len(recorder.targets) == asked
     assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["operator", "charge"]
+
+
+@pytest.mark.parametrize("one", [("--seq", "1"), ("--attempt", "2")])
+def test_an_allocation_s_write_off_refuses_what_names_one_payment(
+    batteries: tuple[Path, Recorder], capsys: pytest.CaptureFixture[str], one: tuple[str, str]
+) -> None:
+    """Review of #318. ``--seq 1`` beside ``--allocation`` was taken and then ignored: every open payment the
+    allocation made in the range was written off, and not the one that was named."""
+    whole = ("--allocation", "alloc", "--from", "2000-01-01", "--to", "2100-01-01", "--write-off")
+    code, done, error = lpb(capsys, "settle", *whole, *one, *WHO)
+    assert (code, done) == (2, {}) and "names one payment of a job" in error["error"]
+    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["operator", "charge"]

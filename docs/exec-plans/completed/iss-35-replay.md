@@ -9,9 +9,9 @@
   "Questions locked" and "Amended on 18 November 2026" win over the proposal above them.
 - **Decisions:** D79 in [m4-decisions.md](../../design-docs/m4-decisions.md), with D75's epoch and D83's names.
 - **Branch:** `tasks/mz/iss-35-replay`, the last of the stack: on `tasks/mz/iss-36-collector`.
-- **Progress:** built, and waits for Mike's review. The [observed
-  runs](../../product-specs/m4-traceability.md#observed-runs-still-to-do) are written and not run: they spend
-  money, so they are Mike's to start.
+- **Progress:** done. Built and merged, and the four [observed
+  runs](../../product-specs/m4-traceability.md#observed-runs-still-to-do) passed on the release, `v0.4.0`, on
+  19 December 2026 ([evidence](../../references/evidence/2026-12-19-iss-35-recovery.md)).
 
 ## Goal
 
@@ -51,8 +51,9 @@ of every other's reach, on every surface.
   ([evidence](../../references/evidence/2026-12-19-iss-35-recovery.md)). A first pass on 16 December, before ISS-49,
   is [kept](../../references/evidence/2026-12-16-iss-35-recovery.md). The runbook's image body and its waits are
   corrected: a cost that an outage left open is final 5 minutes after its job ended.
-- [ ] **Close-out.** Mike's review; the evidence linked here and from the ticket; this plan moved to
-  `completed/`.
+- [x] **19 December 2026, close-out.** Mike reviewed and merged the record of the runs
+  ([#322](https://github.com/NE-Build-Track/livepeer-builder-core/pull/322)). The evidence is linked here and
+  from the ticket, and this plan is in `completed/`.
 
 ## Decision log
 

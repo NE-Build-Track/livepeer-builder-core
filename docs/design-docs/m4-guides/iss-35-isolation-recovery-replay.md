@@ -166,7 +166,7 @@ Marked on 15 December 2026: what holds each line is in
 lines are met in other words than these: a purged job's fees read `purged` and not `unattributed` (R2) once
 they were matched with it, or once their rows are purged too, an
 open session that paid ends `uncertain` and only a free one `failed`, and the sweep is three tables and not
-one ([plan](../../exec-plans/active/iss-35-replay.md#decision-log)).
+one ([plan](../../exec-plans/completed/iss-35-replay.md#decision-log)).
 
 **Starter test:** rebuild equivalence on the smallest case: one delivered job, one row. It forces the
 `replay.py` interface.

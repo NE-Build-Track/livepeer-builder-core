@@ -6,7 +6,10 @@ deployments use pg_dump/pg_restore; these commands refuse non-SQLite URLs with t
 """
 
 import asyncio
+import shutil
 import sqlite3
+import tempfile
+from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -59,7 +62,7 @@ def verify(path: Path) -> str:
 
 
 def _verify(path: Path) -> str:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         status = conn.execute("PRAGMA integrity_check").fetchone()[0]
         if status != "ok":
             raise InvalidRequest(f"{path} failed integrity_check: {status}")
@@ -73,27 +76,28 @@ def _verify(path: Path) -> str:
 
 
 def _install(backup_file: Path, target: Path) -> None:
-    staging = target.with_name(f".{target.name}.restore-{uuid4().hex}")
+    """The staging copy is in a folder of its own beside the target, which only the owner can enter: SQLite
+    makes a new file with the process's umask, and the snapshot holds the whole database (review of #332)."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    private = Path(tempfile.mkdtemp(prefix=f".{target.name}.restore-", dir=target.parent))  # mode 0700
+    staging = private / target.name
     try:
         _copy(backup_file, staging)
         _new_epoch(staging)
         _copy(staging, target)  # one backup step: SQLite writes it to the target as one transaction
     finally:
-        for leftover in (
-            staging,
-            *(staging.with_name(staging.name + end) for end in ("-journal", "-wal", "-shm")),
-        ):
-            leftover.unlink(missing_ok=True)
+        shutil.rmtree(private, ignore_errors=True)
 
 
 def _copy(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(source) as src, sqlite3.connect(destination) as dst:
+    # Each connection is closed, not only committed: an open one keeps the file on Windows (review of #332).
+    with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(destination)) as dst:
         src.backup(dst)
 
 
 def _new_epoch(path: Path) -> None:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:  # committed, then closed
         try:
             conn.execute(f"UPDATE {event_log.name} SET epoch = ?", (str(uuid4()),))  # noqa: S608 - constant
         except sqlite3.OperationalError as exc:

@@ -12,6 +12,8 @@ from fastapi import Query, Request, Response
 
 from livepeer_builder.contracts.common import CursorText
 
+_PATH_SAFE = "/:@!$&'()*+,;="  # what RFC 3986 lets a path segment hold as it is, besides letters and digits
+
 QueryCursor = Annotated[
     CursorText | None,
     Query(description='The `cursor` of the page before\'s `Link: rel="next"` header; opaque.'),
@@ -50,4 +52,6 @@ def public_path(request: Request) -> str:
         prefix = prefix if isinstance(prefix, str) else ""
     else:
         prefix = root_path
-    return f"{prefix}{raw_path}"
+    # ``root_path`` and ``app_root_path`` are decoded, as ``path`` is: a prefix such as ``/東京`` is encoded
+    # again, or the header cannot be written as Latin-1, a 500 after an async job was queued (review of #332).
+    return f"{quote(prefix, safe=_PATH_SAFE)}{raw_path}"

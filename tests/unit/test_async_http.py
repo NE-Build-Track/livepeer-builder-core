@@ -284,3 +284,18 @@ async def test_a_stored_result_is_served_as_an_attachment_that_is_not_sniffed(se
     )
     assert stored.headers["content-disposition"] == "attachment"
     assert stored.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_an_async_submit_behind_a_proxy_that_stripped_a_unicode_prefix_names_it_encoded(
+    service: Service,
+) -> None:
+    """Review of #332: the decoded prefix made a ``Location`` Latin-1 cannot hold, a 500 after the job was
+    queued, and a retry without a reference would queue another."""
+    app = create_app(service.engine, manage_lifecycle=False)
+    proxied = httpx.ASGITransport(app=app, root_path="/東京")
+    async with httpx.AsyncClient(transport=proxied, base_url="http://host") as client:
+        named = SUBMIT | {"operation_ref": "proxied-1"}
+        for status in (202, 200):  # accepted, then the replay
+            answer = await client.post("/v1/jobs", json=named, headers=service.alice)
+            assert answer.status_code == status
+            assert answer.headers["location"] == f"/%E6%9D%B1%E4%BA%AC/v1/jobs/{answer.json()['id']}"

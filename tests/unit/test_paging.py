@@ -314,3 +314,12 @@ def test_a_server_that_sends_no_raw_path_gets_the_path_percent_encoded(raw_path:
     assert (
         response.headers["Link"] == '</v1/clearinghouse/tenants/a%3Fb/actors?limit=1&cursor=CUR>; rel="next"'
     )
+
+
+def test_a_prefix_a_proxy_stripped_is_percent_encoded() -> None:
+    """Review of #332: ASGI gives ``root_path`` decoded. A proxy that stripped ``/東京`` made a header Starlette
+    cannot write as Latin-1, a 500; for an async submit, after the job was queued."""
+    request = _link_request(b"/v1/jobs", b"limit=1", root_path="/東京", path="/v1/jobs")
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    assert response.headers["Link"] == '</%E6%9D%B1%E4%BA%AC/v1/jobs?limit=1&cursor=CUR>; rel="next"'

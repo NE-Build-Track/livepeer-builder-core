@@ -2,8 +2,8 @@
 
 ## Status
 
-- **Owners:** Mike decides, watches every paid run and reviews; an agent drives. John reviews the written
-  evidence afterwards.
+- **Owners:** Mike decides, watches every paid run and reviews; an agent drives. John was to review the
+  written evidence afterwards; on 19 December Mike decided that is not needed.
 - **Ticket:** ISS-36
   ([Network-Engineering-SPE#50](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/50)), amended
   on 18 November 2026 (the second payment configuration is a payment clearinghouse).
@@ -14,7 +14,8 @@
   approved the [seven rows](#the-rows) on 16 December 2026, with row D on `media/ffmpeg-live` since 19
   December. On 19 December 2026 [the dry run](#the-dry-run-of-19-december-2026) and then the final run passed
   all seven rows on `v0.4.0`: [the evidence](../../references/evidence/2026-12-19-m4-matrix.md). Row G was run
-  again in a browser that day, for its two observations. Left: John's review of the written evidence.
+  again in a browser that day, for its two observations. ISS-36 was closed the same day: Mike decided that
+  John's review is not needed.
 - **Depends on:** ISS-33, ISS-34 and ISS-35, all closed; the final run is on merged code.
 
 ## Goal
@@ -495,7 +496,8 @@ records are not evidence, and they are not kept.
   [the evidence page](../../references/evidence/2026-12-19-m4-matrix.md): $0.060798, and $0.121868 for ISS-36
   in all. Row G was run again in a browser, after the review of #326 found its observations missing.
 - [x] **19 December 2026.** Mike's review.
-- [ ] John's review. The plan moves to `completed/`.
+- [x] **19 December 2026.** No separate review by John: Mike decided it is not needed. ISS-36 is closed, and
+  the plan is in `completed/`.
 
 ## Decision log
 
@@ -526,3 +528,6 @@ records are not evidence, and they are not kept.
   with its reply read by `curl` and the admin page never opened. Mike ran it again in a browser and read the
   admin page. A row passes only when its own observation is seen, and a clean record is not that. Source:
   the review of #326, and Mike.
+- **19 December 2026, no separate review by John.** The evidence was reviewed by Mike and by the evidence
+  review on each pull request (#326 to #329). ISS-36 closes without John's review of the written evidence,
+  which D80's Q4 had planned. Source: Mike.

@@ -58,6 +58,7 @@ from livepeer_builder.services.payments import PaymentsService
 from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
 from livepeer_builder.services.session_live import RelayedSocket
+from livepeer_builder.services.sessions import SessionService
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store.cost_reads import SqlCostSnapshot
 from livepeer_builder.store.maintenance import SqlMaintenance
@@ -106,7 +107,7 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "PurgedFeesSnapshot": (SqlCostSnapshot,),
     "Clock": (SystemClock,),
     "EventFeed": (StoreEventFeed, ReservedEventFeed),
-    "SessionManager": (ReservedSessions,),
+    "SessionManager": (SessionService, ReservedSessions),
 }
 # Persistence sub-interfaces: implemented through EngineStore, listed in a table instead of the diagram.
 REPOS = ("ActorRepo", "KeyRepo", "JobRepo", "OperationRepo", "CostRepo", "SecretRepo")

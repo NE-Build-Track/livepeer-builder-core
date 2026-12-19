@@ -250,7 +250,7 @@ Mike decided on 15 December 2026 that ChatLPT is the reference app. The builder 
 names for rows A to D, is being archived. ChatLPT embeds the engine, so those rows need another client to
 show REST against an engine server. Mike approved the seven rows that replace the ones above on
 16 December 2026; the other locked answers stand. The rows, the obstacles found since and the runbook that
-replaces the one above are in [the exec plan](../../exec-plans/active/iss-36-funded-matrix.md). The
+replaces the one above are in [the exec plan](../../exec-plans/completed/iss-36-funded-matrix.md). The
 collector is built: `scripts/collect_evidence.py`.
 
 ## Delivery slices

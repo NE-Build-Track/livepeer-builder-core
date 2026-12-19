@@ -105,7 +105,7 @@ Limits of what the engine is told. No check here removes them.
 [the evidence of 16 December](../references/evidence/2026-12-16-iss-35-recovery.md), from before ISS-49. The steps
 stay here for the next release. Each needs the paid [dev stack](../../deploy/dev-stack/README.md) and a funded
 wallet. The four cost about four image jobs together, $0.08 at the prices of 19 December
-([ISS-36's cost table](../exec-plans/active/iss-36-funded-matrix.md)). Stop if a step does not do what it says,
+([ISS-36's cost table](../exec-plans/completed/iss-36-funded-matrix.md)). Stop if a step does not do what it says,
 and write down what was seen.
 
 Before the first run, with the stack up and alice allotted as its README says. `ADMIN`, `TENANT` and `ALICE`

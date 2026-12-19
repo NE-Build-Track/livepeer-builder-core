@@ -79,7 +79,8 @@ def _install(backup_file: Path, target: Path) -> None:
     """The staging copy is in a folder of its own beside the target, which only the owner can enter: SQLite
     makes a new file with the process's umask, and the snapshot holds the whole database (review of #332)."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    private = Path(tempfile.mkdtemp(prefix=f".{target.name}.restore-", dir=target.parent))  # mode 0700
+    # mode 0700; a short name of its own, since the database's may already be as long as a name can be
+    private = Path(tempfile.mkdtemp(prefix=".lpb-restore-", dir=target.parent))
     staging = private / target.name
     try:
         _copy(backup_file, staging)

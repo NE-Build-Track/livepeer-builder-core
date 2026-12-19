@@ -454,3 +454,22 @@ class Tracked(sqlite3.Connection):
     def close(self) -> None:
         self.was_closed = True
         super().close()
+
+
+async def test_a_database_whose_name_is_as_long_as_a_name_may_be_is_restored(
+    tmp_path: Path, clock: FixedClock
+) -> None:
+    """Review of #332: the staging folder was named after the database, plus a prefix and a suffix. A name of
+    240 bytes, which SQLite takes with room for ``-journal``, made a folder name of 258, over the
+    filesystem's 255, and the restore failed."""
+    url = f"sqlite+aiosqlite:///{tmp_path / ('d' * 237 + '.db')}"
+    store = await SqlStore.connect(url)
+    kept = make_job(clock)
+    await store.create_job(kept, None)
+    await store.close()
+    copy = await backup(url, tmp_path / "b.db")
+    await restore(url, copy)
+    store = await SqlStore.connect(url)
+    jobs = await store.list_jobs("default", "alice")
+    await store.close()
+    assert [job.id for job in jobs] == [kept.id]

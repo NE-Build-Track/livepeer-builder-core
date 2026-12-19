@@ -4,8 +4,9 @@ An optional local stack for driving the engine against real Livepeer payment com
 part of CI. Its engine is in the `both` role, the default: self-hosted payments, as one deployment with
 one listener. A payment clearinghouse and an enterprise that uses it are the two projects beside this
 one ([../README.md](../README.md)); there the upstream program this stack calls `clearinghouse` is the
-service `batteries`, and "payment clearinghouse" means the engine in its `clearinghouse` role. **Orchestrators and runners are assumed to exist on the network**, so the stack runs the
-payment side, discovery and the engine:
+service `batteries`, and "payment clearinghouse" means the engine in its `clearinghouse` role.
+**Orchestrators and runners are assumed to exist on the network**, so the stack runs the payment side,
+discovery and the engine:
 
 | Service | What it is |
 | --- | --- |
@@ -17,9 +18,10 @@ payment side, discovery and the engine:
 
 Upstream sources are built from the pinned commits
 ([upstream-baseline](../../docs/references/upstream-baseline.md)), so the first build takes a while.
-A daily GitHub Actions check ([upstream-baseline](../../docs/references/upstream-baseline.md#watching-for-updates))
-compares the SHAs on `main` and every `releases/*` branch with livepeer/node, Batteries and the
-SDK, and opens one `upstream-update` issue per branch and dependency that has moved.
+A daily GitHub Actions check
+([upstream-baseline](../../docs/references/upstream-baseline.md#watching-for-updates)) compares the
+SHAs on `main` and every `releases/*` branch with livepeer/node, Batteries and the SDK, and opens one
+`upstream-update` issue per branch and dependency that has moved.
 
 ## Prerequisites
 
@@ -29,7 +31,7 @@ SDK, and opens one `upstream-update` issue per branch and dependency that has mo
   reads from its environment. The engine loads `.env` too, so its container also receives it.
 - No orchestrator list. `onchain-discovery` reads the chain's registrations hourly (its directory
   interval) and GETs each registered orchestrator's `/discovery` every 30 seconds (`--refresh-interval`).
-  `discovery` GETs its three sources every 30 seconds (`RefreshInterval`). Both use livepeer/node's
+  `discovery` GETs its four sources every 30 seconds (`RefreshInterval`). Both use livepeer/node's
   collector: TLS is verified with the system trust store, and a runner without `observed_at`, or one
   stamped more than 30 seconds ahead, is dropped. The combined document was 2.25 MB on 14 December, under
   node's 3 MiB limit. The engine still refuses an untrusted certificate when it calls a runner.
@@ -40,15 +42,19 @@ SDK, and opens one `upstream-update` issue per branch and dependency that has mo
 cd deploy/dev-stack
 python3 config/init-secrets.py            # Batteries creds, engine token, webhook, Kafka users
 # add (mode 0600; no trailing newline): secrets/rpc-url, secrets/keystore.json, secrets/keystore-password
-docker compose up -d --build clearinghouse signer
 cp .env.example .env && chmod 600 .env     # fill LPB_BATTERIES_TOKEN (secrets/engine-token),
                                            # LPB_BATTERIES_GRANTS_TOKEN (secrets/grant-desk-token;
                                            #   turns on the tenant desk, which onboards a tenant),
-                                           # LPB_SECRET_KEY, LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL
+                                           # LPB_SECRET_KEY (uv run lpb gen-secret-key),
+                                           # LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL
                                            #   (the address in secrets/rpc-url)
+docker compose up -d --build clearinghouse signer
 docker compose up -d --build engine
 docker compose up -d discovery onchain-discovery
 ```
+
+`.env` comes before the first `docker compose` command: the engine's `env_file` names it, and Compose
+loads no service of the project without it ("env file ... not found").
 
 Check the signer: `docker compose exec clearinghouse curl -s http://127.0.0.1:8938/readyz` (it checks
 chain funds and price policy). Check discovery: `curl -s http://127.0.0.1:8939/discovery` (the runners
@@ -86,14 +92,15 @@ tenant's first admin key too, shown once: the tenant's own admin allots with it,
 `/v1/clearinghouse/actors/alice/allocation`, which names no tenant: the tenant is the key's. The path
 that names the tenant is the clearinghouse admin's, and refuses the tenant's key.
 
-For MCP and sign-in through an identity provider, add the Keycloak overlay:
-[keycloak/README.md](keycloak/README.md). It runs the engine with `LPB_AUTH=jwt,api_keys` and
-`LPB_MCP=true`.
 `GET /v1/clearinghouse/tenants` lists the tenants with each grant's balance. A grant created with the
 Batteries CLI (`grant create`) is a tenant as well: its id is the tenant's id.
 
 Check attribution with `GET /v1/jobs/{id}/cost` and
 `GET /v1/costs/reconciliation?actor_id=alice&tenant_id=$TENANT`.
+
+For MCP and sign-in through an identity provider, add the Keycloak overlay:
+[keycloak/README.md](keycloak/README.md). It runs the engine with `LPB_AUTH=jwt,api_keys` and
+`LPB_MCP=true`.
 
 ## Status (19 October, at the pins of that day)
 
@@ -122,8 +129,8 @@ and the [tech-debt tracker](../../docs/exec-plans/tech-debt-tracker.md).
 
 - **`secrets/` and `.env` are git-ignored.** Keep the RPC URL and keys only there.
 - **Image registry:** `IMAGE_REGISTRY` in `.env` prefixes the images this stack builds
-  (`<registry>/livepeer-builder-dev/{clearinghouse,node,engine}`). This environment uses
-  `registry.livepeer.tools`; leave it empty for local-only names. Builds never push; publishing an
+  (`<registry>/livepeer-builder-dev/{clearinghouse,node,onchain-discovery,engine}`). This environment
+  uses `registry.livepeer.tools`; leave it empty for local-only names. Builds never push; publishing an
   image is an explicit `docker compose push <service>`. Base images (`python`, Go) still come from
   Docker Hub.
 - **Stacks on Batteries `ca09e47` need a rebuild** (`docker compose up -d --build clearinghouse`, then
@@ -155,7 +162,7 @@ and the [tech-debt tracker](../../docs/exec-plans/tech-debt-tracker.md).
   image needs its ownership fixed once:
   `docker compose run --rm --user 0 engine chown -R 10001:10001 /data`.
 - **The engine's management credential** (`builder-engine` in `secrets/clearinghouse.toml`) may
-  `grants.fund` and has no `grants.*`. Batteries does not scope that permission to one grant, and an
+  `grants.fund` and has no `grants.*`. Batteries does not scope that permission to one grant, and a
   clearinghouse admin may top up any tenant's grant. `grant-desk` has what the tenant desk needs for
   `LPB_BATTERIES_GRANTS_TOKEN`. A stack created before that credential existed needs it added to
   `secrets/clearinghouse.toml`, plus `secrets/grant-desk-token`, before the engine can onboard or list

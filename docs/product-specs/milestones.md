@@ -86,7 +86,7 @@ The release is the merge of `releases/m3` into `releases/final`
 | ISS-33 Replace the reference app's access flow | M4 | `Authenticator` / `AccessPolicy` protocols; JWT bearer implemented (D45, #49), with admin by a role claim (D77). The reference app is ChatLPT ([plan](../exec-plans/active/iss-33-access-flow.md)) |
 | ISS-34 Reference-app coverage | M4 | Store and cost tests are the foundation |
 | ISS-35 Isolation, recovery and accounting replay | M4 | Built: `lpb costs verify`, books that balance after a purge, and the checks in [m4-traceability.md](m4-traceability.md). The four observed runs passed on the release, `v0.4.0` ([19 December](../references/evidence/2026-12-19-iss-35-recovery.md)) |
-| ISS-36 Funded acceptance matrix | M4 | **Prepared, no paid run yet** (15 December 2026): the evidence collector (`scripts/collect_evidence.py`), its tests and the runbook. Mike approved the seven rows, without the builder console, on 16 December ([the exec plan](../exec-plans/active/iss-36-funded-matrix.md)) |
+| ISS-36 Funded acceptance matrix | M4 | **Run, in review** (19 December 2026): all seven rows passed on `v0.4.0`, a dry run and then the final run, $0.121312 against the $3 cap ([the evidence](../references/evidence/2026-12-19-m4-matrix.md), [the exec plan](../exec-plans/active/iss-36-funded-matrix.md)). Row D runs on `media/ffmpeg-live` (Mike, 19 December) |
 | ISS-37–39 Docs, release artifacts, independent installation | M5 | `docs/`, CI dev builds, `lpb smoke` |
 
 ## Upstream interfaces (H1–H6)

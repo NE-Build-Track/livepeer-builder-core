@@ -1,6 +1,6 @@
 # Payments and cost contract
 
-**Ticket:** ISS-04 · **Decisions:** D17–D24 (12 October 2026), D82, D83, D85 and D87 (18 November 2026) ·
+**Ticket:** ISS-04 · **Decisions:** D17–D24 (12 October 2026), D82 to D85 and D87 (18 November 2026), D88 (ISS-49, 17 December 2026) ·
 **Code:** `contracts/payments.py`, `contracts/costs.py`, `services/payments.py`, `services/payment_keys.py`,
 `services/payment_key_records.py`, `services/allocation_delivery.py`, `services/tenants.py`,
 `services/tenant_usage.py`, `services/costs.py`, `adapters/batteries.py`, `adapters/batteries_records.py`,
@@ -175,8 +175,9 @@ the signer itself, with the allocation's key ([payment keys](#payment-keys)).
 
 **The tenant desk.** Onboarding, the tenant list, the grant read and the tenant's status use the grants
 credential (`LPB_BATTERIES_GRANTS_TOKEN`: `grants.read`, `grants.create`, `grants.fund`, `grants.status`,
-`allocations.read` and, for [the wallet report](#the-wallet-report), `escrow.read`). The token is optional.
-Without it the desk is off: `engine.payments.tenants` is `None` and those four routes are absent. A grant's
+`allocations.read` and, for [the wallet report](#the-wallet-report), `escrow.read`). The token is optional
+in the `both` role; an engine in its `clearinghouse` role does not start without it. Without it the desk is
+off: `engine.payments.tenants` is `None` and those four routes are absent. A grant's
 top-up uses `LPB_BATTERIES_TOKEN` (`grants.fund`) and stays.
 
 **The unallocated balance is a figure to read, never one the engine refuses by.** Batteries serves a
@@ -398,12 +399,14 @@ deletes no row: there is no migration.
 
 ## Allotment
 
-**There is no automatic allotment.** Every money-moving command is explicit and needs the
-`admin.allocations` operation (an admin credential). Allocation and key writes carry an idempotency
+**There is no automatic allotment.** Every money-moving command is explicit and needs an admin
+credential: `admin.allocations` for an actor's allocation, and `admin.tenants` (a clearinghouse admin) to
+onboard a tenant or top up its grant. Allocation and key writes carry an idempotency
 key of `base64url(sha256(engine_id:operation:step))`.
 
 Allotment refuses a `tenant_id`, `actor_id` or `label` that is longer than 200
-characters or holds a NUL character (422 over REST), before any provider call: every record stores them
+characters or holds a NUL character (422 over REST where a path or body names it; on a tenant's own
+routes, where the tenant is the credential's, 403), before any provider call: every record stores them
 in 200 characters, PostgreSQL refuses a NUL, and the provider key is funded before the actor is saved.
 The same limit applies to every id, label and reference a request carries (`StoredText`): a job's
 `app`, `capability`, `model` and `operation_ref`, and an access key's `actor_id`, `tenant_id` and
@@ -412,8 +415,8 @@ The same limit applies to every id, label and reference a request carries (`Stor
 because the 422 could not be sent.
 
 **A grant id is one segment of the provider's URL path (#113, C10).** A tenant's id is its grant's id,
-and the grant routes (`.../tenants/{tenant_id}/grant`, `.../grant/top-up`, `.../status`, and
-`.../tenants/{tenant_id}/usage`) place it in the provider's path. On a tenant's own routes
+and the grant routes (`.../tenants/{tenant_id}/grant`, `.../grant/top-up` and `.../status`) place it in
+the provider's path; the usage routes send it as Batteries' `grant_id` filter. On a tenant's own routes
 (`GET /v1/clearinghouse/grant` and `/usage`) the tenant is the credential's, as its key holds it, and no
 path carries it. In a path the tenant id is a `GrantId`: stored text that also refuses `/`, `\`, `?`, `#`,
 `%`, control characters and the values `.` and `..`, which a client or server would read as another path.
@@ -677,9 +680,9 @@ checks stop that:
   `internal/units/eth.go`): unsigned, with at most 18 decimal places, sent as a plain decimal string with
   no exponent (`format(amount, "f")`). It also sets its own bound, a fixed constant and not a setting: at
   most 1,000,000,000 (10^9) USD or ETH per command, since the provider's own (256 digits once scaled) is
-  effectively none. Allotment takes zero or more (`AllotAmount`); topping up an allocation, topping up a
-  grant and creating a grant take an amount within the format and bound (`TopUpAmount`) and still need
-  it positive. An amount outside these is refused when the request is parsed: 422 over REST, a
+  effectively none. Allotment and creating a grant take zero or more (`AllotAmount`); topping up an
+  allocation and topping up a grant take an amount within the format and bound (`TopUpAmount`) and still
+  need it positive. An amount outside these is refused when the request is parsed: 422 over REST, a
   `ValidationError` when an in-process request is built, and `InvalidRequest` (400) from
   `tenants.onboard`, which takes the grant's amount, the tenant's name and its first admin's actor id
   itself and names the field, not the value (#106 review). Each comes before the operation ledger
@@ -1485,7 +1488,8 @@ delivered, while its allocation was debited for both (D52). Both are final once 
 `observed` or `corrected`.
 
 **Reconciliation:** provider `spent` = `delivered` + `failed_after_payment` + `uncertain` +
-`pending` (fees matched to jobs still running) + `unattributed` + `purged`. `GET
+`pending` (fees of jobs still running, and of ended jobs whose cost waits for a charge) + `unattributed` +
+`purged`. `GET
 /v1/costs/reconciliation?tenant_id=...` returns each class and `balanced`; the tenant is required (#163
 review). Each actor has its own allocation, so it balances exactly per user.
 
@@ -1497,10 +1501,10 @@ allocation, so after a second allotment reconciliation never balanced again.
 
 **`purged`** is what [retention](persistence.md#what-a-purge-keeps-of-the-books) removed from the books
 (ISS-35): the fees of usage rows it deleted, and of purged jobs whose rows are still cached. A purged job's
-cached rows count there only when one of its log entries was matched with their provider session when the
-job was purged, since only then does the engine know whose they are. The rows of a job purged before any
-sync matched them (one whose key was `ambiguous`, or whose usage had not arrived) read `unattributed`
-until usage retention deletes them, and then they are in `purged` too. The engine no longer says what
+cached rows count there when the payment has its payment session id, which is recorded when the signer
+answers (D88), whether or not its usage had arrived when the job was purged. The rows of a payment with no
+id (its first answer was lost or named none, or it was unmatched or `ambiguous` before 0027) read
+`unattributed` until usage retention deletes them, and then they are in `purged` too. The engine no longer says what
 they were for, and the provider still counts them as spent, so reconciliation balances after any purge. It
 is zero until a retention setting removes something, and `null` when a supplied store cannot say. Before,
 a purged job's fees read `unattributed`, and once its rows were purged too they were counted nowhere.
@@ -1598,7 +1602,8 @@ things, with who said it and why (`--by`, `--reason`), which are kept for good i
 | A write-off of many | `--allocation`, `--from`, `--to` and `--write-off` | The same for every open payment the allocation made, of jobs that ended in that time. Batteries sets aside each charge of a USD allocation it has no USD price for, so one failure can leave thousands |
 
 The next sync works the cost out again, and a final cost that changes is a `cost.corrected`. It can run beside
-the engine. Exit 0 says the answer is written, and 2 that it was refused and no answer was.
+the engine. Exit 0 says it is done: `answers` lists what was written, and is empty when nothing was open.
+Exit 2 says it was refused and no answer was written.
 
 **The read of usage is a write of its own.** It is stored as any cost sync stores it, before the answer, and
 stays when the answer is refused afterwards. A payment that is not there, one of a job that has not ended, one
@@ -1678,8 +1683,9 @@ is stored before the signer is asked (D54), as any attempt's. Its renewals, one 
 seconds while it is open, reuse that manifest and are no evidence writes: no new `SignedSession` row. Its
 cost is `pending` while the session is open (the job is `running`), and is projected as any ended job's
 once it closed: its job ends `succeeded`, so its paid attempt is `delivered`. Whether one long session
-stays one Batteries payment session is for the live run to confirm (Q7); if it does not, matching takes
-several Batteries sessions for one key when the engine has one entry for it. A session that ended
+stays one Batteries payment session is for the live run to confirm (Q7). There is no matching since ISS-49:
+a payment keeps the first id the signer named (`services/evidence.py`), so charges under another id would
+not be the job's. A session that ended
 `interrupted` (a restart) is resolved as any job left running: `uncertain` when it paid.
 
 ## Attribution
@@ -1693,8 +1699,9 @@ A cost reaches a job, and from the job its attempts, through engine records only
   `capability`, `model`, and the app-reported `usage`.
 - **Its attempts** (`job_id`, `number`; `number` is the `attempt_number` above) say who was paid and
   from what: `allocation_id` (the allocation whose key paid), `orchestrator_url` (the orchestrator the
-  tickets went to), `runner_url`, and the signed `sessions` (`manifest_id`, and `payment_session_id` once
-  cost sync [matched](#correlation) it).
+  tickets went to), `runner_url`, and the signed `sessions` (`manifest_id`, and `payment_session_id`, the
+  provider's id from the signer's answer, stored when the payment was signed ([correlation](#correlation)),
+  or given by `lpb costs settle`; `null` when none was named).
 
 Units, on every field:
 
@@ -1773,9 +1780,9 @@ too (#168): it reaches them through [the remote adapters](#the-remote-adapters).
 with those keys, and Batteries never: only the clearinghouse's own engine does.
 
 The engine's routes are two sets (D84, #164). The **clearinghouse routes** are tenants and their grants,
-a tenant's actors and their allocations, and a tenant's access keys and usage, all under
-`/v1/clearinghouse/tenants` since #165 ([Tenants](#tenants)), and the runner list at
-`/v1/clearinghouse/discovery`. The
+a tenant's actors and their allocations, and a tenant's access keys and usage, under `/v1/clearinghouse`
+at paths that name no tenant for the tenant's own credential, and under `/v1/clearinghouse/tenants/{tenant_id}`
+for a clearinghouse admin ([Tenants](#tenants)), and the runner list at `/v1/clearinghouse/discovery`. The
 **work routes** are everything else: jobs, runners and the catalog, the cost reads with reconciliation
 (`GET /v1/costs/reconciliation`) and cost sync (`POST /v1/costs/sync`), the allowance read, and an
 engine's own access keys (`/v1/keys`). With self-hosted payments one deployment serves both sets; an
@@ -2157,8 +2164,9 @@ pause a tenant, whatever it is asked.
 
 A clearinghouse failure is classified like a signer failure (D87): unreachable or not ready is `retry`,
 an unknown outcome is `check`, and a refusal keeps its reason. That covers the admin calls and the reads
-an engine makes at a clearinghouse, which all go through `adapters/clearinghouse_wire.py`, and it is
-three errors. The words `retry` and `check` are ISS-28's, which will read them from these. A failure
+an engine makes at a clearinghouse, which all go through `adapters/clearinghouse_wire.py`. The words
+`retry` and `check` are ISS-28's recoveries: a problem says `retry` for `provider_unavailable` and
+`check` for `provider_outcome_unknown` (`problems.py`). A failure
 while signing is the signer's own, and is read as a self-hosted engine reads it
 ([who answers what](#who-answers-what)).
 

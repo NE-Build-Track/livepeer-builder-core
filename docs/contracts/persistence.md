@@ -69,6 +69,9 @@ implements it with SQLAlchemy Core (async) for **SQLite (default)** and **Postgr
   | `ActorByAllocation` (A12) | `actor_by_allocation`: the actor of a tenant that holds one allocation, one row by the allocation id's unique index | an engine that uses a payment clearinghouse finds the actor whose allowance it reads among every actor of the tenant (`list_actors`) ([payments.md](payments.md#the-remote-adapters)) |
   | `ActorCommandRepo` (#115, C4) | `set_actor_status`, `set_actor_key`: each admin command writes only its own actor columns, with its condition in the statement | the engine reads the actor again, checks the condition itself and saves the whole row with `save_actor`; two commands on one actor at the same moment can still overwrite each other ([payments.md](payments.md#allotment)) |
 
+  The engine asks for `PendingCostReads` and `PendingCostSnapshot` (costs pending too long), `EventRepo`
+  ([events.md](events.md)) and `SessionRepo` ([engine.md](engine.md#persistent-sessions)) the same way.
+
   `ActorCommandRepo` has a third write, `allot_actor`, and its key write takes the key the rotation
   began from (`only_from`). A rotation writes only over that key, and allotment writes its row only
   where the actor has none or still has the revoked row it read. A store has all three writes or is
@@ -94,11 +97,11 @@ like a source checkout. Version table: `lpb_alembic_version`.
   says another release migrated the database and that release should be started: `lpb migrate`
   from this package cannot change it. Otherwise the engine would start
   ready, pay a runner, then fail to record. It checks at start only: a replica already running keeps
-  running while another one migrates. Revision 0017 is not applied that way: every process of the
-  earlier release is stopped first (below). Only the packaged migrations are checked: a supplied store whose
+  running while another one migrates. Revisions 0017 and 0027 are not applied that way: every process of
+  the earlier release is stopped first (below). Only the packaged migrations are checked: a supplied store whose
   `maintenance` is its own reports revisions of its own schema and is not compared, and neither is one
   with no `maintenance`. A wrapper that keeps the SQL store's `maintenance` is still checked.
-- **Check:** `lpb revision` (exit code 2 when behind).
+- **Check:** `lpb revision` (exit code 2 when the database is not at the package's revision, behind or ahead).
 - **A run is one transaction** (#158), on SQLite and on PostgreSQL, up and down: the tables, columns
   and rows it changes are committed with the revision it reaches, across every revision it goes
   through, or not at all. A run that dies after any statement leaves the database as it was, at the
@@ -145,8 +148,8 @@ like a source checkout. Version table: `lpb_alembic_version`.
   one does: `lpb migrate` takes it on to the head and the engine starts without a refusal, yet it has
   `lpb_payment_keys` and no `lpb_actors.credential_custody`. Look at the tables, not the revision: a
   database that has `lpb_payment_keys` is recreated. One that also ran the withdrawn 0016, which
-  dropped that table again, records 0016, the number async jobs have now (below): it is the head, so
-  the engine starts on it without a refusal and `lpb migrate` changes nothing, yet it has no
+  dropped that table again, records 0016, the number async jobs have now (below): `lpb migrate` takes it
+  on to the head as it would a sound one, and the engine then starts without a refusal, yet it has no
   `lpb_actors.credential_custody` and neither of the async jobs' tables. It is recreated too. A
   database at 0014 or earlier has neither the table nor the column, and is migrated as usual.
 - **0016, async jobs (ISS-26):** it adds `lpb_jobs.started_at`, `lpb_jobs.claims` and
@@ -241,7 +244,7 @@ like a source checkout. Version table: `lpb_alembic_version`.
   release. The upgrade changes no row; a downgrade to 0021 sets that reason to `null`.
 - **0023, the usage key index:** no table, no column, no row. It adds `lpb_usage_rows_key` on
   `lpb_usage_rows` (`allocation_id`, `manifest_id`), the key cost sync looks up for each unmatched and
-  ambiguous session-log entry on every sync. The upgrade builds it over the rows already stored. On
+  ambiguous session-log entry on every sync, until 0027 dropped it. The upgrade builds it over the rows already stored. On
   PostgreSQL, writes to the table wait while it does. On SQLite, any other writer gives up after
   `busy_timeout` (5 seconds), so run `lpb migrate` while no engine is writing. A downgrade drops it.
 - **0024, the event log (ISS-46, D75):** it adds `lpb_events`, the one-row tables `lpb_event_log` (the next
@@ -251,7 +254,8 @@ like a source checkout. Version table: `lpb_alembic_version`.
   is a correction. A downgrade drops all of it, and an upgrade after that starts a new log with another
   epoch.
 - **0025, what retention removed (ISS-35, D79):** it adds `lpb_purged_fees`, `lpb_purged_usage` and
-  `lpb_purged_keys` ([below](#what-a-purge-keeps-of-the-books)), all empty. It also clears the sync
+  `lpb_purged_keys` ([below](#what-a-purge-keeps-of-the-books)), all empty. 0027 replaces
+  `lpb_purged_keys` with `lpb_purged_sessions`. It also clears the sync
   cursor, so **the first cost sync after the upgrade reads the provider's whole ledger once**. An earlier
   release purged usage rows and left no record of them: they are cached again, so a kept job has all of its
   rows, and the fees of a purged job are in `unattributed` and no longer missing. A downgrade drops the
@@ -274,8 +278,9 @@ like a source checkout. Version table: `lpb_alembic_version`.
   match. Each cost that is `pending`, and each whose payment has no match, is marked for the release before to
   work out again by its own rules. An allocation that lost a job or a row to a purge has a row in
   `lpb_purged_fees`, at zero when it has no purged fee: the upgrade writes one for each key it drops, and a
-  purge of a job writes one from then on. **A database that retention has ever purged anything from is not
-  downgraded:** the command stops before it changes anything, and says so. The release before refused to match
+  purge of a job writes one from then on. **A database that retention has purged jobs or usage rows from is not
+  downgraded:** `migrate.downgrade` raises before it changes anything, and says so (`lpb` has no downgrade
+  command). The release before refused to match
   a manifest that had lost a row or a job to retention, this release keeps no record that could tell it which,
   and without one it could bill a job for a charge that is in the purged total already. Go back by restoring
   the backup taken before the upgrade. (`migrate.downgrade(engine, "0026", despite_purge=True)` takes the step
@@ -320,14 +325,15 @@ reconciliation needs of the rows it deletes (ISS-35, D79; `store/purged.py`):
 | Table | Holds | Why |
 | --- | --- | --- |
 | `lpb_purged_fees` | For each allocation, the running total of the fees of deleted usage rows | Reconciliation adds it as `purged`, and still balances |
-| `lpb_purged_usage` | The id of each deleted usage row | Cost sync reads the ledger's last page again on every pass, and all of it when the provider refuses the cursor. A deleted row that is cached again is in the total already: no cost reads it, and the purge that deletes it again does not add it again |
+| `lpb_purged_usage` | The id of each deleted usage row and, since 0027, its `payment_session_id` and whether its fee is `counted` in the total (only an applied charge's is) | Cost sync reads the ledger's last page again on every pass, and all of it when the provider refuses the cursor. A deleted row that is cached again is not counted again: no cost reads it, and the purge that deletes it again does not add it again |
 | `lpb_purged_sessions` | The payment session of each payment of a purged job | Its charges are a purged job's fees while they are cached, also one that comes after the purge, and not `unattributed` |
 
 `lpb_payment_answers`, what an operator said of a payment
-([payments.md](payments.md#settling-what-stays-open)), is kept too, also after its job is purged. These are
-never purged themselves. They hold ids and one total, not what was run or by whom: one short row for each
-deleted usage row and each payment session of a purged job. With both settings off, nothing is written to
-them.
+([payments.md](payments.md#settling-what-stays-open)), is kept too, also after its job is purged, and is
+never purged. It records who answered and why (`answered_by`, `reason`), and `lpb costs settle` writes it
+under any settings. The three `lpb_purged_*` tables are never purged either. They hold ids and one total,
+not what was run or by whom: one short row for each deleted usage row and each payment session of a purged
+job. With both settings off, nothing is written to them.
 
 **A purge and cost sync take turns.** Each chunk of a purge and each write of a page of usage take one lock
 before anything else: an advisory lock on PostgreSQL, the database's one write lock on SQLite. They wait for
@@ -339,6 +345,6 @@ job is purged the engine no longer knows whose it was, and naming it is 404, as 
 ## Backup and restore
 
 See [RELIABILITY.md](../RELIABILITY.md#backup-and-restore). SQLite: `lpb backup`, `lpb verify` and
-`lpb restore` (online backup API, integrity check, schema revision check). PostgreSQL:
-`pg_dump`/`pg_restore`. **Back up the `SecretStore` key separately**: the encrypted-database store
+`lpb restore` (online backup API, integrity check, and the schema revision read and printed). PostgreSQL:
+`pg_dump`/`pg_restore`, then `lpb events new-epoch` before the engine starts. **Back up the `SecretStore` key separately**: the encrypted-database store
 is unreadable without `LPB_SECRET_KEY`.

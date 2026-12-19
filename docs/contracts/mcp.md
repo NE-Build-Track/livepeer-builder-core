@@ -1,6 +1,6 @@
 # MCP contract
 
-The MCP server of ISS-30 (slice 2), built from the spike of 4 November 2026 under decision D73 in
+The MCP server of ISS-30 (slices 1 to 4), built from the spike of 4 November 2026 under decision D73 in
 [m4-decisions.md](../design-docs/m4-decisions.md) and the [ISS-30 guide](../design-docs/m4-guides/iss-30-mcp.md).
 What they ask for and this does not have yet is listed under [Not yet](#not-yet).
 
@@ -10,6 +10,8 @@ What they ask for and this does not have yet is listed under [Not yet](#not-yet)
 The engine's actor journey as MCP tools: a second transport beside REST, in the same process, over the
 work half of the facade (`WorkApi`) and the same authenticator chain. Every tool makes one facade call with
 the `ActorContext` the chain produced, so the services' `AccessPolicy` decides exactly as it does for REST.
+The two catalog tools, `list_offerings` and `describe_offering`, read the public catalog with no actor, as
+`GET /v1/offerings` does: they need only a credential the gate takes.
 The actor's tenant is the one its credential names, as for REST: no tool takes a tenant.
 
 ## Turning it on
@@ -39,7 +41,7 @@ settings are the engine's: they say where MCP is served and to which origins.
 | `LPB_MCP` | `false` | Serve MCP |
 | `LPB_MCP_PATH` | `/mcp` | Where |
 | `LPB_MCP_ALLOWED_ORIGINS` | empty | Comma-separated; a request whose `Origin` is not listed is 403. No `Origin` (a CLI or backend) passes |
-| `LPB_MCP_MAX_RESULT_BYTES` | 1 MiB | Larger results come back as their `ResultRef` and a note, without bytes |
+| `LPB_MCP_MAX_RESULT_BYTES` | 1 MiB | Larger results come back without bytes: `size_bytes`, a note, and the job, whose `result` is the `ResultRef` |
 
 ## Where it is served
 
@@ -160,9 +162,10 @@ adapters cannot drift: the codes are REST's ([rest.md](rest.md), [engine.md](eng
 
 ## Not yet
 
-What the guide and D73 ask for and this code does not do yet: queueing an async job from `run_job`; the size and SHA-256 named beside the note of a result over the cap (they are in the job's
-`result`); the interoperability evidence with the pinned host (Claude Code, D73 point 7), which needs a dev
-stack. Without `LPB_MCP_RESOURCE` the engine serves no metadata, and an OAuth-only MCP client cannot find
+What the guide and D73 ask for and this code does not do yet: queueing an async job from `run_job`; the
+SHA-256 named beside the note of a result over the cap (it is in the job's `result`; the size is there, as
+`size_bytes`). The interoperability evidence with the pinned host (Claude Code, D73 point 7) was recorded on 9
+December 2026 ([evidence](../references/evidence/2026-12-09-iss-30-mcp-claude-code.md)). Without `LPB_MCP_RESOURCE` the engine serves no metadata, and an OAuth-only MCP client cannot find
 the identity provider by itself: give it a token or a key as a header.
 
 ## Connecting a client

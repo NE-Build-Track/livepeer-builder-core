@@ -25,15 +25,19 @@ in adapters.
 admin read of one tenant: the key list and key inspection, the actor list and one actor's allocation,
 the tenant's grant, and reconciliation. The other `admin.*` operations are the writes.
 `admin.tenants` (#165) is what only a clearinghouse admin does to a tenant: onboard it, list every
-tenant, top up its grant, pause or resume it. The tenant list is every tenant's grant, so no tenant
-admin and no auditor reads it.
+tenant, top up its grant, pause or resume it, and read the wallet report. The tenant list is every tenant's
+grant, so no tenant admin and no auditor reads it.
 
 **Where the admin routes are.** The routes are two sets (D84, #164). The clearinghouse set, under
-`/v1/clearinghouse/tenants`, has tenants and their grants, a tenant's actors and their allocations, and a
-tenant's access keys ([payments.md](payments.md#tenants)). The work set has
+`/v1/clearinghouse`, has tenants and their grants, a tenant's actors and their allocations, a tenant's access
+keys and usage, the runner list and the wallet report ([payments.md](payments.md#tenants)). A tenant's own
+routes name no tenant (`/v1/clearinghouse/grant`, `/actors`, `/keys`, `/usage`) and take a tenant admin or
+auditor credential; the same routes under `/v1/clearinghouse/tenants/{tenant_id}` take a clearinghouse admin
+only ([rest.md](rest.md#clearinghouse-routes)). The work set has
 three groups of admin routes beside the routes every actor calls: an engine's own access keys
 (`/v1/keys`), reconciliation (`GET /v1/costs/reconciliation`) and cost sync (`POST /v1/costs/sync`). The
-set a route is in decides nothing about access: each route needs the operation it needed before.
+set a route is in decides nothing about access: each route needs the operation it needed before. The form
+of a tenant's route, and the [listener](#listeners), decide which credential kinds reach it.
 
 ## Protocols
 
@@ -74,7 +78,7 @@ class AccessPolicy(Protocol):
 ## DefaultPolicy
 
 - **Admin operations** (`admin.*`) need an **admin credential**: one of kind `clearinghouse_admin` or
-  `tenant_admin`. A permission string on an actor key is not enough.
+  `tenant_admin`, or, for `admin.read` alone, `auditor`. A permission string on an actor key is not enough.
 - **A clearinghouse admin credential** may act on any tenant's records.
 - **A tenant admin credential** (D83, #165) is an admin of its own tenant and of no other. It divides
   its tenant's grant and cannot enlarge it:
@@ -205,14 +209,14 @@ could not be written. Every other 422 is byte for byte what FastAPI sends.
 | Route | Permission |
 | --- | --- |
 | `GET /v1/jobs/{id}`, `GET /v1/jobs/{id}/result` | `jobs.read`. The result is an async job's stored answer, and goes to the job's own actor only: an admin or an auditor reads another actor's job and gets 404 for its result ([engine.md](engine.md#results-of-an-async-job)) |
-| `GET /v1/jobs` | `jobs.read`. An actor lists its own jobs; an admin or an auditor lists every actor's jobs in its tenant. Newest first, paged with `before` ([job history](engine.md#job-history)) |
+| `GET /v1/jobs` | `jobs.read`. An actor lists its own jobs; an admin or an auditor lists every actor's jobs in its tenant. Newest first, paged by a cursor in the `Link` header; `before` narrows it by time ([job history](engine.md#job-history)) |
 | `POST /v1/jobs/{id}/usage` | `jobs.run` (not `jobs.read`) |
 | `POST /v1/jobs/{id}/cancel` | `jobs.run` (not `jobs.read`): cancels a queued async job. With the default policy the job's owner, a tenant admin of its tenant and a clearinghouse admin may; an auditor may not ([engine.md](engine.md#cancel), ISS-26) |
 | `POST /v1/jobs` (including `mode=async`, which queues the job: [async jobs](engine.md#async-jobs)) | `jobs.run` |
 | `GET /v1/jobs/{id}/cost` | `costs.read` |
 | `GET /v1/costs/projections`, `GET /v1/costs/summary`, `GET /v1/allowance` | `costs.read`. An admin's or an auditor's projections and summary cover every actor in its tenant; summary and allowance take `?actor_id=` to name one |
-| `GET /v1/clearinghouse/tenants/{tenant}/actors`, `GET /v1/clearinghouse/tenants/{tenant}/actors/{actor}/allocation` | `admin.read`. Every known actor of the tenant (`KnownActor`): the allotted ones and the people an identity provider signed in (D48), each with `allotted`, its `allocation` when there is one, `label`, the provider's `name` and when it was first and last seen. Filter by `status` (allocations only), `allotted` and `limit`. A tenant admin or an auditor lists its own tenant; a clearinghouse admin lists any. The single read returns the allocation with its amounts (`AllocationRead`: the record, and `allowance` as the provider reports it, #168). In embedded mode `payments.list_actors` still takes `tenant_id=None`, which is every tenant for a clearinghouse admin and its own for anyone else |
-| `GET /v1/clearinghouse/tenants/{tenant}/grant` | `admin.read` ([payments.md](payments.md#tenants)) |
+| `GET /v1/clearinghouse/actors`, `GET /v1/clearinghouse/actors/{actor}/allocation`, and the same under `/v1/clearinghouse/tenants/{tenant}` for a clearinghouse admin | `admin.read`. Every known actor of the tenant (`KnownActor`): the allotted ones and the people an identity provider signed in (D48), each with `allotted`, its `allocation` when there is one, `label`, the provider's `name` and when it was first and last seen. Filter by `status` (allocations only), `allotted` and `limit`, and page with `cursor`. A tenant admin or an auditor lists its own tenant, at the paths that name none; a clearinghouse admin lists any, at the paths that name it. The single read returns the allocation with its amounts (`AllocationRead`: the record, and `allowance` as the provider reports it, #168). In embedded mode `payments.list_actors` still takes `tenant_id=None`, which is every tenant for a clearinghouse admin and its own for anyone else |
+| `GET /v1/clearinghouse/grant`, and `GET /v1/clearinghouse/tenants/{tenant}/grant` for a clearinghouse admin | `admin.read` ([payments.md](payments.md#tenants)) |
 | `POST /v1/clearinghouse/tenants`, `GET /v1/clearinghouse/tenants`, `POST .../tenants/{tenant}/grant/top-up`, `POST .../tenants/{tenant}/status`, `GET /v1/clearinghouse/wallet` | `admin.tenants`: a clearinghouse admin. With two [listeners](#listeners), on the private one only |
 
 **Every route of a tenant answers the same way (#165):**
@@ -333,7 +337,7 @@ in one process:
   sweeps both forms of a tenant's routes for the kinds each refuses. The routes that take no credential
   are named there, so a new one is a decision somebody made.
 - **The published schema.** `docs/generated/openapi.json` is generated from an engine in its `both`
-  role with one listener, so it has every route. Each route but health carries the tag of its half,
+  role with one listener and every optional part on, so it has every route. Each route but health carries the tag of its half,
   `work half` or `clearinghouse half`, whose description names the roles that serve it. The routes of
   the private group also carry the tag `private listener`, and a tenant's own routes the tag
   `public listener`. Its allotment and rotation answer the allocation alone, as that engine does.
@@ -362,10 +366,10 @@ enterprise identity provider's concern.
 
 | Mode | Where it lives | Status |
 | --- | --- | --- |
-| Engine API key (`lpk_…`, hashed at rest, scoped, revocable) | `ApiKeyAuthenticator` | **Implemented**, on by default. `EngineSupply(api_keys=None)` turns keys off: `engine.keys` is `None`, the `/v1/keys` routes are absent and OpenAPI declares no bearer scheme |
+| Engine API key (`lpk_…`, hashed at rest, scoped, revocable) | `ApiKeyAuthenticator` | **Implemented**, on by default. `EngineSupply(api_keys=None)` turns keys off: `engine.keys` is `None`, and the `/keys` routes of both sets (`/v1/keys`, `/v1/clearinghouse/keys`, `/v1/clearinghouse/tenants/{tenant_id}/keys`) are absent. OpenAPI then declares no bearer scheme unless JWT is on |
 | JWT bearer: `iss`, `aud`, `exp`, resource (RFC 8707) via JWKS; claim mapping in config | `JwtBearerAuthenticator` | **Implemented** (D45): `LPB_AUTH=jwt` or `jwt,api_keys`. See [JWT bearer](#jwt-bearer) |
 | MCP OAuth (PKCE public clients) | Enterprise authorization server issues; engine verifies with JWT bearer and publishes RFC 9728 protected-resource metadata | Implemented with MCP (ISS-30): with `LPB_MCP_RESOURCE`, the metadata at `/.well-known/oauth-protected-resource{LPB_MCP_PATH}`, `resource_metadata` on MCP's 401, and the MCP endpoint takes only tokens for that resource ([mcp.md](mcp.md#authentication)) |
-| Trusted backend (see [service mode](#service-mode)) | `ServiceCredentialAuthenticator` | Defined, M4 |
+| Trusted backend (see [service mode](#service-mode)) | `ServiceCredentialAuthenticator` | Defined, not built: moved to M5 (D76, T7). A `service` key with `actors.assert` can be issued, and nothing reads `Livepeer-Actor` yet |
 | CIMD and client catalog, device flow, token exchange | Enterprise authorization server or client (appendix) | Not engine work |
 | HTTP Basic for end users | An enterprise-supplied `Authenticator` | Example only |
 | Local gateway (payment key leaves the server) | Per-device allocations | Out of scope |
@@ -651,7 +655,8 @@ the tenant taken from the credential or the path:
   400 for a rotate or revoke, as for a key that never existed.
 
 Under `/v1/keys`, where no path names a tenant, a tenant admin is confined the same way: it lists its
-own tenant's keys, a body that names another tenant (or leaves the default, `default`) is 403, another
+own tenant's keys, a body that names another tenant is 403 (over REST `tenant_id` is required; in process
+`keys.issue` defaults it to `default`, which is 403 too unless that is its tenant), another
 tenant's key is missing, and an admin key is 403. A tenant admin key is bound to its tenant when it is
 issued, and rotation carries the tenant over: nothing moves a key to another tenant.
 

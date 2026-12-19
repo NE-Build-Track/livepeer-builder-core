@@ -83,7 +83,9 @@ that nothing is missing after the cursor:
 
 - **Events after it were deleted** by the purge ([retention](#retention)).
 - **The database was restored.** The `epoch` sent is not this log's, or the cursor is past the last event you may
-  read.
+  read. `lpb restore` (SQLite) gives the restored log a new epoch itself. After `pg_restore` the operator runs
+  `lpb events new-epoch` before the engine starts ([RELIABILITY.md](../RELIABILITY.md#backup-and-restore)):
+  until then a restored PostgreSQL log keeps its old epoch.
 
 | Field of the problem | Meaning |
 | --- | --- |

@@ -18,7 +18,7 @@ flowchart LR
     subgraph Enterprise["Enterprise (customer-facing)"]
         User(["Customer / agent"])
         App["Enterprise app<br/>accounts, retail pricing, billing"]
-        IdP["Enterprise identity provider<br/>(JWT bearer, M4)"]
+        IdP["Enterprise identity provider<br/>(JWT bearer)"]
     end
     subgraph Engine["livepeer-builder (this repo)"]
         API["REST service<br/>lpb serve"]
@@ -39,7 +39,7 @@ flowchart LR
     User --> App
     App -->|"imported (in-process)"| Core
     App -->|"or REST + engine key / JWT"| API --> Core
-    IdP -.->|"tokens (M4)"| App
+    IdP -.->|"tokens"| App
     Core --- DB
     Core -->|"sign (SDK)"| Signer
     Core -->|"LPB_DISCOVERY_URL: GET /discovery"| DiscSvc
@@ -75,7 +75,7 @@ flowchart TB
         Jobs["JobService<br/>AdmissionLimiter"]
         Pay["PaymentsService"]
         Costs["CostService<br/>CostSyncWorker"]
-        Res["Reserved: events,<br/>sessions (501)"]
+        Res["Events feed, sessions<br/>StoreEventFeed, SessionService"]
     end
     subgraph Protocols["protocols/ — extension seams (replace without patching core)"]
         direction LR
@@ -111,7 +111,7 @@ flowchart LR
         AppA["Enterprise backend"] -->|"ActorContext (built after its own login)"| EngA["BuilderEngine"]
     end
     subgraph B["Variant B: service"]
-        AppB["Enterprise backend or client"] -->|"Authorization: Bearer lpk_… (JWT in M4)"| Http["REST service"]
+        AppB["Enterprise backend or client"] -->|"Authorization: Bearer lpk_… or a JWT"| Http["REST service"]
         Http -->|"AuthenticatorChain → ActorContext"| EngB["BuilderEngine"]
     end
     EngA --> Pol["AccessPolicy.check on every operation"]
@@ -195,7 +195,7 @@ while nothing has been paid.
 sequenceDiagram
     autonumber
     actor A as Actor
-    participant J as JobService
+    participant J as JobService, Dispatcher (services/dispatch.py)
     participant Adm as AdmissionLimiter
     participant DB as SqlStore
     participant Pay as PaymentsService
@@ -311,6 +311,7 @@ sequenceDiagram
             J->>DB: finish_job(failed, Failure(interrupted))
         end
     end
+    BE->>DB: sessions.recover: a session a restart left open ends interrupted (ISS-27)
     BE->>DB: queued_stats: what the async worker finds waiting
     BE->>BE: discovery refresh, then the background loops (discovery, cost sync, retention, the async worker)
 ```

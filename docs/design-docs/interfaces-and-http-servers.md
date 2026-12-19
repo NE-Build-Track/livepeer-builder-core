@@ -69,8 +69,9 @@ classDiagram
 and cost sync. `ClearinghouseApi` is the clearinghouse half: tenants and their grants, allotment and top-ups. In
 `http/` each set of routes is typed against its half, and `create_app` against `EngineApi`, which is both. Optional capabilities are `X?` members decided once at construction:
 `jobs.streaming` (the transport can stream), `keys` (engine API keys are on), `payments.tenants`
-(the tenant desk is on), `payments.usage` (the usage source reads one tenant's records) and `runner_list`
-(the discovery source holds the document it read). Callers check for `None`; nothing probes with `hasattr`.
+(the tenant desk is on), `payments.usage` (the usage source reads one tenant's records), `payments.wallet`
+(the grants manager reports the escrow and the transport can ask the signer) and `runner_list` (the
+discovery source holds the document it read). Callers check for `None`; nothing probes with `hasattr`.
 
 ```mermaid
 classDiagram
@@ -81,6 +82,9 @@ classDiagram
         +costs CostsApi
         +discovery DiscoveryApi
         +payments AllowanceApi
+        +events EventFeed
+        +sessions SessionManager
+        +async whoami(actor) Me
         +health() EngineHealth
         +async start() None
         +async stop() None
@@ -90,8 +94,6 @@ classDiagram
         +costs EngineCostsApi
         +keys KeysApi?
         +authenticator Authenticator
-        +events EventFeed
-        +sessions SessionManager
     }
     class ClearinghouseApi {
         <<interface>>
@@ -106,13 +108,16 @@ classDiagram
     class EngineApi {
         <<interface>>
         +payments PaymentsApi
+        +role Role
     }
     class JobsApi {
         <<interface>>
         +async run(actor, request) JobResult
+        +async submit(actor, request) Job
         +async get(actor, job_id) Job
-        +async list_jobs(actor, limit, before) Job[]
+        +async list_jobs(actor, limit, before, cursor) Job[]
         +async result(actor, job_id) JobResult
+        +async cancel(actor, job_id) Job
         +async report_usage(actor, job_id, quantities) Job
         +streaming StreamingApi?
     }
@@ -162,8 +167,12 @@ classDiagram
         +async rotate_for_delivery(admin, tenant_id, actor_id, operation_ref) DeliveredAllocation
         +async revoke(admin, tenant_id, actor_id) ActorAllocation
         +async top_up_grant(admin, tenant_id, request) None
+        +async list_actors(admin, tenant_id, ...) KnownActor[]
+        +async get_actor(admin, tenant_id, actor_id) ActorAllocation
+        +async get_allocation(admin, tenant_id, actor_id) AllocationRead
         +tenants TenantsApi?
         +usage TenantUsageApi?
+        +wallet WalletApi?
     }
     class TenantsApi {
         <<interface>>
@@ -307,10 +316,8 @@ classDiagram
         +offerings(app) Offering[]
     }
     class JobService {
-        -discovery DiscoveryService
+        -dispatcher Dispatcher
         -transport RunnerTransport
-        -selection SelectionPolicy
-        -credentials CredentialResolver
         -store JobRepo
         -admission AdmissionLimiter
         +streaming Streaming?
@@ -436,7 +443,8 @@ classDiagram
     CostService --> CostSyncWorker
     CostService --> AllowanceReader
     CostSyncWorker --> UsageSource
-    JobService --> CredentialResolver
+    JobService --> Dispatcher
+    Dispatcher --> CredentialResolver : through JobRunners
     AllocationManager <|.. BatteriesClient
     UsageSource <|.. BatteriesUsageSource
     SecretStore <|.. RoutingSecretStore
@@ -444,7 +452,8 @@ classDiagram
 ```
 
 `CredentialResolver` and `AllowanceReader` are seams between services: `PaymentsService` implements
-them, and `JobService` and `CostService` hold only the port. A test, or an enterprise, can then give
+them, and the job service's `Dispatcher` (`services/dispatch.py`, which holds discovery, the transport,
+selection and the credentials since ISS-26) and `CostService` hold only the port. A test, or an enterprise, can then give
 the job service credentials without the payments service.
 
 ### Persistence
@@ -472,8 +481,8 @@ classDiagram
     }
     class CostRepo {
         <<interface>>
-        cost_checkpoint, apply_usage, match_sessions
-        save_projection, cost_snapshot, ...
+        cost_checkpoint, apply_usage, settle_waited
+        jobs_for_projection, save_projection, cost_snapshot, ...
     }
     class SecretRepo {
         <<interface>>
@@ -496,6 +505,7 @@ classDiagram
     ActorRepo <|-- EngineStore
     KeyRepo <|-- EngineStore
     JobRepo <|-- EngineStore
+    OperationRepo <|-- EngineStore
     CostRepo <|-- EngineStore
     SecretRepo <|-- EngineStore
     EngineStore --> StoreMaintenance
@@ -522,9 +532,10 @@ classDiagram
         every field UNSET by default
         None means off
         +store, clock, policy, authenticators
-        +api_keys, discovery_source, transport, selection
+        +api_keys, transport, selection
         +allocation_manager, grants_manager, usage_source
         +secret_store, events, sessions
+        +credentials, allowances
     }
     class EngineParts {
         frozen, every port resolved
@@ -581,11 +592,11 @@ sequenceDiagram
     B-->>BE: services, resources
     BE-->>App: BuilderEngine
     App->>BE: start()
-    BE->>BE: jobs.recover_interrupted()
+    BE->>BE: jobs.recover_interrupted(), sessions.recover(), worker.count_queue()
     BE->>BE: discovery.refresh()
-    BE->>BE: tasks lpb-discovery, lpb-cost-sync, lpb-retention
+    BE->>BE: tasks lpb-discovery, lpb-cost-sync, lpb-retention, lpb-async-jobs
     App->>BE: stop()
-    BE->>BE: jobs.close_streams() (drain, then abandon)
+    BE->>BE: worker.close(), jobs.close_streams() (drain, then abandon), sessions.drain(), worker.drain()
     BE->>BE: cancel the tasks
     BE->>Stack: aclose() (clients before the store, failures logged)
 ```
@@ -602,7 +613,7 @@ drawn at the level of the ports, with the evidence write at signing (D42).
 sequenceDiagram
     autonumber
     actor Caller as Application or http
-    participant J as JobService
+    participant J as JobService, Dispatcher (services/dispatch.py)
     participant P as AccessPolicy
     participant R as JobRepo
     participant Adm as AdmissionLimiter
@@ -645,8 +656,8 @@ and then hands the open `RunnerStream` to a `JobStream` ([the streamed request](
 
 ## Discovery: the engine side
 
-The engine reads runners through one port, `DiscoverySource`. `default_parts` always installs
-`HttpDiscoverySource`, which `GET`s `LPB_DISCOVERY_URL`, reads the fields the engine stores and skips a
+The engine reads runners through one port, `DiscoverySource`. `default_parts` installs
+`HttpDiscoverySource` (`NoDiscoveryAddress` without `LPB_DISCOVERY_URL`, which `start()` refuses), which `GET`s `LPB_DISCOVERY_URL`, reads the fields the engine stores and skips a
 record it cannot use ([contract](../contracts/discovery.md); D63 (3): no vendored schema). `DiscoveryService` keeps the last good snapshot,
 builds offerings, and hands candidates to selection. An enterprise filter wraps that source through
 `decorate`. Tests use `FakeDiscoveryService`, which serves a node-format document to the same reader.
@@ -689,7 +700,7 @@ sequenceDiagram
     participant Svc as GET LPB_DISCOVERY_URL
     loop every LPB_DISCOVERY_INTERVAL_S
         DS->>H: fetch()
-        H->>Svc: GET (no credentials, no redirects)
+        H->>Svc: GET (no redirects, a credential only to a clearinghouse's runner list)
         Svc-->>H: JSON array, or an error
         Note over H: keep each runner it can read and call, skip the rest
         H-->>DS: Runner[] (a failed refresh keeps the last snapshot)
@@ -741,7 +752,7 @@ classDiagram
         <<module>>
         +async stream_response(stream, headers) Response
     }
-    class AbortableStreamingResponse {
+    class _AbortableStreamingResponse {
         -job_stream JobStreamApi
         +async stream_response(send) None
     }
@@ -749,8 +760,8 @@ classDiagram
         starlette
     }
     class RequestBodies {
-        IssueKeyBody, AllotBody, GrantBody
-        StatusBody, RotateBody, UsageBody
+        IssueKeyBody, AllotBody, OnboardBody, TenantStatusBody
+        TenantKeyBody, StatusBody, RotateKeyBody, RotateBody, UsageBody
     }
     class FastAPI
     class EngineApi {
@@ -782,15 +793,16 @@ classDiagram
     work_py ..> RequestBodies
     clearinghouse_py ..> RequestBodies
     work_py ..> streaming_py : streamed jobs
-    streaming_py ..> AbortableStreamingResponse
-    StreamingResponse <|-- AbortableStreamingResponse
+    streaming_py ..> _AbortableStreamingResponse
+    StreamingResponse <|-- _AbortableStreamingResponse
     BuilderEngine ..|> EngineApi
 ```
 
 The routes are two sets (D84). `mount_work_routes` adds the work half's routes to an app and
 `mount_clearinghouse_routes` the clearinghouse half's, each typed against its half of the facade.
 `shared_app` builds the app both need: the lifecycle, the error answers, the request limit and health.
-`create_app` mounts both sets on it, the clearinghouse set with `deliver_allocation_keys=False`: an
+`create_app` mounts the groups of routes the engine's role serves on that listener
+(`mount_listener_routes`), with `deliver_allocation_keys=delivers_allocation_keys(engine.role)`: an
 engine with both halves stores each payment key and returns none. Mounted by itself with
 `deliver_allocation_keys=True`, that set hands each key to the caller once. The keyword is required
 ([payments.md](../contracts/payments.md#payment-keys)). Every route is a closure over `engine`: nothing is looked up from a
@@ -909,6 +921,7 @@ classDiagram
 | `no_capacity`, `refused`, `unreachable` | 503 | 5 |
 | `payment`, reason `not_authorized` | 403 | |
 | `payment`, reason `allowance_exhausted` | 402 | |
+| `abandoned`, reason `cancelled` (a queued job its owner cancelled) | 410 | |
 | `payment`, any other reason or none | 503 | 10 |
 | `payment_unknown` | 503 | |
 | `timeout` | 504 | |
@@ -1047,8 +1060,8 @@ the engine, so a new route needs no lookup:
 def extend(app: FastAPI, engine: EngineApi) -> None:
     Actor = Annotated[ActorContext, Depends(actor_dependency(engine))]
 
-    @app.get("/v1/me")
-    async def me(actor: Actor) -> dict[str, str]:
+    @app.get("/v1/corp/whoami")  # the engine serves /v1/me itself
+    async def corp_whoami(actor: Actor) -> dict[str, str]:
         return {"actor_id": actor.actor_id}
 
 
@@ -1070,8 +1083,10 @@ Points worth deciding, noticed while drawing these:
 3. **Route naming.** Settled by #165: a grant is its tenant's, and both are named in the path
    (`/v1/clearinghouse/tenants/{tenant_id}/grant/top-up`). Grants were `/v1/clearinghouse/grants`, and
    topping one up `/v1/clearinghouse/grant/top-up`, with no grant id in the path.
-4. **Reserved members.** `EngineApi.events`, `sessions` and `jobs.result` are on the facade and answer
-   `501` until M4. Keep them visible so the contract is fixed early, or add them when they work?
+4. **Reserved members.** Settled: `EngineApi.events`, `sessions` and `jobs.result` were on the facade and
+   answered `501` until they were built (ISS-46, ISS-27, ISS-26). `events` and `sessions` still answer 501
+   on an engine whose parts cannot hold them (`services/reserved.py`).
 5. **Ports that services implement.** `CredentialResolver` and `AllowanceReader` are implemented by
-   `PaymentsService`, not by an adapter. That keeps `JobService` and `CostService` testable alone, but
-   an enterprise cannot supply them through `EngineSupply`.
+   `PaymentsService`, not by an adapter. That keeps `JobService` and `CostService` testable alone.
+   Settled by #168: an enterprise can supply them through `EngineSupply.credentials` and
+   `EngineSupply.allowances`.

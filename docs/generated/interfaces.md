@@ -287,6 +287,7 @@ classDiagram
     class SdkReservation
     class SdkRunnerStream
     class SdkRunnerTransport
+    class SessionService
     class SqlCostSnapshot
     class SqlMaintenance
     class SqlStore
@@ -342,6 +343,7 @@ classDiagram
     Clock <|.. SystemClock
     EventFeed <|.. StoreEventFeed
     EventFeed <|.. ReservedEventFeed
+    SessionManager <|.. SessionService
     SessionManager <|.. ReservedSessions
 ```
 
@@ -398,6 +400,7 @@ classDiagram
 | `Clock` | `SystemClock` | `livepeer_builder.adapters.clock` |
 | `EventFeed` | `StoreEventFeed` | `livepeer_builder.services.events` |
 | `EventFeed` | `ReservedEventFeed` | `livepeer_builder.services.reserved` |
+| `SessionManager` | `SessionService` | `livepeer_builder.services.sessions` |
 | `SessionManager` | `ReservedSessions` | `livepeer_builder.services.reserved` |
 
 ## Persistence sub-interfaces

@@ -16,7 +16,9 @@ of an engine-owned record answers `not_found` (404) when that id is not there or
 grant the provider does not hold, are not that code; those rows name their own. A JWT check whose
 signing keys cannot be read is `identity_unavailable`. A payment write that may already have left,
 or a command past the ledger's budget, is `provider_outcome_unknown`; a provider that was never
-reached is `provider_unavailable`.
+reached is `provider_unavailable`. Any operation that asks the payment provider may answer
+`provider_unavailable`, and `provider_error` (502) for a provider answer it cannot use, whether or not its
+row names them.
 
 **Permissions** are the access policy's operations ([access.md](access.md)). A route of a tenant's own
 (no tenant in its path) takes the tenant from the credential and refuses a clearinghouse admin; a route
@@ -25,19 +27,20 @@ credential whose tenant id a record cannot keep (over 200 characters, or with a 
 on a tenant's own routes before the route runs, as a path that names one is a 422 (#195). Issuing a key
 on those routes refuses that credential before a key is stored. A key already stored with such an id
 (SQLite accepted the row before this check) is refused the same way when it is presented. A JWT's tenant
-claim is refused past 200 characters but may hold a NUL. A supplied `Authenticator` may carry either.
+claim over 200 characters or with a NUL is refused (401), as its actor claim is. A supplied `Authenticator`
+may carry either.
 
 **Paging.** A list answers an array. A page that holds `limit` items has a `Link: <...>; rel="next"`
 header whose opaque `cursor` continues after its last item; a page with fewer is the last
 ([engine.md](engine.md#job-history)). The rows below marked *paged* do this; a bad cursor is
 `invalid_cursor`.
 
-**Versioning.** Every route is under `/v1`. Within `/v1` a change is additive: a new route, a new
+**Versioning.** Every route but health (`/readyz`, `/livez`) is under `/v1`. Within `/v1` a change is additive: a new route, a new
 optional member or field, a new code or enum value, all of which a client tolerates. Until the M5 release
 (ISS-38) a breaking change needs a decision record and a re-pin of the consumers, and is listed under
 [breaking changes](#breaking-changes); after it, a changed resource gets a `/v2` path. CI checks it:
-`scripts/check_api_compat.py` fails on a break since the newest release that is not
-[allowed](#upgrading-the-breaks-the-compatibility-check-allows-since-v030rc1).
+`scripts/check_api_compat.py` fails on a break since the newest release that is not allowed under a heading
+that names that release ([the list](#upgrading-the-breaks-the-compatibility-check-allows-since-v030rc1)).
 
 ## Health
 
@@ -45,6 +48,22 @@ optional member or field, a new code or enum value, all of which a client tolera
 | --- | --- | --- | --- | --- | --- |
 | `GET /readyz` | `health` | none | every role and listener | 200; 503 while not ready, with the same body | |
 | `GET /v1/me` | `whoami` | any authenticated caller | every role and listener | 200 `Me` | |
+
+The published OpenAPI documents leave out three things the engine serves, so they have no row here:
+`GET /livez`, which answers 200 `{"status": "ok"}` with no credential in every role and on every listener
+(`http/app.py`); the MCP endpoint at `LPB_MCP_PATH` with `LPB_MCP=true`, on each listener that serves the
+work routes, and its RFC 9728 metadata under
+`/.well-known/oauth-protected-resource` with `jwt` and `LPB_MCP_RESOURCE` ([mcp.md](mcp.md)); and the
+session WebSocket, `sessions.connect` ([below](#facade-members-with-no-route)).
+
+**Optional parts.** Some rows are served only when the engine has the part behind them, and are 404
+otherwise: the `/keys` routes of both sets with API keys on (`LPB_AUTH` includes `api_keys`); the tenant
+list, onboarding, a tenant's status and both forms of `GET .../grant` with the tenant desk
+(`LPB_BATTERIES_GRANTS_TOKEN`, which the `clearinghouse` role requires); both forms of `GET .../usage` with a
+source of one tenant's usage; `GET /v1/clearinghouse/wallet` when the provider reports the escrow and the
+transport can ask the signer; and `GET /v1/clearinghouse/discovery` when the discovery source holds the
+document it read. The session routes answer 501 `not_implemented` on an engine whose transport cannot
+reserve a persistent runner or whose store keeps no sessions (a supplied part).
 
 ## Work routes
 
@@ -67,7 +86,7 @@ Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITE
 | `POST /v1/costs/sync` | `costs.sync_now` | `admin.costs` | 200 `SyncReport` | `provider_unavailable`, `provider_error`, `cursor_mismatch` |
 | `GET /v1/allowance` | `payments.allowance` | `costs.read` | 200 `Allowance` | `not_found`, `provider_unavailable`, `provider_rejected`, `provider_error` |
 | `GET /v1/events` | `events.after` | `events.read` | 200 `EventPage` ([events.md](events.md), ISS-46) | `cursor_expired` (410); `not_implemented` over a supplied store that keeps no event log |
-| `POST /v1/sessions` | `sessions.open` | `jobs.run` | 201 `Session`; 200 with `Idempotent-Replayed` for a repeat (ISS-27) | `job_failed`, `operation_conflict`, `no_capacity`, `invalid_request` |
+| `POST /v1/sessions` | `sessions.open` | `jobs.run` | 201 `Session`; 200 with `Idempotent-Replayed` for a repeat (ISS-27) | `job_failed`, `operation_exists`, `operation_in_progress`, `operation_conflict`, `no_capacity`, `invalid_request` |
 | `GET /v1/sessions` | `sessions.list_sessions` | `jobs.read` | 200 `Session[]`, newest first; *paged* | `invalid_cursor` |
 | `GET /v1/sessions/{session_id}` | `sessions.get` | `jobs.read` | 200 `Session` | `not_found` |
 | `POST /v1/sessions/{session_id}/close` | `sessions.close` | `jobs.run` | 200 `Session`, as it ended | `not_found` |
@@ -85,7 +104,8 @@ Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITE
 ## Clearinghouse routes
 
 Served by an engine in its `both` or `clearinghouse` role. A clearinghouse has a public and a private
-listener (D84 point 4); an engine in its `both` role serves every route on its one listener. The tenant's
+listener (D84 point 4). An engine in its `both` role serves every route on its one listener, or, with
+`LPB_HTTP_PRIVATE_PORT` set, has the same two listeners and serves the work routes on both. The tenant's
 own routes are on the public listener, the clearinghouse admin's on the private one.
 
 | Operation | Facade | Permission | Listener | Success | Codes |
@@ -95,10 +115,10 @@ own routes are on the public listener, the clearinghouse admin's on the private 
 | `GET /v1/clearinghouse/usage` | `payments.usage.page` | `admin.read` | public | 200 `UsagePage` | `cursor_mismatch`, `provider_error`, `provider_unavailable` |
 | `GET /v1/clearinghouse/actors` | `payments.list_actors` | `admin.read` | public | 200 `KnownActor[]`; *paged* | `invalid_cursor` |
 | `GET /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.get_allocation` | `admin.read` | public | 200 `AllocationRead` | `not_found` |
-| `POST /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.allot`, `payments.allot_for_delivery` | `admin.allocations` | public | 201 `ActorAllocation`; at a standalone clearinghouse `DeliveredAllocation`, with the key handed over once | `already_allotted`, `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `secret_reference_not_kept` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation` | `payments.allot`, `payments.allot_for_delivery` | `admin.allocations` | public | 201 `ActorAllocation`; at a standalone clearinghouse `DeliveredAllocationBody`, with the key handed over once | `already_allotted`, `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `secret_reference_not_kept` |
 | `POST /v1/clearinghouse/actors/{actor_id}/allocation/top-up` | `payments.top_up` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected` |
 | `POST /v1/clearinghouse/actors/{actor_id}/allocation/status` | `payments.set_status` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `invalid_request`, `provider_rejected` |
-| `POST /v1/clearinghouse/actors/{actor_id}/allocation/rotate-payment-key` | `payments.rotate_payment_key`, `payments.rotate_for_delivery` | `admin.allocations` | public | 200 `ActorAllocation` or `DeliveredAllocation` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `provider_outcome_unknown`, `secret_reference_not_kept` |
+| `POST /v1/clearinghouse/actors/{actor_id}/allocation/rotate-payment-key` | `payments.rotate_payment_key`, `payments.rotate_for_delivery` | `admin.allocations` | public | 200 `ActorAllocation` or `DeliveredAllocationBody` | `not_found`, `invalid_request`, `operation_*`, `provider_rejected`, `provider_error`, `provider_outcome_unknown`, `secret_reference_not_kept` |
 | `POST /v1/clearinghouse/actors/{actor_id}/allocation/revoke` | `payments.revoke` | `admin.allocations` | public | 200 `ActorAllocation` | `not_found`, `provider_rejected` |
 | `GET /v1/clearinghouse/keys` | `keys.list_keys` | `admin.read` | public | 200 `AccessKey[]` | |
 | `POST /v1/clearinghouse/keys` | `keys.issue` | `admin.keys` | public | 201 `IssuedKey` | `operation_conflict`, `invalid_request` |
@@ -128,7 +148,8 @@ own routes are on the public listener, the clearinghouse admin's on the private 
 `operation_*` on a ledger command is `operation_in_progress` (while its record is `started`) and
 `operation_conflict` (a different body under the same reference); a finished same-body repeat is the
 recorded result with `Idempotent-Replayed` ([engine.md](engine.md#idempotency)). `operation_exists` is
-the immediate `POST /v1/jobs` case alone: a job that ran cannot be replayed, so it keeps its own row.
+the case of `POST /v1/jobs` and `POST /v1/sessions` alone: a job that ran cannot be replayed, so it keeps
+its own row.
 Key issue and rotate write their record `done` in one transaction, so they answer `operation_conflict`
 only and spell it out rather than use this shorthand.
 
@@ -139,7 +160,7 @@ only and spell it out rather than use this shorthand.
 | `start`, `stop` | The lifecycle of an embedded engine. `lpb serve` starts and stops the service's own |
 | `discovery.candidates` | Internal: the runners a job may be sent to, after the job service's own policy check |
 | `keys.bootstrap_admin` | The first admin key, issued by `lpb bootstrap-admin` on the host, never over the network |
-| `sessions.connect` | The WebSocket on `{proxy_path}/{path}` (ISS-27), which OpenAPI does not describe: `jobs.run`, the session's own actor; a refused upgrade is answered with its problem ([engine.md](engine.md#persistent-sessions)) |
+| `sessions.connect` | The WebSocket on `{proxy_path}/{path}` (ISS-27), which OpenAPI does not describe: `jobs.run`, the session's own actor; a refused upgrade is answered with its problem where the server can send an HTTP answer, and otherwise closed with 1008 (1011 for a 5xx) and the problem's `code` as the reason ([engine.md](engine.md#persistent-sessions)) |
 | `payments.get_actor` | The engine's record of an actor's allocation, with no provider call: an embedded application's read. Over REST the allocation route answers the record with its amounts (`payments.get_allocation`) |
 
 ## Breaking changes
@@ -164,7 +185,8 @@ removed operation, a removed success answer, a removed field of a success answer
 (`events.application_id` is a field of each event in the page), or a new required request field or
 parameter (D72 point 5). A break passes only when it is listed under the heading that names that tag,
 word for word as the script reports it, with the decision that made it: once a newer release is tagged,
-this list exempts nothing. These came with M4, after `v0.3.0rc1`:
+this list exempts nothing. The newest release is now `v0.4.0`, so the list below is a record: a break since
+`v0.4.0` needs a heading of its own that names that tag. These came with M4, after `v0.3.0rc1`:
 
 - `removed response field allocation_mode from GET /readyz 200`: D82 (#162): one allocation mode, per actor
 - `removed operation GET /v1/admin/actors`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`

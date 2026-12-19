@@ -18,7 +18,7 @@ application. Delivery track: Cloud SPE Build Track, milestone **M4** (M3 closed 
 | How an enterprise replaces the defaults (interfaces, class diagrams) | [docs/design-docs/extending-the-engine.md](docs/design-docs/extending-the-engine.md) |
 | How to embed the engine in a Python backend | [docs/guides/embedded-mode.md](docs/guides/embedded-mode.md) |
 | What we are building and why (scope, boundary) | [docs/product-specs/build-track-baseline.md](docs/product-specs/build-track-baseline.md) |
-| Milestones, tickets, and status for each M2 ticket | [docs/product-specs/milestones.md](docs/product-specs/milestones.md), [m2-traceability.md](docs/product-specs/m2-traceability.md) |
+| Milestones, tickets, and the checks behind each milestone | [docs/product-specs/milestones.md](docs/product-specs/milestones.md), [m2-traceability.md](docs/product-specs/m2-traceability.md), [m3-traceability.md](docs/product-specs/m3-traceability.md), [m4-traceability.md](docs/product-specs/m4-traceability.md) |
 | The rules every change follows | [docs/design-docs/core-beliefs.md](docs/design-docs/core-beliefs.md) |
 | What a public contract promises | [docs/contracts/index.md](docs/contracts/index.md) |
 | Why something was decided | [docs/design-docs/m2-decisions.md](docs/design-docs/m2-decisions.md), [m3-decisions.md](docs/design-docs/m3-decisions.md), [m4-decisions.md](docs/design-docs/m4-decisions.md) |
@@ -54,6 +54,7 @@ CI (`.github/workflows/ci.yml`) runs all of these plus a clean-install check of 
 src/livepeer_builder/
   contracts/   types layer: pydantic models that cross the boundary (imports nothing internal)
   errors.py    engine errors, one HTTP status each
+  problems.py  how an error answers a caller: an RFC 9457 problem with a stable code, on REST and MCP
   protocols/   providers: every extension interface (Authenticator, AccessPolicy, SecretStore, ...)
   api.py       facade Protocols: ActorApi, WorkApi, ClearinghouseApi, EngineApi (what the engine offers its callers)
   config.py    EngineSettings from LPB_* environment variables
@@ -62,9 +63,11 @@ src/livepeer_builder/
   adapters/    SDK, Batteries, auth, secrets, clock, the /discovery reader: implementations of the protocols
   runtime/     BuilderEngine wiring and structured logging
   http/        FastAPI REST service ([server] extra)
+  mcp_server/  MCP tools over Streamable HTTP, mounted by http/ ([mcp] extra)
   testing/     fakes shipped for builders' own tests
   cli.py       `lpb` operator commands
 tests/unit  tests/store  tests/structure
+examples/embedded, examples/service, examples/commerce   installed packages; CI runs their tests against the built wheel
 deploy/dev-stack/   optional payment stack (Batteries + node signer + node's static discovery + engine); orchestrators come from the network
 deploy/clearinghouse/, deploy/enterprise/   a payment clearinghouse and an enterprise that uses it, as two Compose projects (deploy/README.md)
                     This repository does not deploy.

@@ -1,9 +1,10 @@
 # Engine contract: discovery, jobs, results, usage
 
-**Ticket:** ISS-02 (streaming: M3, [plan](../exec-plans/completed/streaming-jobs.md); async jobs: M4, ISS-26) ·
-**Code:** `contracts/discovery.py`, `contracts/jobs.py`, `services/discovery.py`, `services/jobs.py`,
-`services/dispatch.py`, `services/async_jobs.py` · **Status:** immediate, streamed and async execution
-implemented; persistent reserved.
+**Ticket:** ISS-02 (streaming: M3, [plan](../exec-plans/completed/streaming-jobs.md); async jobs: M4, ISS-26;
+persistent sessions: M4, ISS-27) · **Code:** `contracts/discovery.py`, `contracts/jobs.py`,
+`contracts/sessions.py`, `services/discovery.py`, `services/jobs.py`, `services/dispatch.py`,
+`services/async_jobs.py`, `services/sessions.py` · **Status:** immediate, streamed, async and session
+execution implemented.
 
 Every model is a frozen pydantic v2 class. The same class is used in-process and as the REST
 schema ([generated/openapi.json](../generated/openapi.json)), so the two integration modes cannot
@@ -163,8 +164,8 @@ or from a `SelectionPolicy` that returns a runner discovery did not list, fails 
 An `Attempt` is one runner call. It records `allocation_id` (the allocation whose key paid),
 `sessions` (one entry per session the signer signed, in order, each with a `manifest_id` and a
 match of `matched` once its payment session is known, else `unmatched`; `ambiguous` only from before 0027), `payment_sent`, `outcome` (`in_flight`,
-`succeeded`, `refused`, `unreachable`, `payment_refused`, `payment`, `timeout`, `http`, `abandoned`,
-`payment_unknown`), the status
+`succeeded`, `refused`, `unreachable`, `not_connected`, `payment_refused`, `payment`, `timeout`, `http`,
+`abandoned`, `payment_unknown`), the status
 code and timestamps. The cost key is the `payment_session_id`, not the manifest.
 
 An attempt also records `timings`, where the call's time went before the runner answered, in
@@ -397,11 +398,14 @@ retention window may dispatch again, so use UUIDs or ULIDs.
 
 ### Failures
 
-`Failure` has `kind`, `message`, `status_code`, `body`, `payment_sent` and, for a payment failure or a
-cancel, `reason` (D58, D69). **Branch on `kind` for behavior** (it decides failover and cost) and on
-`reason` for what to tell the builder. `reason` is set only on `payment` and `payment_unknown`, and
-`cancelled` on `abandoned` (a queued async job its owner cancelled, ISS-26); jobs stored before D58 have
-none. Its type is `FailureReason`, which holds `PaymentReason`'s four values and `cancelled`. For a payment failure `message` is the engine's own words ("the signer refused payment:
+`Failure` has `kind`, `message`, `status_code`, `body`, `payment_sent` and, where the kind alone does not
+say why, `reason` (D58, D69, D71). **Branch on `kind` for behavior** (it decides failover and cost) and on
+`reason` for what to tell the builder. Each reason belongs to one kind: `not_authorized`,
+`allowance_exhausted` and `signer_unavailable` to `payment`; `signer_unknown` to `payment_unknown`;
+`cancelled` (a queued async job its owner cancelled, ISS-26) and `released` (T17) to `abandoned`; `restart`
+and `final_save_failed` to `interrupted`; `queue_expired` to `no_capacity`; `not_connected` to
+`unreachable`. Jobs stored before D58 have none. Its type is `FailureReason`: `PaymentReason`'s four values
+and those six. For a payment failure `message` is the engine's own words ("the signer refused payment:
 allowance exhausted (HTTP 402)") and `status_code` is the signer's status, when it answered; the
 signer's URL and its own text go to the engine log only, and `body` is never the signer's
 ([payments.md](payments.md#who-answers-what)).
@@ -504,7 +508,7 @@ problem, so the adapters cannot drift.
 | `category`, `recovery` | by code | What a failure is about and what is safe next ([category and recovery](#category-and-recovery)): on a failed job's problem, and on an error with no job record that says what to do next |
 | `job`, `kind`, `reason` | `job_failed` | The job, and its failure's kind and reason |
 | `errors` | `validation_failed` | Each field a 422 refused, as FastAPI reports it (`type`, `loc`, `msg`, `input`) |
-| `job`, `operation`, `actor`, `milestone`, `ticket`, `limit_bytes` | by code | What the code names: the job holding a reference, the admin command holding it, the actor already allotted, the milestone of a reserved feature, the request size limit |
+| `job`, `operation`, `actor`, `milestone`, `ticket`, `limit_bytes`, `floor`, `resume_after`, `epoch` | by code | What the code names: the job holding a reference, the admin command holding it, the actor already allotted, the milestone of a reserved feature, the request size limit, and where an expired events cursor resumes |
 
 A failed job has **`Retry-After` exactly when its `recovery` is `retry`**: 10 seconds for a `payment`
 failure (the signer was unavailable, or refused every orchestrator), 5 otherwise. A job that may have
@@ -525,6 +529,7 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `operation_exists`, `operation_in_progress`, `operation_conflict` | 409 | A repeated `operation_ref` ([idempotency](#idempotency)) |
 | `job_not_finished`, `job_not_queued` | 409 | A result asked for too early; a cancel of a job that is not queued |
 | `result_expired` | 410 | A result that is gone, or was never kept |
+| `cursor_expired` | 410 | The events feed cannot go on from this cursor; `floor`, `resume_after` and `epoch` say where to resume. `category` `validation`, `recovery` `fix_request` ([events.md](events.md#resync)) |
 | `not_provisioned` | 402 | The actor has no allocation |
 | `already_allotted` | 409 | An allotment for an actor that has an allocation |
 | `no_capacity` | 503 + `Retry-After` | The engine's own admission limits are full |
@@ -537,7 +542,7 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `provider_error` | 502 | Any other provider answer the engine cannot use |
 | `secret_reference_not_kept` | 500 | The secret store's reference cannot be stored; `detail` says what to do ([payments.md](payments.md#the-key-an-enterprises-engine-is-handed)) |
 | `runner_list_unread` | 503 + `Retry-After` | A clearinghouse that has read no runner list yet. `category` `capacity`, `recovery` `retry` |
-| `not_implemented` | 501 | A reserved feature; `milestone` and `ticket` name when |
+| `not_implemented` | 501 | A reserved feature, or one this engine's parts cannot run (the events feed or sessions over a supplied store or transport that cannot hold them, or in the `clearinghouse` role); `milestone` and `ticket` name the ticket that built it |
 | `internal` | 500 | An engine error that never leaves the services reached a route |
 
 A route FastAPI itself answers (a path no route has, a method a route does not take) keeps FastAPI's
@@ -739,7 +744,8 @@ should handle a failed load ("the provider no longer serves this file") instead 
 
 `GET /v1/jobs` (`jobs.list_jobs` in-process) lists jobs **newest first**, by `created_at` and then by
 id: an actor's own; for an admin or an auditor, every actor's in its tenant
-([access.md](access.md#answers)). `limit` is 1 to 500 (default 50).
+([access.md](access.md#answers)). Over REST `limit` is 1 to 500 (default 50); in process `jobs.list_jobs`
+does not check it.
 
 **Paging** (ISS-29, D72 point 3). A page that holds `limit` jobs has a `Link: <...>; rel="next"` header:
 the same list, with every other parameter as sent, and a `cursor` that continues after the page's last
@@ -748,7 +754,7 @@ after a full last one is empty. Jobs created in the same instant are neither ski
 cursor is opaque: pass it back as it was given. One the engine did not write, one written for another
 list, and one naming a job that is not in the caller's list (another actor's, or one retention deleted)
 are 400 `invalid_cursor`: list again from the first page. In-process, `jobs.list_jobs(actor,
-cursor=...)` takes the same cursor, and `livepeer_builder.contracts.paging.job_cursor(job.id)` writes one.
+cursor=...)` takes the same cursor, and `livepeer_builder.job_cursor(job.id)` writes one.
 `GET /v1/costs/projections` (`costs.recent`) and an admin's actors lists (`payments.list_actors`, by
 tenant and actor) page the same way, each with a cursor of its own.
 
@@ -1239,7 +1245,7 @@ These are the explicit decisions for ISS-02.
 - **Performance:** admission limits bound concurrent dispatch. Discovery runs in the
   background (every 15 s by default), and usage is read when a job's cost needs it ([payments.md](payments.md#when-usage-is-read)). There are no latency guarantees in M2.
 - **Streaming is per job, not continuous media.** `jobs.streaming.stream` delivers one runner response as it
-  arrives (above); live media and persistent sessions remain M4 (ISS-27).
+  arrives (above). Persistent sessions are their own mode ([persistent sessions](#persistent-sessions), ISS-27).
 
 ## Opaque request bodies and stream headers
 

@@ -74,14 +74,14 @@ admin's or an auditor's key reads the job (`GET /v1/jobs/{id}`) and gets 404 for
 ## 3. Page through your history
 
 ```sh
-curl -sS "$ENGINE/v1/jobs?limit=50" -H "Authorization: Bearer $KEY"
-# next page: the created_at of the last job above, with its offset
-curl -sS -G "$ENGINE/v1/jobs" -H "Authorization: Bearer $KEY" \
-  --data-urlencode "limit=50" --data-urlencode "before=2026-10-30T12:00:00.123456Z"
+curl -sS -D headers.txt "$ENGINE/v1/jobs?limit=50" -H "Authorization: Bearer $KEY"
+# next page: the URL in the Link header, rel="next", which carries an opaque cursor
+grep -i '^link:' headers.txt
 ```
 
 Newest first, your own jobs only; an admin or auditor key lists the tenant's
-([job history](../contracts/engine.md#job-history)). An empty page is the end.
+([job history](../contracts/engine.md#job-history)). A full page has a `Link: <...>; rel="next"` header:
+follow it until a page has none. Pass the `cursor` back as it was given.
 
 ## 4. When a job fails
 

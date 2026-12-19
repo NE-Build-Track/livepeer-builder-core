@@ -55,9 +55,10 @@ edge and prints how to fix a violation.
 | Service | `services/` | contracts, errors, protocols, config, utils |
 | Repo | `store/` | contracts, errors, protocols, config, utils |
 | Adapters | `adapters/` | contracts, errors, protocols, config, utils |
-| App wiring | `runtime/` (`assembly.py` builds the parts, `engine.py` runs them) | everything above |
+| App wiring | `runtime/` (`assembly.py` builds the parts, `engine.py` runs them) | everything above but problems |
 | Test doubles | `testing/` (`make_engine` builds a real engine) | everything `runtime/` may, plus runtime |
-| UI | `http/` (`server.py` is the stock server's composition root and the only module that imports uvicorn; the routes are [two sets](#the-two-halves)) | runtime, api, contracts, errors, problems, config |
+| UI | `http/` (`server.py` is the stock server's composition root and the only module that imports uvicorn; the routes are [two sets](#the-two-halves)) | runtime, api, contracts, errors, problems, config, mcp_server |
+| MCP | `mcp_server/` (the `[mcp]` extra): the MCP tools, over the facade like `http/`, mounted from `http/mcp.py` | api, contracts, errors, problems, config |
 | Entry points | `cli.py`, `docs_gen.py`, `docs_diagrams.py`, `__init__.py` | anything |
 
 Services never touch a database, SDK or HTTP client directly: they receive protocol implementations
@@ -81,7 +82,7 @@ live in `http/` and `services/`. Every module of the two is one half's or shared
 | Does | Network capabilities, runner choice, the runner call, streaming, job records, the cost of each job | Tenants, grants, allocations, payment keys, a tenant's access keys and usage, the runner list it publishes | Access, the operation ledger, health |
 | Routes | `http/work.py` (`mount_work_routes`): `/v1/offerings`, `/v1/runners`, `/v1/jobs`, `/v1/costs`, `/v1/allowance`, `/v1/events`, `/v1/sessions`, and the engine's own access keys under `/v1/keys` | `http/clearinghouse.py` (`mount_clearinghouse_routes`): everything under `/v1/clearinghouse`, in groups that also mount by themselves: a tenant's own routes, which name no tenant and take it from a tenant admin's or an auditor's credential (`mount_tenant_routes`, as amended on 19 November 2026), the same routes under `/v1/clearinghouse/tenants/{tenant_id}` for the clearinghouse admin (`mount_named_tenant_routes`), the runner list at `/v1/clearinghouse/discovery` (`mount_runner_list_routes`, #166), and what only a clearinghouse admin does (`mount_clearinghouse_admin_routes`, #165), with the wallet report at `/v1/clearinghouse/wallet` (#167) | `http/app.py` (`shared_app`: the lifecycle, the error answers, the request limit, `/livez` and `/readyz`), `http/auth.py`, and `http/listeners.py`: which role and which listener serve which group of routes, which credentials a listener takes, and which role hands allocation keys to the caller (#167, #169). `http/query_names.py`: every route of either set, and health, refuses a query name it does not declare (`EngineRoute`, #158) |
 | Facade | `WorkApi` | `ClearinghouseApi` | `EngineApi` is both |
-| Services | `discovery`, `jobs`, `streams`, `failover`, `evidence`, `operations`, `admission`, `costs`, `cost_window`, `reconciliation`, `usage_intake`, `usage_reports`, `request_identity`, `failure_codes`, `reserved` | `payments`, `payment_keys`, `allocation_delivery`, `tenants`, `tenant_usage`, `runner_list`, `wallet`, `grants`, `actor_writes` | `policy`, `keys`, `ledger`, `ownership`, `sightings` |
+| Services | `admission`, `async_held`, `async_jobs`, `cost_classes`, `cost_schedule`, `cost_window`, `costs`, `discovery`, `dispatch`, `events`, `evidence`, `failover`, `failure_codes`, `job_runners`, `jobs`, `operations`, `reconciliation`, `redaction`, `request_identity`, `reserved`, `results`, `session_live`, `session_opening`, `sessions`, `streams`, `usage_intake`, `usage_reports` | `actor_writes`, `allocation_delivery`, `allocation_read`, `grants`, `payment_key_records`, `payment_keys`, `payments`, `runner_list`, `tenant_usage`, `tenants`, `wallet` | `arguments`, `keys`, `ledger`, `ownership`, `paging`, `policy`, `sightings` |
 
 Each set is one function that adds its routes to an app, so a deployment can serve one half. The
 engine's role chooses (`LPB_ROLE`, #169), and `create_app` mounts the routes of that role:
@@ -92,7 +93,7 @@ engine's role chooses (`LPB_ROLE`, #169), and `create_app` mounts the routes of 
 | `work` | The work half's routes | Handed over by its clearinghouse, and stored by the engine | A payment clearinghouse, for allocations, the allowance and usage (`runtime/payment_defaults.py`) | At the clearinghouse's published signer | Everything; it is nobody's clearinghouse (`runtime/assembly.py`) |
 | `clearinghouse` | The clearinghouse half's routes, on a public and a private listener | Handed to the caller once; none stored (`http/listeners.py`) | Batteries | Nothing | Discovery alone: it runs no jobs (`runtime/engine.py`, `services/admission.py`) |
 
-The role is read in four places and nowhere else: the settings check that the other settings agree with
+The role decides in four places: the settings check that the other settings agree with
 it (`config.py`), `payment_defaults` chooses the adapters, `assemble` leaves out what the role does not
 offer and asks for the secret store only where keys are stored, and the listener table mounts its routes
 and says who keeps the keys. What each role needs and refuses is in
@@ -121,11 +122,11 @@ Cross-cutting concerns enter only through `livepeer_builder.protocols`:
 | `DiscoverySource` | `HttpDiscoverySource` (`LPB_DISCOVERY_URL`, required to start) | read another service that serves the same contract, by wrapping the source through `decorate` ([contract](docs/contracts/discovery.md)) |
 | `SelectionPolicy` | `MostCapacityFirst` | rank by price or latency |
 | `RunnerTransport` | `SdkRunnerTransport` | add another network transport |
-| `AllocationManager`, `UsageSource` | `BatteriesClient`, `BatteriesUsageSource` | use another payment provider |
+| `AllocationManager`, `UsageSource` | `BatteriesClient`, `BatteriesUsageSource`; in the `work` role `ClearinghouseAllocations`, `ClearinghouseUsage` | use another payment provider |
 | `EngineStore` (+ repos) | `SqlStore` | — (one store; two databases) |
 | `TenantUsageSource`, `DiscoveryDocumentSource` (optional, #166) | `BatteriesUsageSource`, `HttpDiscoverySource` | read one tenant's usage, or hold the discovery document a clearinghouse serves. A supplied part without one runs without what it serves |
-| `EscrowSource`, `SignerProbe` (optional, #167) | `BatteriesClient`, `SdkRunnerTransport` | report the wallet's deposit and reserve as the payment provider has confirmed them, and ask whether the signer answers: what the wallet report reads. A supplied part without one means no wallet report |
-| `EventFeed`, `SessionManager` | reserved (raise 501) | — events held in M3 (D60); sessions in M4 |
+| `EscrowSource`, `SignerProbe` (optional, #167) | `BatteriesClient`, and in the `clearinghouse` role `IdentityOnlyTransport` (`SdkRunnerTransport` in `both`) | report the wallet's deposit and reserve as the payment provider has confirmed them, and ask whether the signer answers: what the wallet report reads. A supplied part without one means no wallet report |
+| `EventFeed`, `SessionManager` | `StoreEventFeed` over the engine's event log (ISS-46), `SessionService` (ISS-27). A 501 placeholder (`services/reserved.py`) only for an engine that runs no jobs, or whose supplied store or transport cannot keep events or sessions | supply `EngineSupply.events` or `EngineSupply.sessions` |
 
 How to replace each default with an enterprise implementation, with class diagrams and runnable
 examples, is in [docs/design-docs/extending-the-engine.md](docs/design-docs/extending-the-engine.md).
@@ -137,8 +138,8 @@ Each third-party package is confined to one module so a dependency change has on
 
 | Package | Only in |
 | --- | --- |
-| `livepeer_gateway` | `adapters/sdk.py`, `adapters/runner_call.py`, `adapters/signer_failures.py` |
-| `aiohttp` | `adapters/runner_call.py`, `adapters/signer_failures.py` |
+| `livepeer_gateway` | `adapters/sdk.py`, `adapters/runner_call.py`, `adapters/payment_events.py`, `adapters/signer_failures.py`, `adapters/signer_state.py` |
+| `aiohttp` | `adapters/runner_call.py`, `adapters/payment_events.py`, `adapters/signer_failures.py`, `adapters/reservation.py`, `adapters/session_keepalive.py` |
 | `yarl` | `contracts/discovery.py` (the one rule for a URL the engine can call, which the discovery reader and the discovery service both ask, #158), `adapters/runner_address.py` |
 | `httpx` | `adapters/batteries.py`, `adapters/jwt.py`, `adapters/sdk.py`, `adapters/clearinghouse_wire.py` (the one module that calls a payment clearinghouse's routes, #168) and `adapters/payment_probes.py` (`lpb payments check`, GET requests only). `adapters/batteries_usage_rows.py`, which reads one Batteries usage item, and `adapters/clearinghouse.py`, the remote adapters, with `adapters/clearinghouse_tenant.py`, which holds them to the engine's own tenant (#165), hold no client |
 | `jwt` (PyJWT) | `adapters/jwt.py` |
@@ -146,6 +147,7 @@ Each third-party package is confined to one module so a dependency change has on
 | `sqlalchemy`, `alembic`, `aiosqlite`, `asyncpg` | `store/` |
 | `fastapi`, `starlette` | `http/` |
 | `uvicorn` | `http/server.py` |
+| `mcp`, `mcp_types` | `mcp_server/` |
 | DI containers (`dishka`, `dependency_injector`, `injector`, …) | nowhere (decision 1) |
 
 ## Domains
@@ -157,7 +159,7 @@ Each third-party package is confined to one module so a dependency change has on
 | Jobs | `services/jobs.py`, `services/dispatch.py` (the paid call), `services/job_runners.py` (who could run a job, and what a queued job is asked first), `services/async_jobs.py` (the worker that runs queued async jobs), `services/async_held.py` (a job the worker holds, and the end it owes it), `services/admission.py` (the limits, and the gate an async job passes before its claim); `store/job_queue.py` (the queue, a queued job's request and a stored result); `http/job_handles.py` (an async job's submit answer, result and cancel) | [engine](docs/contracts/engine.md), [async jobs](docs/contracts/engine.md#async-jobs) |
 | Payments | `services/payments.py`, `services/payment_keys.py` (keeping the key a command gets back, and recording who holds it), `services/allocation_delivery.py` (handing a key to an enterprise's engine in place of storing it), `services/tenants.py` (the tenant desk: onboarding, a tenant's grant and status), `services/tenant_usage.py` (a tenant's payment records), `services/grants.py` (the provider's idempotency keys and grant tag) | [payments](docs/contracts/payments.md) |
 | Costs | `services/costs.py` | [payments](docs/contracts/payments.md#cost-classification) |
-| Events, sessions | `services/reserved.py` | [events](docs/contracts/events.md), [engine](docs/contracts/engine.md#persistent-sessions) |
+| Events, sessions | `services/events.py` (the feed over the event log); `services/sessions.py`, `services/session_opening.py`, `services/session_live.py`, `services/redaction.py`, `http/sessions.py`, `http/session_relay.py`; `services/reserved.py` (the 501 placeholders) | [events](docs/contracts/events.md), [engine](docs/contracts/engine.md#persistent-sessions) |
 | Persistence | `store/` | [persistence](docs/contracts/persistence.md) |
 
 ## Integration modes

@@ -5,10 +5,10 @@ the contract is fixed but the implementation is scheduled later; calling it answ
 
 | Contract | Ticket | Status |
 | --- | --- | --- |
-| [engine.md](engine.md): discovery, jobs, attempts, results, usage, failures, idempotency | ISS-02, ISS-26, ISS-27 | Immediate, streamed and async jobs implemented (streaming is optional: `jobs.streaming`); persistent sessions built, not yet served (M4) |
+| [engine.md](engine.md): discovery, jobs, attempts, results, usage, failures, idempotency | ISS-02, ISS-26, ISS-27 | Immediate, streamed and async jobs, and persistent sessions, implemented and served (streaming is optional: `jobs.streaming`) |
 | [rest.md](rest.md): every REST operation, its facade call, permission and answers; versioning | ISS-29 | Implemented; kept equal to the served routes by a structure test |
-| [access.md](access.md): actor context, authenticators, policy, credentials | ISS-03 | API key, JWT bearer (D45) and policy implemented; trusted backend defined (M4) |
-| [payments.md](payments.md): allocations, allotment, units, cost classification | ISS-04 | Implemented for self-hosted payments; the payment clearinghouse (D82) is M4 work (ISS-31) |
+| [access.md](access.md): actor context, authenticators, policy, credentials | ISS-03 | API key, JWT bearer (D45) and policy implemented; trusted backend defined, moved to M5 (D76) |
+| [payments.md](payments.md): allocations, allotment, units, cost classification | ISS-04, ISS-31, ISS-49 | Implemented: self-hosted payments, the payment clearinghouse (ISS-31, D82 to D87) and costs by payment id (ISS-49, D88) |
 | [events.md](events.md): versioned event feed | ISS-02, ISS-46 | Implemented (D75) |
 | [persistence.md](persistence.md): store, migrations, retention, backup | ISS-06 | Implemented |
 | [mcp.md](mcp.md): MCP tools over Streamable HTTP, beside the work routes, with REST's auth and problems | ISS-30 | Implemented, off by default (`LPB_MCP=true`, the `[mcp]` extra); served where the work routes are, never by an engine in its `clearinghouse` role. With `jwt` and `LPB_MCP_RESOURCE`, it serves RFC 9728 metadata and takes only tokens whose audience is the endpoint's (D73 point 2) |

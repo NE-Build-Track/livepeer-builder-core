@@ -130,7 +130,7 @@ keys, `both` and `work`, and not in the `clearinghouse` role, which stores none 
 
 | Command | When |
 | --- | --- |
-| `lpb migrate` / `lpb revision` | Before starting a new version; `revision` exits 2 when behind. To revision 0017, only once every process of the earlier version is stopped |
+| `lpb migrate` / `lpb revision` | Before starting a new version; `revision` exits 2 when the database is not at the package's revision, behind or ahead. To revision 0017, only once every process of the earlier version is stopped |
 | `lpb bootstrap-admin` | Once per deployment; prints the first admin key once |
 | `lpb gen-secret-key` | Once; store the key in your secret manager, never in the database |
 | `lpb serve` | Run the REST service (`[server]` extra) |

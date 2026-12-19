@@ -46,6 +46,12 @@ optional member or field, a new code or enum value, all of which a client tolera
 | `GET /readyz` | `health` | none | every role and listener | 200; 503 while not ready, with the same body | |
 | `GET /v1/me` | `whoami` | any authenticated caller | every role and listener | 200 `Me` | |
 
+The published OpenAPI documents leave out three things the engine serves, so they have no row here:
+`GET /livez`, which answers 200 `{"status": "ok"}` with no credential in every role and on every listener
+(`http/app.py`); the MCP endpoint at `LPB_MCP_PATH` with `LPB_MCP=true`, and its RFC 9728 metadata under
+`/.well-known/oauth-protected-resource` with `jwt` and `LPB_MCP_RESOURCE` ([mcp.md](mcp.md)); and the
+session WebSocket, `sessions.connect` ([below](#facade-members-with-no-route)).
+
 ## Work routes
 
 Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITECTURE.md#the-two-halves)).
@@ -164,7 +170,8 @@ removed operation, a removed success answer, a removed field of a success answer
 (`events.application_id` is a field of each event in the page), or a new required request field or
 parameter (D72 point 5). A break passes only when it is listed under the heading that names that tag,
 word for word as the script reports it, with the decision that made it: once a newer release is tagged,
-this list exempts nothing. These came with M4, after `v0.3.0rc1`:
+this list exempts nothing. The newest release is now `v0.4.0`, so the list below is a record: a break since
+`v0.4.0` needs a heading of its own that names that tag. These came with M4, after `v0.3.0rc1`:
 
 - `removed response field allocation_mode from GET /readyz 200`: D82 (#162): one allocation mode, per actor
 - `removed operation GET /v1/admin/actors`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`

@@ -98,7 +98,7 @@ like a source checkout. Version table: `lpb_alembic_version`.
   earlier release is stopped first (below). Only the packaged migrations are checked: a supplied store whose
   `maintenance` is its own reports revisions of its own schema and is not compared, and neither is one
   with no `maintenance`. A wrapper that keeps the SQL store's `maintenance` is still checked.
-- **Check:** `lpb revision` (exit code 2 when behind).
+- **Check:** `lpb revision` (exit code 2 when the database is not at the package's revision, behind or ahead).
 - **A run is one transaction** (#158), on SQLite and on PostgreSQL, up and down: the tables, columns
   and rows it changes are committed with the revision it reaches, across every revision it goes
   through, or not at all. A run that dies after any statement leaves the database as it was, at the

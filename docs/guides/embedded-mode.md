@@ -68,8 +68,8 @@ when other parts depend on it, or **decorate** the configured default
 [extending-the-engine.md](../design-docs/extending-the-engine.md). Scripts and tests can use
 `async with engine:`, which starts on entry and stops on exit.
 
-`start()` recovers interrupted jobs, takes a discovery snapshot, then runs the background loops
-(discovery refresh, cost sync, retention). Call `await engine.stop()` on shutdown. `stop()` is safe to call
+`start()` checks the schema, recovers interrupted jobs and sessions, takes a discovery snapshot, then runs the
+background loops (discovery refresh, cost sync, retention and the async-job worker). Call `await engine.stop()` on shutdown. `stop()` is safe to call
 twice and closes everything the engine opened; an engine is single-use, so after `stop()` create a new one.
 A second `start()` on a running engine raises `RuntimeError` and changes nothing: the loops run once
 (#113, C27). The REST app's lifespan is such a second start: `create_app(engine)` on an engine you
@@ -81,8 +81,9 @@ is a failed `start()` (a store error, or a cancellation): the engine stops, whic
 
 Public imports come from the package root: `BuilderEngine`, `EngineSettings`, the construction types
 (`EngineSupply`, `EngineParts`, `ApiKeys`, `UNSET`), contracts
-(`ActorContext`, `JobRequest`, `Offering`, …), and errors (`NotProvisioned`, `JobFailed`, …).
-Everything else is reached through the engine object.
+(`ActorContext`, `JobRequest`, `Offering`, …), and errors (`NotProvisioned`, `JobFailed`, …). The ports you
+implement come from `livepeer_builder.protocols`, the test doubles from `livepeer_builder.testing` and
+`create_app` from `livepeer_builder.http`. Everything else is reached through the engine object.
 
 ## 2. You build the actor
 
@@ -223,7 +224,8 @@ async def answer(engine: ActorApi, actor: ActorContext, prompt: dict[str, str]) 
 ```
 
 Optional capabilities are `X | None` members: `jobs.streaming`, `keys` on `WorkApi`, and
-`payments.tenants` on `ClearinghouseApi`. Check for `None`; do not probe with `hasattr`.
+`payments.tenants`, `payments.usage`, `payments.wallet` and `runner_list` on `ClearinghouseApi`. Check for
+`None`; do not probe with `hasattr`.
 
 Two test doubles ship in `livepeer_builder.testing`, and a contract test keeps them in step:
 
@@ -240,10 +242,6 @@ Two test doubles ship in `livepeer_builder.testing`, and a contract test keeps t
   `Fails(kind="result_not_stored")` scripts a paid answer the engine did not keep. Until ISS-26 the fake ran
   `mode="async"` as an immediate job and served an immediate job's result: a test that relied on
   either needs the change.
-- **`make_engine(...)`** queues async jobs and starts no loop: step the worker with
-  `await engine.jobs.worker.run_once()`, which claims what is queued, oldest first, and returns when
-  those jobs have ended. It runs one at a time (`async_workers=1`), because the in-memory store is one
-  connection.
 - **`make_engine(...)`** for integration tests: a real engine over in-memory SQLite and the shipped port
   fakes (`async with make_engine(runners=[...]) as engine:`). Its `FakeAllocationManager` holds a grant
   for the tenant `default`, so that tenant's actors can be allotted. For another tenant, supply a manager
@@ -254,7 +252,10 @@ Two test doubles ship in `livepeer_builder.testing`, and a contract test keeps t
   allocation (`ActorAllocation`, with `credential_custody: secret_store`). `payments.allot_for_delivery`
   is what a standalone clearinghouse calls: it hands the key to the caller once, in a
   `DeliveredAllocation`, and stores none, so an engine that runs the actor's jobs itself never calls it
-  ([payments.md](../contracts/payments.md#payment-keys)).
+  ([payments.md](../contracts/payments.md#payment-keys)). It queues async jobs and starts no loop: step the
+  worker with `await engine.jobs.worker.run_once()`, which claims what is queued, oldest first, and returns
+  when those jobs have ended. It runs one at a time (`async_workers=1`), because the in-memory store is one
+  connection.
 
 ## 5. What you still run as an operator
 

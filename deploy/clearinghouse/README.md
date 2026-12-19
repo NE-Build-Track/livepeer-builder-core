@@ -1,8 +1,9 @@
 # Clearinghouse project
 
 A payment clearinghouse on one host: the engine in its `clearinghouse` role in front of Batteries, with
-the signer beside it and discovery. Optional, and not part of CI. The arrangement, its limits and the proof runbook
-are in [../README.md](../README.md); the enterprise's side is [../enterprise/](../enterprise/README.md).
+the signer beside it and discovery. Optional, and not part of CI. The arrangement, its limits and the
+proof runbook are in [../README.md](../README.md); the enterprise's side is
+[../enterprise/](../enterprise/README.md).
 
 "Payment clearinghouse" means this whole project. "Batteries" is the upstream program
 livepeer/clearinghouse-batteries, whose own binary and config keys say `clearinghouse`: here it is the service
@@ -132,9 +133,9 @@ A clearinghouse needs both: without the grants credential the engine does not st
   signer up for each connection.
 - **The engine has no `LPB_SECRET_KEY`.** In its `clearinghouse` role it stores no allocation's key, and
   a tenant's access keys are kept as hashes.
-- **The signer container runs as root** (`user: "0:0"`) so the read-only key folder and `secrets/` stay
-  readable whatever the host uid is. `config/discovery.toml` is read by the image's own user, so it is
-  an ordinary file, not one in `secrets/`.
+- **The signer and discovery containers run as root** (`user: "0:0"`), so the files they read stay
+  readable whatever the host uid is: the signer's read-only key folder and `secrets/`, and discovery's
+  `config/discovery.toml`, which is owner-only when it is made under the runbook's `umask 077`.
 - **The engine image is the dev stack's** (`deploy/dev-stack/engine/Dockerfile`), under this project's
   own tag, and runs as `lpb` (uid 10001).
 - **Stop:** `docker compose down` keeps the ledger and the engine's records; `docker compose down -v`

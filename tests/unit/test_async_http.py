@@ -12,6 +12,8 @@ from typing import Any
 
 import httpx
 import pytest
+from starlette.applications import Starlette
+from starlette.routing import Mount
 
 from livepeer_builder import BuilderEngine
 from livepeer_builder.contracts import ActorContext
@@ -250,3 +252,35 @@ async def test_readyz_reports_the_queue(service: Service) -> None:
     await service.submit(payload={"n": 2})
     health = (await service.client.get("/readyz")).json()
     assert (health["queued_jobs"], health["oldest_queued_s"], health["running_jobs"]) == (2, 12.0, 0)
+
+
+async def test_a_mounted_engine_points_an_async_submit_at_its_own_prefix(service: Service) -> None:
+    """Review of #106: ``Location`` was ``/v1/jobs/{id}`` wherever the engine was mounted, while a list's
+    ``Link`` kept the prefix. Behind ``mount("/engine", ...)`` the job is read at ``/engine/v1/jobs/{id}``."""
+    host = Starlette(routes=[Mount("/engine", app=create_app(service.engine, manage_lifecycle=False))])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url="http://host") as client:
+        named = SUBMIT | {"operation_ref": "mounted-1"}
+        accepted = await client.post("/engine/v1/jobs", json=named, headers=service.alice)
+        assert accepted.status_code == 202
+        job_id = accepted.json()["id"]
+        assert accepted.headers["location"] == f"/engine/v1/jobs/{job_id}"
+        followed = await client.get(accepted.headers["location"], headers=service.alice)
+        assert (followed.status_code, followed.json()["id"]) == (200, job_id)
+        repeated = await client.post("/engine/v1/jobs", json=named, headers=service.alice)
+        assert (repeated.status_code, repeated.headers["location"]) == (200, f"/engine/v1/jobs/{job_id}")
+
+
+async def test_a_stored_result_is_served_as_an_attachment_that_is_not_sniffed(service: Service) -> None:
+    """Review of #106: a runner's HTML or SVG opened in a browser ran on the engine's origin, under the
+    caller's cookie when a custom authenticator takes one. The bytes and their type are unchanged."""
+    job_id = (await service.submit()).json()["id"]
+    service.transport.steps = [echo]
+    await service.engine.jobs.worker.run_once()
+    stored = await service.result(job_id)
+    assert (stored.status_code, stored.content, stored.headers["content-type"]) == (
+        200,
+        b'{"n": 1}',
+        "application/json",
+    )
+    assert stored.headers["content-disposition"] == "attachment"
+    assert stored.headers["x-content-type-options"] == "nosniff"

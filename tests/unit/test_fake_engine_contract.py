@@ -858,3 +858,27 @@ async def test_a_failed_job_reads_the_same_category_and_recovery_on_every_side(
             await engine.jobs.run(ALICE, JobRequest(app=app))
         job = await engine.jobs.get(ALICE, failed.value.job.id)
     assert (job.category, job.recovery) == expected
+
+
+async def test_an_actor_no_allocation_pays_for_has_no_allowance_on_every_side(side: Side) -> None:
+    """Review of #106: the fake answered ``NotProvisioned`` (402) where the engine answers ``NotFound``
+    (404), so a consumer tested against the fake handled the wrong failure."""
+    async with side() as engine:
+        with pytest.raises(NotFound):
+            await engine.payments.allowance(BOB)
+
+
+async def test_stated_bounds_outside_the_years_utc_holds_are_invalid_requests(facade_side: Side) -> None:
+    """Review of #106: a stated ``start``, or an ``end`` that is in year 10000 in UTC, skipped the window's
+    check and overflowed where the window is normalized. REST refuses them while reading the query."""
+    year_0 = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=14)))  # 0000-12-31T10:00Z
+    year_10000 = datetime(9999, 12, 31, 23, tzinfo=timezone(timedelta(hours=-5)))  # 10000-01-01T04:00Z
+    async with facade_side() as engine:
+        with pytest.raises(InvalidRequest, match="start: must be a time from year 1 to year 9999 in UTC"):
+            await engine.costs.summary(ALICE, year_0, datetime(1, 2, 1, tzinfo=UTC))
+        with pytest.raises(InvalidRequest, match="end: must be a time from year 1 to year 9999 in UTC"):
+            await engine.costs.summary(ALICE, None, year_10000)
+        with pytest.raises(InvalidRequest, match="end: must be a time from year 1 to year 9999 in UTC"):
+            await engine.costs.summary(ALICE, datetime(2026, 1, 1, tzinfo=UTC), year_10000)
+        with pytest.raises(InvalidRequest, match="end: must be 0001-01-31T00:00:00Z or later"):  # kept
+            await engine.costs.summary(ALICE, None, datetime(1, 1, 15, tzinfo=UTC))

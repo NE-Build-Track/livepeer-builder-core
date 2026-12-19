@@ -58,7 +58,7 @@ Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITE
 | `GET /v1/jobs` | `jobs.list_jobs` | `jobs.read` | 200 `Job[]`, newest first; *paged* | `invalid_cursor` |
 | `GET /v1/jobs/{job_id}` | `jobs.get` | `jobs.read` | 200 `Job` | `not_found` |
 | `POST /v1/jobs/{job_id}/cancel` | `jobs.cancel` | `jobs.run` | 200 `Job` | `not_found`, `job_not_queued` |
-| `GET /v1/jobs/{job_id}/result` | `jobs.result` | `jobs.read`, the job's own actor only | 200, the stored bytes and content type | `not_found`, `job_not_finished`, `job_failed`, `result_expired` |
+| `GET /v1/jobs/{job_id}/result` | `jobs.result` | `jobs.read`, the job's own actor only | 200, the stored bytes and content type, as a download: `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, so a browser never runs a runner's HTML or SVG on the engine's origin | `not_found`, `job_not_finished`, `job_failed`, `result_expired` |
 | `POST /v1/jobs/{job_id}/usage` | `jobs.report_usage` | `jobs.run` | 200 `Job` | `not_found`, `invalid_request` |
 | `GET /v1/jobs/{job_id}/cost` | `costs.for_job` | `costs.read` | 200 `JobCost` | `not_found` |
 | `GET /v1/costs/summary` | `costs.summary` | `costs.read` | 200 `CostSummary`; `start` and `end` each need an offset (`Z` or `+00:00` is UTC), as `before` on `GET /v1/jobs` does | `invalid_request` |

@@ -35,9 +35,11 @@ class FakeUsageSource:
     def _paged(self, rows: Sequence[UsageRow], bound_to: str, cursor: str | None, limit: int) -> UsagePage:
         start = 0
         if cursor:
-            if not cursor.startswith(bound_to) or not cursor[len(bound_to) :].isdigit():
+            offset = cursor[len(bound_to) :]
+            # ``isdigit`` alone takes a superscript or another script's digit, which ``int`` refuses
+            if not cursor.startswith(bound_to) or not (offset.isascii() and offset.isdigit()):
                 raise CursorMismatch("invalid cursor")
-            start = int(cursor[len(bound_to) :])
+            start = int(offset)
         end = start + min(limit, self.page_size)
         return UsagePage(
             items=tuple(rows[start:end]), next_cursor=f"{bound_to}{end}" if end < len(rows) else ""

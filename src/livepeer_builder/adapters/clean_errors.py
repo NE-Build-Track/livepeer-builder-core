@@ -20,12 +20,20 @@ def raised[T](outcome: T | Exception) -> T:
     return outcome
 
 
+# The kinds whose words may quote what the request carried: h11 refuses a header value that holds a control
+# character with "Illegal header value b'...'", the whole value in it, and httpx passes those words on as its
+# own ``LocalProtocolError`` (review of #106). A credential read with a stray line break would be logged.
+_QUOTES_THE_REQUEST = ("LocalProtocolError",)
+_LEFT_OUT = "the request could not be sent as written; its words are left out, as they may quote a credential"
+
+
 def bare(error: BaseException) -> Exception:
     """A new error of ``error``'s kind with its words and nothing else of it: no request, no answer, no
     traceback and no chain. A kind that cannot be built from its words alone is a ``RuntimeError`` that
-    names it."""
+    names it. A kind whose words may quote the request keeps its kind and loses its words."""
+    words = _LEFT_OUT if type(error).__name__ in _QUOTES_THE_REQUEST else str(error)
     try:
-        fresh = type(error)(str(error))
+        fresh = type(error)(words)
     except Exception:  # a kind whose constructor takes more than its words
         fresh = None
-    return fresh if isinstance(fresh, Exception) else RuntimeError(f"{type(error).__name__}: {error}")
+    return fresh if isinstance(fresh, Exception) else RuntimeError(f"{type(error).__name__}: {words}")

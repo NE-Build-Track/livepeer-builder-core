@@ -296,3 +296,21 @@ def test_a_short_page_has_no_next_link() -> None:
     response = Response()
     link_next(_link_request(b"/v1/jobs", b"limit=5"), response, count=3, limit=5, cursor="CUR")
     assert "Link" not in response.headers
+
+
+@pytest.mark.parametrize("raw_path", ["absent", None])
+def test_a_server_that_sends_no_raw_path_gets_the_path_percent_encoded(raw_path: str | None) -> None:
+    """ASGI makes ``raw_path`` optional (review of #106): without it the link is built from ``path``,
+    percent-encoded, and not a 500."""
+    request = _link_request(
+        b"/v1/clearinghouse/tenants/a%3Fb/actors", b"limit=1", path="/v1/clearinghouse/tenants/a?b/actors"
+    )
+    if raw_path == "absent":
+        del request.scope["raw_path"]
+    else:
+        request.scope["raw_path"] = None
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    assert (
+        response.headers["Link"] == '</v1/clearinghouse/tenants/a%3Fb/actors?limit=1&cursor=CUR>; rel="next"'
+    )

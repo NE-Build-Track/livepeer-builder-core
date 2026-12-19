@@ -6,6 +6,7 @@ with fewer items is the last, and has none. Only the engine reads a cursor (``co
 """
 
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import Query, Request, Response
 
@@ -24,11 +25,12 @@ def link_next(request: Request, response: Response, *, count: int, limit: int, c
     # path parameter with ``?``, ``>`` or a code point above U+00FF does not break the RFC 8288 URI or
     # raise while the latin-1 header is set (``request.url.path`` is decoded and would do both).
     query = request.url.include_query_params(cursor=cursor).query
-    response.headers["Link"] = f'<{_link_path(request)}?{query}>; rel="next"'
+    response.headers["Link"] = f'<{public_path(request)}?{query}>; rel="next"'
 
 
-def _link_path(request: Request) -> str:
-    """The path a ``Link`` target names, including a prefix that the server stripped, once.
+def public_path(request: Request) -> str:
+    """The path the client addressed this request at, including a prefix a server stripped, once: what a
+    ``Link`` target names, and where an async submit says its job is read (``http/job_handles.py``).
 
     Starlette's ``get_route_path`` compares ``path`` with ``root_path``. When ``path`` already begins
     with ``root_path`` (a mount the client addressed directly), ``raw_path`` is the public path and the
@@ -36,7 +38,8 @@ def _link_path(request: Request) -> str:
     ``app_root_path`` and adds its own path onto ``root_path``, so prepending ``root_path`` would write
     the mount twice (``/api/engine`` + ``/engine/v1/...``). With no mount, the stripped prefix is
     ``root_path`` itself (uvicorn ``--root-path``)."""
-    raw_path = str(request.scope["raw_path"].decode("ascii"))
+    raw = request.scope.get("raw_path")  # optional in ASGI (review of #106): the decoded path, encoded again
+    raw_path = raw.decode("ascii") if isinstance(raw, bytes) else quote(str(request.scope["path"]))
     path = str(request.scope.get("path", raw_path))
     root = request.scope.get("root_path") or ""
     root_path = root if isinstance(root, str) else ""

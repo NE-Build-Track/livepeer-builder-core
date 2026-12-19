@@ -39,11 +39,13 @@ async def backup(database_url: str, destination: Path) -> Path:
 async def restore(database_url: str, backup_file: Path) -> None:
     """Replace the database with a verified backup. Stop the engine first.
 
-    The restored event log is behind its readers, so it gets a new epoch and they resync (ISS-46)."""
+    The restored event log is behind its readers, so it gets a new epoch and they resync (ISS-46). The epoch
+    is set on a staging copy, which is then installed in one backup step: a restore that stops between the
+    two leaves the live database as it was, and never the backup under the old epoch, whose readers would
+    skip new events (review of #106)."""
     target = sqlite_path(database_url)
     await asyncio.to_thread(verify, backup_file)
-    await asyncio.to_thread(_copy, backup_file, target)
-    await asyncio.to_thread(_new_epoch, target)
+    await asyncio.to_thread(_install, backup_file, target)
 
 
 def verify(path: Path) -> str:
@@ -68,6 +70,20 @@ def _verify(path: Path) -> str:
     if row is None:
         raise InvalidRequest(f"{path} has no schema revision")
     return str(row[0])
+
+
+def _install(backup_file: Path, target: Path) -> None:
+    staging = target.with_name(f".{target.name}.restore-{uuid4().hex}")
+    try:
+        _copy(backup_file, staging)
+        _new_epoch(staging)
+        _copy(staging, target)  # one backup step: SQLite writes it to the target as one transaction
+    finally:
+        for leftover in (
+            staging,
+            *(staging.with_name(staging.name + end) for end in ("-journal", "-wal", "-shm")),
+        ):
+            leftover.unlink(missing_ok=True)
 
 
 def _copy(source: Path, destination: Path) -> None:

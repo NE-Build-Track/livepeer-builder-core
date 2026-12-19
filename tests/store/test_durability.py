@@ -1,6 +1,8 @@
 """ISS-06 evidence: migrations over retained records, schema drift, restart, backup/restore, retention."""
 
+import asyncio
 from datetime import timedelta
+from importlib import import_module
 from pathlib import Path
 
 import pytest
@@ -359,3 +361,37 @@ async def test_the_operation_ledger_outlives_retention_and_downgrades(
         tables = await conn.run_sync(lambda sync: inspect(sync).get_table_names())
     assert "lpb_operations" not in tables
     await store.close()
+
+
+async def test_a_restore_that_stops_before_the_new_epoch_leaves_the_live_database_as_it_was(
+    tmp_path: Path, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #106: the backup was installed, then given its new epoch. A stop between the two left the
+    backup live under the old epoch, and the event feed's readers would skip new events instead of
+    resyncing. The epoch is now set on a staging copy, which is installed in one step."""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'live.db'}"
+    store = await SqlStore.connect(url)
+    await store.create_job(make_job(clock), None)
+    await store.close()
+    copy = await backup(url, tmp_path / "backups" / "b1.db")
+    store = await SqlStore.connect(url)
+    later = make_job(clock)
+    await store.create_job(later, None)  # written after the backup
+    await store.close()
+
+    def stopped(path: Path) -> None:
+        raise KeyboardInterrupt("stopped before the epoch changed")
+
+    monkeypatch.setattr(import_module("livepeer_builder.store.backup"), "_new_epoch", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        await restore(url, copy)
+    monkeypatch.undo()
+
+    store = await SqlStore.connect(url)
+    jobs = await store.list_jobs("default", "alice")
+    await store.close()
+    assert later.id in {job.id for job in jobs}  # still the live database, not the backup
+    left = await asyncio.to_thread(
+        lambda: [p.name for p in tmp_path.iterdir() if p.name.startswith(".live.db")]
+    )
+    assert left == []  # no staging copy is left beside the database

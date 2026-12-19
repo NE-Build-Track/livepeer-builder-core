@@ -2,8 +2,8 @@
 #
 # Batteries (embedded Kafka) + livepeer/node remote signer + the discovery service + the engine.
 # Orchestrators are assumed to exist on the network: discovery is livepeer/node's livepeer-discovery over
-# the orchestrators registered on Arbitrum (livepeer-onchain-discovery) and two discovery services, and the
-# signer only signs payments.
+# the orchestrators registered on Arbitrum (livepeer-onchain-discovery), two discovery services and one
+# orchestrator's own, and the signer only signs payments.
 # Upstream sources are pinned to the commits in docs/references/upstream-baseline.md.
 name: livepeer-builder-dev
 
@@ -40,8 +40,9 @@ services:
       clearinghouse:
         condition: service_healthy
 
-  # livepeer/node's own discovery, in front of three sources (config/discovery.toml): the chain's
-  # registrations (onchain-discovery, below), and two discovery services. Same image as the signer.
+  # livepeer/node's own discovery, in front of four sources (config/discovery.toml): the chain's
+  # registrations (onchain-discovery, below), two discovery services and open-pool's own. Same image as the
+  # signer.
   discovery:
     image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/node:7fafb26
     build:

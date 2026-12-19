@@ -542,7 +542,7 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `provider_error` | 502 | Any other provider answer the engine cannot use |
 | `secret_reference_not_kept` | 500 | The secret store's reference cannot be stored; `detail` says what to do ([payments.md](payments.md#the-key-an-enterprises-engine-is-handed)) |
 | `runner_list_unread` | 503 + `Retry-After` | A clearinghouse that has read no runner list yet. `category` `capacity`, `recovery` `retry` |
-| `not_implemented` | 501 | A reserved feature; `milestone` and `ticket` name when |
+| `not_implemented` | 501 | A reserved feature, or one this engine's parts cannot run (the events feed or sessions over a supplied store or transport that cannot hold them, or in the `clearinghouse` role); `milestone` and `ticket` name the ticket that built it |
 | `internal` | 500 | An engine error that never leaves the services reached a route |
 
 A route FastAPI itself answers (a path no route has, a method a route does not take) keeps FastAPI's
@@ -744,7 +744,8 @@ should handle a failed load ("the provider no longer serves this file") instead 
 
 `GET /v1/jobs` (`jobs.list_jobs` in-process) lists jobs **newest first**, by `created_at` and then by
 id: an actor's own; for an admin or an auditor, every actor's in its tenant
-([access.md](access.md#answers)). `limit` is 1 to 500 (default 50).
+([access.md](access.md#answers)). Over REST `limit` is 1 to 500 (default 50); in process `jobs.list_jobs`
+does not check it.
 
 **Paging** (ISS-29, D72 point 3). A page that holds `limit` jobs has a `Link: <...>; rel="next"` header:
 the same list, with every other parameter as sent, and a `cursor` that continues after the page's last

@@ -101,7 +101,7 @@ That is the only identity the engine understands.
 | --- | --- |
 | Logged-in customer id | `actor_id` |
 | Tenant / org | `tenant_id`: your tenant's id, which is the id of its grant ([step 3](#3-allot-before-paid-work)) |
-| What this user may do | `permissions` (`discover`, `jobs.run`, `jobs.read`, `costs.read`) |
+| What this user may do | `permissions` (`discover`, `jobs.run`, `jobs.read`, `costs.read`, and `events.read` for the events feed) |
 | Operator / admin desk | `credential_kind="clearinghouse_admin"` |
 
 You do **not** call `engine.authenticator`. Imported mode needs no authenticator

@@ -41,12 +41,12 @@ def public_path(request: Request) -> str:
     the mount twice (``/api/engine`` + ``/engine/v1/...``). With no mount, the stripped prefix is
     ``root_path`` itself (uvicorn ``--root-path``)."""
     raw = request.scope.get("raw_path")  # optional in ASGI (review of #106): the decoded path, encoded again
-    raw_path = raw.decode("ascii") if isinstance(raw, bytes) else quote(str(request.scope["path"]))
+    raw_path = _escaped(raw) if isinstance(raw, bytes) else quote(str(request.scope["path"]), safe=_PATH_SAFE)
     path = str(request.scope.get("path", raw_path))
     root = request.scope.get("root_path") or ""
     root_path = root if isinstance(root, str) else ""
     if root_path and (path == root_path or path.startswith(f"{root_path}/")):
-        return raw_path
+        return _one_leading_slash(raw_path)
     if "app_root_path" in request.scope:
         prefix = request.scope["app_root_path"] or ""
         prefix = prefix if isinstance(prefix, str) else ""
@@ -56,4 +56,17 @@ def public_path(request: Request) -> str:
     # again, or the header cannot be written as Latin-1, a 500 after an async job was queued (review of #332).
     # A trailing slash is dropped: ``root_path="/"`` joined to ``/v1/jobs`` made ``//v1/jobs``, which a client
     # reads as the host ``v1`` (review of #332).
-    return f"{quote(prefix.rstrip('/'), safe=_PATH_SAFE)}{raw_path}"
+    return _one_leading_slash(f"{quote(prefix.rstrip('/'), safe=_PATH_SAFE)}{raw_path}")
+
+
+def _escaped(raw: bytes) -> str:
+    """``raw_path`` as text a header can hold: its escapes as they are, and every byte that is not a visible
+    ASCII character escaped. uvicorn puts its ``--root-path`` into it as raw UTF-8, and decoding that as
+    ASCII raised (review of #332)."""
+    return "".join(chr(byte) if 0x20 < byte < 0x7F else f"%{byte:02X}" for byte in raw)
+
+
+def _one_leading_slash(path: str) -> str:
+    """``//v1/jobs`` is a network-path reference to the host ``v1``: a server's root of ``/`` written into the
+    path, or joined to it, must not make one (review of #332)."""
+    return "/" + path.lstrip("/") if path.startswith("//") else path

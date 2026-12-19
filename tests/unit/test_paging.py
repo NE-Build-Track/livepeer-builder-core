@@ -335,3 +335,28 @@ def test_a_root_path_that_ends_in_a_slash_names_no_other_host(root_path: str) ->
     expected = root_path.rstrip("/") + "/v1/jobs?limit=1&cursor=CUR"
     assert response.headers["Link"] == f'<{expected}>; rel="next"'
     assert not response.headers["Link"].startswith("<//")
+
+
+@pytest.mark.parametrize(
+    ("root_path", "expected"),
+    [("/", "/v1/jobs"), ("/東京", "/%E6%9D%B1%E4%BA%AC/v1/jobs"), ("/a%20b", "/a%20b/v1/jobs")],
+)
+def test_a_root_the_server_already_put_in_the_path_is_kept_once_and_encoded(
+    root_path: str, expected: str
+) -> None:
+    """Review of #332: uvicorn's ``--root-path`` is in ``path`` and ``raw_path`` too, as raw UTF-8 bytes. ``/``
+    made ``//v1/jobs``, another host, and ``/東京`` raised while ``raw_path`` was decoded as ASCII."""
+    raw = root_path.encode() + b"/v1/jobs"
+    request = _link_request(raw, b"limit=1", root_path=root_path, path=root_path.rstrip("/") + "/v1/jobs")
+    request.scope["path"] = root_path + "/v1/jobs" if root_path != "/" else "//v1/jobs"
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    assert response.headers["Link"] == f'<{expected}?limit=1&cursor=CUR>; rel="next"'
+
+
+def test_a_raw_path_byte_a_header_cannot_hold_is_escaped() -> None:
+    """A space or a control byte in ``raw_path`` is escaped, as a byte above 0x7F is, and an escape stays."""
+    request = _link_request(b"/v1/a b\x7f/%41/\xc3\xa9", b"limit=1", path="/v1/a b\x7f/A/\u00e9")
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    assert response.headers["Link"] == '</v1/a%20b%7F/%41/%C3%A9?limit=1&cursor=CUR>; rel="next"'

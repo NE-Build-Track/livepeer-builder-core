@@ -314,3 +314,30 @@ async def test_an_async_submit_under_a_root_path_of_slash_stays_on_its_origin(se
                 status,
                 f"/v1/jobs/{answer.json()['id']}",
             )
+
+
+@pytest.mark.parametrize(("root", "prefix"), [("/", ""), ("/東京", "/%E6%9D%B1%E4%BA%AC")])
+async def test_an_async_submit_under_a_root_uvicorn_put_in_the_path_names_its_job_on_its_origin(
+    service: Service, root: str, prefix: str
+) -> None:
+    """Review of #332: uvicorn adds its ``--root-path`` to ``path`` and ``raw_path`` (raw UTF-8). The job was
+    queued, then ``Location`` named host ``v1`` for ``/`` and the answer was a 500 for ``/東京``."""
+    app = create_app(service.engine, manage_lifecycle=False)
+
+    async def uvicorn_like(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            scope = {**scope, "root_path": root, "path": root.rstrip("/") + "/" + scope["path"].lstrip("/")}
+            scope["path"] = ("/" + scope["path"]) if root == "/" else scope["path"]
+            scope["raw_path"] = root.encode() + scope["raw_path"] if root != "/" else b"/" + scope["raw_path"]
+        await app(scope, receive, send)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=uvicorn_like), base_url="http://host"
+    ) as client:
+        named = SUBMIT | {"operation_ref": f"uvicorn-root-{len(root)}"}
+        for status in (202, 200):  # accepted, then the replay
+            answer = await client.post("/v1/jobs", json=named, headers=service.alice)
+            assert (answer.status_code, answer.headers["location"]) == (
+                status,
+                f"{prefix}/v1/jobs/{answer.json()['id']}",
+            )

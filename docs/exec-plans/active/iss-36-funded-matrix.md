@@ -11,9 +11,10 @@
   answers and D80 in [m4-decisions.md](../../design-docs/m4-decisions.md) stand: seven rows, a $3 cap for
   dry and final runs together, evidence in this repository, the agent runs and Mike watches.
 - **Current state:** the evidence collector, its tests and the [runbook](#runbook) below are built, and Mike
-  approved the [seven rows](#the-rows) on 16 December 2026. [The dry run of 19 December
-  2026](#the-dry-run-of-19-december-2026) passed rows A, B, C, E, F and G on `v0.4.0`. Row D waits. The final
-  run has not started.
+  approved the [seven rows](#the-rows) on 16 December 2026, with row D on `media/ffmpeg-live` since 19
+  December. On 19 December 2026 [the dry run](#the-dry-run-of-19-december-2026) and then the final run passed
+  all seven rows on `v0.4.0`: [the evidence](../../references/evidence/2026-12-19-m4-matrix.md). Left: Mike's
+  review, then John's.
 - **Depends on:** ISS-33, ISS-34 and ISS-35, all closed; the final run is on merged code.
 
 ## Goal
@@ -445,8 +446,9 @@ job, and each row's own observation was seen, apart from row G's (below). They c
 `lpb costs verify` was clean afterwards on the dev stack's engine and on the enterprise's. A dry run's
 records are not evidence, and they are not kept.
 
-- **Row D did not run.** `live/voice-agent` is not offered. `media/ffmpeg-live` is offered, at the same price
-  on the same orchestrator, but using it changes an approved row.
+- **Row D ran last, on `media/ffmpeg-live`.** `live/voice-agent` is not offered. Mike approved the change the
+  same day, and row D's dry run then passed: the app answered `/app/status` through the proxy, the session
+  ended `max_duration` after 60 seconds, and it paid as it ran (20 usage rows, $0.000000024).
 - **The dev stack's tenant grant had $0.03 left.** Row C's allotment was refused, and its first job failed
   402 before anything was paid. The grant was topped up by $0.20, and a precondition now reads it.
 - **The dev stack did not list `open-pool`**, and so not the chat app of rows A and E. Since #325 it polls
@@ -477,9 +479,11 @@ records are not evidence, and they are not kept.
   commands have not been run against a stack.
 - [x] **16 December 2026.** Mike approved the seven rows as proposed. `ROWS` in the collector and the table
   above say the same, and change together if they ever do.
-- [ ] The dry run of every row, and what it fixes. **19 December 2026:** rows A, B, C, E, F and G passed
-  ([above](#the-dry-run-of-19-december-2026)), and the runbook is corrected. Row D waits.
-- [ ] The final run on merged code, the seven records and the evidence page.
+- [x] **19 December 2026.** The dry run of every row, and what it fixes
+  ([above](#the-dry-run-of-19-december-2026)). Row D ran last, on `media/ffmpeg-live`.
+- [x] **19 December 2026.** The final run on `v0.4.0`, the seven records and
+  [the evidence page](../../references/evidence/2026-12-19-m4-matrix.md): $0.060382, and $0.121312 for ISS-36
+  in all.
 - [ ] Mike's review, then John's. The plan moves to `completed/`.
 
 ## Decision log
@@ -501,3 +505,7 @@ records are not evidence, and they are not kept.
 - **16 December 2026, the rows are approved.** All seven, as proposed on 15 December, with row D speaking no
   turn and row F under an engine key. They amend D80's rows; its cap, its evidence and who runs and watches
   stand. Source: Mike.
+- **19 December 2026, row D runs on `media/ffmpeg-live`.** `live/voice-agent` is offered by no orchestrator.
+  `media/ffmpeg-live` is a persistent app at the same price on `ai1`, and its session is opened, used through
+  the proxy, paid for and closed as row D's was to be. The collector's `ROWS` names no app, so it is unchanged.
+  Source: Mike.

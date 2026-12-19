@@ -10,10 +10,11 @@
 - **Guide:** [iss-36-funded-matrix.md](../../design-docs/m4-guides/iss-36-funded-matrix.md). Its locked
   answers and D80 in [m4-decisions.md](../../design-docs/m4-decisions.md) stand: seven rows, a $3 cap for
   dry and final runs together, evidence in this repository, the agent runs and Mike watches.
-- **Current state:** the unpaid part is built: the evidence collector, its tests and the
-  [runbook](#runbook) below. **No paid job has run.** Mike approved the [seven rows](#the-rows) on 16
-  December 2026.
-- **Depends on:** ISS-33, ISS-34 and ISS-35, which are in progress; the final run is on merged code.
+- **Current state:** the evidence collector, its tests and the [runbook](#runbook) below are built, and Mike
+  approved the [seven rows](#the-rows) on 16 December 2026. [The dry run of 19 December
+  2026](#the-dry-run-of-19-december-2026) passed rows A, B, C, E, F and G on `v0.4.0`. Row D waits. The final
+  run has not started.
+- **Depends on:** ISS-33, ISS-34 and ISS-35, all closed; the final run is on merged code.
 
 ## Goal
 
@@ -150,6 +151,8 @@ Stop, write down what was seen, and repeat no paid row until the cause is known,
 - [ ] `lpb payments check` exits 0 on each engine, and so does `lpb costs verify` (ISS-35) on each engine
   that runs jobs.
 - [ ] The prices in the cost table are read again.
+- [ ] Each configuration's tenant grant covers its rows' allotments: `unallocated` in `GET
+  /v1/clearinghouse/tenants/$TENANT/grant`. On 19 December the dev stack's had $0.03 left.
 
 In one `bash` shell, from a clone at the candidate:
 
@@ -300,13 +303,16 @@ and it has two usage rows. Do not save the answer of the app's `POST /session`: 
 ### 6. Row E: chat through MCP, signed in
 
 **Expected: $0.00014.** Connect Claude Code with OAuth as the overlay's README shows (`lpb-oauth`), and sign
-in as alice. `ALICE` is her subject, pinned in the realm. She must hold no engine key.
+in as alice. `ALICE` is her subject, pinned in the realm. She must hold no engine key. Add `lpb-oauth` in the
+folder `claude -p` runs from: a server added with the default scope belongs to that folder. The model may call
+`run_job` and `get_job_cost` and nothing else.
 
 ```sh
 ALICE=3c446b40-7123-45f1-bbdd-482f8025d1d5
 fund $ALICE 0.01; catalog $ENGINE $CHAT_APP E                             # the final run tops up, as row B
 claude --version
-claude -p "Call run_job of lpb-oauth exactly once, with app $CHAT_APP, path /v1/chat/completions, max_attempts 1, operation_ref iss36-e-$PASS and payload {\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"In one short sentence, what is the capital of France?\"}]}. Then call get_job_cost for that job. Call no other paying tool. Give me the job id."
+claude -p "Call run_job of lpb-oauth exactly once, with app $CHAT_APP, path /v1/chat/completions, max_attempts 1, operation_ref iss36-e-$PASS and payload {\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"In one short sentence, what is the capital of France?\"}]}. Then call get_job_cost for that job. Call no other paying tool. Give me the job id." \
+  --tools "" --permission-mode default --allowedTools mcp__lpb-oauth__run_job mcp__lpb-oauth__get_job_cost < /dev/null
 JOB_E=...                                                                 # the id it gave
 PINS="$PINS --pin mcp_client=claude-code-$(claude --version | cut -d' ' -f1)" collect E allot-$ALICE --job $JOB_E
 ```
@@ -320,7 +326,7 @@ Then stop configuration 1: `dc stop engine signer`. No other signer may run whil
 
 Follow steps 0 to 3 of [the proof runbook](../../../deploy/README.md#proof-runbook) from new volumes, with
 `GRANT=0.15`, `ALLOT=0.05` and both tenants, and without its second enterprise: ChatLPT is tenant two. Its
-`config/discovery.toml` must list `ai1` and `open-pool`. Two additions, both free:
+`config/discovery.toml` must list `ai3` and `open-pool`. Two additions, both free:
 
 - The enterprise's engine serves MCP: a second Compose file with `LPB_MCP: "true"` under
   `services.engine.environment`, given to `ent up`.
@@ -342,17 +348,25 @@ allotment. Set `PINS` again from this stack's images, whose services are `batter
 
 **Expected: $0.0201, likely $0.0402.** The actor is `iss36-f-$PASS`: `issue` and `allot.py` of the proof
 runbook, then `catalog $WORK $IMAGE_APP F`. Queue the job as in row C, at `$WORK`, with no hold. Then read it
-from Claude Code, connected with the same key:
+from Claude Code, connected with the same key. The key goes in a file given with `--mcp-config` and deleted
+afterwards: `claude mcp add` would keep it in Claude Code's settings. The model may call the three read tools
+and nothing else:
 
 ```sh
-claude mcp add --transport http lpb-work http://127.0.0.1:8280/mcp --header "Authorization: Bearer $KEY_F"
-claude -p "With lpb-work, call get_job for $JOB_F until it has ended, then get_job_result and get_job_cost. Call run_job never."
-LPB_EVIDENCE_URL=$WORK LPB_EVIDENCE_TOKEN=$WORK_AUDITOR LPB_EVIDENCE_CLEARINGHOUSE_URL=$PUBLIC \
+jq -n --arg k "$KEY_F" '{mcpServers: {"lpb-work": {type: "http", url: "http://127.0.0.1:8280/mcp",
+  headers: {Authorization: ("Bearer " + $k)}}}}' > $EV/mcp-f.json
+claude -p "With lpb-work, call get_job for $JOB_F until it has ended, then get_job_result and get_job_cost. Call run_job never." \
+  --mcp-config $EV/mcp-f.json --strict-mcp-config --tools "" --permission-mode default \
+  --allowedTools mcp__lpb-work__get_job mcp__lpb-work__get_job_result mcp__lpb-work__get_job_cost < /dev/null
+rm $EV/mcp-f.json                                                         # it holds the key
+PINS="$PINS --pin mcp_client=claude-code-$(claude --version | cut -d' ' -f1)" \
+  LPB_EVIDENCE_URL=$WORK LPB_EVIDENCE_TOKEN=$WORK_AUDITOR LPB_EVIDENCE_CLEARINGHOUSE_URL=$PUBLIC \
   LPB_EVIDENCE_CLEARINGHOUSE_TOKEN=$READ_ONE collect F <the allotment's reference> --job $JOB_F
-claude mcp remove lpb-work                                                # it keeps the key in its settings
 ```
 
-See: the picture comes back through `get_job_result`, and the charge is in tenant one's usage.
+See: the picture comes back through `get_job_result`, and the charge is in tenant one's usage. The answer is
+about 620 KB, over Claude Code's limit for a tool's output, so Claude Code keeps it in a file of its session
+(`tool-results/`) and tells the model where: that file holds the picture.
 
 ### 9. Row G: ChatLPT, embedded
 
@@ -380,7 +394,7 @@ See: the reply arrives in pieces in the browser, and ChatLPT's admin page shows 
   Where a pass went on with an earlier one's allocation (row B), its `earlier_rows_on_the_allocation` is what
   that one cost: a check, and not an amount to add again.
 - Remove the `evidence` credential from `secrets/clearinghouse.toml`, revoke the auditor keys, drop the two
-  override files, run `claude mcp remove` for each server, and stop both stacks.
+  override files, run `claude mcp remove lpb-oauth` in the folder it was added from, and stop both stacks.
 - Write `docs/references/evidence/<date>-m4-matrix.md` the same day, in the style of
   [ISS-32's](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md): the pins, a section per row
   with its outcomes and its observation, the limits, and what was not covered. Link it from
@@ -423,6 +437,35 @@ database cannot be misread in silence: a database of another release is refused.
 The copy is given a read-only clearinghouse key of the collector's own, and none of the application's
 settings or secrets. It works for an engine in its `work` role on SQLite, which is what row G is.
 
+## The dry run of 19 December 2026
+
+On `v0.4.0`: configuration 1 on the dev stack with real payments, configuration 2 from new volumes. Rows A,
+B, C, E, F and G passed. The collector wrote each record with no limitations, each rate was read before its
+job, and each row's own observation was seen, apart from row G's (below). They cost $0.061 together.
+`lpb costs verify` was clean afterwards on the dev stack's engine and on the enterprise's. A dry run's
+records are not evidence, and they are not kept.
+
+- **Row D did not run.** `live/voice-agent` is not offered. `media/ffmpeg-live` is offered, at the same price
+  on the same orchestrator, but using it changes an approved row.
+- **The dev stack's tenant grant had $0.03 left.** Row C's allotment was refused, and its first job failed
+  402 before anything was paid. The grant was topped up by $0.20, and a precondition now reads it.
+- **The dev stack did not list `open-pool`**, and so not the chat app of rows A and E. Since #325 it polls
+  `open-pool`'s own `/discovery`.
+- **`text-to-image` is on `ai3` now, not `ai1`.** Configuration 2's list names `ai3` (step 7). Its new build
+  drew every first request: T13's refusal was not seen, and no row paid twice.
+- **The runner draws the same picture, to the byte, for the same prompt and size.** Rows B, C and F stored
+  one PNG. A record's SHA-256 is of the runner's JSON answer, which differs by its `created` time.
+- **Claude Code does not hand row F's result to the model.** It keeps the answer in a file; row F's "See"
+  says so. The key now goes in a deleted `--mcp-config` file, not Claude Code's settings. In rows E and F
+  the model can call only the row's tools, whatever it decides.
+- **Row E's rate was read at row A's step,** five minutes before its job, for the same app on the same
+  engine. Its own read was skipped by mistake, and the collector found the rate known before the job (337
+  seconds). The final run reads it in the row.
+- **A row run again takes a new actor.** Row A ran as `iss36-a-dry2`, because `iss36-a-dry` was used on 16
+  December.
+- **Not checked:** row G's reply was read as a stream with `curl`, not in a browser, and ChatLPT's admin page
+  was not opened to see its network cost.
+
 ## Progress
 
 - [x] **13 November 2026.** Q1 to Q4 are locked (D80).
@@ -434,7 +477,8 @@ settings or secrets. It works for an engine in its `work` role on SQLite, which 
   commands have not been run against a stack.
 - [x] **16 December 2026.** Mike approved the seven rows as proposed. `ROWS` in the collector and the table
   above say the same, and change together if they ever do.
-- [ ] The dry run of every row, and what it fixes.
+- [ ] The dry run of every row, and what it fixes. **19 December 2026:** rows A, B, C, E, F and G passed
+  ([above](#the-dry-run-of-19-december-2026)), and the runbook is corrected. Row D waits.
 - [ ] The final run on merged code, the seven records and the evidence page.
 - [ ] Mike's review, then John's. The plan moves to `completed/`.
 

@@ -432,13 +432,17 @@ async def test_a_restore_stages_its_copy_where_only_the_owner_can_read_it(
 
     monkeypatch.setattr(backup_module, "_new_epoch", watched_epoch)
     monkeypatch.setattr(backup_module.sqlite3, "connect", tracked)
-    old = os.umask(0o022)
+    posix = os.name == "posix"  # Windows reports no POSIX mode bits for a folder, only its ACL
+    old = os.umask(0o022) if posix else None
     try:
         await restore(url, copy)
     finally:
-        os.umask(old)
+        if old is not None:
+            os.umask(old)
     monkeypatch.undo()
-    assert seen == [0o700]
+    assert len(seen) == 1
+    if posix:
+        assert seen == [0o700]
     assert opened and all(connection.was_closed for connection in opened)
     after = await asyncio.to_thread(lambda: sorted(p.name for p in data.iterdir()))
     assert after == before  # nothing of the staging copy is left beside the database

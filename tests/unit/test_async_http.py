@@ -299,3 +299,18 @@ async def test_an_async_submit_behind_a_proxy_that_stripped_a_unicode_prefix_nam
             answer = await client.post("/v1/jobs", json=named, headers=service.alice)
             assert answer.status_code == status
             assert answer.headers["location"] == f"/%E6%9D%B1%E4%BA%AC/v1/jobs/{answer.json()['id']}"
+
+
+async def test_an_async_submit_under_a_root_path_of_slash_stays_on_its_origin(service: Service) -> None:
+    """Review of #332: ``Location: //v1/jobs/{id}`` is a network-path reference to another host."""
+    app = create_app(service.engine, manage_lifecycle=False)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, root_path="/"), base_url="http://host"
+    ) as client:
+        named = SUBMIT | {"operation_ref": "root-slash-1"}
+        for status in (202, 200):  # accepted, then the replay
+            answer = await client.post("/v1/jobs", json=named, headers=service.alice)
+            assert (answer.status_code, answer.headers["location"]) == (
+                status,
+                f"/v1/jobs/{answer.json()['id']}",
+            )

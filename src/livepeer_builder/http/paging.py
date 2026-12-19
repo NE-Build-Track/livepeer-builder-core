@@ -54,4 +54,6 @@ def public_path(request: Request) -> str:
         prefix = root_path
     # ``root_path`` and ``app_root_path`` are decoded, as ``path`` is: a prefix such as ``/東京`` is encoded
     # again, or the header cannot be written as Latin-1, a 500 after an async job was queued (review of #332).
-    return f"{quote(prefix, safe=_PATH_SAFE)}{raw_path}"
+    # A trailing slash is dropped: ``root_path="/"`` joined to ``/v1/jobs`` made ``//v1/jobs``, which a client
+    # reads as the host ``v1`` (review of #332).
+    return f"{quote(prefix.rstrip('/'), safe=_PATH_SAFE)}{raw_path}"

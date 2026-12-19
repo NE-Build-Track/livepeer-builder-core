@@ -323,3 +323,15 @@ def test_a_prefix_a_proxy_stripped_is_percent_encoded() -> None:
     response = Response()
     link_next(request, response, count=1, limit=1, cursor="CUR")
     assert response.headers["Link"] == '</%E6%9D%B1%E4%BA%AC/v1/jobs?limit=1&cursor=CUR>; rel="next"'
+
+
+@pytest.mark.parametrize("root_path", ["/", "/api/"])
+def test_a_root_path_that_ends_in_a_slash_names_no_other_host(root_path: str) -> None:
+    """Review of #332: ``root_path="/"`` joined to ``/v1/jobs`` made ``//v1/jobs``, which a client reads as
+    the host ``v1``. A trailing slash of the stripped prefix is dropped before the join."""
+    request = _link_request(b"/v1/jobs", b"limit=1", root_path=root_path, path="/v1/jobs")
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    expected = root_path.rstrip("/") + "/v1/jobs?limit=1&cursor=CUR"
+    assert response.headers["Link"] == f'<{expected}>; rel="next"'
+    assert not response.headers["Link"].startswith("<//")

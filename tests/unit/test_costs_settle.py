@@ -200,3 +200,19 @@ def test_an_allocation_s_write_off_refuses_what_names_one_payment(
     code, done, error = lpb(capsys, "settle", *whole, *one, *WHO)
     assert (code, done) == (2, {}) and "names one payment of a job" in error["error"]
     assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["operator", "charge"]
+
+
+@pytest.mark.parametrize(
+    "bound",
+    [("--from", "2100-01-01"), ("--to", "2000-01-01"), ("--from", "2100-01-01", "--to", "2101-01-01")],
+)
+def test_a_job_s_payment_refuses_a_time_range(
+    batteries: tuple[Path, Recorder], capsys: pytest.CaptureFixture[str], bound: tuple[str, ...]
+) -> None:
+    """Review of #318. A range beside ``--job`` was taken and ignored: a payment of a job that ended outside
+    it was written off all the same. Every selector that is given is used, or the command is refused."""
+    job = lpb(capsys, "open")[1]["payments"][1]["job_id"]
+    for answer in (("--write-off",), ("--payment-session", "found")):
+        code, done, error = lpb(capsys, "settle", "--job", job, *bound, *answer, *WHO)
+        assert (code, done) == (2, {}) and "a time range goes with an allocation" in error["error"]
+    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["operator", "charge"]

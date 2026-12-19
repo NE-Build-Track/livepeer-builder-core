@@ -81,6 +81,13 @@ async def settle_costs(
         raise InvalidRequest(
             "an allocation's open payments are written off, within a time range that is given"
         )
+    if job_id is not None and (ended_from is not None or ended_before is not None):
+        # the other way round: a time range bounds an allocation's write-off, and a job is named outright.
+        # Taken silently, a payment outside the range that was given would be settled
+        raise InvalidRequest(
+            "a time range goes with an allocation: a job's payment is named by the job, so leave the "
+            "range out"
+        )
     if allocation_id is not None and (attempt_number, seq) != (1, 0):
         # they name one payment of a job, and an allocation's write-off takes every open payment in the range:
         # taken silently, the command would write off more than was asked for

@@ -47,8 +47,10 @@ of every other's reach, on every surface.
 - [x] **16 December 2026, the independent review's six findings.** Each code defect failed first in a test, on
   SQLite and PostgreSQL where the store is concerned, and each rule a test names was removed in turn to see
   that test fail. Decisions below.
-- [ ] **Observed runs.** [Four, with exact steps](../../product-specs/m4-traceability.md#observed-runs-still-to-do),
-  about $0.06 to $0.12 in all. Record them in `docs/references/evidence/`.
+- [x] **19 December 2026, the observed runs.** All four passed on the release, `v0.4.0`, for $0.08
+  ([evidence](../../references/evidence/2026-12-19-iss-35-recovery.md)). A first pass on 16 December, before ISS-49,
+  is [kept](../../references/evidence/2026-12-16-iss-35-recovery.md). The runbook's image body and its waits are
+  corrected: a cost that an outage left open is final 5 minutes after its job ended.
 - [ ] **Close-out.** Mike's review; the evidence linked here and from the ticket; this plan moved to
   `completed/`.
 

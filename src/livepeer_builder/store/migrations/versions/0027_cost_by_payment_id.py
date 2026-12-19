@@ -72,6 +72,8 @@ def upgrade() -> None:
 
     # the session of a usage row that is deleted from now on: an operator cannot give it to a payment
     op.add_column("lpb_purged_usage", sa.Column("payment_session_id", _ID, nullable=True))
+    # whether the row's fee is in the purged total; not known of what was deleted before
+    op.add_column("lpb_purged_usage", sa.Column("counted", sa.Boolean(), nullable=True))
     op.create_index("lpb_purged_usage_session", "lpb_purged_usage", ["payment_session_id"])
     op.create_table("lpb_purged_sessions", sa.Column("id", _ID, primary_key=True))
     op.execute(
@@ -193,6 +195,7 @@ def downgrade() -> None:
     op.drop_table("lpb_purged_sessions")
     op.drop_index("lpb_purged_usage_session", table_name="lpb_purged_usage")
     op.drop_column("lpb_purged_usage", "payment_session_id")
+    op.drop_column("lpb_purged_usage", "counted")
     op.create_index("lpb_usage_rows_key", "lpb_usage_rows", ["allocation_id", "manifest_id"])
     op.create_index("lpb_payment_sessions_manifest", "lpb_payment_sessions", ["manifest_id"])
     op.drop_index(_SESSION_INDEX, table_name="lpb_payment_sessions")

@@ -659,7 +659,7 @@ async def test_a_charge_purged_before_the_upgrade_still_stops_its_payment_sessio
     await books.sync()
     assert await books.purge(usage=5) == (0, 2)
     async with books.store.engine.begin() as conn:  # as the release before left them
-        await conn.execute(update(t.purged_usage).values(payment_session_id=None))
+        await conn.execute(update(t.purged_usage).values(payment_session_id=None, counted=None))
     books.ledger.charge("u2", "m", "found", "2", books.clock.now())
     await books.sync()
     async with books.store.engine.connect() as conn:
@@ -693,7 +693,7 @@ async def test_no_id_is_taken_when_what_was_purged_cannot_be_looked_up(books: Bo
     await books.sync()
     assert await books.purge(usage=5) == (0, 1)
     async with books.store.engine.begin() as conn:
-        await conn.execute(update(t.purged_usage).values(payment_session_id=None))
+        await conn.execute(update(t.purged_usage).values(payment_session_id=None, counted=None))
     books.ledger.charge("u2", "m", "found", "2", books.clock.now())
     await books.sync()
     with pytest.raises(InvalidRequest, match="cannot be told"):
@@ -716,7 +716,7 @@ async def test_a_read_of_the_ledger_that_goes_round_settles_nothing(books: Books
     await books.sync()
     assert await books.purge(usage=5) == (0, 3)
     async with books.store.engine.begin() as conn:
-        await conn.execute(update(t.purged_usage).values(payment_session_id=None))
+        await conn.execute(update(t.purged_usage).values(payment_session_id=None, counted=None))
     books.ledger.charge("u2", "m", "found", "2", books.clock.now())
     await books.sync()
     page, first = books.ledger.page, []
@@ -785,3 +785,45 @@ async def test_the_report_before_the_upgrade_names_a_payment_that_waits_for_its_
     async with open_books(database_url, clock):  # upgrades again
         again = await open_costs(database_url)
     assert [(p.job_id, p.open_for) for p in again.payments] == [(waiting, "charge")]
+
+
+@pytest.mark.parametrize("deleted", ["at 0027", "before 0027"])
+async def test_a_deleted_row_that_was_no_charge_does_not_stop_its_payment_session_being_given(
+    books: Books, deleted: str
+) -> None:
+    """Review of #318. Retention deletes a quarantined row as any other, and its fee was never in the purged
+    total: only an applied charge's is. Its payment session was kept all the same, so an id was refused as
+    "counted twice" for a charge that is counted nowhere, and the operator was told to write the payment off.
+    An applied charge that was deleted still stops it."""
+    old = await before_ids(books)
+    long_ago = books.clock.now() - timedelta(days=10)
+    books.ledger.charge("u-set-aside", "m", "found", "9", long_ago, status="quarantined")
+    await books.sync()
+    assert await books.purge(usage=5) == (0, 1)
+    async with books.store.engine.begin() as conn:
+        record = t.purged_usage.c
+        kept = (await conn.execute(select(record.payment_session_id, record.counted))).one()
+        assert tuple(kept) == ("found", False)
+        if deleted == "before 0027":  # as the release before left it: the id, and nothing more
+            await conn.execute(update(t.purged_usage).values(payment_session_id=None, counted=None))
+    books.ledger.charge("u2", "m", "found", "2", books.clock.now())
+    await books.sync()
+    await settled(books, job_id=old, payment_session_id="found")
+    await books.sync()
+    assert await status(books, old) == ("observed", 2, "delivered")
+    after = await books.reconcile()
+    assert after.balanced is True and (after.purged.fee_eth, after.unattributed.fee_eth) == (0, 0)
+    async with books.store.engine.connect() as conn:
+        assert [
+            tuple(row) for row in await conn.execute(select(record.payment_session_id, record.counted))
+        ] == [("found", False)]
+
+    # and one that was a charge still stops the next
+    other = await before_ids(books, "another")
+    books.ledger.charge("u3", "m", "second", "1", long_ago)
+    await books.sync()
+    assert (await books.purge(usage=5))[1] >= 1
+    books.ledger.charge("u4", "m", "second", "1", books.clock.now())
+    await books.sync()
+    with pytest.raises(InvalidRequest, match="counted twice"):
+        await settled(books, job_id=other, payment_session_id="second")

@@ -395,6 +395,9 @@ purged_usage = Table(
     metadata,
     Column("id", String(ID), primary_key=True),
     Column("payment_session_id", String(ID), nullable=True),
+    # Whether its fee is in the purged total: an applied row's is, a quarantined one's is not. ``null`` for a
+    # row deleted before 0027, until the provider's usage says (``lpb costs settle``).
+    Column("counted", Boolean, nullable=True),
 )
 Index("lpb_purged_usage_session", purged_usage.c.payment_session_id)
 # The payment sessions of purged jobs (0027; since 0025 under their manifests): their charges, still cached or

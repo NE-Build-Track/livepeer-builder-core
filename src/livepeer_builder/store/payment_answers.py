@@ -37,6 +37,7 @@ from livepeer_builder.store import schema as t
 from livepeer_builder.store.charges import arrived, waiting
 from livepeer_builder.store.evidence import ENDED, bump_evidence, open_and_ended
 from livepeer_builder.store.migrate import current_revision, head_revision
+from livepeer_builder.store.purged import in_the_total
 from livepeer_builder.utils import utc
 
 Key = tuple[UUID, int, int]  # a payment: its job, the attempt's number, and its place in the attempt
@@ -192,16 +193,20 @@ def _takes_an_id(has: str | None, match: str, allocation_id: str | None) -> None
 async def purged_unnamed(conn: AsyncConnection) -> set[str]:
     """The usage rows that were deleted before 0027, which kept no payment session of them. Until each has
     one, nothing says whether a payment session lost a charge to retention."""
-    unnamed = select(t.purged_usage.c.id).where(t.purged_usage.c.payment_session_id.is_(None))
+    record = t.purged_usage.c
+    unnamed = select(record.id).where(record.payment_session_id.is_(None), record.counted.is_(None))
     return set((await conn.execute(unnamed)).scalars())
 
 
-async def name_purged(conn: AsyncConnection, sessions: Mapping[str, str]) -> None:
-    """Give deleted usage rows the payment session the provider lists them under. One that has its own
-    keeps it."""
-    for row_id in sorted(sessions):  # one lock order
-        mine = and_(t.purged_usage.c.id == row_id, t.purged_usage.c.payment_session_id.is_(None))
-        await conn.execute(update(t.purged_usage).where(mine).values(payment_session_id=sessions[row_id]))
+async def name_purged(conn: AsyncConnection, listed: Mapping[str, tuple[str | None, bool]]) -> None:
+    """Say of deleted usage rows what the provider lists: the payment session, and whether the row is a
+    charge that was applied, which is what went into the purged total. One that is known keeps what it has."""
+    record = t.purged_usage.c
+    for row_id in sorted(listed):  # one lock order
+        session, applied = listed[row_id]
+        mine = and_(record.id == row_id, record.payment_session_id.is_(None), record.counted.is_(None))
+        said = {"payment_session_id": session, "counted": applied}
+        await conn.execute(update(t.purged_usage).where(mine).values(said))
 
 
 async def give_id(
@@ -229,13 +234,16 @@ async def _check_charge(conn: AsyncConnection, session: str, allocation_id: str)
     purged = select(t.purged_sessions.c.id).where(t.purged_sessions.c.id == session)
     if (await conn.execute(purged)).first() is not None:
         raise InvalidRequest(f"payment session {session} was paid by a job that retention has deleted")
-    gone = select(t.purged_usage.c.id).where(t.purged_usage.c.payment_session_id == session).limit(1)
+    # only a charge that went into the total: a quarantined row that was deleted was never counted
+    gone = select(t.purged_usage.c.id).where(t.purged_usage.c.payment_session_id == session, in_the_total())
+    gone = gone.limit(1)
     if (await conn.execute(gone)).first() is not None:
         raise InvalidRequest(
             f"a charge of payment session {session} was deleted by retention and is in the purged total "
             "already: it would be counted twice. Write the payment off"
         )
-    counted = exists().where(t.purged_usage.c.id == usage.id)  # one deleted before 0027 and cached again
+    # one deleted before 0027 and cached again
+    counted = exists().where(t.purged_usage.c.id == usage.id, in_the_total())
     charges = select(usage.allocation_id, counted.label("counted")).where(
         usage.payment_session_id == session, usage.status == "applied"
     )

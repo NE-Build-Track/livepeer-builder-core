@@ -267,7 +267,8 @@ like a source checkout. Version table: `lpb_alembic_version`.
   `lpb_purged_sessions` replaces `lpb_purged_keys`, and the two indexes that looked a manifest up go.
   `lpb_payment_answers` is new, and empty: what an operator said of a payment. `lpb_purged_usage` gains
   `payment_session_id`, written for each usage row that is deleted from then on, and `null` for those deleted
-  before. `lpb costs settle` fills those in from the provider's usage before it takes an id. **Stop
+  before. `lpb costs settle` fills those in from the provider's usage before it takes an id. It gains `counted` too:
+  whether the row's fee is in the purged total, which only an applied charge's is. **Stop
   every process of the earlier release first,** as for 0017: one that still runs ends paid jobs with no
   counts. A downgrade brings 0026's tables and columns back, and a payment the newer release recorded keeps
   its id as a match. Each cost that is `pending`, and each whose payment has no match, is marked for the

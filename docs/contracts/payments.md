@@ -1613,7 +1613,9 @@ charge of it already, because it would be counted twice. That holds while the de
 0027 on the engine keeps the payment session of each usage row it deletes. A row deleted before 0027 has none
 kept, so before an id is taken the command reads the provider's usage whole, once, and keeps the payment
 session the provider lists each such row under. Nothing of that read is stored as usage. A row the provider no
-longer lists can never be cached again, and cannot be counted twice. Write such a payment off.
+longer lists can never be cached again, and cannot be counted twice. Only a charge that was applied counts
+here: a quarantined row that retention deleted was never in the purged total, and does not stop its payment
+session being given. Write such a payment off.
 
 A payment whose attempt records no allocation takes no id either: nothing says which allocation paid, so the
 charge cannot be shown to be its own, and it would be in no allocation's books. A payment that was `ambiguous`

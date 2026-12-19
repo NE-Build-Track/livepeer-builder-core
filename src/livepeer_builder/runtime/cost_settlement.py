@@ -137,8 +137,12 @@ async def _name_what_was_purged(store: "SqlStore", source: UsageSource | None) -
             # as cost sync has it. The read did not reach the end, so it has not shown that no deleted row
             # is this payment session's: nothing is settled from it
             raise ProviderError(200, "the usage cursor did not advance")
-        listed = [row for row in page.items if row.id in unnamed and row.payment_session_id]
-        found = {row.id: cast(str, row.payment_session_id) for row in listed}
+        # a row with no payment session, or one that was not applied, is said too: it is no charge of any
+        found = {
+            row.id: (row.payment_session_id, row.status == "applied")
+            for row in page.items
+            if row.id in unnamed
+        }
         if found:
             async with store.engine.begin() as conn:
                 await answers.name_purged(conn, found)

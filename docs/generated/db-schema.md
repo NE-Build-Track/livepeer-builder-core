@@ -179,6 +179,7 @@ erDiagram
     lpb_purged_usage {
         string id PK
         string payment_session_id
+        boolean counted
     }
     lpb_secrets {
         string ref PK
@@ -490,6 +491,7 @@ Indexes:
 | --- | --- | --- | --- |
 | `id` | VARCHAR(200) | no | PK |
 | `payment_session_id` | VARCHAR(200) | yes |  |
+| `counted` | BOOLEAN | yes |  |
 
 Indexes:
 

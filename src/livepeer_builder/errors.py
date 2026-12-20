@@ -215,10 +215,22 @@ class CursorMismatch(EngineError):
 
 class NotImplementedInMilestone(EngineError):
     """A contract defined in M2 whose implementation belongs to a later milestone (501). A feature held
-    by a decision, with no milestone yet, has ``milestone`` ``"held"`` and names the decision."""
+    by a decision, with no milestone yet, has ``milestone`` ``"held"`` and names the decision. A feature
+    built in ``milestone`` that this engine's parts cannot run says why in ``unavailable``: it was
+    answered as one not implemented yet (the sweep of #106)."""
 
-    def __init__(self, feature: str, milestone: str, ticket: str, *, held_by: str | None = None) -> None:
-        if held_by is None:
+    def __init__(
+        self,
+        feature: str,
+        milestone: str,
+        ticket: str,
+        *,
+        held_by: str | None = None,
+        unavailable: str | None = None,
+    ) -> None:
+        if unavailable is not None:
+            super().__init__(f"this engine does not offer {feature}: {unavailable} ({ticket})")
+        elif held_by is None:
             super().__init__(f"{feature} is defined but not implemented until {milestone} ({ticket})")
         else:
             super().__init__(f"{feature} is defined but held by {held_by}; see {ticket}")

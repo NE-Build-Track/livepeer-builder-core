@@ -350,5 +350,7 @@ async def test_a_store_that_keeps_no_log_leaves_the_feed_unbuilt(
     engine = await make_engine(supply=EngineSupply(store=StoreWithoutALog(store)))  # type: ignore[arg-type]
     with pytest.raises(AccessDenied):
         await engine.events.after(ActorContext(actor_id="nobody"), 0)
-    with pytest.raises(NotImplementedInMilestone, match="events feed on this engine"):
+    with pytest.raises(
+        NotImplementedInMilestone, match="this engine does not offer the events feed: it runs no jobs"
+    ):
         await engine.events.after(ALICE, 0)

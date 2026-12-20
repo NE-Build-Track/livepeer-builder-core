@@ -1,6 +1,7 @@
 """What stands in for a feature this engine cannot offer. It fails loudly, never silently.
 
-Each checks the caller's permission before it answers 501 (ISS-29, decision 2), as ``JobService.result``
+Both features were built in M4; the 501 says why this engine cannot run its own (``unavailable``). Each
+checks the caller's permission before it answers 501 (ISS-29, decision 2), as ``JobService.result``
 did while results were reserved: a caller with no right to the feature learns nothing of its state. The
 policy is the engine's final one: ``assemble`` binds each placeholder to it (``checked_by``), so a
 decorated policy reaches these as it reaches every service.
@@ -40,7 +41,12 @@ class ReservedEventFeed:
             self._policy.check(
                 actor, Operation.EVENTS_READ, ResourceRef(kind="job", tenant_id=actor.tenant_id)
             )
-        raise NotImplementedInMilestone("the events feed on this engine", "M4", "ISS-46")
+        raise NotImplementedInMilestone(
+            "the events feed",
+            "M4",
+            "ISS-46",
+            unavailable="it runs no jobs, or its supplied store keeps no event log",
+        )
 
 
 class ReservedSessions:
@@ -95,4 +101,9 @@ class ReservedSessions:
         if self._policy is not None:
             resource = ResourceRef(kind="job", tenant_id=actor.tenant_id, owner_actor_id=actor.actor_id)
             self._policy.check(actor, operation, resource)
-        return NotImplementedInMilestone("persistent sessions on this engine", "M4", "ISS-27")
+        return NotImplementedInMilestone(
+            "persistent sessions",
+            "M4",
+            "ISS-27",
+            unavailable="it runs no jobs, or its supplied transport or store cannot hold a session",
+        )

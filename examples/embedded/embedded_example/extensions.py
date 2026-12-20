@@ -31,7 +31,7 @@ from livepeer_builder.protocols import AccessPolicy, DiscoverySource
 
 # -- 1. Authenticator: trust the enterprise SSO gateway, verified by HMAC ----------------------------
 
-SECRET = b"shared-with-the-sso-proxy"
+SECRET = b"shared-with-the-sso-proxy"  # the tests' secret: published here, so never a deployment's
 DIRECTORY = {"alice": "red", "bob": "red", "carol": "blue"}
 
 
@@ -177,10 +177,11 @@ class ApprovedOrchestratorsOnly:
 
 
 # docs:start wiring
-def enterprise_supply() -> EngineSupply:
-    """Replace: parts that substitute a default outright, or that other parts depend on."""
+def enterprise_supply(sso_secret: bytes) -> EngineSupply:
+    """Replace: parts that substitute a default outright, or that other parts depend on. ``sso_secret`` is
+    the one the SSO proxy signs with: the deployment's own, with no default."""
     return EngineSupply(
-        authenticators=(SignedSsoHeaderAuthenticator(SECRET),),  # tried before the engine's API keys
+        authenticators=(SignedSsoHeaderAuthenticator(sso_secret),),  # tried before the engine's API keys
         secret_store=AuditedVaultSecretStore(),  # payment keys never touch the engine database
         selection=CheapestReadyFirst(),
     )

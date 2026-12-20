@@ -53,7 +53,7 @@ async def enterprise_engine():  # type: ignore[no-untyped-def]
     manager = FakeAllocationManager()
     manager.add_grant("acme")  # the enterprise's tenant: its id is its grant's id (D83)
     supply = dataclasses.replace(
-        enterprise_supply(),
+        enterprise_supply(SECRET),
         secret_store=vault,
         clock=FixedClock(),
         transport=transport,
@@ -166,6 +166,6 @@ async def test_offerings_respect_the_allow_list(enterprise_engine) -> None:  # t
 
 
 def test_the_example_supply_is_built_from_the_public_types() -> None:
-    supply = enterprise_supply()
+    supply = enterprise_supply(SECRET)
     assert isinstance(supply, EngineSupply)
     assert supply.secret_store is not None

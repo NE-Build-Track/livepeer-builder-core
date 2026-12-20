@@ -14,6 +14,7 @@ import logging
 from typing import Protocol
 
 from livepeer_builder.contracts import ActorContext, AuthRequest, SeenActor
+from livepeer_builder.contracts.sessions import credential_headers
 from livepeer_builder.protocols import Authenticator, Clock
 
 _LOG = logging.getLogger(__name__)
@@ -53,6 +54,10 @@ class SightingRecorder:
 
     def challenge(self) -> str | None:
         return self._inner.challenge()
+
+    @property
+    def credential_headers(self) -> frozenset[str]:  # the inner chain's, for the session proxy
+        return credential_headers(self._inner)
 
     async def _record(self, actor: ActorContext) -> None:
         key = (actor.tenant_id, actor.actor_id)

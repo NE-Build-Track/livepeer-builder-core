@@ -1159,8 +1159,10 @@ actor; `sessions.forward` in-process), authenticated on every request, so a key 
 refused at once. The app receives `{app_url}{path}`, with the path as the caller wrote it and normal as a
 job's path must be, the query as written (it is the app's: the route reads no query name of its own and
 refuses none), the body (bounded by `LPB_HTTP_MAX_REQUEST_BYTES`, as every `/v1/` body), and the caller's
-headers less its credentials (`Authorization`, `Cookie`, API keys), the connection's framing,
-`Forwarded`, `X-Forwarded-*` and `Livepeer-*`. The target is sent as written, as a runner call's is
+headers less its credentials (`Authorization`, `Cookie`, API keys, and every header an authenticator of
+the engine names as its own, [access.md](access.md#protocols)), the connection's framing, `Forwarded`,
+`X-Forwarded-*` and `Livepeer-*`. In-process, the caller builds the `ProxiedRequest`, and the app receives
+the headers it holds. The target is sent as written, as a runner call's is
 (#113, C3): nothing in it is decoded or resolved on the way, and a `#` in the query is part of the query.
 The proxy keeps no cookie of its own, sends each request once (never again on a dropped connection), and
 adds no `Content-Type` to a body that had none. The caller receives the app's own status, its headers less

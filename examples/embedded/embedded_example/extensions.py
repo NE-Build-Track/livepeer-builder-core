@@ -38,6 +38,10 @@ DIRECTORY = {"alice": "red", "bob": "red", "carol": "blue"}
 class SignedSsoHeaderAuthenticator:
     """The enterprise SSO proxy signs (user, tenant, team). Unsigned headers are never trusted."""
 
+    # The credential, named so the session proxy never sends it on to a runner's app
+    # (HeaderCredentialAuthenticator): the signature has no expiry, so whoever holds it signs in as the user.
+    credential_headers = frozenset({"x-sso-user", "x-sso-tenant", "x-sso-team", "x-sso-signature"})
+
     def __init__(
         self,
         shared_secret: bytes,

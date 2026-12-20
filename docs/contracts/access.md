@@ -47,6 +47,11 @@ class Authenticator(Protocol):
     def challenge(self) -> str | None: ...
 
 
+class HeaderCredentialAuthenticator(Authenticator, Protocol):  # optional
+    @property
+    def credential_headers(self) -> frozenset[str]: ...
+
+
 class AccessPolicy(Protocol):
     def check(
         self, actor: ActorContext, operation: Operation, resource: ResourceRef | None = None
@@ -66,6 +71,13 @@ class AccessPolicy(Protocol):
 - `AuthenticatorChain` runs the deployment's own authenticators (`EngineSupply.authenticators`) in
   order, then `ApiKeyAuthenticator` when engine API keys are on, and combines their challenges into one
   `WWW-Authenticate` header.
+- **An authenticator that reads a header of its own names it** (`HeaderCredentialAuthenticator`,
+  optional; review of #106). `credential_headers` holds the names, in any case, and the chain gathers
+  every authenticator's. The session proxy sends none of them to a session's app, which runs on a runner
+  the engine does not control ([engine.md](engine.md#persistent-sessions), P2). `Authorization`, `Cookie`
+  and the API-key headers are never sent, so an authenticator that reads only those names none. One that
+  leaves the names out has its credential sent to the app, and a wrapper around one passes its inner
+  one's names on.
 - **A bearer longer than 16 KiB is refused first (#113, C22).** The chain answers `NotAuthenticated`
   (401) before any authenticator sees an `Authorization: Bearer` credential longer than 16,384
   characters, so it also protects the API-key path and a deployment's own authenticators. It is counted

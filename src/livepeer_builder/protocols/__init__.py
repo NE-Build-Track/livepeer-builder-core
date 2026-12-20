@@ -90,6 +90,18 @@ class Authenticator(Protocol):
     def challenge(self) -> str | None: ...  # a WWW-Authenticate value, or None
 
 
+@runtime_checkable
+class HeaderCredentialAuthenticator(Authenticator, Protocol):
+    """An authenticator that reads its credential from headers of its own, such as a signed SSO proxy's,
+    and names them. Optional: the session proxy sends none of them to a session's app, which runs on a
+    runner the engine does not control (P2, review of #106). ``Authorization``, ``Cookie`` and the API-key
+    headers never reach the app, so an authenticator that reads only those need not be one. One that leaves
+    it out has its headers sent on, and a wrapper around one must pass its inner one's names on."""
+
+    @property
+    def credential_headers(self) -> frozenset[str]: ...  # header names, in any case
+
+
 class AccessPolicy(Protocol):
     """Raises AccessDenied when ``actor`` may not perform ``operation`` on ``resource``."""
 

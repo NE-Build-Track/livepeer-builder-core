@@ -130,6 +130,19 @@ async def test_the_proxy_hands_the_app_the_request_and_the_caller_its_answer(ser
     assert root.status_code == 200 and served.held[0].forwarded[-1].path == "/"
 
 
+async def test_the_proxy_s_answers_are_never_sniffed(served: Served) -> None:
+    """The app's content is served on the engine's origin: its content type is kept, for a browser that
+    uses the app, and is never sniffed into another, whatever the app said (review of #106)."""
+    session = await opened(served)
+    page = (("content-type", "text/html"), ("x-content-type-options", "none"))
+    served.held[0].replies.append(ScriptedReply(headers=page, parts=(b"<p>hi</p>",)))
+    html = await served.client.get(f"{session['proxy_path']}/page", headers=served.alice)
+    assert (html.status_code, html.headers["content-type"]) == (200, "text/html")
+    assert html.headers.get_list("x-content-type-options") == ["nosniff"]
+    echoed = await served.client.post(f"{session['proxy_path']}/run", content=b"<p>", headers=served.alice)
+    assert echoed.headers.get_list("x-content-type-options") == ["nosniff"]
+
+
 async def test_an_event_stream_is_streamed_back(served: Served) -> None:
     session = await opened(served)
     stream = ScriptedReply(

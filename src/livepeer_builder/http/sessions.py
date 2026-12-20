@@ -10,10 +10,14 @@ the session's app: the path after ``/app`` (the app's root is ``{proxy_path}/``)
 wrote it, the caller's headers but its credentials, cookies, framing and ``Livepeer-*`` (``to_app``), and
 the body, bounded as every ``/v1/`` body is. The app's answer streams back as it arrives, an event stream
 included, with its own status and its headers but framing, cookies and any that may name the runner's
-address (``from_app``, P2). The app's own error statuses are its answer; the engine answers with a problem
-only before the app does: 404 for a session that is not the caller's or not open, 502
-``session_app_unavailable`` for an app it cannot reach. The query is the app's, so this route reads no
-query name of its own and refuses none (``passes_its_query``).
+address (``from_app``, P2), and with ``X-Content-Type-Options: nosniff``. The app's own error statuses
+are its answer; the engine answers with a problem only before the app does: 404 for a session that is
+not the caller's or not open, 502 ``session_app_unavailable`` for an app it cannot reach. The query is
+the app's, so this route reads no query name of its own and refuses none (``passes_its_query``).
+
+The app's content is served on the engine's origin, with the content type the app gave it, so that a
+browser can use the app. An embedder whose authenticator takes cookies serves the proxy from an origin
+of its own (docs/contracts/engine.md#persistent-sessions).
 """
 
 import asyncio
@@ -117,10 +121,14 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
     async def proxy(actor: Actor, session_id: UUID, request: Request) -> StreamingResponse:
         proxied = to_the_app(request, request.method, await request.body())
         reply = await engine.sessions.forward(actor, session_id, proxied)
+        # The app's content type is kept, for a browser that uses the app, and is never sniffed: the app
+        # is served on the engine's origin (review of #106, as the job result route).
+        headers = {name: value for name, value in reply.headers if name.lower() != "x-content-type-options"}
+        headers["X-Content-Type-Options"] = "nosniff"
         return _ProxiedResponse(
             reply.chunks(),
             status_code=reply.status_code,
-            headers=dict(reply.headers),
+            headers=headers,
             background=BackgroundTask(reply.aclose),
         )
 

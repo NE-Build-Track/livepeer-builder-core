@@ -26,9 +26,11 @@ missing. An embedder calls `mount_mcp(app, engine, settings)` (`livepeer_builder
 app, or passes `extend=functools.partial(mount_mcp, settings=settings)` to `serve` or `build_app` with
 `LPB_MCP` off (with it on, they mount MCP themselves, and a second mount of the same path is refused), or
 mounts `create_mcp_endpoint(engine, settings)` itself and runs its `run()` inside the host app's lifespan,
-leaving it before the engine stops. `tools=` on `mount_mcp`, `create_mcp_endpoint` and `create_mcp_server`
-adds the host's own tools on that same server, after the engine's. A name the server already has is
-refused when the server is built, and so is an async callback, which would add nothing. Behind the gate of
+leaving it before the engine stops; with OAuth that host also serves the metadata document
+([Authentication](#authentication)), which `mount_mcp` serves and the endpoint cannot. `tools=` on
+`mount_mcp`, `create_mcp_endpoint` and `create_mcp_server` adds the host's own tools on that same server,
+after the engine's. A name the server already has is refused when the server is built, and so is an async
+callback, which would add nothing. Behind the gate of
 `mount_mcp` and `create_mcp_endpoint`, a host tool reads the actor with `actor_of` on the request scope:
 the person who signed in to the client, the same credential the engine's tools see, and a request with no
 credential is 401 before any tool runs. `create_mcp_server` has no gate, so a tool on it, the engine's or
@@ -96,8 +98,14 @@ for one is refused at the other. Which one a request is for is where the engine 
 `AuthRequest`'s `endpoint`), never a reading of its path. The document is served at the app's own
 `/.well-known/oauth-protected-resource{LPB_MCP_PATH}`, where RFC 9728 puts it only for an engine at its
 origin's root, which is why the resource's path must be `LPB_MCP_PATH`; an engine mounted under a prefix
-still splits the audiences, but serves no document a client finds. `LPB_MCP_RESOURCE` is published in the document and in every 401, so the
-engine refuses to start unless it is the endpoint's own absolute URL: https (http only with
+still splits the audiences, but serves no document a client finds. `mount_mcp` serves the document beside
+the endpoint; a direct mount of `create_mcp_endpoint` does not, as the document sits at the origin's root,
+outside the endpoint. A host that mounts the endpoint itself serves `protected_resource(settings)`
+(`livepeer_builder.mcp_server.metadata`, `None` when there is none to serve) as JSON, with no credential, at
+`metadata_path(settings)` on the resource's origin: otherwise its 401 names a document nobody serves, and a
+client that only speaks OAuth cannot find the issuer (review of #106). `LPB_MCP_RESOURCE` is published in
+the document and in every 401, so the engine refuses to start unless it is the endpoint's own absolute
+URL: https (http only with
 `LPB_JWT_ALLOW_HTTP`), a host, the path `LPB_MCP_PATH`, no user or password, no query or fragment (RFC
 8707), and nothing a header cannot carry (plain ASCII; no quote, backslash, space or control
 character). It also refuses to start with `LPB_MCP_RESOURCE` in `LPB_JWT_AUDIENCE`,

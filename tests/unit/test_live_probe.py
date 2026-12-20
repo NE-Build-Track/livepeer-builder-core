@@ -102,6 +102,38 @@ async def test_every_check_passes_against_the_engine_and_the_fund_applies_once(
     assert len(probe_keys) == 3 and all(key.revoked_at is not None for key in probe_keys)
 
 
+async def test_the_probe_works_in_the_tenant_lpb_probe_tenant_names(
+    stack: tuple[httpx.AsyncClient, BuilderEngine, str], admin: ActorContext,
+    manager: FakeAllocationManager, capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """A stack whose tenant is a grant's id, as the paid dev stack's is, and not ``default``. The key is the
+    clearinghouse admin's, whose own tenant is ``default``: only it may top up an actor's allocation."""
+    client, engine, token = stack
+    desk = engine.payments.tenants
+    assert desk is not None
+    tenant = await desk.onboard(
+        admin, "acme", Money(amount=Decimal("10"), currency="USD"), operation_ref="grant-acme"
+    )
+    await engine.payments.allot(
+        admin,
+        AllotRequest(
+            operation_ref="allot:acme:dora", tenant_id=tenant.tenant_id, actor_id="dora",
+            amount=Money(amount=Decimal("5"), currency="USD"),
+        ),
+    )  # fmt: skip
+    allocation = (await engine.store.get_actor(tenant.tenant_id, "dora")).allocation_id  # type: ignore[union-attr]
+    env = {
+        "LPB_PROBE_URL": "http://engine",
+        "LPB_PROBE_ADMIN_KEY": token,
+        "LPB_PROBE_FUND_ACTOR": "dora",
+        "LPB_PROBE_TENANT": tenant.tenant_id,
+    }
+    settings = SCRIPT["settings_from_env"](env)
+    assert settings.tenant == tenant.tenant_id
+    assert await SCRIPT["probe"](settings, spend=True, client=client) == 0, capsys.readouterr().out
+    assert manager.allocations[allocation].granted == Decimal("5.01")  # dora's, in acme, once
+
+
 async def test_without_yes_the_probe_spends_nothing(
     stack: tuple[httpx.AsyncClient, BuilderEngine, str], manager: FakeAllocationManager,
     capsys: pytest.CaptureFixture[str],

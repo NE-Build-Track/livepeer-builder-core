@@ -13,12 +13,12 @@ keys, 404 across actors (on jobs for the run's own app, ``lpb-probe/<run>``, tha
 before any payment; none is sent if the catalog lists that app), then revokes a key and
 expects 401.
 
-It spends only with ``--yes`` and ``LPB_PROBE_FUND_ACTOR`` (an actor already allotted in tenant
-``default``, the admin key's): one fund of ``LPB_PROBE_FUND_AMOUNT`` (default 0.01 USD or 0.000005 ETH,
-in the allocation's currency; at most 0.05 USD or 0.00002 ETH) sent twice under one ``operation_ref``,
-expecting the repeat to be a replay (D57) and the allowance to grow once. It never allots and runs no
-paid job (ISS-25 does). It prints PASS, FAIL or SKIP per check and a summary, revokes the keys it issued,
-and exits 1 when a check failed.
+It spends only with ``--yes`` and ``LPB_PROBE_FUND_ACTOR`` (an actor already allotted in the tenant
+``LPB_PROBE_TENANT`` names, default ``default``; a dev stack's tenant is its grant's id): one fund of
+``LPB_PROBE_FUND_AMOUNT`` (default 0.01 USD or 0.000005 ETH, in the allocation's currency; at most 0.05
+USD or 0.00002 ETH) sent twice under one ``operation_ref``, expecting the repeat to be a replay (D57)
+and the allowance to grow once. It never allots and runs no paid job (ISS-25 does). It prints PASS,
+FAIL or SKIP per check and a summary, revokes the keys it issued, and exits 1 when a check failed.
 """
 
 import argparse
@@ -34,7 +34,6 @@ from typing import Any
 
 import httpx
 
-TENANT = "default"  # the fund actor's tenant; the allowance is read in the admin key's
 SYNC = "/v1/costs/sync"  # a harmless admin write: if a key were wrongly allowed, nothing moves
 
 
@@ -54,6 +53,7 @@ class ProbeSettings:
     admin_key: str
     fund_actor: str | None = None
     fund_amount: str | None = None
+    tenant: str = "default"  # the tenant the probe's keys and the fund actor are in
 
 
 def settings_from_env(env: Mapping[str, str]) -> ProbeSettings | None:
@@ -66,6 +66,7 @@ def settings_from_env(env: Mapping[str, str]) -> ProbeSettings | None:
         admin_key=key,
         fund_actor=env.get("LPB_PROBE_FUND_ACTOR", "").strip() or None,
         fund_amount=env.get("LPB_PROBE_FUND_AMOUNT", "").strip() or None,
+        tenant=env.get("LPB_PROBE_TENANT", "").strip() or "default",
     )
 
 
@@ -73,6 +74,7 @@ def settings_from_env(env: Mapping[str, str]) -> ProbeSettings | None:
 class Probe:
     client: httpx.AsyncClient
     admin_key: str
+    tenant: str = "default"
     run: str = field(default_factory=lambda: f"lpb-probe-{int(time.time())}-{secrets.token_hex(3)}")
     results: list[tuple[str, str, str]] = field(default_factory=list)  # (PASS|FAIL|SKIP, check, detail)
     issued: list[str] = field(default_factory=list)  # key ids to revoke at the end
@@ -96,7 +98,12 @@ class Probe:
 
     async def issue(self, kind: str, actor_id: str) -> tuple[str, str] | None:
         """A new key's (token, key id), or ``None`` when the engine did not issue one."""
-        body = {"kind": kind, "actor_id": actor_id, "tenant_id": TENANT, "operation_ref": f"{actor_id}-key"}
+        body = {
+            "kind": kind,
+            "actor_id": actor_id,
+            "tenant_id": self.tenant,
+            "operation_ref": f"{actor_id}-key",
+        }
         answer = await self.call("POST", "/v1/keys", self.admin_key, json=body)
         token = answer.json().get("token") if answer.status_code == 201 else None
         key_id = _issued_key_id(answer)  # never the previous key's id: a 201 without one is a failure
@@ -121,14 +128,18 @@ async def run_checks(probe: Probe, *, spend: bool, fund_actor: str | None, fund_
         probe.expect(f"no credential: {method} {path}", await probe.call(method, path, None), 401)
     for method, path in (
         ("GET", "/v1/keys"),
-        ("GET", f"/v1/clearinghouse/tenants/{TENANT}/actors"),
+        ("GET", f"/v1/clearinghouse/tenants/{probe.tenant}/actors"),
         ("POST", SYNC),
     ):
         probe.expect(f"actor key: {method} {path}", await probe.call(method, path, a), 403)
     reads = await probe.call("GET", "/v1/keys", auditor)
     probe.expect("auditor key reads: GET /v1/keys", reads, 200)
     probe.expect(f"auditor key: POST {SYNC}", await probe.call("POST", SYNC, auditor), 403)
-    issue = {"actor_id": f"{probe.run}-x", "tenant_id": TENANT, "operation_ref": f"{probe.run}-auditor-issue"}
+    issue = {
+        "actor_id": f"{probe.run}-x",
+        "tenant_id": probe.tenant,
+        "operation_ref": f"{probe.run}-auditor-issue",
+    }
     issued = await probe.call("POST", "/v1/keys", auditor, json=issue)
     probe.expect("auditor key: POST /v1/keys", issued, 403)
     await cross_actor(probe, a, b)
@@ -202,7 +213,7 @@ async def repeated_fund(probe: Probe, *, spend: bool, actor: str | None, amount:
         cap = FUND_CAP.get(before[1], 0)
         probe.record("FAIL", name, f"refused to spend: not a number above 0 and at most {cap} {before[1]}")
         return
-    path = f"/v1/clearinghouse/tenants/{TENANT}/actors/{actor}/allocation/top-up"
+    path = f"/v1/clearinghouse/tenants/{probe.tenant}/actors/{actor}/allocation/top-up"
     body = {"amount": {"amount": str(chosen), "currency": before[1]}, "operation_ref": f"{probe.run}-fund"}
     first = await probe.call("POST", path, probe.admin_key, json=body)
     again = await probe.call("POST", path, probe.admin_key, json=body)
@@ -255,7 +266,9 @@ async def probe(
     """Run every check against ``settings.url`` (or ``client``); 1 when any check failed."""
     own = client is None
     http = client or httpx.AsyncClient(base_url=settings.url, timeout=30.0)
-    checks = Probe(http, settings.admin_key) if run is None else Probe(http, settings.admin_key, run=run)
+    checks = Probe(http, settings.admin_key, tenant=settings.tenant)
+    if run is not None:
+        checks.run = run
     try:
         try:
             await run_checks(
@@ -290,8 +303,11 @@ def _issued_key_id(answer: httpx.Response) -> str | None:
 
 
 async def _granted(probe: Probe, actor: str) -> tuple[Decimal, str] | None:
-    answer = await probe.call("GET", "/v1/allowance", probe.admin_key, params={"actor_id": actor})
-    granted = answer.json().get("granted") if answer.status_code == 200 else None
+    # Read in the probe's tenant: the clearinghouse admin's key is of tenant ``default`` itself
+    path = f"/v1/clearinghouse/tenants/{probe.tenant}/actors/{actor}/allocation"
+    answer = await probe.call("GET", path, probe.admin_key)
+    allowance = answer.json().get("allowance") if answer.status_code == 200 else None
+    granted = allowance.get("granted") if isinstance(allowance, dict) else None
     if not isinstance(granted, dict):
         return None
     return Decimal(str(granted["amount"])), str(granted["currency"])

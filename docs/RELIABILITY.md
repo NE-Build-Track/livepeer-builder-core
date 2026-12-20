@@ -212,7 +212,8 @@ or 503) and left the code as it was, so `/readyz` showed no error until the loop
 refused before any sync (403, or 503 from an engine with no usage source) sets nothing.
 
 `scripts/live_probe.py` checks a running stack over REST: access, revocation and one repeated top-up
-(D61). Name the stack with `LPB_PROBE_URL` and `LPB_PROBE_ADMIN_KEY`; it spends only with `--yes` and
+(D61). Name the stack with `LPB_PROBE_URL` and `LPB_PROBE_ADMIN_KEY`, and its tenant with `LPB_PROBE_TENANT`
+when that is not `default` (a dev stack's tenant is its grant's id); it spends only with `--yes` and
 `LPB_PROBE_FUND_ACTOR`, at most a few cents. See
 [m3-traceability](product-specs/m3-traceability.md#live-probe).
 

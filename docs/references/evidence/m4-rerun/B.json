@@ -1,0 +1,222 @@
+{
+  "row": "B",
+  "matrix": {
+    "what": "image",
+    "mode": "immediate",
+    "interface": "REST",
+    "integration": "service",
+    "access": "sign-in",
+    "payment_configuration": 1
+  },
+  "collected_at": "2026-12-20T16:21:36+00:00",
+  "tenant": "<tenant>",
+  "pins": {
+    "reported": {
+      "engine": {
+        "role": "both",
+        "version": "0.4.1.dev57+gf8f70159"
+      },
+      "runners": [
+        {
+          "app": "text-to-image",
+          "orchestrator": "ai3.eliteencoder.net",
+          "version": "inference.runner.v2"
+        }
+      ]
+    },
+    "stated": {
+      "node": "7fafb26",
+      "batteries": "3ce0471",
+      "discovery": "7fafb26",
+      "sdk": "1.1.0"
+    }
+  },
+  "command": "SUBJECT=$(as \"$(token)\" $ENGINE/v1/me | jq -r .actor_id)\nas \"$ADMIN\" \"$ENGINE/v1/clearinghouse/tenants/$TENANT/actors/$SUBJECT/allocation/top-up\" -d '{\"amount\":{\"amount\":\"0.05\",\"currency\":\"USD\"},\"operation_ref\":\"topup-<subject>-rerun\"}'\ncatalog $ENGINE text-to-image B\nas \"$(token)\" -D $EV/B1 -o $EV/B1.out $ENGINE/v1/jobs -d \"${IMAGE/REF/iss36-b-rerun-1}\"\n",
+  "outcomes": {
+    "1_credential": {
+      "kind": "access token of the identity provider",
+      "issuer": "http://localhost:8190/realms/livepeer",
+      "subject": "6f2b9c41-58d3-4e7a-b0c2-9d4e1a7f3b65"
+    },
+    "2_discover": [
+      {
+        "app": "text-to-image",
+        "modes": [
+          "single-shot"
+        ],
+        "runner_count": 1,
+        "ready_count": 1,
+        "observed_at": "2026-12-20T13:33:14.631948Z",
+        "stale": false,
+        "orchestrators": [
+          "ai3.eliteencoder.net"
+        ]
+      }
+    ],
+    "3_rate": [
+      {
+        "app": "text-to-image",
+        "low": {
+          "amount": "12784984586034",
+          "currency": "wei",
+          "unit": "fixed",
+          "price_usd": "0.02",
+          "source": "orchestrator",
+          "observed_at": "2026-12-20T13:32:55.458802Z",
+          "observed_by": "orchestrator"
+        },
+        "high": {
+          "amount": "12784984586034",
+          "currency": "wei",
+          "unit": "fixed",
+          "price_usd": "0.02",
+          "source": "orchestrator",
+          "observed_at": "2026-12-20T13:32:55.458802Z",
+          "observed_by": "orchestrator"
+        },
+        "known_before_the_job": true,
+        "age_s": 10.927633
+      }
+    ],
+    "4_invoke": [
+      {
+        "job": "37e0b2cd-0dfc-410d-8bcf-0fa90aaa992a",
+        "operation_ref": "iss36-b-rerun-1",
+        "mode": "immediate",
+        "app": "text-to-image",
+        "created_at": "2026-12-20T13:33:25.559581Z",
+        "started_at": null
+      }
+    ],
+    "5_result": [
+      {
+        "job": "37e0b2cd-0dfc-410d-8bcf-0fa90aaa992a",
+        "state": "succeeded",
+        "completed_at": "2026-12-20T13:33:27.395748Z",
+        "result": {
+          "storage": "inline",
+          "content_type": "application/json; charset=utf-8",
+          "size_bytes": 618935,
+          "sha256": "48c0db5022d907664e0349855fb7eda10ee58e40dd3c42a4c87e3061c4d505d3"
+        },
+        "failure": null
+      }
+    ],
+    "6_pay": {
+      "funding_ref": "topup-6f2b9c41-58d3-4e7a-b0c2-9d4e1a7f3b65-rerun",
+      "allowance": {
+        "granted": "0.15",
+        "spent": "0.060167172838401203",
+        "available": "0.089832827161598797",
+        "status": "active"
+      },
+      "attempts": [
+        {
+          "job": "37e0b2cd-0dfc-410d-8bcf-0fa90aaa992a",
+          "attempt": 1,
+          "outcome": "succeeded",
+          "orchestrator": "ai3.eliteencoder.net",
+          "allocation_id": "AaKA00jLdouqB_3ctRBOJw",
+          "payment_sent": true,
+          "sessions": [
+            {
+              "manifest": "<manifest-1>",
+              "payment_session_id": "AaKTqDyMfSaXsrwzxgjxdw",
+              "payment_state": "paid",
+              "match": "matched"
+            }
+          ]
+        }
+      ]
+    },
+    "7_usage_and_charge": {
+      "usage_rows": [
+        {
+          "id": "AaKTqD-pe1yo4Z6VegHOLw",
+          "status": "applied",
+          "allocation_id": "AaKA00jLdouqB_3ctRBOJw",
+          "payment_session_id": "AaKTqDyMfSaXsrwzxgjxdw",
+          "manifest": "<manifest-1>",
+          "fee_eth": "0.000012784984586034",
+          "fee_usd": "0.020096955046697275",
+          "created_at": "2026-12-20T13:33:26.825000+00:00"
+        }
+      ],
+      "jobs": [
+        {
+          "job": "37e0b2cd-0dfc-410d-8bcf-0fa90aaa992a",
+          "status": "observed",
+          "fees": {
+            "fee_eth": "0.000012784984586034",
+            "fee_usd": "0.020096955046697275",
+            "rows": 1
+          },
+          "billable": {
+            "fee_eth": "0.000012784984586034",
+            "fee_usd": "0.020096955046697275",
+            "rows": 1
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "class": "delivered",
+              "fee_eth": "0.000012784984586034",
+              "fee_usd": "0.020096955046697275",
+              "rows": 1
+            }
+          ]
+        }
+      ],
+      "earlier_rows_on_the_allocation": {
+        "fee_eth": "0.000025802501523580",
+        "fee_usd": "0.040070217791703928",
+        "rows": 2
+      },
+      "reconciliation": [
+        {
+          "allocation_id": "AaKA00jLdouqB_3ctRBOJw",
+          "balanced": true,
+          "provider_spent": {
+            "amount": "0.060167172838401203",
+            "currency": "USD"
+          },
+          "by_class": {
+            "delivered": {
+              "fee_eth": "0.000038587486109614",
+              "fee_usd": "0.060167172838401203",
+              "rows": 3
+            },
+            "failed_after_payment": {
+              "fee_eth": "0",
+              "fee_usd": "0",
+              "rows": 0
+            },
+            "uncertain": {
+              "fee_eth": "0",
+              "fee_usd": "0",
+              "rows": 0
+            },
+            "pending": {
+              "fee_eth": "0",
+              "fee_usd": "0",
+              "rows": 0
+            }
+          },
+          "unattributed": {
+            "fee_eth": "0",
+            "fee_usd": "0",
+            "rows": 0
+          },
+          "purged": {
+            "fee_eth": "0",
+            "fee_usd": "0",
+            "rows": 0
+          },
+          "costs_pending_too_long": 0
+        }
+      ]
+    }
+  },
+  "spent_usd": "0.020096955046697275",
+  "limitations": []
+}

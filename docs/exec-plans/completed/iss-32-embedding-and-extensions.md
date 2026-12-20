@@ -14,12 +14,17 @@
 - **Depends on:** ISS-07 (done), ISS-29 and ISS-30 (built; their plans and evidence are in #259, #265 and
   #266). All three merged by 14 December 2026; the candidate is `v0.3.0rc3`.
 - **Branches:** one pull request per slice into `releases/m4`, named `tasks/m4/iss-32-<slice>`.
-- **Progress:** slices 1 to 4 are built (9 December 2026). The candidate `v0.3.0rc3` (`c180610`) is
-  tagged and its pins are recorded in [consumer-pins.md](../../references/consumer-pins.md) (14 December);
-  inference-gateway is on it in #24, not yet merged; the console is out of scope for now. Slice 6 ran on
-  15 December (UTC)
-  ([evidence](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md)). M4 ends
-  18 December 2026.
+- **Progress:** done. The candidate `v0.3.0rc3` (`c180610`) ran embedded in ChatLPT and inference-gateway
+  ([consumer-pins.md](../../references/consumer-pins.md); inference-gateway#24 merged on 15 December 2026),
+  and as an engine server that paid one job through a clearinghouse on 15 December 2026
+  ([evidence](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md)). Mike closed the ticket on
+  16 December 2026 with its evidence. Both embedded consumers moved to `v0.4.0` on 19 December 2026
+  (chatlpt-sample-enterprise-app#35, inference-gateway#41). The console is out of scope.
+- **Follow-up:** the second acceptance item stays open on one point, for Mike to decide: the review of #106
+  asks that the commerce fixture read the events feed, which shipped with ISS-46, in place of the jobs list
+  (decision log, 19 December 2026). Also open:
+  [#286](https://github.com/NE-Build-Track/livepeer-builder-core/issues/286), an order whose job never paid
+  stays pending and is read again on every poll.
 
 ## Goal
 
@@ -33,12 +38,17 @@ without patching it or writing its tables. One example pays through a payment cl
 
 From ISS-32, as amended on 18 November 2026.
 
-- [ ] Use one versioned core candidate in an embedded engine and an engine server. Replace standalone
+- [x] Use one versioned core candidate in an embedded engine and an engine server. Replace standalone
   authentication with an enterprise adapter while preserving ownership checks and avoiding an extra
-  user-facing engine key. At least one of them pays through a payment clearinghouse.
+  user-facing engine key. At least one of them pays through a payment clearinghouse. (`v0.3.0rc3`, embedded
+  in ChatLPT and inference-gateway, slice 5; the examples' enterprise authenticators, slice 3; the engine
+  server that paid in the [clearinghouse proof](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md),
+  slice 6.)
 - [ ] Demonstrate an additional endpoint and a minimal mock-commerce/reporting integration through public
   interfaces, including repeat and event handling, without core patches or direct table or ledger writes.
-  Standalone use remains independent of the fixture.
+  Standalone use remains independent of the fixture. (Done: the endpoint, and the fixture's repeats and its
+  changes read by polling under D76's fallback, in #268 and slice 4. Open: whether polling still stands now
+  that the feed has shipped, for Mike to decide; decision log, 19 December 2026.)
 
 ## Progress
 
@@ -72,7 +82,7 @@ From ISS-32, as amended on 18 November 2026.
   failed refresh is retried. A settled line is never read again, also in a new process on the same file. `GET /v1/corp/invoice/{order}` is mounted with `extend` and
   `actor_dependency` (401 without a credential, 200 with one). A test checks the package imports nothing
   from `livepeer_builder.store` and names no engine database URL.
-- [ ] **Slice 5: the candidate.** After #259, #265 and #266 merge: tag the candidate on `releases/m4`; the
+- [x] **Slice 5: the candidate.** After #259, #265 and #266 merge: tag the candidate on `releases/m4`; the
   `examples` job is green on the tag; ChatLPT and inference-gateway pin it, and the console builds its
   engine image from it; a pin table (consumer, tag, commit, mode, last verified) in `docs/references/`.
   **14 December 2026:** `v0.3.0rc3` is `c180610`, the `releases/m4` tip after the three merged. The `ci`
@@ -82,7 +92,9 @@ From ISS-32, as amended on 18 November 2026.
   inference-gateway#24, open, pins `livepeer-builder==0.3.0rc3` from PyPI, the release of `c180610`. Both
   embedded consumers pass their own checks on that release: inference-gateway's 809 tests in #24, and
   ChatLPT's 630 tests, `mypy` and `chatlpt smoke` in a throwaway copy of its `main` (`d036ff4`) with the
-  pin swapped. The console is out of scope (decision log). The box stays open until #24 merges.
+  pin swapped. The console is out of scope (decision log).
+  **15 December 2026:** inference-gateway#24 merged, so both embedded consumers are on the candidate. On
+  19 December 2026 both moved to `v0.4.0` (chatlpt-sample-enterprise-app#35, inference-gateway#41).
 - [x] **Slice 6: the paid clearinghouse proof on the candidate.** The engine server of `deploy/enterprise`,
   on the tag, pays one job through `deploy/clearinghouse`, recorded under `docs/references/evidence/` as
   the 19 November proofs were. The expected spend is stated before it runs.
@@ -122,8 +134,9 @@ From ISS-32, as amended on 18 November 2026.
   - **Recorded** as [2026-12-15-iss-32-clearinghouse-proof.md](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md), in the shape of the
     19 November proofs: a component table, the checks before the job, the job, the checks after it, and
     what the run found. No address, credential or tenant id.
-- [ ] **Close-out.** The guide's test plan marked; this plan moved to `completed/` after Mike's review; an
-  evidence comment on #46.
+- [x] **20 December 2026, close-out.** The guide's test plan is marked: every item is `[x]`, or `[-]` with
+  its reason. Mike accepted the proof and the sign-offs on 15 December 2026 and closed #46 on 16 December
+  with an evidence comment. This plan is in `completed/`, with the follow-ups in Status.
 
 ## Decision log
 
@@ -165,3 +178,9 @@ From ISS-32, as amended on 18 November 2026.
   among the consumers that move to the candidate. builder-core-console is out of scope for this plan and
   its work for now: it stays on `719378f`, and its row in the pin table is a record, not a task. Source:
   John.
+- **19 December 2026, the fixture still polls (review of #106; open, for Mike).** Copilot asked that the
+  commerce fixture read the events feed, since ISS-46 ships in the same release, or that the acceptance be
+  amended before ISS-32 closes: D76 point 4 allowed polling only if the feed slipped (9 December, above).
+  It is not done. #335 left it for Mike or John: about 300 to 400 lines, with decisions on who reads the
+  feed with a cursor per tenant, whether `cost.corrected` may change a final invoice, and the resync after
+  a 410. Mike has not decided.

@@ -194,7 +194,8 @@ Commerce fixture
 [x] an invoice line shows retail price and observed network cost side by side
 [x] a pending cost stays pending on the invoice, never 0
 [x] changes applied twice change nothing (a settled invoice is not read again); that survives a restart
-[-] events from /v1/events, with no polling adapter. The fixture polls jobs.list_jobs (D76's fallback); the feed is ISS-46 and has no code
+[-] events from /v1/events, with no polling adapter. The fixture polls jobs.list_jobs (D76's fallback). The feed
+    shipped with ISS-46 (#294, #295); whether the fixture moves to it is open, for Mike (exec plan, 19 December 2026)
 [x] the fixture opens no engine database and imports nothing from livepeer_builder.store
 [x] the extra endpoint answers 401 without a credential and 200 with one
 [-] the extra MCP tool goes through the same authenticator. The extension is the REST endpoint; the tool hook is built (#269, T55 closed) and tests/unit/test_mcp.py runs a host tool behind the same gate
@@ -204,7 +205,9 @@ Refactors (#25)
 [-] openapi.json regenerates with no diff after the router split. Not built, as above
 Candidate (slices 5 and 6)
 [x] the examples job is green at the candidate's commit (v0.3.0rc3, c180610: ci run 49385842980; the tag's release run built 0.3.0rc3)
-[ ] ChatLPT and inference-gateway pin the candidate. ChatLPT's main pins c180610; inference-gateway#24 (open) pins livepeer-builder==0.3.0rc3; both pass their checks on that release (docs/references/consumer-pins.md)
+[x] ChatLPT and inference-gateway pin the candidate. ChatLPT's main pins c180610; inference-gateway#24, merged on
+    15 December 2026, pins livepeer-builder==0.3.0rc3; both pass their checks on that release
+    (docs/references/consumer-pins.md). Both moved to v0.4.0 on 19 December 2026
 [-] the console builds its engine from the candidate. Out of scope for now (exec plan decision log, 14 December 2026); it stays on 719378f
 [x] an engine server in its work role, on the candidate, pays one job through a clearinghouse (docs/references/evidence/2026-12-15-iss-32-clearinghouse-proof.md)
 ```

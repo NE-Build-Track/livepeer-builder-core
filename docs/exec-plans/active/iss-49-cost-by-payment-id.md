@@ -60,6 +60,10 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
   and `lpb costs settle` (`runtime/cost_settlement.py`, `store/payment_answers.py`), with the upgrade from 0026
   and the contracts. Shown by `tests/store/test_payment_answers.py` and `tests/unit/test_costs_settle.py`.
 - [ ] **The books lock:** removed only if a purge and a sync at once lose nothing without it on PostgreSQL.
+  Tested on 20 December 2026 (`tests/store/test_books_lock.py`), each pair in both orders, with the lock and
+  without it. A sync, `settle_waited` and a late id lose nothing without it. `lpb costs settle` needs it: an id
+  given while the purge of usage takes its charge counts that charge twice once the ledger is read again
+  (`test_without_the_lock_an_operator_s_id_and_a_purge_of_its_charge_count_it_twice`). Mike decides.
 - [x] **The paid run.** Twice, at Mike's word. On 17 December 2026 for $0.0000019
   ([evidence](../../references/evidence/2026-12-17-iss-49-cost-by-payment-id.md)): the upgrade of a real
   database, an id stored, the reads at 5 seconds, 5 minutes and 30 minutes, an outage of Batteries, a refusal.

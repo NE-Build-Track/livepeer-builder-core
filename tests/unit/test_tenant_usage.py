@@ -467,6 +467,32 @@ async def test_the_shipped_fake_pages_one_tenants_rows(manager: FakeAllocationMa
     assert len((await fake.page(None, limit=1000)).items) == 2  # the feed cost sync reads is as it was
 
 
+async def test_the_shipped_fake_s_cursor_of_a_tenant_whose_id_is_as_long_as_ids_go_is_taken_back(
+    make_engine: EngineFactory, manager: FakeAllocationManager
+) -> None:
+    """The fake's cursor held the tenant's id whole: one of 200 characters made a 204-character cursor,
+    which the usage route's ``cursor`` (at most 200) refused with a 422 (review of #106)."""
+    longest = "t" * 200
+    manager.add_grant(longest)
+    held = (await manager.create_key_for_grant(longest, "a", _usd("1"), "k1")).allocation_id
+    rows = [await _row(BatteriesUsage(manager), item(f"u{number}", held)) for number in range(3)]
+    fake = FakeUsageSource(rows, page_size=2, grant_of={held: longest})
+    async with open_house(make_engine, supply=EngineSupply(usage_source=fake)) as house:
+        assert house.engine.keys is not None
+        admin = ActorContext(actor_id="operator", credential_kind="clearinghouse_admin")
+        key = await house.engine.keys.issue(
+            admin, kind="tenant_admin", actor_id="ta", tenant_id=longest, operation_ref="key-longest"
+        )
+        headers = {"Authorization": f"Bearer {key.token}"}
+        first = await house.client.get("/v1/clearinghouse/usage", headers=headers)
+        assert first.status_code == 200, first.text
+        assert [row["id"] for row in first.json()["items"]] == ["u0", "u1"]
+        cursor = first.json()["next_cursor"]
+        second = await house.client.get("/v1/clearinghouse/usage", params={"cursor": cursor}, headers=headers)
+        assert second.status_code == 200, second.text
+        assert ([row["id"] for row in second.json()["items"]], second.json()["next_cursor"]) == (["u2"], "")
+
+
 def _usd(amount: str) -> Money:
     return Money(amount=Decimal(amount), currency="USD")
 

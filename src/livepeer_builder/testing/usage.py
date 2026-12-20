@@ -1,5 +1,6 @@
 """``FakeUsageSource``: the payment provider's usage feed, in memory."""
 
+import hashlib
 from collections.abc import Mapping, Sequence
 
 from livepeer_builder.contracts import UsagePage, UsageRow
@@ -12,7 +13,9 @@ class FakeUsageSource:
     ``grant_of`` says which grant each allocation was allotted from, as Batteries knows it: a tenant's
     id is its grant's id (D83), so ``tenant_page`` returns the rows of the allocations it maps to that
     tenant, and no row of an allocation it does not name. Its cursor is bound to the tenant, as
-    Batteries binds a cursor to its filters."""
+    Batteries binds a cursor to its filters, by a digest of the tenant's id: a cursor is as long for a
+    tenant whose id is 200 characters, which a clearinghouse's usage route still takes back (at most
+    200)."""
 
     def __init__(
         self, rows: Sequence[UsageRow] = (), page_size: int = 2, grant_of: Mapping[str, str] | None = None
@@ -30,7 +33,8 @@ class FakeUsageSource:
         self, tenant_id: str, cursor: str | None, limit: int = 1000
     ) -> UsagePage:
         rows = [row for row in self.rows if self.grant_of.get(row.allocation_id or "") == tenant_id]
-        return self._paged(rows, f"t:{tenant_id}:", cursor, limit)
+        tenant = hashlib.sha256(tenant_id.encode()).hexdigest()[:16]
+        return self._paged(rows, f"t:{tenant}:", cursor, limit)
 
     def _paged(self, rows: Sequence[UsageRow], bound_to: str, cursor: str | None, limit: int) -> UsagePage:
         start = 0

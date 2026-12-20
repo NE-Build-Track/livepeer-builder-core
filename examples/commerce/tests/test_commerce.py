@@ -177,6 +177,12 @@ async def test_changes_reach_jobs_past_the_first_page(shop) -> None:  # type: ig
     assert await opened.apply_changes(BUYER) == 5
 
 
+@pytest.mark.parametrize("page_size", [0, -1])
+def test_a_page_size_below_one_is_refused(page_size: int) -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        EngineChanges(object(), page_size=page_size)  # type: ignore[arg-type]
+
+
 async def test_two_actors_with_one_order_id_keep_their_own_orders(shop) -> None:  # type: ignore[no-untyped-def]
     opened, transport, _engine = shop
     transport.steps = [ScriptedTransport.ok(), ScriptedTransport.ok()]

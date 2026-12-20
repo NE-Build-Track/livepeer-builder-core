@@ -23,6 +23,7 @@ from livepeer_builder import (
     Money,
     NotAuthenticated,
     NotFound,
+    Operation,
 )
 from livepeer_builder.testing import FakeAllocationManager, FixedClock, ScriptedTransport, make_engine, runner
 
@@ -132,6 +133,29 @@ async def test_a_signature_holds_for_one_split_of_the_fields_only(enterprise_eng
     )
     with pytest.raises(NotAuthenticated):
         await engine.authenticator.authenticate(resplit)
+
+
+async def test_actors_the_directory_does_not_list_are_nobody_s_teammates(enterprise_engine) -> None:  # type: ignore[no-untyped-def]
+    """Two API-key actors are in no team: neither reads the other's jobs or costs, as by default."""
+    engine, _, transport = enterprise_engine
+    admin = ActorContext(actor_id="ops", credential_kind="clearinghouse_admin")
+    reads = frozenset({Operation.JOBS_RUN, Operation.JOBS_READ, Operation.COSTS_READ})
+    dave, erin = (
+        ActorContext(actor_id=name, tenant_id="acme", permissions=reads) for name in ("dave", "erin")
+    )
+    assert "dave" not in DIRECTORY and "erin" not in DIRECTORY
+    amount = Money(amount=Decimal(5), currency="USD")
+    await engine.payments.allot(
+        admin, AllotRequest(operation_ref="allot:acme:dave", tenant_id="acme", actor_id="dave", amount=amount)
+    )
+    transport.steps = [ScriptedTransport.ok()]
+    result = await engine.jobs.run(dave, JobRequest(app="example/echo"))
+    assert (await engine.jobs.get(dave, result.job.id)).id == result.job.id
+    with pytest.raises(NotFound):
+        await engine.jobs.get(erin, result.job.id)
+    with pytest.raises(NotFound):
+        await engine.costs.for_job(erin, result.job.id)
+    assert [job.id for job in await engine.jobs.list_jobs(erin)] == []
 
 
 async def test_offerings_respect_the_allow_list(enterprise_engine) -> None:  # type: ignore[no-untyped-def]

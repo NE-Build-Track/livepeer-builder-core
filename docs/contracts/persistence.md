@@ -112,7 +112,8 @@ like a source checkout. Version table: `lpb_alembic_version`.
   of its statements). That takes SQLite's one write lock for the run: a second migrate at the same
   moment waits for the first, as long as the 5 s busy timeout, and goes on from the revision it
   wrote. A database already at the revision asked for is only read, so an engine that starts on a
-  migrated database takes no lock.
+  migrated database takes no lock. Nothing else is run then, so the revision is not read again outside
+  the lock, where a downgrade committed in between would have been migrated without it.
 - **A SQLite database that an interrupted run of an earlier release left half-migrated** is not
   repaired. Those releases committed a migration's `CREATE TABLE` and `ALTER TABLE` statements one by
   one on SQLite, so a run that died could leave tables or columns of the next revision under the old

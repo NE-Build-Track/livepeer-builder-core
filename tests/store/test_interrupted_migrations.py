@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 from alembic import command
+from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import event, inspect, text
 from sqlalchemy.exc import OperationalError
@@ -236,3 +237,29 @@ async def test_a_migrate_with_nothing_to_do_on_sqlite_takes_no_lock(tmp_path: Pa
     finally:
         await engine.dispose()
         await other.dispose()
+
+
+async def test_a_migrate_that_read_its_revision_runs_nothing_without_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The revision is read without the lock to see whether there is anything to do. When it is the one
+    asked for, Alembic is not run, so the revision is not read a second time: a downgrade another process
+    committed in between had its revision migrated again outside the lock (review of #106)."""
+    engine = create_engine(f"sqlite+aiosqlite:///{tmp_path / 'engine.db'}")
+    try:
+        await upgrade(engine, "0026")  # as another process's downgrade left it, just after the first read
+        read = MigrationContext.get_current_revision
+        reads: list[str | None] = []
+
+        def before_the_downgrade(context: MigrationContext) -> str | None:
+            reads.append(read(context))
+            return head_revision() if len(reads) == 1 else reads[-1]
+
+        monkeypatch.setattr(MigrationContext, "get_current_revision", before_the_downgrade)
+        await upgrade(engine)
+        monkeypatch.undo()
+        assert reads == ["0026"] and await current_revision(engine) == "0026"  # nothing ran
+        await upgrade(engine)  # the next migrate reads it again, under the lock
+        assert await current_revision(engine) == head_revision()
+    finally:
+        await engine.dispose()

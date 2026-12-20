@@ -114,6 +114,26 @@ async def test_enterprise_build_runs_without_core_patches(enterprise_engine) -> 
         )  # admin rules still come from the default policy
 
 
+async def test_a_signature_holds_for_one_split_of_the_fields_only(enterprise_engine) -> None:  # type: ignore[no-untyped-def]
+    """The SSO proxy signed (user "eve", tenant "acme|evil"). The same text split another way, user
+    "eve|acme" in tenant "evil", is another identity and has another signature."""
+    engine, _, _ = enterprise_engine
+    assert sign(SECRET, "a|b", "c", "d") != sign(SECRET, "a", "b|c", "d")
+    signed = sign(SECRET, "eve", "acme|evil", "")
+    resplit = AuthRequest(
+        method="GET",
+        path="/v1/jobs",
+        headers={
+            "x-sso-user": "eve|acme",
+            "x-sso-tenant": "evil",
+            "x-sso-team": "",
+            "x-sso-signature": signed,
+        },
+    )
+    with pytest.raises(NotAuthenticated):
+        await engine.authenticator.authenticate(resplit)
+
+
 async def test_offerings_respect_the_allow_list(enterprise_engine) -> None:  # type: ignore[no-untyped-def]
     engine, _, _ = enterprise_engine
     alice = await engine.authenticator.authenticate(sso("alice"))

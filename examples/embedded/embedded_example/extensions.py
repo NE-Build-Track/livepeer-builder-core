@@ -68,7 +68,11 @@ class SignedSsoHeaderAuthenticator:
 
 
 def sign(secret: bytes, user: str, tenant: str, team: str) -> str:
-    return hmac.new(secret, f"{user}|{tenant}|{team}".encode(), hashlib.sha256).hexdigest()
+    """HMAC-SHA256 of the three fields, each as a netstring (``<length in bytes>:<UTF-8 bytes>,``). With a
+    plain delimiter, a field holding it signed as another split of the same text: ``("a|b", "c")`` and
+    ``("a", "b|c")`` had one signature."""
+    signed = b"".join(b"%d:%s," % (len(data), data) for data in (f.encode() for f in (user, tenant, team)))
+    return hmac.new(secret, signed, hashlib.sha256).hexdigest()
 
 
 # -- 2. AccessPolicy: team-based reads, delegating everything else to the default -----------------

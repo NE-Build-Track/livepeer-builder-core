@@ -8,9 +8,11 @@ A cursor that is not the engine's, names an item outside the caller's own list, 
 another list is 400 ``invalid_cursor``. The jobs list, the cost projections and an admin's actors page so.
 """
 
+import base64
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -18,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from livepeer_builder.contracts import ActorContext, JobRequest
-from livepeer_builder.contracts.paging import actor_cursor
+from livepeer_builder.contracts.paging import ACTORS, actor_cursor, decode, job_cursor
 from livepeer_builder.http import create_app
 from livepeer_builder.http.paging import link_next
 from livepeer_builder.runtime import BuilderEngine
@@ -105,6 +107,38 @@ async def test_a_cursor_that_is_not_the_engines_is_invalid_cursor(
     client, _engine, alice, _ids = api
     answer = await client.get("/v1/jobs", params={"cursor": cursor}, headers=alice)
     assert (answer.status_code, answer.json()["code"]) == (400, "invalid_cursor")
+
+
+CORRUPTIONS: dict[str, Callable[[str], str]] = {
+    "a character inside": lambda cursor: cursor[:10] + "!" + cursor[10:],
+    "a dot after": lambda cursor: cursor + ".",
+    "a space before": lambda cursor: " " + cursor,
+    "a star after": lambda cursor: cursor + "*",
+    "padding after": lambda cursor: cursor + "==",
+}
+
+
+@pytest.mark.parametrize("corrupt", CORRUPTIONS.values(), ids=CORRUPTIONS.keys())
+async def test_a_cursor_with_a_character_the_engine_did_not_write_is_invalid_cursor(
+    api: tuple[httpx.AsyncClient, BuilderEngine, dict[str, str], list[str]], corrupt: Callable[[str], str]
+) -> None:
+    """The base64 decoder drops a character outside its alphabet: each of these read as the cursor it was
+    made from (review of #106)."""
+    client, _engine, alice, ids = api
+    cursor = job_cursor(UUID(ids[0]))
+    assert (await client.get("/v1/jobs", params={"cursor": cursor}, headers=alice)).status_code == 200
+    answer = await client.get("/v1/jobs", params={"cursor": corrupt(cursor)}, headers=alice)
+    assert (answer.status_code, answer.json()["code"]) == (400, "invalid_cursor")
+
+
+def test_a_cursor_whose_last_character_carries_other_unused_bits_is_not_the_engines() -> None:
+    cursor = actor_cursor("acme", "alice")  # 47 characters: the last one holds two bits it does not use
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    other = cursor[:-1] + alphabet[alphabet.index(cursor[-1]) ^ 1]
+    assert base64.urlsafe_b64decode(other + "=") == base64.urlsafe_b64decode(cursor + "=")  # the same bytes
+    assert decode(ACTORS, cursor, 2) == ("acme", "alice")
+    with pytest.raises(ValueError, match="not a cursor"):
+        decode(ACTORS, other, 2)
 
 
 async def test_a_cursor_from_another_actors_list_or_another_list_is_invalid_cursor(

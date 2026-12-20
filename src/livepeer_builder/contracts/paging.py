@@ -25,13 +25,22 @@ def encode(kind: str, *key: str) -> str:
     # (``\u00XX``, six bytes). Two stored ids of 200 such characters are 3235, which is ``CursorText``'s
     # bound (``contracts/common.py``). A non-BMP character is four UTF-8 bytes and encodes shorter.
     raw = json.dumps({"k": kind, "v": list(key)}, separators=(",", ":"), ensure_ascii=False).encode()
+    return _text(raw)
+
+
+def _text(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
 def decode(kind: str, cursor: str, size: int) -> tuple[str, ...]:
     """The key a cursor of ``kind`` names, ``size`` strings long."""
     try:
-        data = json.loads(base64.urlsafe_b64decode((cursor + "=" * (-len(cursor) % 4)).encode("ascii")))
+        raw = base64.urlsafe_b64decode((cursor + "=" * (-len(cursor) % 4)).encode("ascii"))
+        # The decoder drops a character outside its alphabet and the unused bits of the last one, so a
+        # cursor with a "!" in it read as the one without (review of #106): only ``encode``'s own text is.
+        if _text(raw) != cursor:
+            raise ValueError("not a cursor the engine wrote")
+        data = json.loads(raw)
     except (binascii.Error, UnicodeError, RecursionError) as unreadable:
         raise ValueError("not a cursor") from unreadable
     key = data.get("v") if isinstance(data, dict) and data.get("k") == kind else None

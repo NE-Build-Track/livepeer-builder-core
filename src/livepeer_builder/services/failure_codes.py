@@ -34,8 +34,9 @@ _BY_THE_SOURCE: Final = "_lpb_raised_by_source"
 
 def from_source[E: BaseException](error: E) -> E:
     """``error``, noted as what a usage source raised. The note is on the error itself: two syncs share a
-    worker and can overlap, so a field on the worker told the first run about the second's failure."""
-    setattr(error, _BY_THE_SOURCE, True)
+    worker and can overlap, so a field on the worker told the first run about the second's failure. It is
+    set as ``object`` sets it: an error that refuses a new attribute (a frozen dataclass) takes it too."""
+    object.__setattr__(error, _BY_THE_SOURCE, True)
     return error
 
 

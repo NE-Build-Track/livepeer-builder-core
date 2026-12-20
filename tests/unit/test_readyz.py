@@ -41,6 +41,13 @@ STORE_ERROR = IntegrityError(
 )
 
 
+@dataclasses.dataclass(frozen=True)
+class FrozenSourceError(Exception):
+    """An error a supplied source may raise that refuses a new attribute (review of #106)."""
+
+    words: str
+
+
 class Failing:
     def __init__(self, error: Exception) -> None:
         self.error = error
@@ -77,6 +84,7 @@ async def test_a_failed_discovery_refresh_is_a_code_and_its_text_goes_to_the_log
         ("source", RuntimeError("a supplied usage source's own words"), "unavailable"),
         ("source", ProviderError(200, "unknown usage status 'x'"), "invalid_answer"),
         ("source", KeyError("created_at_ms"), "invalid_answer"),
+        ("source", FrozenSourceError("a frozen error's own words"), "unavailable"),  # not store_error
         ("store", STORE_ERROR, "store_error"),
         ("store", ValueError("a row the store could not read"), "store_error"),
     ],

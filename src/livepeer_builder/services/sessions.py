@@ -39,7 +39,7 @@ from livepeer_builder.contracts import (
     SessionEnding,
     SessionRequest,
 )
-from livepeer_builder.contracts.paging import SESSIONS
+from livepeer_builder.contracts.paging import MOST_JOBS, SESSIONS
 from livepeer_builder.contracts.sessions import proxy_path
 from livepeer_builder.errors import (
     InvalidRequest,
@@ -65,7 +65,7 @@ from livepeer_builder.services.dispatch import Dispatcher
 from livepeer_builder.services.evidence import with_payments
 from livepeer_builder.services.operations import CLAIMS, never_reached_a_runner
 from livepeer_builder.services.ownership import check_owner, check_session_user, sees_every_actor
-from livepeer_builder.services.paging import after_job
+from livepeer_builder.services.paging import after_job, page_limit
 from livepeer_builder.services.redaction import ManifestRedaction, shown_to_reader
 from livepeer_builder.services.request_identity import request_fingerprint
 from livepeer_builder.services.session_live import (
@@ -190,6 +190,7 @@ class SessionService:
         target = None if sees_every_actor(actor) else actor.actor_id
         resource = ResourceRef(kind="job", tenant_id=actor.tenant_id, owner_actor_id=target)
         self._policy.check(actor, Operation.JOBS_READ, resource)
+        page_limit(limit, MOST_JOBS)
         after = after_job(cursor, SESSIONS)
         return await self._sessions.list_sessions(actor.tenant_id, target, limit, after)
 

@@ -13,8 +13,10 @@ for the reader to find, which sees every cursor of its pass.
 """
 
 from livepeer_builder.contracts import ActorContext, Operation, ResourceRef, UsagePage
+from livepeer_builder.contracts.paging import MOST_USAGE_ROWS
 from livepeer_builder.errors import ProviderError
 from livepeer_builder.protocols import AccessPolicy, TenantUsageSource
+from livepeer_builder.services.paging import page_limit
 from livepeer_builder.utils import CursorTrail
 
 
@@ -32,6 +34,7 @@ class TenantUsage:
         and a page whose next cursor is the one it was asked with a ``ProviderError``: none of it is
         returned."""
         self._policy.check(reader, Operation.ADMIN_READ, ResourceRef(kind="tenant", tenant_id=tenant_id))
+        page_limit(limit, MOST_USAGE_ROWS)
         page = await self._source.tenant_page(tenant_id, cursor, limit)
         if page.next_cursor and CursorTrail(cursor).repeats(page.next_cursor):
             raise ProviderError(200, "the usage cursor did not advance")

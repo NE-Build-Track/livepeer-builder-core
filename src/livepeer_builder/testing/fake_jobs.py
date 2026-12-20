@@ -21,12 +21,13 @@ from livepeer_builder.contracts import (
     ResultRef,
 )
 from livepeer_builder.contracts.http import response_content_type
+from livepeer_builder.contracts.paging import MOST_JOBS
 from livepeer_builder.errors import InvalidCursor, InvalidRequest, JobFailed, NotFound
 from livepeer_builder.services.discovery import job_runners, persistent_only
 from livepeer_builder.services.failover import attempt_verdict
 from livepeer_builder.services.operations import retry_of
 from livepeer_builder.services.ownership import check_owner, job_resource, sees_every_actor
-from livepeer_builder.services.paging import after_job
+from livepeer_builder.services.paging import after_job, page_limit
 from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.services.redaction import ManifestRedaction
 from livepeer_builder.services.request_identity import request_fingerprint
@@ -300,6 +301,7 @@ class FakeJobs(FakeQueue):
             Operation.JOBS_READ,
             ResourceRef(kind="job", tenant_id=actor.tenant_id, owner_actor_id=target),
         )
+        page_limit(limit, MOST_JOBS)
         after = after_job(cursor)
         scope = self.in_scope(actor.tenant_id, target)
         mine = sorted(

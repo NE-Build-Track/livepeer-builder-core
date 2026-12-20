@@ -36,7 +36,7 @@ from starlette.types import Send
 
 from livepeer_builder.api import SessionSocket, WorkApi
 from livepeer_builder.contracts import ActorContext, ProxiedRequest, Session, SessionRequest
-from livepeer_builder.contracts.paging import SESSIONS, job_cursor
+from livepeer_builder.contracts.paging import MOST_JOBS, SESSIONS, job_cursor
 from livepeer_builder.contracts.sessions import PROXY_PATH, credential_headers, to_app
 from livepeer_builder.errors import EngineError, InvalidRequest, SessionAppUnavailable
 from livepeer_builder.http.auth import actor_dependency, socket_actor
@@ -101,7 +101,7 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
         actor: Actor,
         request: Request,
         response: Response,
-        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+        limit: Annotated[int, Query(ge=1, le=MOST_JOBS)] = 50,
         cursor: QueryCursor = None,
     ) -> list[Session]:
         """Newest first. A full page has a `Link: rel="next"` header whose `cursor` continues after its

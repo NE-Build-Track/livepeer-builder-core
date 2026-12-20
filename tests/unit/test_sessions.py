@@ -755,8 +755,15 @@ async def test_an_engine_whose_transport_cannot_reserve_keeps_sessions_reserved(
 ) -> None:
     engine = await make_engine((persistent(),), supply=EngineSupply(transport=ScriptedTransport()))
     assert not isinstance(engine.sessions, SessionService)  # the placeholder: 501 after the permission
-    with pytest.raises(NotImplementedInMilestone):
+    with pytest.raises(
+        NotImplementedInMilestone, match="this engine does not offer persistent sessions: it "
+    ) as refused:
         await engine.sessions.open(ALICE, SessionRequest(app=APP))
+    assert (refused.value.milestone, refused.value.ticket) == (
+        "M4",
+        "ISS-27",
+    )  # the milestone that built them
+    assert "not implemented until" not in str(refused.value)  # built in M4: not a feature still to come
 
 
 async def test_no_idle_ending_while_an_answer_streams(

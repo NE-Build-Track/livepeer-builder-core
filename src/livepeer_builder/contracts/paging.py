@@ -19,6 +19,12 @@ COSTS = "costs"  # GET /v1/costs/projections: a job's id
 ACTORS = "actors"  # the actors lists: a tenant's and an actor's id
 SESSIONS = "sessions"  # GET /v1/sessions: a session's id (ISS-27)
 
+# The most items one page holds, over REST and in-process alike (``services/paging.page_limit``).
+MOST_JOBS = 500  # the jobs list, and the sessions list
+MOST_COSTS = 25  # the cost projections
+MOST_ACTORS = 1000  # an admin's actors list
+MOST_USAGE_ROWS = 1000  # a tenant's payment records
+
 
 def encode(kind: str, *key: str) -> str:
     # ``ensure_ascii=False``: a non-ASCII id is not written as ``\uXXXX`` first. A C0 control still is

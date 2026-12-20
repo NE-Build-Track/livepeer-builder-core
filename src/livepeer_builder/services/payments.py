@@ -292,7 +292,7 @@ class PaymentsService:
         resource = None if scope is None else ResourceRef(kind="actor", tenant_id=scope)
         self._policy.check(admin, Operation.ADMIN_READ, resource)
         rows, seen = await self._store.list_actors(scope), await self._store.list_sightings(scope)
-        return known_actors(rows, seen, status=status, allotted=allotted, cursor=cursor)[:limit]
+        return known_actors(rows, seen, status=status, allotted=allotted, cursor=cursor, limit=limit)
 
     async def get_actor(self, admin: ActorContext, tenant_id: str, actor_id: str) -> ActorAllocation:
         resource = ResourceRef(kind="actor", tenant_id=tenant_id, owner_actor_id=actor_id)

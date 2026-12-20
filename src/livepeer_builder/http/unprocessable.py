@@ -14,8 +14,10 @@ body that is not UTF-8 made the 422 a 500 too (review of #106). Such bytes are w
 UTF-8 cannot read as its escape (``"\\x80"``).
 
 A body sent as JSON that is not UTF-8 is no 422: FastAPI answers it 400 with a body of its own, as any body
-it could not read. On a route of the engine that 400 is ``InvalidRequest``, a problem as every other error
-(``unreadable_body``, which ``EngineRoute`` calls); an application's own route keeps FastAPI's answer.
+it could not read. On a route of the engine that 400 is ``InvalidRequest``'s problem, as every other error
+(``unreadable_body``, which ``EngineRoute`` calls). The route answers it itself, so an app that mounts the
+engine's routes without the engine's error handler answers it the same; an application's own route keeps
+FastAPI's answer.
 """
 
 import json
@@ -25,10 +27,11 @@ from typing import Any
 from fastapi import FastAPI, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from livepeer_builder.errors import InvalidRequest
-from livepeer_builder.problems import PROBLEM_CONTENT_TYPE, problem
+from livepeer_builder.problems import PROBLEM_CONTENT_TYPE, describe, problem
 
 DETAIL = "the request is not valid: errors lists each field"
 UNREADABLE = "the request body could not be read: a JSON body must be UTF-8"
@@ -48,11 +51,13 @@ def _writable(value: Any) -> Any:
     return value
 
 
-def unreadable_body(exc: HTTPException) -> InvalidRequest | None:
-    """``InvalidRequest`` for FastAPI's 400 for a body it could not read; ``None`` for any other."""
-    if exc.status_code == 400 and exc.detail == _FASTAPI_UNREADABLE:
-        return InvalidRequest(UNREADABLE)
-    return None
+def unreadable_body(exc: HTTPException) -> Response | None:
+    """``InvalidRequest``'s problem for FastAPI's 400 for a body it could not read; ``None`` for any other.
+    It is the answer itself, not the error: an app that mounts the routes may not handle the engine's."""
+    if exc.status_code != 400 or exc.detail != _FASTAPI_UNREADABLE:
+        return None
+    refused = describe(InvalidRequest(UNREADABLE))
+    return JSONResponse(refused.body, refused.status, media_type=PROBLEM_CONTENT_TYPE)
 
 
 def install_unprocessable_handler(app: FastAPI) -> None:

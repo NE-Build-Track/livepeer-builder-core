@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from livepeer_builder.contracts import ActorContext
 from livepeer_builder.http import create_app
+from livepeer_builder.http.work import mount_work_routes
 from tests.conftest import EngineFactory
 from tests.unit.test_unprocessable_numbers import Api
 
@@ -67,6 +68,23 @@ async def test_a_json_body_that_is_not_utf_8_is_a_400_problem(api: Api, admin: A
     unsigned = await client.post("/v1/jobs", content=NOT_UTF_8, headers={"Content-Type": "application/json"})
     assert (unsigned.status_code, unsigned.json()["code"]) == (400, "invalid_request")
     assert await engine.jobs.list_jobs(admin) == []
+
+
+async def test_an_app_that_mounts_the_routes_itself_answers_the_same_400_problem(
+    make_engine: EngineFactory,
+) -> None:
+    """The route answers it itself: an app of an application's own that mounts the engine's routes
+    (docs/contracts/index.md) has no handler for the engine's errors (review of #335)."""
+    app = FastAPI()
+    mount_work_routes(app, await make_engine())
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://engine") as client:
+        answer = await client.post(
+            "/v1/jobs", content=NOT_UTF_8, headers={"Content-Type": "application/json"}
+        )
+    assert answer.status_code == 400, answer.text
+    assert answer.headers["content-type"] == "application/problem+json"
+    assert json.loads(answer.content)["code"] == "invalid_request"
 
 
 class Note(BaseModel):

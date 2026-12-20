@@ -108,7 +108,7 @@ class EngineRoute(APIRoute):
             except HTTPException as exc:  # Starlette's, which FastAPI raises
                 if (refused := unreadable_body(exc)) is None:
                     raise
-                raise refused from exc
+                return refused
             finally:
                 _SENT.reset(sent)
 

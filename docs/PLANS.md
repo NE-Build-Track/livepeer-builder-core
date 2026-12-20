@@ -71,7 +71,7 @@ left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m
 | ISS-30 The same authorized journey through MCP | [completed/iss-30-mcp.md](exec-plans/completed/iss-30-mcp.md) | John (Mike reviews) |
 | ISS-32 Package embedding, service consumption and enterprise extensions | [completed/iss-32-embedding-and-extensions.md](exec-plans/completed/iss-32-embedding-and-extensions.md) | John (Mike reviews) |
 | ISS-46 The integration events feed | [active/iss-46-events-feed.md](exec-plans/active/iss-46-events-feed.md) | Mike |
-| ISS-33 Company sign-in in the reference app, and admin by a role claim | [active/iss-33-access-flow.md](exec-plans/active/iss-33-access-flow.md) | Mike |
+| ISS-33 Company sign-in in the reference app, and admin by a role claim | [completed/iss-33-access-flow.md](exec-plans/completed/iss-33-access-flow.md) | Mike |
 | ISS-36 Funded journeys across the acceptance matrix | [completed/iss-36-funded-matrix.md](exec-plans/completed/iss-36-funded-matrix.md) | Mike |
 | ISS-49 Match every charge to its job by the payment's own id | [active/iss-49-cost-by-payment-id.md](exec-plans/active/iss-49-cost-by-payment-id.md) | Mike (John reviews) |
 | ISS-35 Isolation, recovery and accounting replay | [completed/iss-35-replay.md](exec-plans/completed/iss-35-replay.md) | Mike |

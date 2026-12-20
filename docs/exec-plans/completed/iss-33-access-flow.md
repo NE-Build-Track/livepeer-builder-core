@@ -12,8 +12,14 @@
   [m4-decisions.md](../../design-docs/m4-decisions.md), and this plan's decision log.
 - **Two halves, two repositories.** The engine's half is here, on `tasks/mz/iss-33-role-claim`. ChatLPT's
   half is in `NE-Build-Track/chatlpt-sample-enterprise-app` and is built separately.
-- **Progress:** the engine's half is built (15 December 2026) and waits for Mike's review. M4 ends 18
-  December 2026.
+- **Progress:** done. Both halves merged on 16 December 2026, the engine's in
+  [#296](https://github.com/NE-Build-Track/livepeer-builder-core/pull/296) and ChatLPT's in
+  [chatlpt-sample-enterprise-app#28](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app/pull/28),
+  and Mike closed the ticket the same day with its evidence. ChatLPT's access check passed 31 of 31 against
+  a local Keycloak on 16 December, and again on 20 December 2026 with `v0.4.0` (step 3).
+- **Follow-up:** step 4 is open. No real provider has issued the role claim yet: ChatLPT's realm maps none
+  and ChatLPT leaves `LPB_JWT_ROLE_CLAIM` unset, because its admins stay its own (ChatLPT's D43). The dev
+  stack's Keycloak overlay leaves it unset too. Only tests that sign their own tokens show the claim.
 
 ## Goal
 
@@ -26,10 +32,13 @@ it is no policy, and no promise to support every provider.
 
 From ISS-33.
 
-- [ ] The reference app connects to the alternative enterprise-auth example through the supported access
-  contract, without changing shared core source and without requiring its default enrollment flow.
-- [ ] Catalog and rate access, and isolation, are verified under that configuration. One reference login
-  stays an example.
+- [x] The reference app connects to the alternative enterprise-auth example through the supported access
+  contract, without changing shared core source and without requiring its default enrollment flow:
+  ChatLPT's company sign-in (step 3), with `LPB_AUTH=jwt` alone and its own enrollment off.
+- [x] Catalog and rate access, and isolation, are verified under that configuration. One reference login
+  stays an example. Under it a person sees the chat app and its price, and only their own conversations,
+  and a person of another tenant gets nothing: 29 of 29 checks, then 31 of 31 twice (the evidence in step
+  3). ChatLPT's guide calls it an example, not a policy.
 
 From D77 point 4, the engine's half.
 
@@ -52,13 +61,33 @@ From D77 point 4, the engine's half.
   [RELIABILITY.md](../../RELIABILITY.md#configuration), the
   [upgrade note](../../contracts/index.md#upgrading-to-admin-by-a-role-claim-iss-33), T19 closed. The JWT
   row of `docs/contracts/index.md` that the guide called stale (A7) was already corrected.
-- [ ] **Step 3: ChatLPT (in its repository).** Sign-in through the identity provider; a second tenant,
+- [x] **Step 3: ChatLPT (in its repository).** Sign-in through the identity provider; a second tenant,
   with a person in it; the access probe, run by hand, with its evidence committed there (D77 points 2 and
   3); and the example write-up: which settings replace the flow, and what any other provider must issue.
+  **16 December 2026:**
+  [chatlpt-sample-enterprise-app#28](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app/pull/28)
+  merged. People sign in at a local Keycloak, and `dave`, of a second tenant (`rival`), gets no account. The
+  write-up is ChatLPT's
+  [enterprise-sign-in.md](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app/blob/main/docs/guides/enterprise-sign-in.md),
+  with a section on what any other issuer must issue. `scripts/verify_access.py`, run by hand, wrote the
+  evidence, and every check passed:
+  - 29 of 29 on 16 December 2026:
+    [evidence](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app/blob/main/docs/references/evidence/2026-12-16-company-sign-in.md).
+  - 31 of 31 the same day, rebased on ISS-34:
+    [evidence](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app/blob/main/docs/references/evidence/2026-12-16-company-sign-in-on-iss-34.md).
+  - 31 of 31 on 20 December 2026, on ChatLPT's `main` with `v0.4.0`:
+    [evidence](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app/blob/main/docs/references/evidence/2026-12-20-company-sign-in.md).
 - [ ] **Step 4: a token from a real provider.** No test here uses one: they sign their own tokens. The first
   run of a Keycloak that issues the role claim is step 3's, and its result is linked here.
-- [ ] **Close-out.** Mike's review; the evidence linked from here and from #47; #51 closed; this plan moved
-  to `completed/`.
+  **20 December 2026: not done.** Step 3's runs used a real Keycloak, but its tokens carry no role claim:
+  ChatLPT's realm maps none and ChatLPT leaves `LPB_JWT_ROLE_CLAIM` unset (ChatLPT's D43), and in every run
+  alice is no admin by signing in. The dev stack's Keycloak overlay leaves the claim unset too
+  ([its README](../../../deploy/dev-stack/keycloak/README.md#notes)). A run in which a real provider issues
+  the claim is still to do.
+- [x] **20 December 2026, close-out.** Mike merged both halves and closed #47 on 16 December 2026, with an
+  evidence comment that links ChatLPT's evidence; ChatLPT's half is its D43, which Mike accepted that day.
+  [#51](https://github.com/NE-Build-Track/livepeer-builder-core/issues/51) closed on 17 December 2026. This
+  plan is in `completed/`, with step 4 open (Status).
 
 ## Decision log
 

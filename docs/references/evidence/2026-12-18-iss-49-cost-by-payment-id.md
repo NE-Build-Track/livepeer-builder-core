@@ -1,6 +1,6 @@
 # Runtime evidence: costs by payment id (ISS-49), second run, 18 December 2026
 
-A second paid run of [the ISS-49 plan](../../exec-plans/active/iss-49-cost-by-payment-id.md), after the review
+A second paid run of [the ISS-49 plan](../../exec-plans/completed/iss-49-cost-by-payment-id.md), after the review
 of #314 to #318 was answered. It repeats [the run of 17 December](2026-12-17-iss-49-cost-by-payment-id.md)
 and adds what that one did not show: a paid job that succeeds, a job with many signings, a job the engine
 died in, `lpb costs settle` against a real ledger, and the restore check. It also repeats ISS-35's [four

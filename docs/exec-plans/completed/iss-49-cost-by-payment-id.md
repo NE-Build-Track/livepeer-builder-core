@@ -10,9 +10,13 @@
 - **Branches:** one feature branch, `tasks/mz/iss-49-cost-by-id`, which merges into `releases/m4` whole. One pull
   request per slice goes into it. It starts from `releases/m4` with #312, #313 and #314 merged in, so it cannot
   merge before they do.
-- **Progress:** all four slices are built and merged into `releases/m4` (#315 to #318), released in `v0.4.0`,
-  and the paid run is done. ISS-49 is closed (by 19 December 2026). The books lock stays (below, open). This
-  plan moves to `completed/` after Mike's review.
+- **Progress:** done. All four slices merged into `releases/m4` (#315 to #318) and were released in `v0.4.0`;
+  ISS-49 closed by 19 December 2026. Its follow-ups were shown on 20 December 2026: an engine on PostgreSQL, a
+  signer answer lost after it signed, and an id given by `lpb costs settle`, all on real payments
+  ([evidence](../../references/evidence/2026-12-20-iss-49-follow-ups.md)). Migration 0027 was checked on every engine database on that machine.
+  The books lock stays: PostgreSQL shows that `lpb costs settle` needs it (`tests/store/test_books_lock.py`).
+- **Follow-up, for Mike:** on PostgreSQL the lock could go from `apply_usage` and `settle_waited`, which lose
+  nothing without it. It is kept in all four places (decision log, 20 December 2026).
 
 ## Goal
 
@@ -25,20 +29,28 @@ and stops asking every 30 seconds whether a job ran or not.
 From ISS-49, as amended on 17 December 2026. The cases behind each line are the design's
 [tests that decide it](../../design-docs/2026-12-16-cost-by-payment-id.md#tests-that-decide-it).
 
-- [ ] A payment's id at Batteries, and the number of its signings, are recorded with the attempt. A charge belongs
-  to the attempt that holds its id, and to no other.
-- [ ] A cost is final when every expected charge has arrived. Until then it is `pending`, in a read as well as when
-  it is stored, so no job is billed too little.
-- [ ] The engine asks 5 seconds after a paid job ends, again after 5 and 30 minutes while its cost is `pending`, and
-  otherwise once an hour.
-- [ ] A charge whose signer answer was lost stays unmatched: the cost is `uncertain`, nobody is billed, and the
-  totals still balance.
-- [ ] The `manifest_id` matching, `ambiguous`, the one-day window and the records of purged keys are gone. The books
-  lock goes only when PostgreSQL shows it can.
-- [ ] The engine always starts after the upgrade. A confirmed payment with no match stays `pending` and is listed,
-  and an operator's answer for it is kept.
-- [ ] Every case of the design is tested, on SQLite and PostgreSQL, and one paid run compares each job's cost with
-  Batteries' own figure.
+- [x] A payment's id at Batteries, and the number of its signings, are recorded with the attempt. A charge belongs
+  to the attempt that holds its id, and to no other. Slices 1 and 2 (`tests/unit/test_payment_reports.py`,
+  `tests/store/test_payment_log.py`, `tests/store/test_charges.py`), and the paid runs of 17 and 18 December.
+- [x] A cost is final when every expected charge has arrived. Until then it is `pending`, in a read as well as when
+  it is stored, so no job is billed too little. `tests/store/test_charges.py`; on real payments, a session of 20
+  signings and 20 charges (18 December).
+- [x] The engine asks 5 seconds after a paid job ends, again after 5 and 30 minutes while its cost is `pending`, and
+  otherwise once an hour. `tests/store/test_cost_schedule.py`; on real payments on 17 December, and on PostgreSQL
+  on 20 December: `pending` 5 seconds after the job, `observed` by 15 seconds, with no sync asked for.
+- [x] A charge whose signer answer was lost stays unmatched: the cost is `uncertain`, nobody is billed, and the
+  totals still balance. `tests/store/test_payment_log.py::test_an_intent_that_names_nothing_and_lost_its_answer_is_kept`,
+  `tests/store/test_charges.py`; on real payments on 20 December, with the answer dropped after the signer had
+  signed ([evidence](../../references/evidence/2026-12-20-iss-49-follow-ups.md)).
+- [x] The `manifest_id` matching, `ambiguous`, the one-day window and the records of purged keys are gone (slice 2,
+  #316). The books lock goes only when PostgreSQL shows it can: it showed it cannot, so the lock stays
+  (`tests/store/test_books_lock.py`).
+- [x] The engine always starts after the upgrade. A confirmed payment with no match stays `pending` and is listed,
+  and an operator's answer for it is kept. `tests/store/test_payment_answers.py`, `tests/unit/test_costs_settle.py`;
+  the upgrade of a real database on 17 December, and an id kept by `lpb costs settle` on 20 December.
+- [x] Every case of the design is tested, on SQLite and PostgreSQL (the CI's store suite on PostgreSQL 16), and one
+  paid run compares each job's cost with Batteries' own figure: `lpb costs verify` and reconciliation against the
+  real ledger on 17, 18 and 20 December, the last on PostgreSQL.
 
 ## Progress
 
@@ -59,11 +71,11 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
 - [x] **17 December 2026, slice 4: operate.** `lpb costs open`, which also reads a database before the upgrade,
   and `lpb costs settle` (`runtime/cost_settlement.py`, `store/payment_answers.py`), with the upgrade from 0026
   and the contracts. Shown by `tests/store/test_payment_answers.py` and `tests/unit/test_costs_settle.py`.
-- [ ] **The books lock:** removed only if a purge and a sync at once lose nothing without it on PostgreSQL.
-  Tested on 20 December 2026 (`tests/store/test_books_lock.py`), each pair in both orders, with the lock and
+- [x] **The books lock:** removed only if a purge and a sync at once lose nothing without it on PostgreSQL.
+  It stays. Tested on 20 December 2026 (`tests/store/test_books_lock.py`), each pair in both orders, with the lock and
   without it. A sync, `settle_waited` and a late id lose nothing without it. `lpb costs settle` needs it: an id
   given while the purge of usage takes its charge counts that charge twice once the ledger is read again
-  (`test_without_the_lock_an_operator_s_id_and_a_purge_of_its_charge_count_it_twice`). Mike decides.
+  (`test_without_the_lock_an_operator_s_id_and_a_purge_of_its_charge_count_it_twice`).
 - [x] **The paid run.** Twice, at Mike's word. On 17 December 2026 for $0.0000019
   ([evidence](../../references/evidence/2026-12-17-iss-49-cost-by-payment-id.md)): the upgrade of a real
   database, an id stored, the reads at 5 seconds, 5 minutes and 30 minutes, an outage of Batteries, a refusal.
@@ -73,11 +85,20 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
   real ledger and the charge that came after it, and the restore check. Once more that day on the last commit,
   `480bc362`, for $0.000002 ([evidence](../../references/evidence/2026-12-18-iss-49-final-run.md)): the same
   checks, and retention on a copy of the real database checked against the real ledger, and a downgrade
-  refused after a purge. Not shown on real components: an image job, an id accepted by `lpb costs settle`, and
-  PostgreSQL.
+  refused after a purge. What those runs left unshown was shown later: an image job on `v0.4.0` on 19 December
+  (row B of [the M4 matrix](../../references/evidence/2026-12-19-m4-matrix.md), $0.019993, `delivered`), and an
+  engine on PostgreSQL, a lost signer answer and an id accepted by `lpb costs settle` on 20 December, for
+  $0.000278 ([evidence](../../references/evidence/2026-12-20-iss-49-follow-ups.md)).
 
 ## Decision log
 
+- **20 December 2026, the books lock stays.** The race tests on PostgreSQL show that `lpb costs settle` needs it
+  against the purge of usage, or a charge is counted twice, and against the purge of jobs, or a write-off fails.
+  It is kept in `apply_usage` and `settle_waited` too, where no interleaving lost anything without it: one lock
+  over the books is simpler to reason about. Removing it there is Mike's call.
+- **20 December 2026, migration 0027 was checked on every engine database on that machine,** as John asked. Only
+  two snapshots of the paid database from 17 and 18 December held a draft of it, and they are deleted. Only
+  `v0.4.0` ships 0027, and it ships the final one.
 - **17 December 2026, one entry for each payment session, not for each signing.** John's implementation plan said
   each signing. A renewal signs under the same id, so the unique index would refuse a long call's second payment.
   The counts are on the entry.

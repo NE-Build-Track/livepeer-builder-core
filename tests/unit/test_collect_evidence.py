@@ -857,7 +857,7 @@ def test_without_addresses_it_says_which_are_missing(capsys: pytest.CaptureFixtu
 
 
 def test_the_rows_cover_every_value_once_at_least() -> None:
-    """The proposed matrix (docs/exec-plans/active/iss-36-funded-matrix.md): seven rows, every value."""
+    """The proposed matrix (docs/exec-plans/completed/iss-36-funded-matrix.md): seven rows, every value."""
     rows = SCRIPT["ROWS"]
     assert list(rows) == list("ABCDEFG")
     assert {row.mode for row in rows.values()} == {"immediate", "async", "session"}

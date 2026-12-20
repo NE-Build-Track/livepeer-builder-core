@@ -2,7 +2,7 @@
 
 It reads what the engine and the payment provider say about jobs that already ran, checks that the two
 agree, and writes ``<row>.json`` with the seven outcomes. It runs no job, spends nothing and sends only
-GET requests. The runbook that uses it is docs/exec-plans/active/iss-36-funded-matrix.md.
+GET requests. The runbook that uses it is docs/exec-plans/completed/iss-36-funded-matrix.md.
 
     LPB_EVIDENCE_URL=http://127.0.0.1:8080 LPB_EVIDENCE_TOKEN=lpk_... \\
     LPB_EVIDENCE_BATTERIES_URL=http://127.0.0.1:8181 LPB_EVIDENCE_BATTERIES_TOKEN=... \\

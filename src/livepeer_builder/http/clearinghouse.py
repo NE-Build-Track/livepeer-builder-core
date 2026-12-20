@@ -68,7 +68,7 @@ from livepeer_builder.contracts import (
     WalletReport,
 )
 from livepeer_builder.contracts.common import StoredText, names_a_grant
-from livepeer_builder.contracts.paging import actor_cursor
+from livepeer_builder.contracts.paging import MOST_ACTORS, MOST_USAGE_ROWS, actor_cursor
 from livepeer_builder.errors import AccessDenied
 from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.bodies import (
@@ -326,7 +326,7 @@ def _mount_tenant_scoped(
         async def tenant_usage(
             scope: GrantScope,
             cursor: QueryId = None,
-            limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+            limit: Annotated[int, Query(ge=1, le=MOST_USAGE_ROWS)] = MOST_USAGE_ROWS,
         ) -> UsagePage:
             """One page of the tenant's payment records, oldest first: the payment provider's usage rows
             for the tenant's grant, and none of another tenant's. ``cursor`` is the last page's
@@ -340,7 +340,7 @@ def _mount_tenant_scoped(
         response: Response,
         status: AllocationStatus | None = None,
         allotted: bool | None = None,
-        limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+        limit: Annotated[int, Query(ge=1, le=MOST_ACTORS)] = 500,
         cursor: QueryCursor = None,
     ) -> list[KnownActor]:
         """The tenant's allotted actors and the people an identity provider signed in (D46, D48), by

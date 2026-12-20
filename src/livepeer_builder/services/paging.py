@@ -5,9 +5,9 @@ store, in the list's own scope (``store/paging.py``)."""
 from uuid import UUID
 
 from livepeer_builder.contracts.paging import ACTORS, JOBS, actor_cursor, decode, job_cursor
-from livepeer_builder.errors import InvalidCursor
+from livepeer_builder.errors import InvalidCursor, InvalidRequest
 
-__all__ = ["actor_cursor", "after_actor", "after_job", "job_cursor"]
+__all__ = ["actor_cursor", "after_actor", "after_job", "job_cursor", "page_limit"]
 _INVALID = "the cursor is not one this list wrote; list again from the first page"
 
 
@@ -20,6 +20,15 @@ def after_job(cursor: str | None, kind: str = JOBS) -> UUID | None:
         return UUID(job_id)
     except ValueError:
         raise InvalidCursor(_INVALID) from None
+
+
+def page_limit(limit: int, most: int) -> int:
+    """``limit`` when it is from 1 to ``most``, the bound REST puts on it; ``InvalidRequest`` otherwise. An
+    in-process caller is held to it too: a store read 0 as an empty page, which a caller paging until a
+    short page never left, and SQLite reads a negative one as no limit at all."""
+    if not 1 <= limit <= most:
+        raise InvalidRequest(f"limit is from 1 to {most}")
+    return limit
 
 
 def after_actor(cursor: str | None) -> tuple[str, str] | None:

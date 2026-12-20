@@ -47,7 +47,7 @@ from livepeer_builder.contracts import (
     UsageRow,
     add_fees,
 )
-from livepeer_builder.contracts.paging import COSTS
+from livepeer_builder.contracts.paging import COSTS, MOST_COSTS
 from livepeer_builder.errors import CursorMismatch, NotFound, ProviderError, ProviderUnavailable
 from livepeer_builder.protocols import (
     AccessPolicy,
@@ -68,7 +68,7 @@ from livepeer_builder.services.cost_schedule import CostSchedule
 from livepeer_builder.services.cost_window import summary_window
 from livepeer_builder.services.failure_codes import STORE_ERROR, from_source, raised_by_source, source_failure
 from livepeer_builder.services.ownership import check_owner, sees_every_actor
-from livepeer_builder.services.paging import after_job
+from livepeer_builder.services.paging import after_job, page_limit
 from livepeer_builder.services.reconciliation import PaidAttempts, current_allocation
 from livepeer_builder.services.usage_intake import SetAsideRecorder, count_set_aside, sort_page
 from livepeer_builder.utils import CursorTrail
@@ -309,6 +309,7 @@ class CostService:
         """The newest costs first; ``cursor`` continues after a page's last job (ISS-29)."""
         target = None if sees_every_actor(actor) else actor.actor_id
         self._policy.check(actor, Operation.COSTS_READ, _resource(actor.tenant_id, target))
+        page_limit(limit, MOST_COSTS)
         after = after_job(cursor, COSTS)
         async with self._store.cost_snapshot() as reads:
             found = (

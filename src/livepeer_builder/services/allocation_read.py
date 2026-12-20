@@ -26,8 +26,9 @@ from livepeer_builder.contracts import (
     KnownActor,
     SeenActor,
 )
+from livepeer_builder.contracts.paging import MOST_ACTORS
 from livepeer_builder.errors import InvalidCursor, ProviderError, ProviderUnavailable
-from livepeer_builder.services.paging import after_actor
+from livepeer_builder.services.paging import after_actor, page_limit
 from livepeer_builder.utils import BODY_LIMIT
 
 _LOG = logging.getLogger(__name__)
@@ -80,12 +81,15 @@ def known_actors(
     status: AllocationStatus | None = None,
     allotted: bool | None = None,
     cursor: str | None = None,
+    limit: int = MOST_ACTORS,
 ) -> list[KnownActor]:
     """The actor list: one row for each actor that is allotted, was signed in, or both, in the order of
     tenant and actor. ``allotted`` keeps the actors that are, or that are not. ``status`` keeps the
-    actors whose allocation has it, so it leaves out the unallotted.     ``cursor`` keeps the actors after
+    actors whose allocation has it, so it leaves out the unallotted. ``cursor`` keeps the actors after
     the one it names: the next page (ISS-29). A cursor that names an actor this list does not hold is
-    ``InvalidCursor``, as the jobs list refuses one its scope does not hold (``store/paging.py``)."""
+    ``InvalidCursor``, as the jobs list refuses one its scope does not hold (``store/paging.py``). A page
+    holds at most ``limit`` actors, 1 to ``MOST_ACTORS``: a negative one sliced the last actors off."""
+    page_limit(limit, MOST_ACTORS)
     after = after_actor(cursor)
     allocations = {(a.tenant_id, a.actor_id): a for a in rows}
     sightings = {(s.tenant_id, s.actor_id): s for s in seen}
@@ -102,7 +106,7 @@ def known_actors(
         for actor in listed
         if (allotted is None or actor.allotted == allotted)
         and (status is None or (actor.allocation is not None and actor.allocation.status == status))
-    ]
+    ][:limit]
 
 
 def known(key: tuple[str, str], allocation: ActorAllocation | None, seen: SeenActor | None) -> KnownActor:

@@ -30,7 +30,7 @@ from livepeer_builder.contracts import (
     SyncReport,
 )
 from livepeer_builder.contracts.common import StoredText
-from livepeer_builder.contracts.paging import COSTS, job_cursor
+from livepeer_builder.contracts.paging import COSTS, MOST_COSTS, MOST_JOBS, job_cursor
 from livepeer_builder.errors import InvalidRequest
 from livepeer_builder.http.auth import actor_dependency
 from livepeer_builder.http.bodies import IssueKeyBody, JobRequest, RotateKeyBody, UsageBody
@@ -111,7 +111,7 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
         actor: Actor,
         request: Request,
         response: Response,
-        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+        limit: Annotated[int, Query(ge=1, le=MOST_JOBS)] = 50,
         before: QueryInstant = None,
         cursor: QueryCursor = None,
     ) -> list[Job]:
@@ -144,7 +144,7 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
         actor: Actor,
         request: Request,
         response: Response,
-        limit: Annotated[int, Query(ge=1, le=25)] = 25,
+        limit: Annotated[int, Query(ge=1, le=MOST_COSTS)] = MOST_COSTS,
         cursor: QueryCursor = None,
     ) -> list[JobCost]:
         """The newest jobs' costs first; a full page has a `Link: rel="next"` header (ISS-29)."""

@@ -2,6 +2,7 @@
 (review of #106)."""
 
 import asyncio
+import contextlib
 import socket
 import threading
 
@@ -28,21 +29,41 @@ def test_any_other_error_keeps_its_words() -> None:
     assert (type(clean), str(clean)) == (httpx.ConnectError, "All connection attempts failed")
 
 
-async def test_a_request_with_a_malformed_credential_leaves_no_trace_of_it() -> None:
-    """As the discovery reader and the clearinghouse wire send it: the client's own error, made bare."""
+async def test_a_request_with_a_malformed_credential_leaves_no_trace_of_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As the discovery reader and the clearinghouse wire send it: the client's own error, made bare. The
+    client takes no proxy from the environment, so the request reaches the socket here whatever the
+    machine sets, and the listener gives up in time to be joined before its socket closes."""
+    refusing = socket.socket()  # bound and never listening: a proxy the environment names, refusing
+    refusing.bind(("127.0.0.1", 0))
+    for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(name, f"http://127.0.0.1:{refusing.getsockname()[1]}")
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
     listening = socket.socket()
     listening.bind(("127.0.0.1", 0))
     listening.listen(1)
-    threading.Thread(target=listening.accept, daemon=True).start()
+    listening.settimeout(5)
+
+    def accept() -> None:
+        with contextlib.suppress(OSError):  # a timeout too: nothing connected
+            connection, _ = listening.accept()
+            connection.close()
+
+    listener = threading.Thread(target=accept, daemon=True)
+    listener.start()
     port = listening.getsockname()[1]
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(trust_env=False) as client:
             with pytest.raises(httpx.LocalProtocolError) as raised:
                 await client.get(
                     f"http://127.0.0.1:{port}/", headers={"Authorization": f"Bearer {TOKEN}\n"}, timeout=5
                 )
     finally:
+        listener.join()
         listening.close()
+        refusing.close()
     assert TOKEN in str(raised.value)  # what the client says, before it is made bare
     clean = bare(raised.value)
     assert TOKEN not in str(clean) and TOKEN not in repr(clean)

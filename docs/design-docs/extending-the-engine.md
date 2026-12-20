@@ -166,10 +166,11 @@ carries every caller, so it must grant admin permissions to operators.
 
 <!-- example: examples/embedded/embedded_example/extensions.py#wiring -->
 ```python
-def enterprise_supply() -> EngineSupply:
-    """Replace: parts that substitute a default outright, or that other parts depend on."""
+def enterprise_supply(sso_secret: bytes) -> EngineSupply:
+    """Replace: parts that substitute a default outright, or that other parts depend on. ``sso_secret`` is
+    the one the SSO proxy signs with: the deployment's own, with no default."""
     return EngineSupply(
-        authenticators=(SignedSsoHeaderAuthenticator(SECRET),),  # tried before the engine's API keys
+        authenticators=(SignedSsoHeaderAuthenticator(sso_secret),),  # tried before the engine's API keys
         secret_store=AuditedVaultSecretStore(),  # payment keys never touch the engine database
         selection=CheapestReadyFirst(),
     )
@@ -185,12 +186,14 @@ def enterprise_decorations(parts: EngineParts) -> EngineParts:
 ```
 
 This block is the tested example: `scripts/check_docs.py` fails if it drifts from the region in
-`examples/embedded/embedded_example/extensions.py`. Then:
+`examples/embedded/embedded_example/extensions.py`. Then, with the SSO proxy's secret from the
+deployment, never the example's `SECRET`, which is public:
 
 ```python
 settings = EngineSettings.from_env()
 settings.require_discovery_url()  # refuse before the database is opened and migrated
-engine = await BuilderEngine.create(settings, supply=enterprise_supply(), decorate=enterprise_decorations)
+supply = enterprise_supply(os.environ["SSO_SHARED_SECRET"].encode())  # a missing or empty one stops it
+engine = await BuilderEngine.create(settings, supply=supply, decorate=enterprise_decorations)
 await engine.start()
 ```
 
@@ -279,7 +282,7 @@ proxy's secret comes from the deployment, never from the example, whose `SECRET`
 asyncio.run(
     serve(
         EngineSettings.from_env(),
-        supply=corp_supply(os.environ["SSO_SHARED_SECRET"].encode()),  # no default: a missing one stops it
+        supply=corp_supply(os.environ["SSO_SHARED_SECRET"].encode()),  # a missing or empty one stops it
         decorate=corp_decorations,
         extend=corp_routes,
     )

@@ -11,6 +11,8 @@ class EngineChanges:
         engine: EngineApi,
         page_size: int = 50,
     ) -> None:
+        if page_size < 1:  # an empty page would never be short, and the next cursor names no job
+            raise ValueError("page_size must be at least 1")
         self._engine = engine
         self._page_size = page_size
 

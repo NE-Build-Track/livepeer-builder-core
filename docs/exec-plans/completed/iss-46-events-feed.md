@@ -12,9 +12,9 @@
 - **Progress:** done. Both slices merged into `releases/m4` on 16 December 2026
   ([#294](https://github.com/NE-Build-Track/livepeer-builder-core/pull/294),
   [#295](https://github.com/NE-Build-Track/livepeer-builder-core/pull/295)), and Mike closed the ticket the same
-  day with its evidence. The guide's test plan is marked: 33 items name their tests. Push delivery is #124, not
+  day with its evidence. The guide's test plan is marked: 32 items name their tests. Push delivery is #124, not
   part of this.
-- **Follow-up:** nine items of the guide's
+- **Follow-up:** ten items of the guide's
   [test plan](../../design-docs/m4-guides/iss-46-events-feed.md#test-plan-test-driven) name no test that
   shows all of them. Each is left `[ ]` there and says what is missing. Whether the commerce example reads
   this feed is open in [ISS-32's plan](iss-32-embedding-and-extensions.md), for Mike to decide.
@@ -40,7 +40,7 @@ and cost events, without a Batteries credential, and can pick up where it left o
   retention, the FakeEngine's events and the contract page. Shown by
   `tests/store/test_event_feed_reads.py`, `tests/unit/test_events_feed.py` and `tests/unit/test_fake_events.py`.
 - [x] **20 December 2026, close-out.** Mike reviewed and merged both slices and closed the ticket on 16 December
-  2026. The guide's test plan is marked: 33 items name their tests, and nine are left open, each with what no
+  2026. The guide's test plan is marked: 32 items name their tests, and ten are left open, each with what no
   test shows yet (Status). This plan is in `completed/`.
 
 ## Decision log

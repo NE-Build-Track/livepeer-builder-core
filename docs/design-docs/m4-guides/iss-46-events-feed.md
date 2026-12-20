@@ -423,7 +423,9 @@ Tidy first (no behavior change): job writes move to store/jobs.py; the whole sui
     only advances evidence_version
 [x] floor 100, caller events at 150 and 180: resume_after is 180; the resync's rebuild holds both
     tests/unit/test_events_feed.py::test_a_cursor_behind_the_floor_is_refused_and_resume_after_is_not
-    (floor 4, the caller's events at 5 and 6)
+    (floor 4, the caller's events at 5 and 6); the rebuild:
+    tests/unit/test_events_resync.py::test_a_job_deleted_before_its_events_is_rebuilt_from_them (after the
+    resync the cursor is 7, and both jobs are rebuilt, the purged one's fee too)
 [x] a stale re-sync committing after a correction: the row stays at r2, and the next change is r3
     tests/store/test_event_log.py::test_a_slower_sync_never_rewinds_a_cost
 [x] an unchanged save with newer evidence advances evidence_version and is not re-selected next sync
@@ -484,8 +486,9 @@ Tidy first (no behavior change): job writes move to store/jobs.py; the whole sui
     tests/unit/test_events_feed.py::test_events_only_retention_runs_the_loop
 [x] a purge committing between two reads cannot skip events: floor and page come from one statement
     tests/store/test_event_feed_reads.py::test_a_purge_never_leaves_a_hole_a_reader_is_not_told_of
-[x] a purge never blocks an event writer (PostgreSQL: purge held open, finish_job still commits)
-    tests/store/test_event_feed_reads.py::test_an_open_purge_does_not_hold_up_a_writer (its writer is create_job)
+[ ] a purge never blocks an event writer (PostgreSQL: purge held open, finish_job still commits)
+    Open. tests/store/test_event_feed_reads.py::test_an_open_purge_does_not_hold_up_a_writer holds a purge open
+    while create_job commits; no test finishes a job under an open purge
 [x] cursor below floor: 410 cursor_expired with floor and resume_after; after < 0: 422
     tests/unit/test_events_feed.py::test_a_cursor_behind_the_floor_is_refused_and_resume_after_is_not
     tests/unit/test_fake_events.py::test_who_reads_what_and_what_is_refused_on_every_side

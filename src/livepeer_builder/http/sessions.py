@@ -7,8 +7,9 @@ the jobs list does (ISS-29). A close is 200 with the session as it ended.
 
 **The proxy.** ``{proxy_path}/{path}`` takes GET, POST, PUT, PATCH and DELETE, and sends the request to
 the session's app: the path after ``/app`` (the app's root is ``{proxy_path}/``), the query as the caller
-wrote it, the caller's headers but its credentials, cookies, framing and ``Livepeer-*`` (``to_app``), and
-the body, bounded as every ``/v1/`` body is. The app's answer streams back as it arrives, an event stream
+wrote it, the caller's headers but its credentials, those an authenticator reads from headers of its own
+too (``credential_headers``), cookies, framing and ``Livepeer-*`` (``to_app``), and the body, bounded as
+every ``/v1/`` body is. The app's answer streams back as it arrives, an event stream
 included, with its own status and its headers but framing, cookies and any that may name the runner's
 address (``from_app``, P2), and with ``X-Content-Type-Options: nosniff``. The app's own error statuses
 are its answer; the engine answers with a problem only before the app does: 404 for a session that is
@@ -36,7 +37,7 @@ from starlette.types import Send
 from livepeer_builder.api import SessionSocket, WorkApi
 from livepeer_builder.contracts import ActorContext, ProxiedRequest, Session, SessionRequest
 from livepeer_builder.contracts.paging import SESSIONS, job_cursor
-from livepeer_builder.contracts.sessions import PROXY_PATH, to_app
+from livepeer_builder.contracts.sessions import PROXY_PATH, credential_headers, to_app
 from livepeer_builder.errors import EngineError, InvalidRequest, SessionAppUnavailable
 from livepeer_builder.http.auth import actor_dependency, socket_actor
 from livepeer_builder.http.paging import QueryCursor, link_next
@@ -79,6 +80,7 @@ class _ProxiedResponse(StreamingResponse):
 def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
     """Add the session routes and the session proxy to ``app``."""
     Actor = Annotated[ActorContext, Depends(actor_dependency(engine))]
+    credentials = credential_headers(engine.authenticator)  # the engine's authenticators' own headers
 
     @app.post(
         "/v1/sessions",
@@ -119,7 +121,7 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
 
     @passes_its_query
     async def proxy(actor: Actor, session_id: UUID, request: Request) -> StreamingResponse:
-        proxied = to_the_app(request, request.method, await request.body())
+        proxied = to_the_app(request, request.method, await request.body(), credentials)
         reply = await engine.sessions.forward(actor, session_id, proxied)
         # The app's content type is kept, for a browser that uses the app, and is never sniffed: the app
         # is served on the engine's origin (review of #106, as the job result route).
@@ -139,7 +141,9 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
         (``http/session_relay.py``); every other frame is the app's or the caller's, as it was sent."""
         try:
             actor = await socket_actor(engine, websocket)  # jobs.run alone, as the HTTP proxy asks (no get)
-            socket = await engine.sessions.connect(actor, session_id, to_the_app(websocket, "GET", b""))
+            socket = await engine.sessions.connect(
+                actor, session_id, to_the_app(websocket, "GET", b"", credentials)
+            )
         except EngineError as refused:
             await refuse(websocket, describe(refused))
             return
@@ -173,9 +177,15 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
         )
 
 
-def to_the_app(connection: HTTPConnection, method: str, body: bytes) -> ProxiedRequest:
+def to_the_app(
+    connection: HTTPConnection,
+    method: str,
+    body: bytes,
+    credentials: frozenset[str] = frozenset(),
+) -> ProxiedRequest:
     """What the session's app receives: the path after ``/app`` as the caller wrote it (the route's own
-    copy is decoded), the query as written, the headers ``to_app`` passes, and the body."""
+    copy is decoded), the query as written, the headers ``to_app`` passes, less ``credentials``, the
+    headers the engine's authenticators read a credential from, and the body."""
     raw = connection.scope.get("raw_path") or connection.url.path.encode()
     after = _AFTER_APP.search(raw.decode("latin-1"))
     sent = connection.headers.raw
@@ -184,7 +194,9 @@ def to_the_app(connection: HTTPConnection, method: str, body: bytes) -> ProxiedR
             method=method,  # one of PROXIED_METHODS: the routes take no other
             path=(after.group(1) if after else None) or "/",
             query=connection.scope["query_string"].decode("latin-1"),
-            headers=to_app((name.decode("latin-1"), value.decode("latin-1")) for name, value in sent),
+            headers=to_app(
+                ((name.decode("latin-1"), value.decode("latin-1")) for name, value in sent), credentials
+            ),
             body=body,
         )
     except ValidationError as invalid:

@@ -95,7 +95,8 @@ def proxy_path(session_id: UUID) -> str:
 
 
 # What a caller's request may not carry to a session's app, nor its answer back (P2, D9): the caller's own
-# credentials, the connection's framing, and anything that names the runner's addresses or the payment.
+# credentials, the connection's framing, and anything that names the runner's addresses or the payment. A
+# credential in a header of an authenticator's own is refused by the name the authenticator gives it.
 _HOP = frozenset(
     {
         "connection",
@@ -124,9 +125,21 @@ def _passes(name: str, refused: frozenset[str]) -> bool:
     return name not in refused and not name.startswith(("livepeer-", "x-forwarded-"))
 
 
-def to_app(headers: Iterable[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
-    """The caller's headers a session's app receives: all but credentials, framing and ``Livepeer-*``."""
-    return tuple((name.lower(), value) for name, value in headers if _passes(name.lower(), _NOT_TO_APP))
+def credential_headers(authenticator: object) -> frozenset[str]:
+    """The header names an authenticator says carry its credential (``HeaderCredentialAuthenticator`` in
+    ``protocols``), lowercase; none for one that names none. One string is one name, not its letters."""
+    names = getattr(authenticator, "credential_headers", None) or ()
+    return frozenset(name.lower() for name in ((names,) if isinstance(names, str) else names))
+
+
+def to_app(
+    headers: Iterable[tuple[str, str]],
+    credentials: frozenset[str] = frozenset(),
+) -> tuple[tuple[str, str], ...]:
+    """The caller's headers a session's app receives: all but credentials, framing and ``Livepeer-*``.
+    ``credentials`` adds the engine's authenticators' own (``credential_headers(engine.authenticator)``)."""
+    refused = _NOT_TO_APP | credentials
+    return tuple((name.lower(), value) for name, value in headers if _passes(name.lower(), refused))
 
 
 def from_app(headers: Iterable[tuple[str, str]]) -> tuple[tuple[str, str], ...]:

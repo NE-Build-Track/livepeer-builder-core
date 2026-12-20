@@ -7,6 +7,7 @@ the contract and not implemented yet.
 from collections.abc import Sequence
 
 from livepeer_builder.contracts import ActorContext, AuthProvenance, AuthRequest
+from livepeer_builder.contracts.sessions import credential_headers
 from livepeer_builder.errors import NotAuthenticated
 from livepeer_builder.protocols import Authenticator, KeyRepo
 from livepeer_builder.utils import token_hash
@@ -55,6 +56,13 @@ class AuthenticatorChain:
 
     def __init__(self, authenticators: Sequence[Authenticator]) -> None:
         self._authenticators = tuple(authenticators)
+        self._credential_headers = frozenset().union(*map(credential_headers, self._authenticators))
+
+    @property
+    def credential_headers(self) -> frozenset[str]:
+        """Every header an authenticator of the chain names as its credential's, which the session proxy
+        never sends to a session's app (``HeaderCredentialAuthenticator``)."""
+        return self._credential_headers
 
     async def authenticate(self, request: AuthRequest) -> ActorContext | None:
         header = request.header("authorization")

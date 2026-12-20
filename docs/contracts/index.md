@@ -20,6 +20,14 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to credentials the session proxy keeps (review of #106)
+
+| What | Before | Now |
+| --- | --- | --- |
+| A credential in a header of an authenticator's own, through the session proxy (HTTP and WebSocket) | Sent to the session's app, unless it was `Authorization`, `Cookie` or an API-key header | Not sent, when the authenticator names the header in `credential_headers` ([access.md](access.md#protocols)). An authenticator that leaves the names out still has them sent: add them |
+| `to_app` (`livepeer_builder.contracts.sessions`) | `to_app(headers)` | and `credentials`, more names to leave out; `credential_headers(authenticator)` reads an authenticator's, the engine's chain included |
+| Optional protocols | | `HeaderCredentialAuthenticator` (an authenticator) |
+
 ## Upgrading to keys only at a clearinghouse
 
 | What | Before | Now |

@@ -66,6 +66,7 @@ from livepeer_builder.store.maintenance import SqlMaintenance
 # Extension protocols shown in the diagram, with their default implementations.
 DEFAULTS: dict[str, tuple[type, ...]] = {
     "Authenticator": (ApiKeyAuthenticator, AuthenticatorChain, JwtBearerAuthenticator),
+    "HeaderCredentialAuthenticator": (AuthenticatorChain,),
     "AccessPolicy": (DefaultPolicy,),
     "SecretStore": (RoutingSecretStore, EncryptedDbSecretStore),
     "WritableSecretStore": (RoutingSecretStore,),

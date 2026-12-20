@@ -14,6 +14,12 @@ classDiagram
         +async authenticate(request) ActorContext?
         +challenge() str?
     }
+    class HeaderCredentialAuthenticator {
+        <<interface>>
+        +credential_headers str[]
+        +async authenticate(request) ActorContext?
+        +challenge() str?
+    }
     class AccessPolicy {
         <<interface>>
         +check(actor, operation, resource) None
@@ -297,6 +303,7 @@ classDiagram
     Authenticator <|.. ApiKeyAuthenticator
     Authenticator <|.. AuthenticatorChain
     Authenticator <|.. JwtBearerAuthenticator
+    HeaderCredentialAuthenticator <|.. AuthenticatorChain
     AccessPolicy <|.. DefaultPolicy
     SecretStore <|.. RoutingSecretStore
     SecretStore <|.. EncryptedDbSecretStore
@@ -354,6 +361,7 @@ classDiagram
 | `Authenticator` | `ApiKeyAuthenticator` | `livepeer_builder.adapters.auth` |
 | `Authenticator` | `AuthenticatorChain` | `livepeer_builder.adapters.auth` |
 | `Authenticator` | `JwtBearerAuthenticator` | `livepeer_builder.adapters.jwt` |
+| `HeaderCredentialAuthenticator` | `AuthenticatorChain` | `livepeer_builder.adapters.auth` |
 | `AccessPolicy` | `DefaultPolicy` | `livepeer_builder.services.policy` |
 | `SecretStore` | `RoutingSecretStore` | `livepeer_builder.adapters.secrets` |
 | `SecretStore` | `EncryptedDbSecretStore` | `livepeer_builder.adapters.secrets` |

@@ -188,6 +188,7 @@ NOT_PAYMENTS = {
     "SessionSocket",  # that socket as the session manager hands it out, with the session's ending
     "Clock",
     "Authenticator",
+    "HeaderCredentialAuthenticator",  # the headers an authenticator reads, kept from a session's app
     "AccessPolicy",
     "DiscoverySource",
     "DiscoveryDocumentSource",

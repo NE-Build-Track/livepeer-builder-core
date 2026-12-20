@@ -522,7 +522,7 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `access_denied` | 403 | The credential may not do this |
 | `not_found` | 404 | Not found, or not the caller's (D44) |
 | `invalid_request` | 400 | A request the engine refuses before anything is written |
-| `invalid_cursor` | 400 | A paging cursor the engine did not write, wrote for another list, or that names an item not in the caller's list ([job history](#job-history)) |
+| `invalid_cursor` | 400 | A paging cursor the engine did not write, wrote for another list, or that names an item not in the caller's list: of another tenant or actor, or deleted. A filter such as `before` is not part of the check ([job history](#job-history)) |
 | `validation_failed` | 422 | A request FastAPI could not read: `errors` lists each field |
 | `request_too_large` | 413 | A body over the limit; `limit_bytes` says it |
 | `job_failed` | by `kind` ([failures](#failures)) | The job failed; its `kind`, `reason`, `category` and `recovery` are in the problem |
@@ -752,8 +752,13 @@ the same list, with every other parameter as sent, and a `cursor` that continues
 job. Follow it until a page has no `Link`; a page with fewer than `limit` jobs is the last, and a page
 after a full last one is empty. Jobs created in the same instant are neither skipped nor repeated. The
 cursor is opaque: pass it back as it was given. One the engine did not write, one written for another
-list, and one naming a job that is not in the caller's list (another actor's, or one retention deleted)
-are 400 `invalid_cursor`: list again from the first page. In-process, `jobs.list_jobs(actor,
+list (sessions, cost projections), and one naming a job that is not in the caller's list
+are 400 `invalid_cursor`: list again from the first page. The caller's list here is the jobs of its
+tenant, and of its own actor unless it is an admin or an auditor: a job of another tenant or another
+actor, or one retention deleted, is not in it. The cursor is checked against that scope only, not
+against `before`: a page continues after the cursor's job among the jobs `before` lets through, so a
+cursor from a page read with another `before` is no `invalid_cursor`. With a `before` earlier than the
+cursor's job, that page is the first page of the narrower list. In-process, `jobs.list_jobs(actor,
 cursor=...)` takes the same cursor, and `livepeer_builder.job_cursor(job.id)` writes one.
 `GET /v1/costs/projections` (`costs.recent`) and an admin's actors lists (`payments.list_actors`, by
 tenant and actor) page the same way, each with a cursor of its own.

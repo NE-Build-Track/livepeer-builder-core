@@ -32,8 +32,11 @@ columns under the old revision, which the engine cannot read. Each direction the
 ``DELETE`` that matches no row. That also keeps the batch copy of ``lpb_access_keys`` inside the
 transaction, so no leftover copy can block the next run, as one did for revision 0013.
 
-A downgrade puts the old names back. On PostgreSQL it fails, changing nothing, while a key has a kind
-longer than 16 characters other than ``clearinghouse_admin``: one a later revision added.
+A downgrade puts the old names back. It refuses, before it changes anything, a database that holds an
+access key of a kind 0013 does not have, active or revoked: ``tenant_admin``, which #165 added with no
+revision, or any later one. 0013 can read no such key, and its key listing fails on one. Writing it as
+``admin`` would make a tenant's admin the deployment's, so such a database is restored from the backup
+taken before the upgrade instead.
 """
 
 from collections.abc import Sequence
@@ -51,6 +54,7 @@ TENANT_TABLES = ("lpb_access_keys", "lpb_jobs", "lpb_actors", "lpb_actor_sightin
 ADMIN, CLEARINGHOUSE_ADMIN = "admin", "clearinghouse_admin"
 KEY_COMMANDS = ("issue_key", "rotate_access_key")  # their recorded result is an access key
 COMMANDS = {"provision": "allot", "fund": "top_up", "fund_grant": "top_up_grant"}
+KINDS_OF_0013 = ("actor", CLEARINGHOUSE_ADMIN, "auditor", "service")  # as this revision names them
 
 
 def _in_one_transaction() -> None:
@@ -124,7 +128,21 @@ def upgrade() -> None:
     _rewrite_results({"application_id": "tenant_id"}, {ADMIN: CLEARINGHOUSE_ADMIN})
 
 
+def _refuse_kinds_0013_lacks() -> None:
+    """Asked before anything is changed (see the module's last paragraph)."""
+    keys = sa.table("lpb_access_keys", sa.column("kind", sa.String))
+    found = sa.select(keys.c.kind).where(keys.c.kind.not_in(KINDS_OF_0013)).distinct()
+    unknown = sorted(op.get_bind().execute(found).scalars())
+    if unknown:
+        raise RuntimeError(
+            "this database cannot be downgraded below 0014: it holds access keys of a kind revision 0013 "
+            f"does not have ({', '.join(unknown)}), and no kind of 0013 grants the same and no more. "
+            "Restore the backup taken before the upgrade"
+        )
+
+
 def downgrade() -> None:
+    _refuse_kinds_0013_lacks()
     _in_one_transaction()
     _rewrite_results({"tenant_id": "application_id"}, {CLEARINGHOUSE_ADMIN: ADMIN})
     _rename_commands({new: old for old, new in COMMANDS.items()})

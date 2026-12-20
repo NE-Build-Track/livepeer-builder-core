@@ -13,12 +13,14 @@ from typing import Any
 
 import pytest
 from alembic.script import ScriptDirectory
+from sqlalchemy import delete
 
 from livepeer_builder import generate_secret_key
 from livepeer_builder.contracts import Job, JobCost, JobRequest, UsagePage
 from livepeer_builder.errors import CursorExpired, EngineError
 from livepeer_builder.runtime.cost_verification import verify_books
 from livepeer_builder.store import SqlStore, backup, restore, upgrade, verify
+from livepeer_builder.store import schema as t
 from livepeer_builder.store.migrate import alembic_config, downgrade
 from livepeer_builder.testing import ScriptedTransport
 from tests.store.books import ADMIN, Books
@@ -75,6 +77,9 @@ async def test_every_record_survives_the_upgrade_from_each_older_revision(
     which 0025 clears, and the evidence of a job whose cost 0027 has worked out again."""
     store = await filled(database_url, world)
     for revision in revisions():
+        if revision < "0014":  # 0014 refuses to step back a key of a kind 0013 does not have
+            async with store.engine.begin() as conn:
+                await conn.execute(delete(t.access_keys).where(t.access_keys.c.kind == "tenant_admin"))
         # the filled database has purge records, and 0027 refuses to step such a one back: here nothing
         # works costs out at the older revision, which is only what the upgrade starts from
         await downgrade(store.engine, revision, despite_purge=True)

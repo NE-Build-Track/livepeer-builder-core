@@ -134,9 +134,11 @@ like a source checkout. Version table: `lpb_alembic_version`.
   with `lpb_access_keys.kind` grown to 32 characters to hold it; three of the ledger's commands; and
   the same names inside the result each ledger record holds. The names are listed under
   [Upgrading to the domain-language names](index.md#upgrading-to-the-domain-language-names). Every row
-  is kept, and a downgrade puts the old names back. The run is one transaction on SQLite and on
-  PostgreSQL: one that dies before its commit changes nothing
-  (`tests/store/test_domain_language_names.py`).
+  is kept, and a downgrade puts the old names back. A downgrade refuses, changing nothing, while a key
+  of a kind 0013 does not have is stored, active or revoked: `tenant_admin` (#165 added it with no
+  revision). 0013 reads no such key, and `admin` would make a tenant's admin the deployment's, so restore
+  the backup taken before the upgrade. The run is one transaction on SQLite and on PostgreSQL: one that
+  dies before its commit changes nothing (`tests/store/test_domain_language_names.py`).
 - **0015, credential custody (#166):** it adds `lpb_actors.credential_custody` (16 characters, not
   null) and changes nothing else. Every existing row becomes `secret_store`, whatever its `secret_ref`
   reads: each was written through the configured store, and a supplied store may issue any handle. A

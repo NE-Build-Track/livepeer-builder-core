@@ -25,11 +25,13 @@ def retry_of(holder: Job, *, same_request: bool) -> UUID:
     """The answer to a repeat of the reference ``holder`` holds (D57, engine.md#idempotency).
 
     Returns the id of the failed job a new job supersedes, when the repeat may dispatch again. Otherwise
-    raises: ``OperationConflict`` for a different request, ``OperationInProgress`` while the holder
-    runs, and ``OperationExists`` for a job that ran (succeeded, uncertain, or failed after a runner
-    accepted the work): its output was not retained, so it cannot be replayed (Q1).
+    raises: ``OperationConflict`` for a different request, and for a holder that is not an immediate job
+    (a session's job can share an immediate job's fingerprint, and the two are still two requests),
+    ``OperationInProgress`` while the holder runs, and ``OperationExists`` for a job that ran (succeeded,
+    uncertain, or failed after a runner accepted the work): its output was not retained, so it cannot be
+    replayed (Q1).
     """
-    if not same_request:
+    if not same_request or holder.mode != "immediate":
         raise OperationConflict(holder)
     if holder.state in ("queued", "running"):
         raise OperationInProgress(holder)

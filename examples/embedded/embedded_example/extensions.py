@@ -68,14 +68,20 @@ class SignedSsoHeaderAuthenticator:
 
 
 def sign(secret: bytes, user: str, tenant: str, team: str) -> str:
-    return hmac.new(secret, f"{user}|{tenant}|{team}".encode(), hashlib.sha256).hexdigest()
+    """HMAC-SHA256 of the three fields, each as a netstring (``<length in bytes>:<UTF-8 bytes>,``). With a
+    plain delimiter, a field holding it signed as another split of the same text: ``("a|b", "c")`` and
+    ``("a", "b|c")`` had one signature."""
+    signed = b"".join(b"%d:%s," % (len(data), data) for data in (f.encode() for f in (user, tenant, team)))
+    return hmac.new(secret, signed, hashlib.sha256).hexdigest()
 
 
 # -- 2. AccessPolicy: team-based reads, delegating everything else to the default -----------------
 
 
 class TeamReadPolicy:
-    """Teammates can read each other's jobs and costs. Writes and admin keep the default rules."""
+    """Teammates can read each other's jobs and costs. Writes and admin keep the default rules. Two actors
+    are teammates only when the directory lists both in one team: an actor it does not list (every API-key
+    actor) is nobody's teammate, and reads under the default rules."""
 
     READS = frozenset({Operation.JOBS_READ, Operation.COSTS_READ})
 
@@ -89,7 +95,8 @@ class TeamReadPolicy:
 
     def check(self, actor: ActorContext, operation: Operation, resource: ResourceRef | None = None) -> None:
         owner = resource.owner_actor_id if resource else None
-        same_team = owner is not None and self._team_of.get(owner) == self._team_of.get(actor.actor_id)
+        team = self._team_of.get(actor.actor_id)
+        same_team = owner is not None and team is not None and self._team_of.get(owner) == team
         teammate_read = operation in self.READS and resource is not None and same_team
         if teammate_read and operation in actor.permissions and resource.tenant_id == actor.tenant_id:
             return

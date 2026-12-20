@@ -56,8 +56,10 @@ allocation, which this clearinghouse handed over at allotment. So two things are
 
 - A **wallet key folder**: an encrypted key file and its password file, for an account with a funded
   TicketBroker deposit and reserve on Arbitrum One. The folder is mounted read-only into the signer from
-  wherever it is kept (`WALLET_KEY_DIR`); nothing is copied here. Only one signer may use a wallet at a
-  time.
+  wherever it is kept (`WALLET_KEY_DIR`); nothing is copied here. Keep it **outside this checkout**: the
+  engine image is built from the whole repository (`COPY . .`), so a folder inside it would be copied
+  into the image, unless it is under a folder named `secrets/`, which the build leaves out
+  (`.dockerignore`). Only one signer may use a wallet at a time.
 - The wallet's **public address** (`WALLET_ADDRESS`), for Batteries' on-chain listener.
 - An **Arbitrum One RPC address**. It may contain an API key; it lives only in `secrets/rpc-url`.
 - The **orchestrators** to list, in `config/discovery.toml`.

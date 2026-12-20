@@ -65,11 +65,15 @@ from fastapi.routing import APIRoute
 from fastapi.security import APIKeyQuery
 from pydantic import AliasChoices, BaseModel, ConfigDict, model_validator
 from starlette.datastructures import QueryParams
+from starlette.exceptions import HTTPException
+
+from livepeer_builder.http.unprocessable import unreadable_body
 
 
 class EngineRoute(APIRoute):
     """A route of the engine. It refuses a query name it does not declare: ``query_names`` are the names
-    it declares, read from its handler and its dependencies."""
+    it declares, read from its handler and its dependencies. A body FastAPI could not read is answered as
+    a problem (``unreadable_body``, http/unprocessable.py)."""
 
     query_names: frozenset[str]
     passes_query: bool = False  # the query is another server's, as the session proxy's (ISS-27)
@@ -101,6 +105,10 @@ class EngineRoute(APIRoute):
             sent = _SENT.set(indexed.query_params.values_by_name)
             try:
                 return await handler(indexed)
+            except HTTPException as exc:  # Starlette's, which FastAPI raises
+                if (refused := unreadable_body(exc)) is None:
+                    raise
+                return refused
             finally:
                 _SENT.reset(sent)
 

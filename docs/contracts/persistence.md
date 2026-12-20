@@ -112,7 +112,8 @@ like a source checkout. Version table: `lpb_alembic_version`.
   of its statements). That takes SQLite's one write lock for the run: a second migrate at the same
   moment waits for the first, as long as the 5 s busy timeout, and goes on from the revision it
   wrote. A database already at the revision asked for is only read, so an engine that starts on a
-  migrated database takes no lock.
+  migrated database takes no lock. Nothing else is run then, so the revision is not read again outside
+  the lock, where a downgrade committed in between would have been migrated without it.
 - **A SQLite database that an interrupted run of an earlier release left half-migrated** is not
   repaired. Those releases committed a migration's `CREATE TABLE` and `ALTER TABLE` statements one by
   one on SQLite, so a run that died could leave tables or columns of the next revision under the old
@@ -134,9 +135,11 @@ like a source checkout. Version table: `lpb_alembic_version`.
   with `lpb_access_keys.kind` grown to 32 characters to hold it; three of the ledger's commands; and
   the same names inside the result each ledger record holds. The names are listed under
   [Upgrading to the domain-language names](index.md#upgrading-to-the-domain-language-names). Every row
-  is kept, and a downgrade puts the old names back. The run is one transaction on SQLite and on
-  PostgreSQL: one that dies before its commit changes nothing
-  (`tests/store/test_domain_language_names.py`).
+  is kept, and a downgrade puts the old names back. A downgrade refuses, changing nothing, while a key
+  of a kind 0013 does not have is stored, active or revoked: `tenant_admin` (#165 added it with no
+  revision). 0013 reads no such key, and `admin` would make a tenant's admin the deployment's, so restore
+  the backup taken before the upgrade. The run is one transaction on SQLite and on PostgreSQL: one that
+  dies before its commit changes nothing (`tests/store/test_domain_language_names.py`).
 - **0015, credential custody (#166):** it adds `lpb_actors.credential_custody` (16 characters, not
   null) and changes nothing else. Every existing row becomes `secret_store`, whatever its `secret_ref`
   reads: each was written through the configured store, and a supplied store may issue any handle. A

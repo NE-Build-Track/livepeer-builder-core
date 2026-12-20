@@ -41,7 +41,8 @@ from livepeer_builder.errors import (
 )
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.runtime.session_parts import StoredSessionAddresses
-from livepeer_builder.services.sessions import SessionService
+from livepeer_builder.services.request_identity import request_fingerprint
+from livepeer_builder.services.sessions import SessionService, session_job_request
 from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import (
     MemorySecretStore,
@@ -127,6 +128,27 @@ async def test_an_app_no_persistent_runner_serves_fails_before_payment(make_engi
     assert transport.calls == []
     (listed,) = await engine.sessions.list_sessions(ALICE)
     assert (listed.state, listed.ending) == ("failed", "open_failed")
+
+
+async def test_an_immediate_job_never_supersedes_a_session_s_job_under_its_reference(
+    make_engine: EngineFactory,
+) -> None:
+    """A session's job and an immediate job can have one fingerprint (only async adds its mode). An open
+    that failed before any runner is still a session's: an immediate job under its reference is a
+    conflict, as an async one is, and runs nothing."""
+    engine, transport = await session_engine(make_engine, [], runner(app=APP))
+    with pytest.raises(JobFailed) as failed:
+        await engine.sessions.open(ALICE, SessionRequest(app=APP, operation_ref="live-1"))
+    immediate = JobRequest(
+        app=APP, operation_ref="live-1", payload={"max_duration_s": 3600, "idle_timeout_s": 30}
+    )
+    assert request_fingerprint(immediate) == request_fingerprint(
+        session_job_request(SessionRequest(app=APP, operation_ref="live-1"))
+    )
+    with pytest.raises(OperationConflict) as conflict:
+        await engine.jobs.run(ALICE, immediate)
+    assert conflict.value.job is not None and conflict.value.job.id == failed.value.job.id
+    assert transport.calls == []
 
 
 class Returns:

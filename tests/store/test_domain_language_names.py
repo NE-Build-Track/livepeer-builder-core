@@ -294,6 +294,30 @@ async def test_a_downgrade_puts_every_row_back_as_it_was(database_url: str, cloc
         await engine.dispose()
 
 
+@pytest.mark.parametrize("revoked", [False, True], ids=["active", "revoked"])
+async def test_a_downgrade_refuses_a_key_of_a_kind_0013_does_not_have_and_changes_nothing(
+    migrated: tuple[AsyncEngine, str], clock: FixedClock, revoked: bool
+) -> None:
+    """A ``tenant_admin`` key (#165 added the kind with no revision) is no key 0013 can read, and
+    ``admin`` would make a tenant's admin the deployment's: the downgrade refuses, before it changes
+    anything, and says to restore the backup (review of #106)."""
+    engine, _ = migrated
+    now = clock.now()
+    tenant_admin = {
+        "key_id": "key_tenant_admin", "token_hash": "h9", "kind": "tenant_admin", "actor_id": "tenant-admin",
+        "tenant_id": "acme", "permissions": [], "label": "", "created_at": now,
+        "revoked_at": now if revoked else None,
+    }  # fmt: skip
+    async with engine.begin() as conn:
+        await conn.execute(insert(t.access_keys), [tenant_admin])
+    head = await stored(engine, old_names=False)
+    with pytest.raises(RuntimeError, match=r"below 0014: .*\(tenant_admin\).*Restore the backup"):
+        await downgrade(engine, "0013")
+    assert await current_revision(engine) == head_revision()
+    assert await stored(engine, old_names=False) == head  # no admin key was renamed back
+    assert await kind_length(engine) == 32
+
+
 async def test_a_command_recorded_before_the_rename_is_replayed_and_not_run_again(
     migrated: tuple[AsyncEngine, str],
 ) -> None:

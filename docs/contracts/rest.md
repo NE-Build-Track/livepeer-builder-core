@@ -90,11 +90,11 @@ Served by an engine in its `both` or `work` role ([the two halves](../../ARCHITE
 | `GET /v1/sessions` | `sessions.list_sessions` | `jobs.read` | 200 `Session[]`, newest first; *paged* | `invalid_cursor` |
 | `GET /v1/sessions/{session_id}` | `sessions.get` | `jobs.read` | 200 `Session` | `not_found` |
 | `POST /v1/sessions/{session_id}/close` | `sessions.close` | `jobs.run` | 200 `Session`, as it ended | `not_found` |
-| `GET /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed | `not_found`, `session_app_unavailable`, `invalid_request` |
-| `POST /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed | `not_found`, `session_app_unavailable`, `invalid_request` |
-| `PUT /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed | `not_found`, `session_app_unavailable`, `invalid_request` |
-| `PATCH /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed | `not_found`, `session_app_unavailable`, `invalid_request` |
-| `DELETE /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed | `not_found`, `session_app_unavailable`, `invalid_request` |
+| `GET /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed, with `X-Content-Type-Options: nosniff` | `not_found`, `session_app_unavailable`, `invalid_request` |
+| `POST /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed, with `X-Content-Type-Options: nosniff` | `not_found`, `session_app_unavailable`, `invalid_request` |
+| `PUT /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed, with `X-Content-Type-Options: nosniff` | `not_found`, `session_app_unavailable`, `invalid_request` |
+| `PATCH /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed, with `X-Content-Type-Options: nosniff` | `not_found`, `session_app_unavailable`, `invalid_request` |
+| `DELETE /v1/sessions/{session_id}/app/{path}` | `sessions.forward` | `jobs.run`, the session's own actor | the app's own status, headers and body, streamed, with `X-Content-Type-Options: nosniff` | `not_found`, `session_app_unavailable`, `invalid_request` |
 | `GET /v1/keys` | `keys.list_keys` | `admin.read` | 200 `AccessKey[]` | |
 | `POST /v1/keys` | `keys.issue` | `admin.keys` | 201 `IssuedKey` | `operation_conflict`, `invalid_request` |
 | `GET /v1/keys/{key_id}` | `keys.get` | `admin.read` | 200 `AccessKey` | `not_found` |

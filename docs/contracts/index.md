@@ -266,7 +266,9 @@ engines before their clearinghouse**: an engine of an earlier release reads no c
 clearinghouse of this one.
 
 A route FastAPI answers itself (an unknown path, a method a route does not take) keeps its own body,
-and so does an application's own route mounted beside the engine's.
+and so does an application's own route mounted beside the engine's. A body one of the engine's routes
+cannot read (JSON that is not UTF-8) is a 400 problem, `invalid_request`, since the review of #106; it
+was FastAPI's `{"detail": "There was an error parsing the body"}`.
 
 ## Upgrading to failure categories and recovery (ISS-28)
 

@@ -352,7 +352,7 @@ answered as a repeat of the first. Send a real reference, or leave the field out
 | The reference names a job that… | Answer | Dispatched? |
 | --- | --- | --- |
 | does not exist | Runs it | yes |
-| exists with a different fingerprint | 409 `OperationConflict`, `code: operation_conflict` | no |
+| exists with a different fingerprint, or is an async job or a session's | 409 `OperationConflict`, `code: operation_conflict` | no |
 | is `running` | 409 `OperationInProgress`, `code: operation_in_progress`, `Retry-After: 1`, the job in the body | no |
 | `succeeded`, or ended `uncertain` | 409 `OperationExists`, `code: operation_exists`, the job in the body | no |
 | `failed`, and never reached a runner (below) | Runs a **new job** under the same reference | yes |

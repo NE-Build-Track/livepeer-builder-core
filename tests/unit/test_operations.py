@@ -3,8 +3,19 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from livepeer_builder.contracts import Attempt, AttemptOutcome, Failure, FailureKind, Job, JobState
-from livepeer_builder.services.operations import never_reached_a_runner
+import pytest
+
+from livepeer_builder.contracts import (
+    Attempt,
+    AttemptOutcome,
+    ExecutionMode,
+    Failure,
+    FailureKind,
+    Job,
+    JobState,
+)
+from livepeer_builder.errors import OperationConflict
+from livepeer_builder.services.operations import never_reached_a_runner, retry_of
 
 NOW = datetime(2026, 10, 29, tzinfo=UTC)
 
@@ -112,3 +123,14 @@ def test_a_paid_attempt_counts_even_when_the_failure_does_not_say_so() -> None:
     paid_attempt = job("failed", "refused", "refused", paid=True, status_code=503)
     unpaid_failure = Failure(kind="refused", message="m", payment_sent=False)
     assert not never_reached_a_runner(paid_attempt.model_copy(update={"failure": unpaid_failure}))
+
+
+@pytest.mark.parametrize("mode", ["session", "async"])
+def test_a_job_of_another_mode_is_never_superseded_by_an_immediate_one(mode: ExecutionMode) -> None:
+    """A session's job can share an immediate job's fingerprint (only async adds its mode). The holder's
+    mode decides, as for an async repeat and a session's: the two are different requests."""
+    holder = job("failed", "no_offering").model_copy(update={"mode": mode})
+    assert retry_of(holder.model_copy(update={"mode": "immediate"}), same_request=True) == holder.id
+    with pytest.raises(OperationConflict) as conflict:
+        retry_of(holder, same_request=True)
+    assert conflict.value.job == holder

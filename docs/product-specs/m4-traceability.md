@@ -47,8 +47,8 @@ does not exist, and `tests/structure/test_traceability.py` when a row has neithe
 | A session open at a restart is stopped from its stored address and ends `interrupted`, its cost kept | `tests/unit/test_sessions.py::test_a_restart_stops_what_it_finds_open_from_the_stored_address`; its cost: the `session` cases of `tests/store/test_recovery_points.py::test_a_job_the_engine_died_in_is_never_run_again_and_its_cost_is_never_lost` | injected |
 | Every failure says what it is about and what is safe next, whatever the mode | `tests/unit/test_recovery.py::test_each_failure_reads_its_category_and_recovery`, `tests/unit/test_stream_recovery.py::test_each_stream_end_reads_its_category_and_recovery`, `tests/unit/test_session_recovery.py::test_a_session_a_restart_found_is_checked_never_resumed` | injected |
 | A client that disconnects from a streamed job ends it `uncertain` (`abandoned`), its runner stream closed and its slot freed, before the headers or after them; one that disconnects as the runner finishes still gets `succeeded` | `tests/unit/test_stream_http.py::test_a_client_disconnect_ends_the_job_and_frees_the_slot`, `tests/unit/test_stream_http.py::test_a_disconnect_before_the_headers_settles_like_any_other`, `tests/unit/test_stream_http.py::test_a_client_that_disconnects_as_the_runner_finishes_still_succeeds` | injected |
-| On real components: the engine is killed during a paid job | [run 1](#run-1-the-engine-is-killed-during-a-paid-job); seen on [19 December](../references/evidence/2026-12-19-iss-35-recovery.md) | observed |
-| On real components: the signer is killed with a signed ticket it may not have delivered | [run 3](#run-3-the-signer-is-killed-after-it-signed); seen on [19 December](../references/evidence/2026-12-19-iss-35-recovery.md) | observed |
+| On real components: the engine is killed during a paid job | [run 1](#run-1-the-engine-is-killed-during-a-paid-session); seen on [19 December](../references/evidence/2026-12-19-iss-35-recovery.md) and [20 December](../references/evidence/2026-12-20-m4-rerun.md) | observed |
+| On real components: the signer is killed with a signed ticket it may not have delivered | [run 3](#run-3-the-signer-is-killed-after-it-signed); seen on [19 December](../references/evidence/2026-12-19-iss-35-recovery.md) and [20 December](../references/evidence/2026-12-20-m4-rerun.md) | observed |
 
 ## Accounting replay
 
@@ -68,7 +68,7 @@ does not exist, and `tests/structure/test_traceability.py` when a row has neithe
 | A cost is final when every charge is in, by one rule in Python and in SQL | `tests/store/test_charges.py::test_the_store_and_the_classification_agree_on_every_payment_session`, `tests/store/test_charges.py::test_a_cost_is_final_when_no_other_charge_can_come_or_one_was_waited_for` | injected |
 | Usage is read 5 seconds after a job, at 5 and 30 minutes while it is open, and hourly | `tests/store/test_cost_schedule.py::test_a_missing_charge_is_looked_for_twice_more_and_then_every_hour`, `tests/store/test_cost_schedule.py::test_jobs_that_end_all_the_time_share_reads_five_seconds_apart`, `tests/store/test_cost_schedule.py::test_an_idle_engine_asks_once_an_hour` | injected |
 | The engine starts after the upgrade, and an operator settles what stays open | `tests/store/test_payment_answers.py::test_an_engine_starts_on_the_upgraded_database_and_reads_its_costs` (the engine itself), `tests/store/test_payment_answers.py::test_the_engine_starts_after_the_upgrade_and_each_old_payment_has_its_rule` (the store and the cost service: each rule, and the settlement), `tests/store/test_payment_answers.py::test_an_id_is_refused_when_its_charge_is_not_this_payment_s_to_take`, `tests/store/test_payment_answers.py::test_an_id_for_a_lost_answer_on_a_job_that_succeeded_bills_nobody`, `tests/store/test_payment_answers.py::test_an_id_is_refused_when_retention_counted_one_of_its_charges_that_is_gone` | injected |
-| On real components: Batteries is away during a sync, and the costs rebuild from its real ledger | [run 2](#run-2-batteries-is-away-during-a-sync), [run 4](#run-4-the-costs-rebuild-from-the-real-ledger); seen on [19 December](../references/evidence/2026-12-19-iss-35-recovery.md) | observed |
+| On real components: Batteries is away during a sync, and the costs rebuild from its real ledger | [run 2](#run-2-batteries-is-away-during-a-sync), [run 4](#run-4-the-costs-rebuild-from-the-real-ledger); seen on [19 December](../references/evidence/2026-12-19-iss-35-recovery.md) and [20 December](../references/evidence/2026-12-20-m4-rerun.md) | observed |
 
 ## Migration and restore
 
@@ -102,7 +102,9 @@ Limits of what the engine is told. No check here removes them.
 
 **Run on the release, `v0.4.0`, on 19 December 2026:** all four passed
 ([the record](../references/evidence/2026-12-19-iss-35-recovery.md)). A first pass on `ec6df607` is in
-[the evidence of 16 December](../references/evidence/2026-12-16-iss-35-recovery.md), from before ISS-49. The steps
+[the evidence of 16 December](../references/evidence/2026-12-16-iss-35-recovery.md), from before ISS-49. Run
+again on `releases/m4` at `f8f70159` on 20 December: all four passed
+([the record](../references/evidence/2026-12-20-m4-rerun.md)). The steps
 stay here for the next release. Each needs the paid [dev stack](../../deploy/dev-stack/README.md) and a funded
 wallet. The four cost about four image jobs together, $0.08 at the prices of 19 December
 ([ISS-36's cost table](../exec-plans/completed/iss-36-funded-matrix.md)). Stop if a step does not do what it says,
@@ -123,20 +125,27 @@ record() {  # record NAME: the states, the costs and the books, as the engine ha
   curl -sS "$ENGINE/readyz" > "$EV/$1-readyz.json"
 }
 image() { as "$ALICE" "$ENGINE/v1/jobs" -d "{\"app\":\"$IMAGE_APP\",\"path\":\"/v1/images/generations\",\"max_attempts\":1,\"operation_ref\":\"$1\",\"payload\":{\"model\":\"$IMAGE_MODEL\",\"prompt\":\"a red kite\",\"n\":1,\"size\":\"512x512\"}}"; }
+session() { as "$ALICE" "$ENGINE/v1/sessions" -d "{\"app\":\"media/ffmpeg-live\",\"operation_ref\":\"$1\",\"max_duration_s\":60,\"keepalive_path\":\"/healthz\"}"; }
 docker compose exec -T engine lpb payments check   # exit 0
 docker compose exec -T engine lpb costs verify     # exit 0: start from clean books
 record before
 ```
 
-### Run 1: the engine is killed during a paid job
+### Run 1: the engine is killed during a paid session
 
-1. `image iss35-kill > "$EV/kill-reply.json" &`, and watch `docker compose logs -f signer`.
-2. When the signer logs that it signed, and before the image comes back: `docker compose kill engine`.
-   (An image takes about ten seconds.)
+A job has to be running when the engine is killed. An image takes about 1.5 seconds on the runner of
+19 December, too short to stop the engine inside it, so this run kills the engine during a session, which
+pays every 3 seconds while it is open. It costs a fraction of a cent.
+
+1. `session iss35-kill > "$EV/kill-session.json"`, and keep the session in use:
+   `as "$ALICE" "$ENGINE/v1/sessions/<id>/app/status"` every few seconds.
+2. About 12 seconds in: `docker compose kill engine`.
 3. `docker compose start engine`, wait for `/readyz`, then `record killed`.
-4. **Expect:** the job is `uncertain`, `interrupted` / `restart`, `check`; one attempt, `paid`; its cost
-   `pending`. `docker compose logs engine` shows no second call to the runner.
-5. `as "$ALICE" "$ENGINE/v1/jobs" -d <the same body>`: 409, naming that job. Nothing is paid.
+4. **Expect:** the job is `uncertain`, `interrupted` / `restart`, `check`; one attempt, `paid`, its counts
+   unknown; the session `closed`, `interrupted`. `docker compose logs engine` has `jobs.recovered` and
+   `sessions.recovered`, and no call to a runner after the restart. Its cost is `pending`.
+5. `session iss35-kill` again: 200, the same session, `closed`. Nothing is paid. (The same request again
+   for an immediate job, `POST /v1/jobs`, answers 409 naming the job.)
 6. Wait for the read 5 minutes after the job ended (its counts are unknown, so its cost waits that long for a
    charge there may still be), then `record killed-settled`. **Expect:** the cost is final, class `uncertain`,
    billable 0, and the books `balanced`.
@@ -156,7 +165,8 @@ record before
 
 ### Run 3: the signer is killed after it signed
 
-1. `image iss35-signer &`. As soon as the signer logs that it signed: `docker compose kill signer`.
+1. `image iss35-signer &`. As soon as its attempt is `paid` in `GET /v1/jobs` (the signer logs refusals,
+   not signings): `docker compose kill signer`.
 2. The image still comes back: the ticket was sent. `record signer-down`. The cost is `pending` if the event
    was still in the signer's outbox. If the charge is there already, the event had been delivered: say so,
    and try once more at most.

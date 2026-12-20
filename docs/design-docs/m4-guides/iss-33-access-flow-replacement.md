@@ -258,7 +258,7 @@ is built there.
   The probe's checks name engine routes (`/v1/keys`, the tenant's actor list), so what each one becomes is
   settled in its repository.
 
-The work and its progress are in [the execution plan](../../exec-plans/active/iss-33-access-flow.md).
+The work and its progress are in [the execution plan](../../exec-plans/completed/iss-33-access-flow.md).
 
 ## Delivery slices
 

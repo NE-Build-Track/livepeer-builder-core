@@ -1,11 +1,15 @@
 # Consumer pins
 
 Which engine each consumer runs, for ISS-32's candidate
-([exec plan](../exec-plans/active/iss-32-embedding-and-extensions.md), slice 5). A row is true for the
+([exec plan](../exec-plans/completed/iss-32-embedding-and-extensions.md), slice 5). A row is true for the
 commit named under "Last verified", and only for that commit.
 
 **Since then,** `v0.3.0` (17 December 2026) and `v0.4.0` (`898d4c6b`, 19 December 2026), the current release,
 have been tagged. This page is the record of 14 December: no row was checked again against them.
+inference-gateway#24 merged on 15 December 2026, and on 19 December 2026 both embedded consumers moved to
+`v0.4.0`: ChatLPT in
+[chatlpt-sample-enterprise-app#35](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app/pull/35)
+and inference-gateway in [inference-gateway#41](https://github.com/NE-Build-Track/inference-gateway/pull/41).
 
 ## The candidate
 

@@ -386,54 +386,122 @@ collector raises lag in health; it never blocks a job or another tenant's delive
 **Starter test:** after one immediate job succeeds, the feed returns `job.created` then `job.finished`,
 in order, with ids `job:{id}:created` and `job:{id}:finished`.
 
+**Marked on 20 December 2026.** An `[x]` names the tests that show it. An item left `[ ]` says what no test
+shows yet. The push items are #124, not part of ISS-46 (D75 point 1).
+
 ```text
 Tidy first (no behavior change): job writes move to store/jobs.py; the whole suite stays green
-[ ] one job: created then finished, in sequence order, stable ids, payload is the stored Job
-[ ] a second finish after a committed success (cancel before run returns): the job stays succeeded, one event
+[x] one job: created then finished, in sequence order, stable ids, payload is the stored Job
+    tests/store/test_event_log.py::test_a_job_writes_created_then_finished_with_the_job_as_stored
+    tests/unit/test_events_feed.py::test_one_job_is_created_then_finished
+[x] a second finish after a committed success (cancel before run returns): the job stays succeeded, one event
+    tests/store/test_event_log.py::test_a_job_that_ended_is_not_finished_twice
 [ ] a stream that ends in its pump task writes job.finished; so does recover_interrupted
-[ ] a D57 re-dispatch: job.created for the new job; nothing new for the superseded one
-[ ] report_usage writes usage.reported once; a refused second report writes nothing
-[ ] two concurrent usage reports: one stored, one InvalidRequest, one event (fixes today's overwrite)
-[ ] first observed projection: cost.observed r1, also after a pending row (r0); a re-sync: nothing
+    Open. The stream: tests/unit/test_fake_events.py::test_a_stream_is_created_before_it_has_an_attempt_on_every_side.
+    No test reads the job.finished that recover_interrupted writes
+[x] a D57 re-dispatch: job.created for the new job; nothing new for the superseded one
+    tests/store/test_event_log.py::test_a_retry_is_a_job_of_its_own
+[x] report_usage writes usage.reported once; a refused second report writes nothing
+    tests/store/test_event_log.py::test_usage_is_reported_once
+    tests/unit/test_fake_events.py::test_a_job_and_its_usage_are_the_same_events_on_every_side
+[x] two concurrent usage reports: one stored, one InvalidRequest, one event (fixes today's overwrite)
+    tests/unit/test_usage_report_once.py::test_two_reports_at_once_with_other_quantities_store_the_first_and_refuse_the_second;
+    the refused write adds no event: tests/store/test_event_log.py::test_usage_is_reported_once
+[x] first observed projection: cost.observed r1, also after a pending row (r0); a re-sync: nothing
+    tests/store/test_event_log.py::test_the_first_final_cost_is_observed_and_the_same_again_is_nothing
 [ ] two concurrent saves of one change: one writes r1 and its event, the other writes nothing and returns the stored row
+    Open. tests/store/test_event_log.py::test_two_saves_at_once_write_one_event passes whether or not
+    the second save writes an event, and does not check what the second save returns
 [ ] two first saves of one job: one inserts, the other conflicts and writes nothing, and sync_once goes on to the next job
+    Open. tests/store/test_two_syncs_at_once.py::test_a_first_projection_another_sync_stored_since_this_one_looked_fails_nothing
+    shows that the conflict fails nothing and leaves one row; it reads no event, and has no next job
 [ ] two saves of one evidence version with different fees (usage committed between their reads), the
     order fixed by the test, not a race: the loser writes no event and no row. Older fees win: the next
     sync writes cost.corrected with the newer fees. Newer fees win: the next sync writes no event and
+    Open. tests/store/test_two_syncs_at_once.py::test_a_first_projection_another_sync_stored_since_this_one_looked_fails_nothing
+    fixes the order and shows that the loser writes no row; it reads no event, and runs no next sync
     only advances evidence_version
-[ ] floor 100, caller events at 150 and 180: resume_after is 180; the resync's rebuild holds both
-[ ] a stale re-sync committing after a correction: the row stays at r2, and the next change is r3
-[ ] an unchanged save with newer evidence advances evidence_version and is not re-selected next sync
-[ ] a fee moved between attempts, same total and classes: cost.corrected, and the payload's status is corrected
+[x] floor 100, caller events at 150 and 180: resume_after is 180; the resync's rebuild holds both
+    tests/unit/test_events_feed.py::test_a_cursor_behind_the_floor_is_refused_and_resume_after_is_not
+    (floor 4, the caller's events at 5 and 6)
+[x] a stale re-sync committing after a correction: the row stays at r2, and the next change is r3
+    tests/store/test_event_log.py::test_a_slower_sync_never_rewinds_a_cost
+[x] an unchanged save with newer evidence advances evidence_version and is not re-selected next sync
+    tests/store/test_event_log.py::test_the_first_final_cost_is_observed_and_the_same_again_is_nothing
+[x] a fee moved between attempts, same total and classes: cost.corrected, and the payload's status is corrected
+    tests/store/test_event_log.py::test_a_fee_that_moves_between_attempts_is_a_correction
+    tests/store/test_event_log.py::test_a_changed_cost_is_a_correction_whatever_label_it_came_with
 [ ] fees growing while a sibling attempt is still pending: no event, revision stays 0, status stays pending
-[ ] a session recorded after the first observed (r1): the pending recompute keeps r1 and emits nothing;
+    Open. No test saves a pending cost whose fees grow before its first final one
+[x] a session recorded after the first observed (r1): the pending recompute keeps r1 and emits nothing;
     the next final save emits cost.corrected r2 if it differs from r1, and restores the row with no event if not
-[ ] the last cost event deleted by retention: the baseline is the stored final row; equal content emits nothing
-[ ] a row final before the migration (revision 1, no event): its next change is cost.corrected r2, never cost.observed
-[ ] a pre-migration row with no attempts, repaired: cost.corrected r2 with the new attempts
-[ ] a corrected label kept on unchanged fees: nothing (the input says observed, the last event says corrected)
-[ ] fee_usd None against a last event with fee_usd 0: content differs
-[ ] newer evidence with different fees: cost.corrected r2; a slower sync losing to newer evidence: nothing
+    tests/store/test_event_log.py::test_a_cost_pending_again_is_compared_with_what_was_last_said
+[x] the last cost event deleted by retention: the baseline is the stored final row; equal content emits nothing
+    tests/store/test_event_log.py::test_when_the_last_cost_event_is_gone_the_stored_final_cost_is_the_baseline
+[x] a row final before the migration (revision 1, no event): its next change is cost.corrected r2, never cost.observed
+    tests/store/test_event_log.py::test_the_migration_starts_an_empty_log_and_counts_final_costs_as_said
+[x] a pre-migration row with no attempts, repaired: cost.corrected r2 with the new attempts
+    tests/store/test_event_log.py::test_the_migration_starts_an_empty_log_and_counts_final_costs_as_said
+[x] a corrected label kept on unchanged fees: nothing (the input says observed, the last event says corrected)
+    tests/store/test_event_log.py::test_a_changed_cost_is_a_correction_whatever_label_it_came_with
+[x] fee_usd None against a last event with fee_usd 0: content differs
+    tests/store/test_event_log.py::test_a_missing_usd_price_is_not_the_same_as_zero
+[x] newer evidence with different fees: cost.corrected r2; a slower sync losing to newer evidence: nothing
+    tests/store/test_event_log.py::test_a_slower_sync_never_rewinds_a_cost
 [ ] crash after apply_usage, before save_projection: the next sync emits the cost event
+    Open. tests/store/test_replay_properties.py kills a sync after apply_usage and compares
+    the costs, not the event log
 [ ] pending and none projections write no event
-[ ] a failed write after the append rolls the event back with the change (both backends)
-[ ] PostgreSQL: a later transaction cannot commit an earlier-visible sequence (two connections)
+    Open. Pending is shown (tests/store/test_event_log.py::test_the_first_final_cost_is_observed_and_the_same_again_is_nothing);
+    no test saves a none projection and reads the log
+[x] a failed write after the append rolls the event back with the change (both backends)
+    tests/store/test_event_log.py::test_a_change_that_fails_after_its_event_takes_the_event_with_it
+[x] PostgreSQL: a later transaction cannot commit an earlier-visible sequence (two connections)
+    tests/store/test_event_log.py::test_a_later_event_is_never_visible_before_an_earlier_one
 [ ] the same id twice writes one row
-[ ] scope: an actor sees only its own events; an auditor and an admin their application
+    Open. No test writes one id twice: the repeats tested (a second finish, a second usage
+    report) stop before the append
+[x] scope: an actor sees only its own events; an auditor and an admin their application
+    tests/unit/test_events_feed.py::test_an_actor_reads_its_own_and_an_auditor_or_admin_its_tenants
+    tests/store/test_event_feed_reads.py::test_a_read_is_scoped_ordered_and_limited
 [ ] PostgreSQL: an event committed while a page is read is never skipped by next_cursor (one snapshot)
-[ ] without events.read: 403 before any lookup
-[ ] paging: limit honoured; next_cursor is the last sequence; an empty page returns the cursor unchanged
-[ ] an empty log: the poll returns next_cursor 0; one job finishes; polling from 0 returns job.created (sequence 1)
-[ ] a quiet tenant's empty page reveals nothing about other tenants' volume
-[ ] retention: a prefix older than the window goes, floor rises; a job purge leaves events alone
-[ ] retention with only LPB_RETENTION_EVENTS_DAYS set: the loop runs and purges
-[ ] a purge committing between two reads cannot skip events: floor and page come from one statement
-[ ] a purge never blocks an event writer (PostgreSQL: purge held open, finish_job still commits)
-[ ] cursor below floor: 410 cursor_expired with floor and resume_after; after < 0: 422
-[ ] floor raised past every event of the caller's: resume_after is floor; polling it is an empty page, not 410
-[ ] cursor above the global head: 410; after a restore, an old epoch: 410; the resync then matches the store
-[ ] resync: every job and its cost rebuilt from /v1/jobs and /v1/jobs/{id}/cost (after ISS-29's keyset paging)
-[ ] FakeEngine: job and usage events, ids and scope match the engine; a second usage report is refused; cost events via the hook
+    Open. No test commits an event while a page is read
+[x] without events.read: 403 before any lookup
+    tests/unit/test_events_feed.py::test_the_permission_comes_first
+[x] paging: limit honoured; next_cursor is the last sequence; an empty page returns the cursor unchanged
+    tests/unit/test_events_feed.py::test_a_page_is_limited_and_the_next_goes_on
+    tests/unit/test_events_feed.py::test_one_job_is_created_then_finished
+[x] an empty log: the poll returns next_cursor 0; one job finishes; polling from 0 returns job.created (sequence 1)
+    tests/unit/test_events_feed.py::test_one_job_is_created_then_finished
+    tests/unit/test_fake_events.py::test_a_job_and_its_usage_are_the_same_events_on_every_side
+[x] a quiet tenant's empty page reveals nothing about other tenants' volume
+    tests/unit/test_events_feed.py::test_a_quiet_reader_learns_nothing_of_the_others
+    tests/unit/test_events_feed.py::test_no_cursor_tells_a_reader_how_far_the_log_is
+[x] retention: a prefix older than the window goes, floor rises; a job purge leaves events alone
+    tests/store/test_event_feed_reads.py::test_retention_deletes_a_prefix_and_raises_the_floor
+    tests/store/test_event_feed_reads.py::test_a_job_purge_leaves_the_events
+[x] retention with only LPB_RETENTION_EVENTS_DAYS set: the loop runs and purges
+    tests/unit/test_events_feed.py::test_events_only_retention_runs_the_loop
+[x] a purge committing between two reads cannot skip events: floor and page come from one statement
+    tests/store/test_event_feed_reads.py::test_a_purge_never_leaves_a_hole_a_reader_is_not_told_of
+[x] a purge never blocks an event writer (PostgreSQL: purge held open, finish_job still commits)
+    tests/store/test_event_feed_reads.py::test_an_open_purge_does_not_hold_up_a_writer (its writer is create_job)
+[x] cursor below floor: 410 cursor_expired with floor and resume_after; after < 0: 422
+    tests/unit/test_events_feed.py::test_a_cursor_behind_the_floor_is_refused_and_resume_after_is_not
+    tests/unit/test_fake_events.py::test_who_reads_what_and_what_is_refused_on_every_side
+    tests/unit/test_events_feed.py::test_a_cursor_or_a_limit_out_of_range_is_refused
+[x] floor raised past every event of the caller's: resume_after is floor; polling it is an empty page, not 410
+    tests/unit/test_events_feed.py::test_a_cursor_behind_the_floor_is_refused_and_resume_after_is_not
+[x] cursor above the global head: 410; after a restore, an old epoch: 410; the resync then matches the store
+    tests/unit/test_events_feed.py::test_rest_serves_the_page_and_the_410
+    tests/store/test_integrated_database.py::test_a_reader_of_the_event_log_resyncs_after_a_restore_and_holds_what_the_store_does
+[x] resync: every job and its cost rebuilt from /v1/jobs and /v1/jobs/{id}/cost (after ISS-29's keyset paging)
+    through the facade those routes serve: tests/unit/test_events_feed.py::test_the_resync_the_contract_describes_rebuilds_what_the_store_holds,
+    and tests/unit/test_events_resync.py, which follows docs/contracts/events.md step by step
+[x] FakeEngine: job and usage events, ids and scope match the engine; a second usage report is refused; cost events via the hook
+    tests/unit/test_fake_events.py::test_a_job_and_its_usage_are_the_same_events_on_every_side
+    tests/unit/test_fake_events.py::test_who_reads_what_and_what_is_refused_on_every_side
+    tests/unit/test_fake_events.py::test_the_fakes_costs_come_from_record_cost
 [ ] push slice (#124): delivered in order, cursor moves on 2xx only, Retry-After honoured, HMAC verifies
 [ ] push slice: non-HTTPS, private-resolving, rebinding and redirecting targets refused (pinned address)
 [ ] push slice: NAT64, IPv4-compatible, site-local and CGNAT targets refused; one bad address refuses the name

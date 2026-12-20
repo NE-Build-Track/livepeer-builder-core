@@ -1,6 +1,6 @@
 # Runtime evidence: ISS-32's paid clearinghouse proof on the candidate `v0.3.0rc3`, 15 December 2026
 
-ISS-32's slice 6 ([exec plan](../../exec-plans/active/iss-32-embedding-and-extensions.md)): an engine
+ISS-32's slice 6 ([exec plan](../../exec-plans/completed/iss-32-embedding-and-extensions.md)): an engine
 server in its `work` role, built from the candidate tag, pays one job through a payment clearinghouse
 built from the same tag. It is ISS-32's amended acceptance, "at least one of them pays through a payment
 clearinghouse", on the candidate. The payer is the stock engine server of `deploy/enterprise`, not

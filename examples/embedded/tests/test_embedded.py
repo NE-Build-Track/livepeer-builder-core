@@ -165,6 +165,12 @@ async def test_offerings_respect_the_allow_list(enterprise_engine) -> None:  # t
     assert {item.url for item in runners} == {"https://orch.example/expensive", "https://orch.example/cheap"}
 
 
+def test_an_empty_sso_secret_stops_the_supply() -> None:
+    """``SSO_SHARED_SECRET=`` reads as ``b""``, a key anyone can sign with (review of #336)."""
+    with pytest.raises(ValueError, match="secret is empty"):
+        enterprise_supply(b"")
+
+
 def test_the_example_supply_is_built_from_the_public_types() -> None:
     supply = enterprise_supply(SECRET)
     assert isinstance(supply, EngineSupply)

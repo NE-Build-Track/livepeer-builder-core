@@ -42,6 +42,8 @@ class SignedSsoHeaderAuthenticator:
         self,
         shared_secret: bytes,
     ) -> None:
+        if not shared_secret:  # HMAC takes an empty key, and anyone could sign with it
+            raise ValueError("the SSO proxy's secret is empty")
         self._secret = shared_secret
 
     async def authenticate(self, request: AuthRequest) -> ActorContext | None:

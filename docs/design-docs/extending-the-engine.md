@@ -192,7 +192,7 @@ deployment, never the example's `SECRET`, which is public:
 ```python
 settings = EngineSettings.from_env()
 settings.require_discovery_url()  # refuse before the database is opened and migrated
-supply = enterprise_supply(os.environ["SSO_SHARED_SECRET"].encode())  # no default: a missing one stops it
+supply = enterprise_supply(os.environ["SSO_SHARED_SECRET"].encode())  # no default: a missing or empty one stops it
 engine = await BuilderEngine.create(settings, supply=supply, decorate=enterprise_decorations)
 await engine.start()
 ```
@@ -282,7 +282,7 @@ proxy's secret comes from the deployment, never from the example, whose `SECRET`
 asyncio.run(
     serve(
         EngineSettings.from_env(),
-        supply=corp_supply(os.environ["SSO_SHARED_SECRET"].encode()),  # no default: a missing one stops it
+        supply=corp_supply(os.environ["SSO_SHARED_SECRET"].encode()),  # no default: a missing or empty one stops it
         decorate=corp_decorations,
         extend=corp_routes,
     )

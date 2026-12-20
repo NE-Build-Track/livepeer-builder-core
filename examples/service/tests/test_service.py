@@ -63,3 +63,9 @@ async def test_serve_stops_the_engine_when_the_app_cannot_be_built() -> None:
 
 def test_the_documented_supply_turns_engine_keys_off() -> None:
     assert corp_supply(SECRET).api_keys is None
+
+
+def test_an_empty_sso_secret_stops_the_service() -> None:
+    """The guide reads the secret from ``SSO_SHARED_SECRET``; set but empty, it is a key anyone can sign with."""
+    with pytest.raises(ValueError, match="secret is empty"):
+        corp_supply(b"")

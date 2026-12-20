@@ -28,6 +28,14 @@ public and its private listener's routes in one document, each tagged with its l
 | `to_app` (`livepeer_builder.contracts.sessions`) | `to_app(headers)` | and `credentials`, more names to leave out; `credential_headers(authenticator)` reads an authenticator's, the engine's chain included |
 | Optional protocols | | `HeaderCredentialAuthenticator` (an authenticator) |
 
+## Upgrading to list limits held in-process
+
+| What | Before | Now |
+| --- | --- | --- |
+| `jobs.list_jobs`, `sessions.list_sessions`, `costs.recent`, `payments.list_actors` and `payments.usage.page`, in-process | Any `limit` reached the store: 0 was an empty page, and SQLite read a negative one as no limit | One outside REST's bound is `InvalidRequest` (400, `invalid_request`), after the permission: 1 to 500 for jobs and sessions, 1 to 25 for the cost projections, 1 to 1000 for actors and usage. REST is unchanged. The fake engine holds jobs and sessions to the same bound |
+| The 501 of the events feed or of sessions on an engine that cannot run them (one that runs no jobs, or a supplied store or transport that cannot hold them) | `detail`: "… is defined but not implemented until M4" | `detail`: "this engine does not offer …", and why. `milestone` (`M4`) and `ticket` are unchanged |
+| `NotImplementedInMilestone` | `feature`, `milestone`, `ticket`, `held_by` | and the keyword `unavailable`: why this engine does not offer a feature that was built |
+
 ## Upgrading to keys only at a clearinghouse
 
 | What | Before | Now |

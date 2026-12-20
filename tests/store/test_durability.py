@@ -1,7 +1,12 @@
 """ISS-06 evidence: migrations over retained records, schema drift, restart, backup/restore, retention."""
 
+import asyncio
+import os
+import sqlite3
 from datetime import timedelta
+from importlib import import_module
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic.autogenerate import compare_metadata
@@ -359,3 +364,112 @@ async def test_the_operation_ledger_outlives_retention_and_downgrades(
         tables = await conn.run_sync(lambda sync: inspect(sync).get_table_names())
     assert "lpb_operations" not in tables
     await store.close()
+
+
+async def test_a_restore_that_stops_before_the_new_epoch_leaves_the_live_database_as_it_was(
+    tmp_path: Path, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #106: the backup was installed, then given its new epoch. A stop between the two left the
+    backup live under the old epoch, and the event feed's readers would skip new events instead of
+    resyncing. The epoch is now set on a staging copy, which is installed in one step."""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'live.db'}"
+    store = await SqlStore.connect(url)
+    await store.create_job(make_job(clock), None)
+    await store.close()
+    copy = await backup(url, tmp_path / "backups" / "b1.db")
+    store = await SqlStore.connect(url)
+    later = make_job(clock)
+    await store.create_job(later, None)  # written after the backup
+    await store.close()
+    before = await asyncio.to_thread(lambda: sorted(p.name for p in tmp_path.iterdir()))
+
+    def stopped(path: Path) -> None:
+        raise KeyboardInterrupt("stopped before the epoch changed")
+
+    monkeypatch.setattr(import_module("livepeer_builder.store.backup"), "_new_epoch", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        await restore(url, copy)
+    monkeypatch.undo()
+    # Whatever the staging copy is named: nothing is left beside the database (review of #332).
+    after = await asyncio.to_thread(lambda: sorted(p.name for p in tmp_path.iterdir()))
+    assert after == before
+
+    store = await SqlStore.connect(url)
+    jobs = await store.list_jobs("default", "alice")
+    await store.close()
+    assert later.id in {job.id for job in jobs}  # still the live database, not the backup
+
+
+async def test_a_restore_stages_its_copy_where_only_the_owner_can_read_it(
+    tmp_path: Path, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #332: SQLite made the staging copy with the process's umask, 0644 under 022, beside a 0600
+    database in a folder others can list: other local users could read the whole snapshot while it existed,
+    and after a hard stop. It is staged in a folder of its own that only the owner can enter, and every
+    connection is closed, so the copy can be removed on any platform."""
+    data = tmp_path / "data"
+    data.mkdir()
+    data.chmod(0o755)  # a data folder others can enter, as a deployment's often is
+    url = f"sqlite+aiosqlite:///{data / 'live.db'}"
+    store = await SqlStore.connect(url)
+    await store.create_job(make_job(clock), None)
+    await store.close()
+    copy = await backup(url, tmp_path / "backups" / "b1.db")
+    before = await asyncio.to_thread(lambda: sorted(p.name for p in data.iterdir()))
+    backup_module = import_module("livepeer_builder.store.backup")
+    seen: list[int] = []
+    opened: list[Tracked] = []
+    epoch, connect = backup_module._new_epoch, sqlite3.connect
+
+    def watched_epoch(path: Path) -> None:
+        seen.append(path.parent.stat().st_mode & 0o777)
+        epoch(path)
+
+    def tracked(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        connection = connect(*args, factory=Tracked, **kwargs)
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(backup_module, "_new_epoch", watched_epoch)
+    monkeypatch.setattr(backup_module.sqlite3, "connect", tracked)
+    posix = os.name == "posix"  # Windows reports no POSIX mode bits for a folder, only its ACL
+    old = os.umask(0o022) if posix else None
+    try:
+        await restore(url, copy)
+    finally:
+        if old is not None:
+            os.umask(old)
+    monkeypatch.undo()
+    assert len(seen) == 1
+    if posix:
+        assert seen == [0o700]
+    assert opened and all(connection.was_closed for connection in opened)
+    after = await asyncio.to_thread(lambda: sorted(p.name for p in data.iterdir()))
+    assert after == before  # nothing of the staging copy is left beside the database
+
+
+class Tracked(sqlite3.Connection):
+    was_closed = False
+
+    def close(self) -> None:
+        self.was_closed = True
+        super().close()
+
+
+async def test_a_database_whose_name_is_as_long_as_a_name_may_be_is_restored(
+    tmp_path: Path, clock: FixedClock
+) -> None:
+    """Review of #332: the staging folder was named after the database, plus a prefix and a suffix. A name of
+    240 bytes, which SQLite takes with room for ``-journal``, made a folder name of 258, over the
+    filesystem's 255, and the restore failed."""
+    url = f"sqlite+aiosqlite:///{tmp_path / ('d' * 237 + '.db')}"
+    store = await SqlStore.connect(url)
+    kept = make_job(clock)
+    await store.create_job(kept, None)
+    await store.close()
+    copy = await backup(url, tmp_path / "b.db")
+    await restore(url, copy)
+    store = await SqlStore.connect(url)
+    jobs = await store.list_jobs("default", "alice")
+    await store.close()
+    assert [job.id for job in jobs] == [kept.id]

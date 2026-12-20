@@ -50,7 +50,10 @@ _APP_PATH = {
     "schema": {"type": "string"},
     "description": "The path on the session's app, after `/app/` (empty: its root); the query is the app's",
 }
-_AFTER_APP = re.compile(r"/v1/sessions/[^/]+/app(/.*)?$")  # what follows /app, as the caller wrote it
+# What follows /app, as the caller wrote it. ``.`` takes a line break and ``\Z`` is the end of the text, so
+# the first match is the one found: with ``$``, a line break made every repeat of the prefix fail and
+# backtrack, in time that grew with the square of the path (CodeQL, review of #106).
+_AFTER_APP = re.compile(r"/v1/sessions/[^/]+/app(/.*)?\Z", re.DOTALL)
 
 
 class _ProxiedResponse(StreamingResponse):

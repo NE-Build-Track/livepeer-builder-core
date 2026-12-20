@@ -6,7 +6,7 @@ The region between the docs markers is the guide's example; scripts/check_docs.p
 import dataclasses
 from typing import Annotated
 
-from embedded_example import SECRET, ApprovedOrchestratorsOnly, SignedSsoHeaderAuthenticator
+from embedded_example import ApprovedOrchestratorsOnly, SignedSsoHeaderAuthenticator
 from fastapi import APIRouter, Depends, FastAPI
 
 from livepeer_builder import ActorContext, EngineApi, EngineParts, EngineSupply
@@ -14,10 +14,11 @@ from livepeer_builder.http import actor_dependency
 
 
 # docs:start service-mode
-def corp_supply() -> EngineSupply:
-    """SSO is the only credential. ``api_keys=None`` removes the key routes and accepts no ``lpk_`` key."""
+def corp_supply(sso_secret: bytes) -> EngineSupply:
+    """SSO is the only credential. ``api_keys=None`` removes the key routes and accepts no ``lpk_`` key.
+    ``sso_secret`` is the one the SSO proxy signs with: the deployment's own, with no default."""
     return EngineSupply(
-        authenticators=(SignedSsoHeaderAuthenticator(SECRET),),
+        authenticators=(SignedSsoHeaderAuthenticator(sso_secret),),
         api_keys=None,
     )
 

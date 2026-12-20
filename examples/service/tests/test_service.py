@@ -31,7 +31,9 @@ def sso_headers(user: str = "alice", tenant: str = "acme") -> dict[str, str]:
 
 
 async def test_the_customized_service_authenticates_and_serves_the_extra_route() -> None:
-    app = await build_app(settings(), supply=corp_supply(), decorate=corp_decorations, extend=corp_routes)
+    app = await build_app(
+        settings(), supply=corp_supply(SECRET), decorate=corp_decorations, extend=corp_routes
+    )
     async with (
         app.router.lifespan_context(app),  # starts and stops the engine, as an ASGI server would
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client,
@@ -60,4 +62,4 @@ async def test_serve_stops_the_engine_when_the_app_cannot_be_built() -> None:
 
 
 def test_the_documented_supply_turns_engine_keys_off() -> None:
-    assert corp_supply().api_keys is None
+    assert corp_supply(SECRET).api_keys is None

@@ -296,3 +296,87 @@ def test_a_short_page_has_no_next_link() -> None:
     response = Response()
     link_next(_link_request(b"/v1/jobs", b"limit=5"), response, count=3, limit=5, cursor="CUR")
     assert "Link" not in response.headers
+
+
+@pytest.mark.parametrize("raw_path", ["absent", None])
+def test_a_server_that_sends_no_raw_path_gets_the_path_percent_encoded(raw_path: str | None) -> None:
+    """ASGI makes ``raw_path`` optional (review of #106): without it the link is built from ``path``,
+    percent-encoded, and not a 500."""
+    request = _link_request(
+        b"/v1/clearinghouse/tenants/a%3Fb/actors", b"limit=1", path="/v1/clearinghouse/tenants/a?b/actors"
+    )
+    if raw_path == "absent":
+        del request.scope["raw_path"]
+    else:
+        request.scope["raw_path"] = None
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    assert (
+        response.headers["Link"] == '</v1/clearinghouse/tenants/a%3Fb/actors?limit=1&cursor=CUR>; rel="next"'
+    )
+
+
+def test_a_prefix_a_proxy_stripped_is_percent_encoded() -> None:
+    """Review of #332: ASGI gives ``root_path`` decoded. A proxy that stripped ``/東京`` made a header Starlette
+    cannot write as Latin-1, a 500; for an async submit, after the job was queued."""
+    request = _link_request(b"/v1/jobs", b"limit=1", root_path="/東京", path="/v1/jobs")
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    assert response.headers["Link"] == '</%E6%9D%B1%E4%BA%AC/v1/jobs?limit=1&cursor=CUR>; rel="next"'
+
+
+@pytest.mark.parametrize("root_path", ["/", "/api/"])
+def test_a_root_path_that_ends_in_a_slash_names_no_other_host(root_path: str) -> None:
+    """Review of #332: ``root_path="/"`` joined to ``/v1/jobs`` made ``//v1/jobs``, which a client reads as
+    the host ``v1``. A trailing slash of the stripped prefix is dropped before the join."""
+    request = _link_request(b"/v1/jobs", b"limit=1", root_path=root_path, path="/v1/jobs")
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    expected = root_path.rstrip("/") + "/v1/jobs?limit=1&cursor=CUR"
+    assert response.headers["Link"] == f'<{expected}>; rel="next"'
+    assert not response.headers["Link"].startswith("<//")
+
+
+@pytest.mark.parametrize(
+    ("root_path", "expected"),
+    [("/", "/v1/jobs"), ("/東京", "/%E6%9D%B1%E4%BA%AC/v1/jobs"), ("/a%20b", "/a%20b/v1/jobs")],
+)
+def test_a_root_the_server_already_put_in_the_path_is_kept_once_and_encoded(
+    root_path: str, expected: str
+) -> None:
+    """Review of #332: uvicorn's ``--root-path`` is in ``path`` and ``raw_path`` too, as raw UTF-8 bytes. ``/``
+    made ``//v1/jobs``, another host, and ``/東京`` raised while ``raw_path`` was decoded as ASCII."""
+    raw = root_path.encode() + b"/v1/jobs"
+    request = _link_request(raw, b"limit=1", root_path=root_path, path=root_path.rstrip("/") + "/v1/jobs")
+    request.scope["path"] = root_path + "/v1/jobs" if root_path != "/" else "//v1/jobs"
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    assert response.headers["Link"] == f'<{expected}?limit=1&cursor=CUR>; rel="next"'
+
+
+def test_a_raw_path_byte_a_header_cannot_hold_is_escaped() -> None:
+    """A space or a control byte in ``raw_path`` is escaped, as a byte above 0x7F is, and an escape stays."""
+    request = _link_request(b"/v1/a b\x7f/%41/\xc3\xa9", b"limit=1", path="/v1/a b\x7f/A/\u00e9")
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    assert response.headers["Link"] == '</v1/a%20b%7F/%41/%C3%A9?limit=1&cursor=CUR>; rel="next"'
+
+
+def test_a_uri_delimiter_a_server_put_in_the_path_is_escaped() -> None:
+    """Review of #332: uvicorn prepends its decoded ``--root-path``, so ``/team%231`` arrives as ``/team#1``. A
+    literal ``#`` or ``?`` made the rest of the job's path a fragment or a query; they are escaped."""
+    request = _link_request(b"/team#1?x/v1/jobs", b"limit=1", root_path="/team#1?x", path="/team#1?x/v1/jobs")
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    assert response.headers["Link"] == '</team%231%3Fx/v1/jobs?limit=1&cursor=CUR>; rel="next"'
+
+
+def test_only_what_a_path_may_hold_is_kept_as_it_is() -> None:
+    """Review of #332: a backslash a server put in the path made browsers read the next segment as a host.
+    Every byte RFC 3986 does not allow in a path is escaped; its own characters and existing escapes stay."""
+    raw = b"/\\team.example/<a>\"b`{c}|^[d]/%41-._~!$&'()*+,;=:@/v1/jobs"
+    request = _link_request(raw, b"limit=1", path="/v1/jobs")  # no root: the raw path is the public path
+    response = Response()
+    link_next(request, response, count=1, limit=1, cursor="CUR")
+    kept = "/%5Cteam.example/%3Ca%3E%22b%60%7Bc%7D%7C%5E%5Bd%5D/%41-._~!$&'()*+,;=:@/v1/jobs"
+    assert response.headers["Link"] == f'<{kept}?limit=1&cursor=CUR>; rel="next"'

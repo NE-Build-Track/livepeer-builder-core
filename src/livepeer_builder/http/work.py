@@ -44,14 +44,14 @@ from livepeer_builder.http.streaming import stream_response
 
 
 async def run_or_stream(
-    engine: WorkApi, actor: ActorContext, body: JobRequest, *, streamed: bool
+    engine: WorkApi, actor: ActorContext, body: JobRequest, request: Request, *, streamed: bool
 ) -> Response:
     """Dispatch ``POST /v1/jobs``: a queued async job, a streamed response, or the runner's own reply.
     Lifted out of ``mount_work_routes`` so its branches do not weigh on that function's complexity."""
     if body.mode == "async":  # queued: the answer is the job, and its result is read back later
         if streamed:
             raise InvalidRequest("an async job is not streamed: read its result once it has ended")
-        return await submitted(engine, actor, body)
+        return await submitted(engine, actor, body, request)
     if streamed:
         streaming = engine.jobs.streaming
         if streaming is None:
@@ -104,7 +104,7 @@ def mount_work_routes(app: FastAPI, engine: WorkApi) -> None:
         stream: Annotated[bool, Query(description="stream the runner's response as it arrives")] = False,
     ) -> Response:
         streamed = stream or "text/event-stream" in request.headers.get("accept", "")
-        return await run_or_stream(engine, actor, body, streamed=streamed)
+        return await run_or_stream(engine, actor, body, request, streamed=streamed)
 
     @app.get("/v1/jobs", response_model=list[Job])
     async def list_jobs(

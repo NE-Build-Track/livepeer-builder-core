@@ -4,7 +4,7 @@ from collections.abc import Iterable
 
 from livepeer_builder.contracts import ActorContext, Allowance, Offering, Operation, ResourceRef, Runner
 from livepeer_builder.contracts.discovery import is_kept
-from livepeer_builder.errors import NotProvisioned
+from livepeer_builder.errors import NotFound
 from livepeer_builder.protocols import AccessPolicy
 from livepeer_builder.services.policy import DefaultPolicy
 
@@ -43,6 +43,6 @@ class FakeAllowance:
         target = actor_id or actor.actor_id
         owner = ResourceRef(kind="allocation", tenant_id=actor.tenant_id, owner_actor_id=target)
         self._policy.check(actor, Operation.COSTS_READ, owner)  # as the engine, before any lookup
-        if self._allowance is None:
-            raise NotProvisioned("no allowance scripted")
+        if self._allowance is None:  # as the engine answers an actor no allocation pays for (review of #106)
+            raise NotFound(f"no allocation pays for actor {target!r}")
         return self._allowance

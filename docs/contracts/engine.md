@@ -827,7 +827,7 @@ actor has an allocation. It discovers nothing, pays nothing and takes no admissi
 
 | Submit | Answer |
 | --- | --- |
-| Accepted | The job, `queued`. REST: **202**, the job, `Location: /v1/jobs/{id}` and `Livepeer-Job-Id` |
+| Accepted | The job, `queued`. REST: **202**, the job, `Location: /v1/jobs/{id}` and `Livepeer-Job-Id`. `Location` is below the path the submit was sent to, so a mount's or a proxy's prefix is kept, as a list's `Link` keeps it |
 | The reference names an existing job | That job, in whatever state it is. REST: **200**, `Idempotent-Replayed: true`, `Location` and `Livepeer-Job-Id` ([below](#a-repeated-submit)) |
 | `return_http_errors`, or a stream (`?stream=true`, `Accept: text/event-stream`) | 400 `InvalidRequest`: only a stream hands back a runner's error answer, and an async job's answer is read once it has ended |
 | The actor has no allocation | The job is recorded `failed`, `not_provisioned`, and raised as `JobFailed` (402), as `jobs.run` fails it. Nothing is queued |

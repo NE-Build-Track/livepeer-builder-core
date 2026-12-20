@@ -246,10 +246,11 @@ through an `APIRouter` and `include_router`, as `corp_routes` below adds its rou
 
 <!-- example: examples/service/service_example/app.py#service-mode -->
 ```python
-def corp_supply() -> EngineSupply:
-    """SSO is the only credential. ``api_keys=None`` removes the key routes and accepts no ``lpk_`` key."""
+def corp_supply(sso_secret: bytes) -> EngineSupply:
+    """SSO is the only credential. ``api_keys=None`` removes the key routes and accepts no ``lpk_`` key.
+    ``sso_secret`` is the one the SSO proxy signs with: the deployment's own, with no default."""
     return EngineSupply(
-        authenticators=(SignedSsoHeaderAuthenticator(SECRET),),
+        authenticators=(SignedSsoHeaderAuthenticator(sso_secret),),
         api_keys=None,
     )
 
@@ -271,13 +272,14 @@ def corp_routes(app: FastAPI, engine: EngineApi) -> None:
     app.include_router(router)
 ```
 
-A customized service is a small entrypoint of its own; there is no `lpb serve` flag for it:
+A customized service is a small entrypoint of its own; there is no `lpb serve` flag for it. The SSO
+proxy's secret comes from the deployment, never from the example, whose `SECRET` is public:
 
 ```python
 asyncio.run(
     serve(
         EngineSettings.from_env(),
-        supply=corp_supply(),
+        supply=corp_supply(os.environ["SSO_SHARED_SECRET"].encode()),  # no default: a missing one stops it
         decorate=corp_decorations,
         extend=corp_routes,
     )

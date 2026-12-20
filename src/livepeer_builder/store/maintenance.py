@@ -21,8 +21,9 @@ class SqlMaintenance:
 
     @property
     def database(self) -> str:
-        """The database this store is on, for a message: its URL with the password hidden."""
-        return self._engine.url.render_as_string(hide_password=True)
+        """The database this store is on, for a message: its URL with the password hidden and no query
+        options, which can carry a password of their own (``?password=``, review of #106)."""
+        return self._engine.url.set(query={}).render_as_string(hide_password=True)
 
     async def schema_mismatch(self) -> str | None:
         """Why this database cannot run with this package's migrations, or None when it is current."""

@@ -15,24 +15,27 @@ or 409 ``job_not_queued``. The error answers are built in ``http/app.py``.
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from livepeer_builder.api import WorkApi
 from livepeer_builder.contracts import ActorContext, Job, JobRequest
 from livepeer_builder.http.auth import actor_dependency
+from livepeer_builder.http.paging import public_path
 from livepeer_builder.http.query_names import engine_routes
 from livepeer_builder.http.replies import JOB_ID_HEADER, replayed
 
-JOB_LOCATION = "/v1/jobs/{job_id}"  # where a submitted job is read back
 POLL_AFTER_S = "1"  # Retry-After on a job that has not ended: polling is how a caller learns its end
 
 
-async def submitted(engine: WorkApi, actor: ActorContext, request: JobRequest) -> Response:
-    """Queue the job and answer at once: 202, or 200 for a repeat that named an existing job."""
-    job = await engine.jobs.submit(actor, request)
+async def submitted(engine: WorkApi, actor: ActorContext, body: JobRequest, request: Request) -> Response:
+    """Queue the job and answer at once: 202, or 200 for a repeat that named an existing job. ``Location``
+    is the job below the path the submit was sent to, so a mount or a proxy's prefix is kept, as a list's
+    ``Link`` keeps it (review of #106)."""
+    job = await engine.jobs.submit(actor, body)
     replay = replayed()
-    headers = {"Location": JOB_LOCATION.format(job_id=job.id), JOB_ID_HEADER: str(job.id), **replay}
+    location = f"{public_path(request).rstrip('/')}/{job.id}"
+    headers = {"Location": location, JOB_ID_HEADER: str(job.id), **replay}
     return JSONResponse(job.model_dump(mode="json"), status_code=200 if replay else 202, headers=headers)
 
 
@@ -44,8 +47,15 @@ def add_job_handle_routes(app: FastAPI, engine: WorkApi) -> None:
     @app.get("/v1/jobs/{job_id}/result", status_code=200)
     async def get_result(actor: Actor, job_id: UUID) -> Response:
         result = await engine.jobs.result(actor, job_id)
-        # as the job route: the stored content type as a header, since media_type would add a charset (C27)
-        return Response(content=result.content, headers={"Content-Type": result.content_type})
+        # As the job route: the stored content type as a header, since media_type would add a charset (C27).
+        # The runner's bytes are a download and never sniffed: HTML or SVG opened in a browser would run on
+        # the engine's origin, under the caller's cookie when an authenticator takes one (review of #106).
+        headers = {
+            "Content-Type": result.content_type,
+            "Content-Disposition": "attachment",
+            "X-Content-Type-Options": "nosniff",
+        }
+        return Response(content=result.content, headers=headers)
 
     @app.post("/v1/jobs/{job_id}/cancel")
     async def cancel_job(actor: Actor, job_id: UUID) -> Job:

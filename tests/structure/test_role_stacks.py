@@ -450,30 +450,59 @@ def test_what_is_not_committed_is_ignored_by_git_and_kept_out_of_the_image() -> 
         )
 
 
+EXAMPLES = [  # every committed file named *.env.*: the placeholders of each project
+    "deploy/clearinghouse/.env.example",
+    "deploy/dev-stack/.env.example",
+    "deploy/dev-stack/engine.env.example",
+    "deploy/dev-stack/keycloak/.env.example",
+    "deploy/enterprise/.env.example",
+    "deploy/enterprise/engine.env.example",
+]
+
+
 def test_another_engine_file_is_kept_out_of_git_and_out_of_the_image() -> None:
     """Review of #106. ``ENGINE_ENV_FILE`` names any file, and the engine image is built from the
     repository root with ``COPY . .``: a file of tenant credentials in the checkout under a name the
     ignore rules do not know went into the image. The runbook keeps the second enterprise's file under
     ``secrets/``, which git and the image both leave out, and the README says to keep one there or
     outside the checkout. The image also leaves out a file named as an env file with something after it,
-    such as a copy kept as ``engine.env.bak``, and only the committed examples are let in again."""
+    such as a copy kept as ``engine.env.bak``.
+
+    Review of #350: the committed examples were let in again by name, ``!**/*.env.example``. An exception
+    is asked after the rules above it and wins, so one filled in under ``secrets/`` or in a local stack's
+    folder went into the image, which no rule let through before. Each example is let in by its own
+    path."""
     text = runbook()
     assert "CS=$D/clearinghouse/secrets ES=$D/enterprise/secrets" in text and "ES2=$ES/two" in text
     assert "ENGINE_ENV_FILE=$ES2/engine.env" in text, "the second enterprise's file is under secrets/"
     assert "deploy/enterprise/secrets/" in (ROOT / ".gitignore").read_text().splitlines()
     rules = (ROOT / ".dockerignore").read_text().splitlines()
-    for rule in ("**/secrets/", "**/*.env", "**/*.env.*", "!**/*.env.example"):
+    for rule in ("**/secrets/", "**/*.env", "**/*.env.*", "deploy/dev-stack/paid/"):
         assert rule in rules, f".dockerignore lacks {rule}"
-    assert rules.index("**/*.env.*") < rules.index("!**/*.env.example"), "the last rule that matches decides"
-    # A committed file the image left out would read as deleted, and the version built in the image as
-    # one of a changed checkout (hatch-vcs): the rule takes no committed file but lets the examples in.
-    git = shutil.which("git")
-    committed = subprocess.run(  # noqa: S603 - git, on this checkout
-        [git or "git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=False
+    let_in = [rule[1:] for rule in rules if rule.startswith("!")]
+    assert let_in == EXAMPLES, "each committed example is let in by its own path, and nothing else is"
+    wild = [rule for rule in let_in if "*" in rule or "?" in rule or "[" in rule]
+    assert not wild, (
+        f"an exception with a wildcard lets a file in from a folder a rule above leaves out: {wild}"
     )
-    if git and committed.returncode == 0:  # a checkout, and not an unpacked source archive
-        named = [name for name in committed.stdout.splitlines() if re.search(r"\.env\.[^/]+$", name)]
-        assert named and all(name.endswith(".env.example") for name in named), named
+    assert all(rules.index("**/*.env.*") < rules.index(f"!{path}") for path in let_in), (
+        "the last rule that matches decides: an exception stands after the rule it is an exception to"
+    )
+    # A committed file the image left out would read as deleted, and the version built in the image as
+    # one of a changed checkout (hatch-vcs): the rule takes no committed file but the examples let in.
+    git = shutil.which("git")
+    listed = (
+        subprocess.run(  # noqa: S603 - git, on this checkout
+            [git, "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=False
+        )
+        if git
+        else None
+    )
+    if listed is not None and listed.returncode == 0:  # a checkout, and not an unpacked source archive
+        named = sorted(name for name in listed.stdout.splitlines() if re.search(r"\.env\.[^/]+$", name))
+        assert named == let_in, (
+            "a committed file named *.env.* is let in by its path, or the image reads it as deleted"
+        )
     readme = " ".join((ENTERPRISE / "README.md").read_text().split())
     assert "under `secrets/`" in readme and "outside the checkout" in readme, (
         "the README says where a file ENGINE_ENV_FILE names is kept"

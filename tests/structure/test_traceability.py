@@ -25,16 +25,69 @@ def test_a_cited_file_that_does_not_exist_is_reported() -> None:
     ]
 
 
+EVIDENCE_HEADER = "| Behavior | Check | Evidence |"
+TAGS = ("injected", "observed", "observed, **to do**")
+
+
+def evidence_rows(text: str) -> list[str]:
+    """Every data row of every Behavior / Check / Evidence table, whatever it holds: a table ends at the
+    first line that is no row of it."""
+    rows: list[str] = []
+    in_table = False
+    for line in text.splitlines():
+        if line.strip() == EVIDENCE_HEADER:
+            in_table = True
+        elif in_table and line.startswith("|"):
+            if not line.startswith("| --- |"):
+                rows.append(line)
+        else:
+            in_table = False
+    return rows
+
+
+def untagged(rows: list[str]) -> list[str]:
+    """The rows that do not have exactly a behavior, a check and an evidence tag."""
+    cells = [[cell.strip() for cell in row.strip().strip("|").split(" | ")] for row in rows]
+    return [row[:80] for row, cut in zip(rows, cells, strict=True) if len(cut) != 3 or cut[2] not in TAGS]
+
+
 def test_every_m4_row_is_tagged_injected_or_observed() -> None:
     """ISS-35: a failure a test makes and one seen on real components are different evidence. A row that does
     not say which it is reads as the stronger."""
     text = (SCRIPT.parents[1] / "docs" / "product-specs" / "m4-traceability.md").read_text()
-    rows = [line for line in text.splitlines() if line.startswith("| ") and line.count(" | ") >= 2]
-    rows = [row for row in rows if not row.startswith(("| Behavior |", "| --- |"))]
+    rows = evidence_rows(text)
     assert len(rows) > 30
-    tags = ("injected", "observed", "observed, **to do**")
-    untagged = [row[:80] for row in rows if row.rstrip(" |").rsplit(" | ", 1)[-1] not in tags]
-    assert not untagged, f"end each row with one of {tags}: {untagged}"
+    assert not untagged(rows), f"give each row a behavior, a check and one of {TAGS}: {untagged(rows)}"
+
+
+def test_a_row_without_its_evidence_cell_or_with_a_cell_too_many_is_reported() -> None:
+    """Review of #106: rows were picked by counting ``" | "``, so a row whose Evidence cell was left out, which
+    has one, was dropped before it was read."""
+    text = "\n".join(
+        (
+            "Some prose, and a table of another shape:",
+            "| Evidence | Meaning |",
+            "| --- | --- |",
+            "| `injected` | not a behavior row |",
+            "",
+            EVIDENCE_HEADER,
+            "| --- | --- | --- |",
+            "| Kept | `tests/unit/test_a.py::test_a` | injected |",
+            "| No evidence | `tests/unit/test_b.py::test_b` |",
+            "| A cell too many | `tests/unit/test_c.py::test_c` | injected | extra |",
+            "| Untagged | `tests/unit/test_d.py::test_d` | seen once |",
+            "| Seen | a run on the release | observed, **to do** |",
+            "",
+            "| Not a row of the table above | x | y |",
+        )
+    )
+    rows = evidence_rows(text)
+    assert len(rows) == 5
+    assert [row.split(" | ")[0] for row in untagged(rows)] == [
+        "| No evidence",
+        "| A cell too many",
+        "| Untagged",
+    ]
 
 
 def test_existing_tests_pass_whether_async_or_parametrized() -> None:

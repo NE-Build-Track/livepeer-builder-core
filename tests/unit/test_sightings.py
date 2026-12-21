@@ -11,9 +11,12 @@ from livepeer_builder.testing import FixedClock
 REQUEST = AuthRequest(method="GET", path="/v1/jobs", headers={})
 
 
-def person(name: str | None = "alice", *, kind: str = "actor", method: str = "jwt") -> ActorContext:
+def person(
+    name: str | None = "alice", *, kind: str = "actor", method: str = "jwt", tenant: str = "default"
+) -> ActorContext:
     return ActorContext(
         actor_id="4f6c2a1e",
+        tenant_id=tenant,
         credential_kind=kind,  # type: ignore[arg-type]
         auth=AuthProvenance(method=method),
         display_name=name,
@@ -72,6 +75,25 @@ async def test_a_new_name_is_recorded_at_once(clock: FixedClock) -> None:
     inner.actor = person("alice.smith")  # renamed at the identity provider
     await recorder.authenticate(REQUEST)
     assert [s.name for s in store.saved] == ["alice", "alice.smith"]
+
+
+async def test_the_same_id_in_two_tenants_is_two_people(clock: FixedClock) -> None:
+    """Review of #106. An actor id is one person in one tenant, and two tenants' identity providers may
+    issue the same id and name. Each is recorded under its own tenant, inside the hour too: a recorder
+    that remembered the id alone would take the second for the first and write nothing."""
+    store = Sightings()
+    inner = Inner(person(tenant="acme"))
+    recorder = SightingRecorder(inner, store, clock)
+    await recorder.authenticate(REQUEST)
+    inner.actor = person(tenant="globex")
+    await recorder.authenticate(REQUEST)
+    assert [(s.tenant_id, s.actor_id, s.name) for s in store.saved] == [
+        ("acme", "4f6c2a1e", "alice"),
+        ("globex", "4f6c2a1e", "alice"),
+    ]
+    inner.actor = person(tenant="acme")
+    await recorder.authenticate(REQUEST)  # the first again, in the same hour: no write
+    assert len(store.saved) == 2
 
 
 @pytest.mark.parametrize(

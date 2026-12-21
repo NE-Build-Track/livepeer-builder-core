@@ -31,24 +31,44 @@ def test_a_cited_file_that_does_not_exist_is_reported() -> None:
 EVIDENCE = ("Behavior", "Check", "Evidence")
 HEADERS = (EVIDENCE, ("Evidence", "Meaning"), ("Limit", "What follows"))  # every table the file has
 TAGS = ("injected", "observed", "observed, **to do**")
-_PIPE = re.compile(r"(?<!\\)\|")  # a pipe that is not escaped
 _DASHES = re.compile(r":?-+:?")
 M4 = SCRIPT.parents[1] / "docs" / "product-specs" / "m4-traceability.md"
 
 
+def pipes(line: str) -> list[int]:
+    """Where the pipes that are not escaped are. A backslash escapes the one character after it, so of two
+    backslashes the second is escaped, and a pipe after them is a pipe: it is the number of backslashes
+    before it that says, not whether there is one (review of #348)."""
+    found: list[int] = []
+    at = 0
+    while at < len(line):
+        if line[at] == "\\":
+            at += 1  # the character after it is escaped, a pipe or another backslash
+        elif line[at] == "|":
+            found.append(at)
+        at += 1
+    return found
+
+
 def cells(row: str) -> list[str]:
-    """A row's cells: one pipe at each end dropped, then split on every pipe that is not escaped. An empty
+    """A row's cells: one pipe at each end dropped, then split at every pipe that is not escaped. An empty
     cell is kept."""
-    text = row.strip().removeprefix("|")
-    if text.endswith("|") and not text.endswith("\\|"):
-        text = text[:-1]
-    return [cell.strip() for cell in _PIPE.split(text)]
+    text = row.strip()
+    cuts = pipes(text)
+    starts = [0, *(cut + 1 for cut in cuts)]
+    parts = [text[start:end] for start, end in zip(starts, [*cuts, len(text)], strict=True)]
+    if cuts and cuts[0] == 0:
+        parts = parts[1:]
+    if cuts and cuts[-1] == len(text) - 1 and len(parts) > 1:
+        parts = parts[:-1]
+    return [part.strip() for part in parts]
 
 
 def _is_row(line: str) -> bool:
     """Written as every row of the file is: from a pipe in the first column to a pipe at the end."""
     end = line.rstrip()
-    return len(end) > 1 and end.startswith("|") and end.endswith("|") and not end.endswith("\\|")
+    cuts = pipes(end)
+    return len(cuts) > 1 and cuts[0] == 0 and cuts[-1] == len(end) - 1
 
 
 def table_faults(text: str) -> tuple[list[str], int]:
@@ -77,7 +97,7 @@ def table_faults(text: str) -> tuple[list[str], int]:
                 fault(number - 1, "a table's header has no delimiter row under it")
             table, wants_delimiter = None, False
         elif table is None:
-            if not _PIPE.search(line):
+            if not pipes(line):
                 continue  # prose
             head = tuple(cells(line))
             table, wants_delimiter = head, True
@@ -125,7 +145,7 @@ BAD = "| Lost | `tests/unit/test_b.py::test_b` | unknown |"
 def test_a_file_of_the_shape_has_no_fault() -> None:
     text = "\n".join(
         (
-            "Prose, with no pipe in it.",
+            "Prose, with no pipe in it but an escaped one: a \\| b.",
             "",
             "| Evidence | Meaning |",
             "|:---|---:|",
@@ -135,12 +155,14 @@ def test_a_file_of_the_shape_has_no_fault() -> None:
             *HEAD,
             GOOD,
             "| An escaped pipe | a \\| b | observed |",
+            "| Three backslashes | a \\\\\\| b | observed |",
+            "| Two backslashes end a cell \\\\| check | injected |",
             "| Seen | a run on the release | observed, **to do** |",
             "",
             "- a list, after a blank line",
         )
     )
-    assert table_faults(text) == ([], 3)
+    assert table_faults(text) == ([], 5)
 
 
 SHORT = "| No evidence | `tests/unit/test_b.py::test_b` |"
@@ -173,6 +195,10 @@ FAULTS: dict[str, tuple[list[str], list[int]]] = {
     "a quoted table": ([f"> {line}" for line in (*HEAD, BAD)], [1]),
     "a table in a list": (["- item", "", *(f"  {line}" for line in (*HEAD, BAD))], [3]),
     "a row with no table": (["Prose.", "", BAD], [3]),
+    # A backslash escapes one character, so of two the second is escaped and the pipe after them is not.
+    "a pipe after two backslashes": ([*HEAD, "| A | check \\\\| unknown | observed |"], [3]),
+    "a last pipe after one backslash": ([*HEAD, "| A | check | injected \\|"], [3]),
+    "prose with a pipe after two backslashes": (["Prose \\\\| more."], [1]),
     "a header with no delimiter": ([HEAD[0], BAD], [2]),
     "a short delimiter": ([HEAD[0], "| --- | --- |", GOOD], [2]),
     "a header alone": ([HEAD[0]], [1]),

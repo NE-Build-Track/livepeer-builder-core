@@ -20,6 +20,13 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to the seventh review round of #106
+
+| What | Before | Now |
+| --- | --- | --- |
+| The examples (`examples/commerce`, `embedded`, `service`) | Required `livepeer-builder>=0.4.0` | Require `livepeer-builder>0.4.0`. The session proxy of 0.4.0 sends a caller's sign-in headers on to a runner's app; the engine keeps an authenticator's own headers back since #337, which the examples rely on. A wheel built from a checkout is taken |
+| The engine image's build context (`.dockerignore`) | Left out every `secrets/` folder and every file named `.env` or `*.env` | Also leaves out a file named `*.env.*`, such as a copy kept as `engine.env.bak`, but the committed `*.env.example`. A file `ENGINE_ENV_FILE` names is kept under `secrets/` or outside the checkout ([deploy/enterprise](../../deploy/enterprise/README.md)) |
+
 ## Upgrading to top-ups that are never resumed without their note
 
 | What | Before | Now |

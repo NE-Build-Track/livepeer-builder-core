@@ -23,7 +23,9 @@ services:
     # of #106). Compose does expand a ${NAME} written inside a value, from that shell: the file holds
     # none (review of #349). Compose checks none of the settings: the engine refuses to start without
     # the three clearinghouse settings or the key, and names what is missing. ENGINE_ENV_FILE names
-    # another file for the project run a second time, as another tenant (../README.md, step 3).
+    # another file for the project run a second time, as another tenant (../README.md, step 3). Keep
+    # it under secrets/ or outside the checkout: the image is built from the whole checkout, and a file
+    # of a name .dockerignore does not know is copied into it (review of #106).
     env_file: ["${ENGINE_ENV_FILE:-engine.env}"]
     environment:
       LPB_ROLE: work

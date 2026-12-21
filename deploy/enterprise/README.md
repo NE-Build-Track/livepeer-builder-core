@@ -31,7 +31,11 @@ is then sent to the clearinghouse alone.
   and names what is missing (`docker compose logs engine`).
 - **A second project has a file of its own.** `ENGINE_ENV_FILE` names the engine's file, `engine.env`
   when it is unset. The runbook's second enterprise sets it
-  ([../README.md](../README.md#3-the-enterprise-as-tenant-one)).
+  ([../README.md](../README.md#3-the-enterprise-as-tenant-one)). Keep such a file under `secrets/`, as
+  the runbook does, or outside the checkout. The engine image is built from the whole checkout, and
+  git and the image both leave `secrets/` out. The image also leaves out any file named `*.env` or
+  `*.env.*`; a file of another name inside the checkout is copied into it, the tenant admin key and
+  the secret key with it.
 - **A key crosses to the signer with every payment,** as the bearer of the two signing calls, and in the
   clear here: there is no TLS on one host ([Limits](../README.md#limits)).
 

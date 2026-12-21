@@ -20,6 +20,12 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to the fourth review round of #106
+
+| What | Before | Now |
+| --- | --- | --- |
+| `EngineSupply(authenticators=...)` with `LPB_AUTH=jwt` and `LPB_MCP_RESOURCE` | The engine started, and named `LPB_JWT_ISSUER` to MCP clients (the RFC 9728 document, `resource_metadata` in a 401) while the supplied authenticators had replaced its check of that issuer's tokens | It does not start (`ValueError`, before anything is opened). Wrap the engine's own check through `decorate`, or leave `LPB_MCP_RESOURCE` unset ([mcp.md](mcp.md#authentication)) |
+
 ## Upgrading to credentials the session proxy keeps (review of #106)
 
 | What | Before | Now |

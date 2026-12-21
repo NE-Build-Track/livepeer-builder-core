@@ -51,6 +51,7 @@ from livepeer_builder.protocols import (
     TenantUsageSource,
     UsageSource,
 )
+from livepeer_builder.runtime.issuer_check import refuse_an_unverified_issuer
 from livepeer_builder.runtime.payment_defaults import payment_defaults
 from livepeer_builder.runtime.session_parts import built_events, built_sessions, checked
 from livepeer_builder.services.admission import AdmissionLimiter
@@ -179,6 +180,8 @@ async def default_parts(
     (tests/structure/test_import_weight.py).
     """
     supply = supply or EngineSupply()
+    # Before anything is opened: an issuer the engine would name to MCP clients and no part would verify.
+    refuse_an_unverified_issuer(settings, supplied=not isinstance(supply.authenticators, _Unset))
     clock = _supplied(supply.clock, SystemClock)
     policy = _supplied(supply.policy, DefaultPolicy)
     store = await _sql_store(settings, stack) if isinstance(supply.store, _Unset) else supply.store

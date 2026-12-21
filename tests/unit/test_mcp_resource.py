@@ -6,6 +6,7 @@ others, so a token issued for one cannot be replayed at the other. With JWT on, 
 metadata for the endpoint, and a 401 from it names the document (``resource_metadata``).
 """
 
+import dataclasses
 import time
 from typing import Any, Literal
 
@@ -16,10 +17,13 @@ from starlette.routing import Mount
 
 from livepeer_builder import EngineSettings, EngineSupply
 from livepeer_builder.adapters.jwt import JwksCache, JwtBearerAuthenticator, JwtSettings
-from livepeer_builder.contracts import AuthRequest
+from livepeer_builder.contracts import ActorContext, AuthRequest
 from livepeer_builder.errors import NotAuthenticated
 from livepeer_builder.http.server import _app
 from livepeer_builder.mcp_server.metadata import metadata_path, metadata_url, protected_resource
+from livepeer_builder.protocols import Authenticator
+from livepeer_builder.runtime.assembly import EngineParts
+from livepeer_builder.testing import make_engine as make_test_engine
 from tests.conftest import EngineFactory
 from tests.unit.test_jwt import AUDIENCE, ISSUER, TENANT, Provider
 from tests.unit.test_mcp import lifespan
@@ -225,3 +229,67 @@ async def test_the_engine_serves_the_document_and_a_401_from_the_endpoint_names_
         and 'resource_metadata="https://engine.example.com/.well-known/oauth-protected-resource/mcp"'
         in challenge
     )
+
+
+JWT_AND_RESOURCE: dict[str, Any] = {
+    "auth": ("jwt",), "jwt_issuer": ISSUER, "jwt_audience": (AUDIENCE,), "jwt_tenant_id": TENANT,
+    "mcp": True, "mcp_resource": MCP,
+}  # fmt: skip
+
+
+class OwnCheck:
+    """An authenticator of the deployment's own: it verifies no issuer's tokens."""
+
+    async def authenticate(self, request: AuthRequest) -> ActorContext | None:
+        return None
+
+    def challenge(self) -> str | None:
+        return None
+
+
+class Wrapped:
+    """What a deployment puts around the engine's own token check through ``decorate``."""
+
+    def __init__(self, inner: Authenticator) -> None:
+        self._inner = inner
+
+    async def authenticate(self, request: AuthRequest) -> ActorContext | None:
+        return await self._inner.authenticate(request)
+
+    def challenge(self) -> str | None:
+        return self._inner.challenge()
+
+
+async def test_supplied_authenticators_do_not_start_where_the_engine_would_name_an_issuer(
+    make_engine: EngineFactory,
+) -> None:
+    """Review of #106: supplied authenticators replace the engine's own token check, and the engine went
+    on telling MCP clients that ``LPB_JWT_ISSUER`` issues its tokens, in the RFC 9728 document and in
+    every 401. A client signed in there and was refused. The engine cannot tell what a supplied
+    authenticator verifies, so it does not start, and says the two ways out."""
+    own = EngineSupply(authenticators=(OwnCheck(),))
+    with pytest.raises(ValueError, match="LPB_MCP_RESOURCE") as refused:
+        await make_engine(supply=own, **JWT_AND_RESOURCE)
+    assert "decorate" in str(refused.value) and ISSUER not in str(refused.value)
+    unnamed = {name: value for name, value in JWT_AND_RESOURCE.items() if name != "mcp_resource"}
+    assert await make_engine(supply=own, **unnamed)  # no resource named: no document, and no issuer in a 401
+    assert await make_engine(supply=own, mcp=True)  # API keys alone: nothing names an issuer
+
+
+async def test_the_engine_s_own_token_check_wrapped_by_a_decorator_still_serves_the_document() -> None:
+    """A wrapper has the engine's check inside it, verifying ``LPB_JWT_ISSUER``'s tokens: the document is
+    true. It is how a deployment adds to the check where the engine names the issuer."""
+
+    def wrap(parts: EngineParts) -> EngineParts:
+        return dataclasses.replace(parts, authenticators=tuple(Wrapped(own) for own in parts.authenticators))
+
+    async with make_test_engine(decorate=wrap, **JWT_AND_RESOURCE) as engine:
+        app = _app(
+            engine, EngineSettings.model_validate(JWT_AND_RESOURCE), None, "only", manage_lifecycle=False
+        )
+        served = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine")
+        async with served as client:
+            document = await client.get("/.well-known/oauth-protected-resource/mcp")
+            refused = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert (document.status_code, document.json()["authorization_servers"]) == (200, [ISSUER])
+    assert refused.status_code == 401 and "resource_metadata=" in refused.headers["www-authenticate"]

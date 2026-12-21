@@ -103,7 +103,11 @@ the endpoint; a direct mount of `create_mcp_endpoint` does not, as the document 
 outside the endpoint. A host that mounts the endpoint itself serves `protected_resource(settings)`
 (`livepeer_builder.mcp_server.metadata`, `None` when there is none to serve) as JSON, with no credential, at
 `metadata_path(settings)` on the resource's origin: otherwise its 401 names a document nobody serves, and a
-client that only speaks OAuth cannot find the issuer (review of #106). `LPB_MCP_RESOURCE` is published in
+client that only speaks OAuth cannot find the issuer (review of #106). The issuer named is one the engine
+verifies: with `LPB_MCP_RESOURCE` and `jwt`, the check of the issuer's tokens is the engine's own. A
+deployment may wrap that check through `decorate`, which keeps it inside the wrapper; one that supplies
+`authenticators=(...)` replaces it, the engine cannot tell what the supplied ones verify, and it does not
+start (review of #106). Such a deployment leaves `LPB_MCP_RESOURCE` unset. `LPB_MCP_RESOURCE` is published in
 the document and in every 401, so the engine refuses to start unless it is the endpoint's own absolute
 URL: https (http only with
 `LPB_JWT_ALLOW_HTTP`), a host, the path `LPB_MCP_PATH`, no user or password, no query or fragment (RFC

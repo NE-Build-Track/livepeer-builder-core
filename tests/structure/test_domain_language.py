@@ -107,6 +107,7 @@ DOCUMENTS = (
     *sorted((ROOT / "deploy" / "enterprise").glob("*.md")),
     *sorted((ROOT / "deploy" / "enterprise").glob("*.yaml")),
     ROOT / "deploy" / "enterprise" / ".env.example",
+    ROOT / "deploy" / "enterprise" / "engine.env.example",
     ROOT / "deploy" / "enterprise" / "allot.py",
 )
 

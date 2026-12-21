@@ -50,21 +50,25 @@ def service(project: Path, name: str) -> str:
     return found[0]
 
 
-def example_env(project: Path) -> dict[str, str]:
-    lines = (project / ".env.example").read_text().splitlines()
+def example_env(project: Path, name: str = ".env.example") -> dict[str, str]:
+    lines = (project / name).read_text().splitlines()
     pairs = (line.split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
     return {name: value for name, value in pairs}
 
 
 def engine_environment(project: Path) -> dict[str, str]:
-    """The engine's ``LPB_*`` settings as Compose would pass them with the example environment."""
+    """The engine's ``LPB_*`` settings as Compose would pass them with the example files: the lines of
+    the engine's ``env_file``, where it has one, then its ``environment``, which Compose puts over them."""
     given = example_env(project)
+    block = service(project, "engine")
 
     def resolve(match: re.Match[str]) -> str:
         return given.get(match.group(1)) or (match.group(2) or "")
 
     settings: dict[str, str] = {}
-    for name, value in re.findall(r"^      (LPB_\w+): (.*)$", service(project, "engine"), flags=re.M):
+    for file in re.findall(r"^    env_file: \[([\w.]+)\]$", block, flags=re.M):
+        settings |= {name: value for name, value in example_env(project, f"{file}.example").items() if value}
+    for name, value in re.findall(r"^      (LPB_\w+): (.*)$", block, flags=re.M):
         value = VARIABLE.sub(resolve, value.split("  #")[0].strip()).strip('"')
         settings[name] = value
     return settings
@@ -107,6 +111,40 @@ def test_the_enterprise_projects_engine_loads_in_its_work_role_and_knows_nothing
     assert settings.http_private_port is None
     services = re.findall(r"^  ([\w-]+):$", compose(ENTERPRISE).split("\nservices:\n", 1)[1], flags=re.M)
     assert services[0] == "engine" and "batteries" not in services and "signer" not in services
+
+
+def test_the_enterprise_engines_settings_are_a_file_of_its_own() -> None:
+    """Review of #106. Compose takes a variable exported in the shell before the one in ``.env``. An
+    ``LPB_SIGNER_URL`` left in that shell would make an engine pay whose ``.env`` said to run unpaid, and
+    another project's ``LPB_SECRET_KEY`` would start it with a key that reads none of its stored keys. So
+    the engine is handed ``engine.env`` as written, as the dev stack's is, and Compose reads none of its
+    settings."""
+    block = service(ENTERPRISE, "engine")
+    assert "env_file: [engine.env]" in block, "the engine's env_file is engine.env, and only that"
+    assert "${LPB_" not in block, (
+        "name the setting in engine.env.example: a shell variable replaces ${LPB_...}"
+    )
+    assert not [name for name in example_env(ENTERPRISE) if name.startswith("LPB_")], (
+        ".env.example holds an engine setting: move it to engine.env.example"
+    )
+    assert sorted(example_env(ENTERPRISE, "engine.env.example")) == [
+        "LPB_CLEARINGHOUSE_TENANT_ID",
+        "LPB_CLEARINGHOUSE_TOKEN",
+        "LPB_CLEARINGHOUSE_URL",
+        "LPB_SECRET_KEY",
+        "LPB_SIGNER_URL",
+    ]
+    written = (ENTERPRISE / "engine.env.example").read_text().splitlines()
+    trailing = [line for line in written if "=" in line and not line.startswith("#") and " #" in line]
+    assert not trailing, f"Compose reads a comment after a value as the value: {trailing}"
+
+
+def test_the_enterprise_engine_runs_unpaid_when_its_file_names_no_signer() -> None:
+    """Review of #106: with the signer's line empty or removed, the engine loads, and with no signer."""
+    environment = engine_environment(ENTERPRISE)
+    assert environment.pop("LPB_SIGNER_URL") == "http://signer:8937"
+    for unset in ({}, {"LPB_SIGNER_URL": ""}):
+        assert EngineSettings.from_env(environment | unset).signer_url is None
 
 
 # -- what is published ----------------------------------------------------------------------------------------
@@ -320,7 +358,8 @@ def test_a_service_that_reads_an_owner_only_file_runs_as_root() -> None:
 
 
 def test_the_committed_files_hold_placeholders_and_no_real_address_or_path() -> None:
-    env = example_env(CLEARINGHOUSE) | example_env(ENTERPRISE)
+    enterprise = example_env(ENTERPRISE, "engine.env.example")
+    env = example_env(CLEARINGHOUSE) | example_env(ENTERPRISE) | enterprise
     secrets = sorted(name for name in env if name.endswith(("_TOKEN", "_KEY")))
     assert secrets == [
         "LPB_BATTERIES_GRANTS_TOKEN",
@@ -329,8 +368,8 @@ def test_the_committed_files_hold_placeholders_and_no_real_address_or_path() -> 
         "LPB_SECRET_KEY",
     ]
     assert "LPB_SECRET_KEY" not in example_env(CLEARINGHOUSE)  # it stores no allocation's key
-    assert example_env(ENTERPRISE)["LPB_SECRET_KEY"].startswith("replace-with-")
-    assert example_env(ENTERPRISE)["LPB_SIGNER_URL"] == "http://signer:8937"
+    assert enterprise["LPB_SECRET_KEY"].startswith("replace-with-")
+    assert enterprise["LPB_SIGNER_URL"] == "http://signer:8937"
     for name in secrets:
         assert env[name].startswith("replace-with-"), f"{name} in a .env.example is not a placeholder"
     assert set(env["WALLET_ADDRESS"]) == {"0", "x"}
@@ -344,7 +383,7 @@ def test_the_committed_files_hold_placeholders_and_no_real_address_or_path() -> 
         path for folder in (CLEARINGHOUSE, ENTERPRISE) for path in sorted(folder.rglob("*")) if path.is_file()
     ]
     committed.append(DEPLOY / "README.md")
-    ignored = ("secrets", ".env", "discovery.toml")
+    ignored = ("secrets", ".env", "engine.env", "discovery.toml")
     for path in committed:
         if path.name in ignored or "secrets" in path.parts:
             continue  # git-ignored, present only where the projects were set up
@@ -366,10 +405,16 @@ def test_what_is_not_committed_is_ignored_by_git_and_kept_out_of_the_image() -> 
         "deploy/clearinghouse/config/discovery.toml",
         "deploy/enterprise/secrets/",
         "deploy/enterprise/.env",
+        "deploy/enterprise/engine.env",
     ):
         assert line in gitignore, f".gitignore lacks {line}"
     dockerignore = (ROOT / ".dockerignore").read_text().splitlines()
-    for line in ("deploy/clearinghouse/secrets/", "deploy/enterprise/secrets/", "**/.env"):
+    for line in (
+        "deploy/clearinghouse/secrets/",
+        "deploy/enterprise/secrets/",
+        "deploy/enterprise/engine.env",
+        "**/.env",
+    ):
         assert line in dockerignore, (
             f".dockerignore lacks {line}: the engine image is built from the repository root"
         )

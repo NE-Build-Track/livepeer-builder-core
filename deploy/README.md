@@ -97,8 +97,8 @@ the clearinghouse admin's and each tenant admin's, reach no container at all.
 | The orchestrators' addresses | `clearinghouse/config/discovery.toml` | `config/discovery.example.toml`, which names `orchestrator.example` |
 | Batteries' credentials and the engine's two tokens | `clearinghouse/config/init-secrets.py` generates them into `secrets/` and `.env` | Placeholders |
 | The clearinghouse admin's key, and each tenant's id and admin key | The runbook saves them in `clearinghouse/secrets/` as they are issued, through `keep`: each is shown once, so a repeat of the command that issued one leaves the saved file as it is | None |
-| The tenant admin key, the tenant's id, the enterprise's `LPB_SECRET_KEY` | `enterprise/.env`: the first two are the answer to onboarding | Placeholders |
-| The published signer's address | `LPB_SIGNER_URL` in `enterprise/.env`: `http://signer:8937` on one host | That address |
+| The tenant admin key, the tenant's id, the enterprise's `LPB_SECRET_KEY` | `enterprise/engine.env`: the first two are the answer to onboarding | Placeholders in `enterprise/engine.env.example` |
+| The published signer's address | `LPB_SIGNER_URL` in `enterprise/engine.env`: `http://signer:8937` on one host | That address |
 | The key of each actor's allocation | The enterprise engine's own secret store, encrypted under its `LPB_SECRET_KEY`. Written by the engine when it allots or rotates | None |
 | The access keys the runbook issues (each admin's, and an actor's) | Files under each project's `secrets/`, written by the runbook's commands | None |
 
@@ -328,9 +328,10 @@ stores no secret, and its record says the work engine keeps bob's key.
 
 ```sh
 cp enterprise/.env.example enterprise/.env
-sed -i "s|^LPB_CLEARINGHOUSE_TOKEN=.*|LPB_CLEARINGHOUSE_TOKEN=$(cat $CS/tenant-one-key)|" enterprise/.env
-sed -i "s|^LPB_CLEARINGHOUSE_TENANT_ID=.*|LPB_CLEARINGHOUSE_TENANT_ID=$ONE|" enterprise/.env
-sed -i "s|^LPB_SECRET_KEY=.*|LPB_SECRET_KEY=$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')|" enterprise/.env
+cp enterprise/engine.env.example enterprise/engine.env && chmod 600 enterprise/engine.env
+sed -i "s|^LPB_CLEARINGHOUSE_TOKEN=.*|LPB_CLEARINGHOUSE_TOKEN=$(cat $CS/tenant-one-key)|" enterprise/engine.env
+sed -i "s|^LPB_CLEARINGHOUSE_TENANT_ID=.*|LPB_CLEARINGHOUSE_TENANT_ID=$ONE|" enterprise/engine.env
+sed -i "s|^LPB_SECRET_KEY=.*|LPB_SECRET_KEY=$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')|" enterprise/engine.env
 ent up -d --build
 ent exec -T engine lpb payments check                       # role work; exit 0
 curl -s $WORK/readyz | jq '{role, ready}'                   # "work", true

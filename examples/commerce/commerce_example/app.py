@@ -25,6 +25,8 @@ RETAIL = Decimal("1.50")
 APP = "example/echo"
 ORDER = "order:"  # an order's job names it in its operation_ref
 FINAL = ("observed", "corrected")
+# The readers whose feed holds every actor's events of their tenant, as the engine scopes the feed.
+TENANT_WIDE = ("clearinghouse_admin", "tenant_admin", "auditor")
 
 
 class Shop:
@@ -49,8 +51,7 @@ class Shop:
             if existing.job is None:
                 raise
             job = existing.job
-        self.ledger.order_job(actor.tenant_id, actor.actor_id, order_id, str(job.id))
-        self.ledger.open_line(_opened(actor.tenant_id, actor.actor_id, order_id))
+        self.ledger.record_order(str(job.id), _opened(actor.tenant_id, actor.actor_id, order_id))
         return job.id
 
     async def apply_changes(self, actor: ActorContext) -> int:
@@ -60,21 +61,29 @@ class Shop:
         is answered with the resync of docs/contracts/events.md."""
         written = 0
         while True:
-            cursor, epoch = self.ledger.cursor(actor.tenant_id, actor.actor_id)
+            read_at = self.ledger.cursor(actor.tenant_id, actor.actor_id)
+            cursor, epoch = read_at
             try:
                 page = await self.changes.after(actor, cursor, epoch)
             except CursorExpired as expired:
-                written += await self._resync(actor, expired)
+                written += await self._resync(actor, expired, read_at) or 0
                 continue
             costs = _costs(page.events)
-            written += self.ledger.apply(actor.tenant_id, actor.actor_id, costs, page.next_cursor, page.epoch)
+            saved = self.ledger.apply(
+                actor.tenant_id, actor.actor_id, costs, page.next_cursor, page.epoch, read_at=read_at
+            )
+            if saved is None:  # another call moved this reader on meanwhile: read again from there
+                continue
+            written += saved
             if not page.events:
                 return written
 
     def invoice(self, actor: ActorContext, order_id: str) -> InvoiceLine | None:
         return self.ledger.invoice(actor.tenant_id, actor.actor_id, order_id)
 
-    async def _resync(self, actor: ActorContext, expired: CursorExpired) -> int:
+    async def _resync(
+        self, actor: ActorContext, expired: CursorExpired, read_at: tuple[int, str | None]
+    ) -> int | None:
         """Every line rebuilt from what the engine holds now, final lines too, since a correction may be among
         the events the reader missed. The fixture reads a cost (``costs.for_job``) here and nowhere else."""
         found = await self.changes.resync(actor, expired, lambda job: _order(job.operation_ref) is not None)
@@ -84,7 +93,14 @@ class Shop:
             if (order_id := _order(job.operation_ref)) is not None
         ]
         return self.ledger.rebuild(
-            actor.tenant_id, actor.actor_id, read, _costs(found.events), found.resume_after, found.epoch
+            actor.tenant_id,
+            actor.actor_id,
+            read,
+            _costs(found.events),
+            found.resume_after,
+            found.epoch,
+            tenant_wide=actor.credential_kind in TENANT_WIDE,
+            read_at=read_at,
         )
 
 

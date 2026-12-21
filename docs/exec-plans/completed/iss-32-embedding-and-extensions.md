@@ -217,3 +217,10 @@ From ISS-32, as amended on 18 November 2026.
   writes only a line the ledger holds. A job that never paid has no cost event, and its line stays pending
   without being read again (#286, in Status). Source: proposed on `tasks/mz/commerce-events-feed`; needs
   Mike's review.
+- **20 December 2026, what the review of #342 added.** (1) An order and its pending line are recorded in one
+  transaction, so a recorded order always has its line, also when its job never pays. (2) A page or a resync
+  is saved only while its reader is still at the cursor and epoch it was read from, checked under SQLite's write
+  lock. A late answer to a second call at once is dropped and read again, and never takes the cursor back.
+  (3) A resync forgets the revisions of every line its reader's feed holds: the whole tenant's for an admin or an
+  auditor, whose feed holds every actor's events, and the reader's own otherwise. Shown by
+  `examples/commerce/tests/test_ledger.py`. Source: the review bot's findings on #342.

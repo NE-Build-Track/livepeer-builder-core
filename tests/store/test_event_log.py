@@ -475,6 +475,10 @@ async def test_the_migration_starts_an_empty_log_and_counts_final_costs_as_said(
     )
     await store.save_projection(cost(jobs["pending"].id, clock, ("delivered", fees("8"))), evidence_version=1)
     assert await costs_of(store) == [("cost.corrected", "r2", "7"), ("cost.observed", "r1", "8")]
+    corrected = next(row["payload"] for row in await log(store) if row["type"] == "cost.corrected")
+    assert [(a["attempt_number"], a["cost_class"]) for a in corrected["attempts"]] == [
+        (1, "delivered")
+    ]  # repaired
 
     await downgrade(engine, "0023")
     await upgrade(engine)  # an engine that went back wrote no events: the log starts again

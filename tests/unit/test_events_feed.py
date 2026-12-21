@@ -159,7 +159,15 @@ async def test_a_page_is_limited_and_the_next_goes_on(engine: BuilderEngine) -> 
     assert (read, pages) == ([1, 2, 3, 4, 5, 6], 2)
 
 
-async def test_the_permission_comes_first(engine: BuilderEngine, client: httpx.AsyncClient) -> None:
+async def test_the_permission_comes_first(
+    engine: BuilderEngine, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before any lookup: the store is not read at all for a caller without ``events.read``."""
+
+    async def read(*_: object, **__: object) -> None:
+        raise AssertionError("the store was read before the permission was checked")
+
+    monkeypatch.setattr(engine.events._store, "events_after", read)  # type: ignore[attr-defined]
     without = ALICE.model_copy(update={"permissions": READS - {"events.read"}})
     for cursor in (0, -1, 99):  # whatever else is wrong with the request
         with pytest.raises(AccessDenied):

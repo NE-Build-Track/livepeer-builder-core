@@ -69,7 +69,7 @@ class RequestSizeLimit:
 
 
 def install_request_limit(app: FastAPI, max_bytes: int) -> None:
-    async def too_large(_: Request, exc: Exception) -> JSONResponse:
+    def too_large(_: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, RequestTooLarge)
         return refusal(exc)
 

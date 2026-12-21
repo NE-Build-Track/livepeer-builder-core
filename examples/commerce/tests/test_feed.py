@@ -178,11 +178,11 @@ async def test_a_page_whose_write_fails_is_saved_with_nothing_and_read_again(
     written: list[InvoiceLine] = []
     real = ledger._newer
 
-    def fails_second(line: InvoiceLine) -> bool:
+    def fails_second(line: InvoiceLine, epoch: str | None) -> bool:
         written.append(line)
         if len(written) == 2:
             raise sqlite3.OperationalError("disk I/O error")
-        return real(line)
+        return real(line, epoch)
 
     monkeypatch.setattr(ledger, "_newer", fails_second)
     with pytest.raises(sqlite3.OperationalError):

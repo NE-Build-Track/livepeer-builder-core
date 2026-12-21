@@ -210,7 +210,8 @@ From ISS-32, as amended on 18 November 2026.
 - **20 December 2026, what the contract set for the feed reader.** A read carries no revision, and the
   cost it reads can be ahead of the feed by one sync. So a line written from a read (an order placed, or a
   resync) holds revision 0, and the next cost event is applied; a snapshot applied again does no harm. In a
-  resync the reader's lines first forget their revisions, because a restored log issues the same ids again.
+  resync, and in every write, a revision counts only in the log it came from, its `epoch`, because a restored
+  log issues the same ids again (review of #342).
   The fixture keeps no set of event ids: a job event writes nothing, and a cost event's id is its job and
   revision, so the revision drops a repeat. A cost names its order by `operation_ref`, so a cost written
   before the order was recorded (a crash between the two) still reaches its line. A cost that is not final
@@ -221,8 +222,11 @@ From ISS-32, as amended on 18 November 2026.
   transaction, so a recorded order always has its line, also when its job never pays. (2) A page or a resync
   is saved only while its reader is still at the cursor and epoch it was read from, checked under SQLite's write
   lock. A late answer to a second call at once is dropped and read again, and never takes the cursor back.
-  (3) A resync forgets the revisions of every line its reader's feed holds: the whole tenant's for an admin or an
-  auditor, whose feed holds every actor's events, and the reader's own otherwise. (4) A reader's cursor is kept
+  (3) A line keeps the epoch of its revision: an event of another log replaces it whatever its revision, so a
+  reader new to a restored engine, which gets no 410, still replaces costs of the log before. (4) A reader's
+  cursor is kept
   for its scope too, so an actor read as an admin or an auditor reads the whole tenant's feed from a place of
-  its own, and never from the place it reached reading its own events. Shown by
+  its own, and never from the place it reached reading its own events. (5) A line counts its writes, and a
+  resync takes the counts before it reads costs: it writes a cost it read only over a line nobody wrote since,
+  so a slow resync never undoes a correction another reader saved meanwhile. Shown by
   `examples/commerce/tests/test_ledger.py`. Source: the review bot's findings on #342.

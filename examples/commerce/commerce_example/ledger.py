@@ -45,20 +45,23 @@ class InvoiceLine:
 
 
 _INSERT = (
-    "INSERT INTO invoice_lines"
-    " (tenant_id, actor_id, order_id, retail, network, cost_class, pending, corrected, revision)"
-    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO invoice_lines (tenant_id, actor_id, order_id, retail, network, cost_class, pending, corrected,"
+    " revision, epoch, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
 )
-# A cost written over a line: the retail price is never written again.
-_REPLACE = (
+# A cost event written over a line; the retail price is never written again. Its revision counts only in the log
+# it came from (``epoch``): a restored log issues the same revisions again, so an event of another log always
+# replaces the line, and one of the same log only when it is newer (review of #342). ``version`` counts the
+# writes to the line, for a resync that must not write over one made since it began.
+_NEWER = (
     _INSERT + " ON CONFLICT(tenant_id, actor_id, order_id) DO UPDATE SET network = excluded.network,"
     " cost_class = excluded.cost_class, pending = excluded.pending, corrected = excluded.corrected,"
-    " revision = excluded.revision"
+    " revision = excluded.revision, epoch = excluded.epoch, version = invoice_lines.version + 1"
+    " WHERE excluded.epoch IS NOT invoice_lines.epoch OR excluded.revision > invoice_lines.revision"
 )
-_NEWER = _REPLACE + " WHERE excluded.revision > invoice_lines.revision"
-_UPDATE = (
-    "UPDATE invoice_lines SET network = ?, cost_class = ?, pending = ?, corrected = ?, revision = ?"
-    " WHERE tenant_id = ? AND actor_id = ? AND order_id = ?"
+# A cost read in a resync, written over a line only when nobody wrote the line since the resync began.
+_REREAD = (
+    "UPDATE invoice_lines SET network = ?, cost_class = ?, pending = ?, corrected = ?, revision = ?, epoch = ?,"
+    " version = version + 1 WHERE tenant_id = ? AND actor_id = ? AND order_id = ? AND version = ?"
 )
 
 
@@ -92,6 +95,8 @@ class Ledger:
                 pending INTEGER NOT NULL,
                 corrected INTEGER NOT NULL,
                 revision INTEGER NOT NULL,
+                epoch TEXT,
+                version INTEGER NOT NULL,
                 PRIMARY KEY (tenant_id, actor_id, order_id)
             );
             CREATE TABLE IF NOT EXISTS cursors (
@@ -117,7 +122,7 @@ class Ledger:
                 " ON CONFLICT(tenant_id, actor_id, order_id) DO UPDATE SET job_id = excluded.job_id",
                 (line.tenant_id, line.actor_id, line.order_id, job_id),
             )
-            self._db.execute(_INSERT + " ON CONFLICT DO NOTHING", _values(line))
+            self._db.execute(_INSERT + " ON CONFLICT DO NOTHING", _values(line, None))
 
     def order_of(self, job_id: str) -> tuple[str, str, str] | None:
         """``(tenant_id, actor_id, order_id)`` of the order ``job_id`` ran."""
@@ -156,9 +161,23 @@ class Ledger:
         with self._db:
             if not self._still_at(tenant_id, actor_id, read_at, tenant_wide):
                 return None
-            written = sum(self._newer(line) for line in costs)
+            written = sum(self._newer(line, epoch) for line in costs)
             self._save_cursor(tenant_id, actor_id, cursor, epoch, tenant_wide)
         return written
+
+    def versions(self, tenant_id: str, actor_id: str | None) -> dict[tuple[str, str], int]:
+        """How often each line of a reader's scope was written, by actor and order: one actor's lines, or the
+        tenant's for ``actor_id`` None. A resync takes them before it reads, and gives them to ``rebuild``."""
+        if actor_id is None:
+            rows = self._db.execute(
+                "SELECT actor_id, order_id, version FROM invoice_lines WHERE tenant_id = ?", (tenant_id,)
+            )
+        else:
+            rows = self._db.execute(
+                "SELECT actor_id, order_id, version FROM invoice_lines WHERE tenant_id = ? AND actor_id = ?",
+                (tenant_id, actor_id),
+            )
+        return {(str(actor), str(order)): int(version) for actor, order, version in rows}
 
     def rebuild(
         self,
@@ -171,26 +190,22 @@ class Ledger:
         *,
         tenant_wide: bool = False,
         read_at: tuple[int, str | None] | None = None,
+        versions: dict[tuple[str, str], int] | None = None,
     ) -> int | None:
-        """A resync, in one transaction. The lines of the reader's scope forget their revisions: a restored log
-        issues them again (step 1). That scope is the reader's own lines, or every line of the tenant for a
-        reader whose feed holds every actor's events (``tenant_wide``: an admin or an auditor, review of #342).
-        As ``apply``, nothing is written and ``None`` is returned when the reader moved on since ``read_at``. Each line read replaces the one held; when its cost is final (the ``bool``) it
+        """A resync, in one transaction. A line's revision counts only in its own log, so a restored log's events
+        replace it (step 1). ``versions`` are the lines' write counts taken before the costs were read: a line
+        another reader wrote since keeps what it holds, which is newer than the read (review of #342). Without
+        them a line is written as it stands. ``tenant_wide`` keeps the cursor of a reader whose feed holds every
+        actor's events, an admin's or an auditor's. As ``apply``, nothing is written and ``None`` is returned when
+        the reader moved on since ``read_at``. Each line read replaces the one held; when its cost is final (the ``bool``) it
         is written where the ledger has none, as a cost event's is (step 2). The events of jobs no longer
         listed apply as a page's do (step 3), and the reader goes on from ``cursor`` (step 4). Counts the
         lines written."""
         with self._db:
             if not self._still_at(tenant_id, actor_id, read_at, tenant_wide):
                 return None
-            if tenant_wide:
-                self._db.execute("UPDATE invoice_lines SET revision = 0 WHERE tenant_id = ?", (tenant_id,))
-            else:
-                self._db.execute(
-                    "UPDATE invoice_lines SET revision = 0 WHERE tenant_id = ? AND actor_id = ?",
-                    (tenant_id, actor_id),
-                )
-            written = sum(self._replace(line, final) for line, final in read)
-            written += sum(self._newer(line) for line in costs)
+            written = sum(self._reread(line, final, epoch, versions) for line, final in read)
+            written += sum(self._newer(line, epoch) for line in costs)
             self._save_cursor(tenant_id, actor_id, cursor, epoch, tenant_wide)
         return written
 
@@ -227,14 +242,30 @@ class Ledger:
         self._db.execute("BEGIN IMMEDIATE")
         return read_at is None or self.cursor(tenant_id, actor_id, tenant_wide=tenant_wide) == read_at
 
-    def _newer(self, line: InvoiceLine) -> bool:
-        return self._db.execute(_NEWER, _values(line)).rowcount > 0
+    def _newer(self, line: InvoiceLine, epoch: str | None) -> bool:
+        return self._db.execute(_NEWER, _values(line, epoch)).rowcount > 0
 
-    def _replace(self, line: InvoiceLine, final: bool) -> bool:
-        if final:
-            return self._db.execute(_REPLACE, _values(line)).rowcount > 0
-        cost = _values(line)[4:]  # network, cost_class, pending, corrected, revision
-        return self._db.execute(_UPDATE, (*cost, line.tenant_id, line.actor_id, line.order_id)).rowcount > 0
+    def _reread(
+        self, line: InvoiceLine, final: bool, epoch: str, versions: dict[tuple[str, str], int] | None
+    ) -> bool:
+        """A cost read in a resync. A final one is written where the ledger had no line; any one replaces a line
+        nobody wrote since ``versions`` were taken."""
+        key = (line.actor_id, line.order_id)
+        if versions is None:
+            row = self._db.execute(
+                "SELECT version FROM invoice_lines WHERE tenant_id = ? AND actor_id = ? AND order_id = ?",
+                (line.tenant_id, *key),
+            ).fetchone()
+            expected = None if row is None else int(row[0])
+        else:
+            expected = versions.get(key)
+        if expected is None:
+            if not final:
+                return False
+            return self._db.execute(_INSERT + " ON CONFLICT DO NOTHING", _values(line, epoch)).rowcount > 0
+        cost = _values(line, epoch)[4:]  # network, cost_class, pending, corrected, revision, epoch
+        where = (line.tenant_id, line.actor_id, line.order_id, expected)
+        return self._db.execute(_REREAD, (*cost, *where)).rowcount > 0
 
     def _save_cursor(
         self, tenant_id: str, actor_id: str, cursor: int, epoch: str | None, tenant_wide: bool
@@ -251,7 +282,7 @@ def _scope(tenant_wide: bool) -> str:
     return "tenant" if tenant_wide else "own"
 
 
-def _values(line: InvoiceLine) -> tuple[str | int | None, ...]:
+def _values(line: InvoiceLine, epoch: str | None) -> tuple[str | int | None, ...]:
     return (
         line.tenant_id,
         line.actor_id,
@@ -262,4 +293,5 @@ def _values(line: InvoiceLine) -> tuple[str | int | None, ...]:
         int(line.pending),
         int(line.corrected),
         line.revision,
+        epoch,
     )

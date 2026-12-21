@@ -93,6 +93,10 @@ class Shop:
     ) -> int | None:
         """Every line rebuilt from what the engine holds now, final lines too, since a correction may be among
         the events the reader missed. The fixture reads a cost (``costs.for_job``) here and nowhere else."""
+        wide = actor.credential_kind in TENANT_WIDE
+        held = self.ledger.versions(
+            actor.tenant_id, None if wide else actor.actor_id
+        )  # before the costs are read
         found = await self.changes.resync(actor, expired, lambda job: _order(job.operation_ref) is not None)
         read = [
             (_line(job.tenant_id, job.actor_id, order_id, cost), cost.status in FINAL)
@@ -106,8 +110,9 @@ class Shop:
             _costs(found.events),
             found.resume_after,
             found.epoch,
-            tenant_wide=actor.credential_kind in TENANT_WIDE,
+            tenant_wide=wide,
             read_at=read_at,
+            versions=held,
         )
 
 

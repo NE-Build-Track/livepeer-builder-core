@@ -39,19 +39,22 @@ def _text(raw: bytes) -> str:
 
 
 def decode(kind: str, cursor: str, size: int) -> tuple[str, ...]:
-    """The key a cursor of ``kind`` names, ``size`` strings long."""
+    """The key a cursor of ``kind`` names, ``size`` strings long.
+
+    Only the text ``encode`` writes for that key is the cursor: the decoder drops a character outside its
+    alphabet and the unused bits of the last one, and JSON reads the same key from other spacing, another
+    order, a field of its own or an escaped character. Each of those read as the cursor it was made from,
+    and continued after the same item (reviews of #106)."""
     try:
         raw = base64.urlsafe_b64decode((cursor + "=" * (-len(cursor) % 4)).encode("ascii"))
-        # The decoder drops a character outside its alphabet and the unused bits of the last one, so a
-        # cursor with a "!" in it read as the one without (review of #106): only ``encode``'s own text is.
-        if _text(raw) != cursor:
-            raise ValueError("not a cursor the engine wrote")
         data = json.loads(raw)
     except (binascii.Error, UnicodeError, RecursionError) as unreadable:
         raise ValueError("not a cursor") from unreadable
     key = data.get("v") if isinstance(data, dict) and data.get("k") == kind else None
     if not isinstance(key, list) or len(key) != size or not all(isinstance(part, str) for part in key):
         raise ValueError("not a cursor of this list")
+    if encode(kind, *key) != cursor:
+        raise ValueError("not a cursor the engine wrote")
     return tuple(key)
 
 

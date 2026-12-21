@@ -235,7 +235,10 @@ def app_path(connection: HTTPConnection) -> str:
         if len(decoded) < len(matched):
             break
         begins = written.find("/", begins) + 1
-    raise InvalidRequest("path must not contain an encoded separator (%2F or %5C) before the app's path")
+    raise InvalidRequest(
+        "the app's path cannot be read from the path as written: the slash before it must be a literal /, "
+        "not %2F"
+    )
 
 
 async def relayed(websocket: WebSocket, socket: SessionSocket) -> bool:

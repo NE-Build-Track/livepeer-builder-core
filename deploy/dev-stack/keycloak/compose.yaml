@@ -32,7 +32,9 @@ services:
       LPB_JWT_JWKS_URL: http://keycloak.localhost:8190/realms/livepeer/protocol/openid-connect/certs
       LPB_JWT_AUDIENCE: https://engine.builder.local  # REST's; the MCP endpoint takes LPB_MCP_RESOURCE only
       LPB_JWT_ALLOW_HTTP: "true"  # local Keycloak over http (D47); never in a deployment
-      LPB_JWT_TENANT_ID: ${LPB_JWT_TENANT_ID:?the tenant whose actors Keycloak signs in (README)}
+      # LPB_JWT_TENANT_ID, the tenant whose actors Keycloak signs in, is a line of engine.env (README): named
+      # here it would be read from .env, where a variable exported in the shell replaces it (review of #347).
+      # Without it the engine does not start, and says so.
       LPB_MCP: "true"
       LPB_MCP_RESOURCE: http://localhost:8080/mcp  # the endpoint's own URL: its RFC 9728 document and audience
     depends_on:

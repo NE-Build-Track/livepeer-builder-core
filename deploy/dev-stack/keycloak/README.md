@@ -34,7 +34,7 @@ onboard a tenant with the clearinghouse admin key (`ADMIN`, `TENANT`). Then:
 
 ```sh
 cd deploy/dev-stack
-echo "LPB_JWT_TENANT_ID=$TENANT" >> .env
+echo "LPB_JWT_TENANT_ID=$TENANT" >> engine.env   # the engine's own file; without it the engine does not start
 cp keycloak/.env.example keycloak/.env && chmod 600 keycloak/.env   # set each empty value
 docker compose -f compose.yaml -f keycloak/compose.yaml up -d keycloak engine
 curl -s http://localhost:8080/.well-known/oauth-protected-resource/mcp   # names the issuer

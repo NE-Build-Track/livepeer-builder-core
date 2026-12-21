@@ -304,7 +304,7 @@ async def test_the_slash_before_the_app_s_path_written_as_an_escape_is_refused(
     sent = len(served.held[0].forwarded)
     answer = await served.client.get(f"/v1/sessions/{session['id']}/app{after_app}", headers=served.alice)
     assert (answer.status_code, answer.json()["code"]) == (400, "invalid_request")
-    assert "encoded separator" in answer.json()["detail"]
+    assert "cannot be read from the path as written" in answer.json()["detail"]
     assert len(served.held[0].forwarded) == sent  # the app was not asked
 
 

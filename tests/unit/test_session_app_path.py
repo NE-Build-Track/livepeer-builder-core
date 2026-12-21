@@ -52,9 +52,9 @@ def test_a_path_no_end_of_which_decodes_to_what_the_route_matched_is_refused() -
         (f"{SESSION}%2F", ""),
         (f"{SESSION}/caf%E9", "caf\u00e9"),  # read as Latin-1 by the server
     ):
-        with pytest.raises(InvalidRequest, match="encoded separator"):
+        with pytest.raises(InvalidRequest, match="cannot be read from the path as written"):
             app_path(_connection(raw.encode(), matched))
-        with pytest.raises(InvalidRequest, match="encoded separator"):
+        with pytest.raises(InvalidRequest, match="cannot be read from the path as written"):
             to_the_app(_connection(raw.encode(), matched), "GET", b"")
 
 

@@ -111,6 +111,10 @@ def test_the_engine_s_settings_are_a_file_of_its_own() -> None:
         ".env.example holds an engine setting: move it to engine.env.example"
     )
     assert "RPC_URL" not in engine_s, "engine.env.example holds the RPC URL: the engine never reads it"
+    overlay = _service((STACK / "keycloak" / "compose.yaml").read_text(), "engine")
+    assert "${LPB_" not in overlay, (
+        "the Keycloak overlay reads an engine setting from .env: it belongs in engine.env"
+    )
     for ignore in (".gitignore", ".dockerignore"):
         assert "deploy/dev-stack/engine.env" in (ROOT / ignore).read_text().splitlines(), (
             f"{ignore} lacks engine.env"

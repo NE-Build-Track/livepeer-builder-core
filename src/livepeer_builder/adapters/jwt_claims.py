@@ -24,17 +24,25 @@ def _text(claims: dict[str, Any], name: str) -> str:
     return value
 
 
+def _read[T](adapter: TypeAdapter[T], value: object) -> T | None:
+    """``value`` as ``adapter`` reads it, or None when it refuses it. Pydantic's error holds the value it
+    refused, so it ends here. A refusal raised while that error was being handled would carry it along, as
+    its cause or its context, and a traceback of the refusal would print the value (review of #106)."""
+    try:
+        return adapter.validate_python(value)
+    except ValidationError:
+        return None
+
+
 def identity(claims: dict[str, Any], name: str) -> str:
     """An actor or tenant id, which every record keeps as ``StoredText``: at most 200 characters and no
     NUL. Any other is refused here, before anything is written, and never cut: cutting could merge two
-    people (John, #53 review)."""
-    value = _text(claims, name)
-    try:
-        _STORED_TEXT.validate_python(value)
-    except ValidationError as exc:
+    people (John, #53 review). The value is not repeated."""
+    value = _read(_STORED_TEXT, _text(claims, name))
+    if value is None:
         raise NotAuthenticated(
             f"the token's {name} claim is no id a record can keep: at most 200 characters, and no NUL"
-        ) from exc
+        )
     return value
 
 
@@ -55,10 +63,10 @@ def role(claims: dict[str, Any], name: str) -> CredentialKind:
     would hide a mistake in its configuration. The value is not repeated."""
     if name not in claims:
         return "actor"
-    try:
-        return _ROLE.validate_python(claims[name])
-    except ValidationError as exc:
+    kind = _read(_ROLE, claims[name])
+    if kind is None:
         raise NotAuthenticated(
             f"the token's {name} claim is no role this engine knows: one text, clearinghouse_admin, "
             "tenant_admin or auditor, or no such claim for an ordinary actor"
-        ) from exc
+        )
+    return kind

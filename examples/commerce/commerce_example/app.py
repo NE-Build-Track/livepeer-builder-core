@@ -60,8 +60,9 @@ class Shop:
         again on the next call, and one that was saved is not read again. A 410, or an epoch that changed,
         is answered with the resync of docs/contracts/events.md."""
         written = 0
+        wide = actor.credential_kind in TENANT_WIDE  # its feed, and so its cursor, is the tenant's
         while True:
-            read_at = self.ledger.cursor(actor.tenant_id, actor.actor_id)
+            read_at = self.ledger.cursor(actor.tenant_id, actor.actor_id, tenant_wide=wide)
             cursor, epoch = read_at
             try:
                 page = await self.changes.after(actor, cursor, epoch)
@@ -70,7 +71,13 @@ class Shop:
                 continue
             costs = _costs(page.events)
             saved = self.ledger.apply(
-                actor.tenant_id, actor.actor_id, costs, page.next_cursor, page.epoch, read_at=read_at
+                actor.tenant_id,
+                actor.actor_id,
+                costs,
+                page.next_cursor,
+                page.epoch,
+                tenant_wide=wide,
+                read_at=read_at,
             )
             if saved is None:  # another call moved this reader on meanwhile: read again from there
                 continue

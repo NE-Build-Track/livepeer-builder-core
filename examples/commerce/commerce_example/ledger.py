@@ -97,9 +97,10 @@ class Ledger:
             CREATE TABLE IF NOT EXISTS cursors (
                 tenant_id TEXT NOT NULL,
                 actor_id TEXT NOT NULL,
+                scope TEXT NOT NULL,
                 cursor INTEGER NOT NULL,
                 epoch TEXT,
-                PRIMARY KEY (tenant_id, actor_id)
+                PRIMARY KEY (tenant_id, actor_id, scope)
             );
             """
         )
@@ -125,10 +126,13 @@ class Ledger:
         ).fetchone()
         return None if row is None else (str(row[0]), str(row[1]), str(row[2]))
 
-    def cursor(self, tenant_id: str, actor_id: str) -> tuple[int, str | None]:
-        """Where this reader is in the feed, and the epoch of its log: ``(0, None)`` before its first page."""
+    def cursor(self, tenant_id: str, actor_id: str, *, tenant_wide: bool = False) -> tuple[int, str | None]:
+        """Where this reader is in the feed, and the epoch of its log: ``(0, None)`` before its first page. A
+        reader's place is kept for its scope too: one actor read as an admin or an auditor (``tenant_wide``)
+        reads the whole tenant's events, a feed of its own, and never takes up its own-events place (#342)."""
         row = self._db.execute(
-            "SELECT cursor, epoch FROM cursors WHERE tenant_id = ? AND actor_id = ?", (tenant_id, actor_id)
+            "SELECT cursor, epoch FROM cursors WHERE tenant_id = ? AND actor_id = ? AND scope = ?",
+            (tenant_id, actor_id, _scope(tenant_wide)),
         ).fetchone()
         return (0, None) if row is None else (int(row[0]), None if row[1] is None else str(row[1]))
 
@@ -140,6 +144,7 @@ class Ledger:
         cursor: int,
         epoch: str | None,
         *,
+        tenant_wide: bool = False,
         read_at: tuple[int, str | None] | None = None,
     ) -> int | None:
         """One page: the lines its cost events write, and the reader's cursor, in one transaction. A line takes
@@ -149,10 +154,10 @@ class Ledger:
         call saved a page meanwhile), nothing is written and ``None`` is returned: the page is read again from
         where the reader is, and a late answer never takes its cursor back (review of #342)."""
         with self._db:
-            if not self._still_at(tenant_id, actor_id, read_at):
+            if not self._still_at(tenant_id, actor_id, read_at, tenant_wide):
                 return None
             written = sum(self._newer(line) for line in costs)
-            self._save_cursor(tenant_id, actor_id, cursor, epoch)
+            self._save_cursor(tenant_id, actor_id, cursor, epoch, tenant_wide)
         return written
 
     def rebuild(
@@ -175,7 +180,7 @@ class Ledger:
         listed apply as a page's do (step 3), and the reader goes on from ``cursor`` (step 4). Counts the
         lines written."""
         with self._db:
-            if not self._still_at(tenant_id, actor_id, read_at):
+            if not self._still_at(tenant_id, actor_id, read_at, tenant_wide):
                 return None
             if tenant_wide:
                 self._db.execute("UPDATE invoice_lines SET revision = 0 WHERE tenant_id = ?", (tenant_id,))
@@ -186,7 +191,7 @@ class Ledger:
                 )
             written = sum(self._replace(line, final) for line, final in read)
             written += sum(self._newer(line) for line in costs)
-            self._save_cursor(tenant_id, actor_id, cursor, epoch)
+            self._save_cursor(tenant_id, actor_id, cursor, epoch, tenant_wide)
         return written
 
     def invoice(self, tenant_id: str, actor_id: str, order_id: str) -> InvoiceLine | None:
@@ -214,11 +219,13 @@ class Ledger:
         row = self._db.execute("SELECT COUNT(*) FROM invoice_lines").fetchone()
         return int(row[0])
 
-    def _still_at(self, tenant_id: str, actor_id: str, read_at: tuple[int, str | None] | None) -> bool:
+    def _still_at(
+        self, tenant_id: str, actor_id: str, read_at: tuple[int, str | None] | None, tenant_wide: bool
+    ) -> bool:
         """Begins the write, holding SQLite's write lock (another process too), and says whether the reader is
         still where it was read from. ``None`` writes whatever the reader's place."""
         self._db.execute("BEGIN IMMEDIATE")
-        return read_at is None or self.cursor(tenant_id, actor_id) == read_at
+        return read_at is None or self.cursor(tenant_id, actor_id, tenant_wide=tenant_wide) == read_at
 
     def _newer(self, line: InvoiceLine) -> bool:
         return self._db.execute(_NEWER, _values(line)).rowcount > 0
@@ -229,12 +236,19 @@ class Ledger:
         cost = _values(line)[4:]  # network, cost_class, pending, corrected, revision
         return self._db.execute(_UPDATE, (*cost, line.tenant_id, line.actor_id, line.order_id)).rowcount > 0
 
-    def _save_cursor(self, tenant_id: str, actor_id: str, cursor: int, epoch: str | None) -> None:
+    def _save_cursor(
+        self, tenant_id: str, actor_id: str, cursor: int, epoch: str | None, tenant_wide: bool
+    ) -> None:
         self._db.execute(
-            "INSERT INTO cursors (tenant_id, actor_id, cursor, epoch) VALUES (?, ?, ?, ?)"
-            " ON CONFLICT(tenant_id, actor_id) DO UPDATE SET cursor = excluded.cursor, epoch = excluded.epoch",
-            (tenant_id, actor_id, cursor, epoch),
+            "INSERT INTO cursors (tenant_id, actor_id, scope, cursor, epoch) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(tenant_id, actor_id, scope) DO UPDATE SET cursor = excluded.cursor,"
+            " epoch = excluded.epoch",
+            (tenant_id, actor_id, _scope(tenant_wide), cursor, epoch),
         )
+
+
+def _scope(tenant_wide: bool) -> str:
+    return "tenant" if tenant_wide else "own"
 
 
 def _values(line: InvoiceLine) -> tuple[str | int | None, ...]:

@@ -13,7 +13,7 @@ import pytest
 from commerce_example import InvoiceLine
 from commerce_example.ledger import Ledger
 
-from conftest import BUYER, World
+from conftest import BUYER, OTHER, World
 
 
 def line(actor: str, network: str | None, revision: int) -> InvoiceLine:
@@ -76,3 +76,21 @@ def test_a_resync_forgets_the_revisions_of_every_line_its_reader_holds(
     assert held is not None
     assert (held.network, held.revision) == ((Decimal("0.01"), 1) if tenant_wide else (Decimal("0.03"), 2))
     ledger.close()
+
+
+async def test_an_actor_read_as_a_tenant_admin_keeps_a_cursor_of_its_own(world: World) -> None:
+    """Bob's cost comes before alice's in the feed. Alice reads her own events past it. Read as the tenant's
+    admin, alice's feed holds bob's too: it starts from its own cursor, not hers, and bob's line is settled."""
+    world.transport.steps = [world.transport.ok(), world.transport.ok()]
+    bobs = await world.shop.place_order(OTHER, "2001")
+    alices = await world.shop.place_order(BUYER, "1001")
+    await world.charge(OTHER, bobs, "0.02")
+    await world.charge(BUYER, alices, "0.01")
+    await world.shop.apply_changes(BUYER)
+    own = world.shop.ledger.cursor("acme", "alice")
+    assert own[0] > 0 and world.shop.invoice(OTHER, "2001").pending  # type: ignore[union-attr]
+    admin = BUYER.model_copy(update={"credential_kind": "tenant_admin"})
+    await world.shop.apply_changes(admin)
+    settled = world.shop.invoice(OTHER, "2001")
+    assert settled is not None and settled.network == Decimal("0.02")
+    assert world.shop.ledger.cursor("acme", "alice") == own  # the own-events place is untouched

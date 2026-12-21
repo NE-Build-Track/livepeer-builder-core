@@ -222,5 +222,7 @@ From ISS-32, as amended on 18 November 2026.
   is saved only while its reader is still at the cursor and epoch it was read from, checked under SQLite's write
   lock. A late answer to a second call at once is dropped and read again, and never takes the cursor back.
   (3) A resync forgets the revisions of every line its reader's feed holds: the whole tenant's for an admin or an
-  auditor, whose feed holds every actor's events, and the reader's own otherwise. Shown by
+  auditor, whose feed holds every actor's events, and the reader's own otherwise. (4) A reader's cursor is kept
+  for its scope too, so an actor read as an admin or an auditor reads the whole tenant's feed from a place of
+  its own, and never from the place it reached reading its own events. Shown by
   `examples/commerce/tests/test_ledger.py`. Source: the review bot's findings on #342.

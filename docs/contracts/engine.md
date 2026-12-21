@@ -1162,8 +1162,8 @@ open was sent to, so a mount's or a proxy's prefix is kept, as an async submit's
 actor; `sessions.forward` in-process), authenticated on every request, so a key revoked mid-session is
 refused at once. The app receives `{app_url}{path}`, with the path as the caller wrote it and normal as a
 job's path must be (it is what the route matched after `/app/`, so an escape written before it, such as
-`/%61pp/`, changes nothing; with that slash itself written as `%2F` the app receives the path decoded and
-escaped again), the query as written (it is the app's: the route reads no query name of its own and
+`/%61pp/`, changes nothing; that slash itself written as `%2F` is an encoded separator, and the request is
+refused with 400 as one inside the app's path is), the query as written (it is the app's: the route reads no query name of its own and
 refuses none), the body (bounded by `LPB_HTTP_MAX_REQUEST_BYTES`, as every `/v1/` body), and the caller's
 headers less its credentials (`Authorization`, `Cookie`, API keys, and every header an authenticator of
 the engine names as its own, [access.md](access.md#protocols)), the connection's framing, `Forwarded`,

@@ -280,7 +280,6 @@ async def test_the_proxy_keeps_each_of_the_app_s_repeated_headers(served: Served
         "/v1/sessions/{id}/%61pp/x/y%20z",  # a letter of ``app``
         "/%761/sessions/{id}/app/x/y%20z",  # a letter of ``v1``
         "/v1/%73essions/{id}/app/x/y%20z",  # a letter of ``sessions``
-        "/v1/sessions/{id}/app%2Fx/y%20z",  # the slash after ``app``
     ],
 )
 async def test_an_escape_before_the_app_s_path_does_not_send_the_app_its_root(
@@ -292,6 +291,21 @@ async def test_an_escape_before_the_app_s_path_does_not_send_the_app_its_root(
     answer = await served.client.post(written.format(id=session["id"]), content=b"1", headers=served.alice)
     assert answer.status_code == 200, answer.text
     assert served.held[0].forwarded[-1].path == "/x/y%20z"
+
+
+@pytest.mark.parametrize("after_app", ["%2Fa%2Fb", "%2Fa/b", "%2f", "%2Fx/y%20z"])
+async def test_the_slash_before_the_app_s_path_written_as_an_escape_is_refused(
+    served: Served, after_app: str
+) -> None:
+    """Review of #347: the route still matches ``/app%2Fa%2Fb``, as ``a/b``, and no end of the written path
+    decodes to that. Sent on escaped again it was ``/a/b``: both encoded separators arrived as real ones,
+    where ``/app/a%2Fb`` is refused. The slash before the app's path is an encoded separator too."""
+    session = await opened(served)
+    sent = len(served.held[0].forwarded)
+    answer = await served.client.get(f"/v1/sessions/{session['id']}/app{after_app}", headers=served.alice)
+    assert (answer.status_code, answer.json()["code"]) == (400, "invalid_request")
+    assert "encoded separator" in answer.json()["detail"]
+    assert len(served.held[0].forwarded) == sent  # the app was not asked
 
 
 async def test_escapes_in_the_app_s_own_path_stay_as_the_caller_wrote_them(served: Served) -> None:

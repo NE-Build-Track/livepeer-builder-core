@@ -213,12 +213,19 @@ def app_path(connection: HTTPConnection) -> str:
 
     Each end that begins after a ``/`` is decoded, from the longest. A shorter end decodes to a shorter text,
     so the first that is shorter than the route's copy ends the search: only the ends that begin in the
-    route's own prefix are ever decoded, however long the path. When none decodes to the copy, the copy is
-    sent, escaped again: the ``/`` before it was itself written as an escape (``/app%2Fx``), the server
-    decoded the path by another rule than ``unquote``, or it gave no ``raw_path``."""
+    route's own prefix are ever decoded, however long the path.
+
+    When none decodes to the copy, the request is refused (``InvalidRequest``, 400). The ``/`` before the
+    app's path was then itself written as an escape (``/app%2Fa%2Fb``, which the route still matches, as
+    ``a/b``): an encoded separator, refused as one inside the app's path is (``request_path``). Sent on
+    escaped again, both would have arrived as real ones (review of #347). A server that decoded the path
+    by another rule than ``unquote`` is refused too, as what the caller wrote cannot be told. Only a server
+    that gives no ``raw_path`` at all has the route's copy sent, escaped again: there is no escape to lose."""
     matched = str(connection.path_params.get("path", ""))
     raw = connection.scope.get("raw_path")
-    written = raw.decode("latin-1") if isinstance(raw, bytes) else ""
+    if not isinstance(raw, bytes):
+        return "/" + quote(matched, safe=PATH_SAFE)
+    written = raw.decode("latin-1")
     begins = written.find("/") + 1
     while begins:
         end = written[begins:]
@@ -228,7 +235,7 @@ def app_path(connection: HTTPConnection) -> str:
         if len(decoded) < len(matched):
             break
         begins = written.find("/", begins) + 1
-    return "/" + quote(matched, safe=PATH_SAFE)
+    raise InvalidRequest("path must not contain an encoded separator (%2F or %5C) before the app's path")
 
 
 async def relayed(websocket: WebSocket, socket: SessionSocket) -> bool:

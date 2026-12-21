@@ -129,6 +129,20 @@ async def test_a_socket_s_path_is_the_app_s_whatever_escapes_come_before_it(serv
     assert asked is not None and (asked.path, asked.query) == ("/stream/a%20b", "lang=en")
 
 
+@pytest.mark.parametrize("after_app", ["%2Fa%2Fb", "%2Fa/b"])
+async def test_a_socket_with_the_slash_before_the_app_s_path_escaped_is_refused(
+    served: Served, after_app: str
+) -> None:
+    """Review of #347: as over HTTP, the upgrade is answered 400 and the app is not connected."""
+    session = await opened(served, relay="verbatim")
+    url = URL(f"ws://{served.base}/v1/sessions/{session['id']}/app{after_app}", encoded=True)
+    async with aiohttp.ClientSession() as client:
+        with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+            await client.ws_connect(url, headers=served.alice)
+    assert refused.value.status == 400
+    assert served.held[0].connected == []
+
+
 async def test_a_session_that_ends_closes_its_socket_with_its_ending(served: Served) -> None:
     session = await opened(served)
     url = f"ws://{served.base}{session['proxy_path']}/stream"

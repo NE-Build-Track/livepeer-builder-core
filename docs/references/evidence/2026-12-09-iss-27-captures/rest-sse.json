@@ -1,0 +1,63 @@
+{
+  "about": "ISS-27 over REST on releases/m4, 9 December 17:35 UTC, on ai1's media/ffmpeg-live (persistent, capacity 1): a session opened with no keepalive path and idle_timeout_s 30, then GET {proxy_path}/sse held open 45 s through the engine's proxy, the session read at 40 s, and the owner's close. orchestrator_used is the orchestrator's own /discovery capacity_used for the app. The runner sent no event in that time (its SSE carries audio-swarm events only), so the bytes are 0",
+  "mode": "sse",
+  "app": "media/ffmpeg-live",
+  "request": {
+    "app": "media/ffmpeg-live",
+    "max_duration_s": 180,
+    "idle_timeout_s": 30
+  },
+  "open": {
+    "status": 201,
+    "at": "17:35:28.431",
+    "session": {
+      "id": "a45bc159-ab12-476b-8b53-3b79ad7e1dc1",
+      "state": "open",
+      "max_duration_s": 180,
+      "idle_timeout_s": 30,
+      "keepalive_path": null,
+      "opened_at": "2026-12-09T17:35:28.427728Z"
+    }
+  },
+  "orchestrator_used_after_open": 1,
+  "at_40s": {
+    "session": {
+      "state": "open",
+      "ending": null,
+      "closed_at": null
+    },
+    "orchestrator_used": 1
+  },
+  "sse": {
+    "bytes": 0,
+    "chunks": 0,
+    "status": 200,
+    "content_type": "text/event-stream",
+    "headers_s": 0.184,
+    "still_streaming_at_s": 45.4
+  },
+  "close": {
+    "status": 200,
+    "state": "closed",
+    "ending": "closed",
+    "closed_at": "2026-12-09T17:36:14.229103Z"
+  },
+  "final": {
+    "state": "closed",
+    "ending": "closed",
+    "closed_at": "2026-12-09T17:36:14.229103Z",
+    "seconds_open": 45.8
+  },
+  "orchestrator_used_at_end": 0,
+  "session_id": "a45bc159-ab12-476b-8b53-3b79ad7e1dc1",
+  "cost": {
+    "cost_status": "observed",
+    "fees": {
+      "fee_eth": "2.569602E-12",
+      "fee_usd": "3.853773865E-9",
+      "row_count": 2
+    },
+    "job_state": "succeeded",
+    "payments": []
+  }
+}

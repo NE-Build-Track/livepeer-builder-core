@@ -1,0 +1,115 @@
+{
+  "stack": "PymtHouse / Livepeer production demo",
+  "app": "live/voice-agent",
+  "input": "Synthetic spoken squirrel image prompt, PCM16 mono 24 kHz",
+  "discovery": [
+    {
+      "mode": "persistent",
+      "available": 1
+    }
+  ],
+  "offering": {
+    "app": "live/voice-agent",
+    "modes": [
+      "persistent"
+    ],
+    "rate_low": {
+      "amount": "193594",
+      "currency": "wei",
+      "unit": "seconds",
+      "price_usd": "2.77777777777777777777777778E-10",
+      "components": null,
+      "source": "orchestrator",
+      "observed_at": "2026-12-09T01:02:38.621215Z",
+      "observed_by": "orchestrator"
+    },
+    "rate_high": {
+      "amount": "193594",
+      "currency": "wei",
+      "unit": "seconds",
+      "price_usd": "2.77777777777777777777777778E-10",
+      "components": null,
+      "source": "orchestrator",
+      "observed_at": "2026-12-09T01:02:38.621215Z",
+      "observed_by": "orchestrator"
+    },
+    "rate_status": "available",
+    "stale": false,
+    "runner_count": 1,
+    "ready_count": 1,
+    "observed_at": "2026-12-09T01:03:27.919353Z"
+  },
+  "engine_commit": "7e16ba1fbeb66fceb5aef0e75ee620c7558623b5",
+  "upstream_base": "012a5e6495d2df721f0898a4c4a2c22349b2ce35",
+  "session_id": "a368d9ed-e088-46c8-8e98-9b9f6db105bd",
+  "job_id": "a368d9ed-e088-46c8-8e98-9b9f6db105bd",
+  "opened": "2026-12-09T01:03:29.278393Z",
+  "operation_ref": "c6302ff2-bb3c-497c-8c80-2e5ebb9e559e",
+  "open_replay_same_id": true,
+  "upgrade_status": 101,
+  "events": [
+    "start",
+    "session.created",
+    "input_audio_buffer.speech_started",
+    "input_audio_buffer.speech_stopped",
+    "input_audio_buffer.committed",
+    "conversation.item.created",
+    "conversation.item.input_audio_transcription.completed"
+  ],
+  "input_sha256": "7dbc22afdedd085e6541d4c932c518e1bfb2ac772ef13b8b22345f6290fe8e61",
+  "transcript": "Make an image of a red squirrel sitting upright on a mossy oak branch, gripping an acorn, in golden morning sunlight.",
+  "result_item_id": "item_ce93f003344f4f04a929",
+  "socket_closed_before_idle": {
+    "at": "2026-12-09T01:03:37.525791+00:00",
+    "close_code": 1000
+  },
+  "idle_probe": {
+    "seconds_without_websocket": 48.0,
+    "checked_at": "2026-12-09T01:04:25.632359+00:00",
+    "state": "closed",
+    "keepalive_path": "/healthz",
+    "idle_timeout_s": 85
+  },
+  "transport_error": "AssertionError",
+  "state": "closed",
+  "ending": "interrupted",
+  "closed": "2026-12-09T01:03:49.751294Z",
+  "job_mode": "session",
+  "job_state": "succeeded",
+  "payment_references": [
+    {
+      "manifest_id": "hmac-sha256:8a3f6ea9d72048cb53641729300ef099",
+      "payment_session_id": "AaJYU69gf068Rp8kRCCKNg",
+      "match": "matched",
+      "payment_state": "paid"
+    }
+  ],
+  "cost": {
+    "job_id": "a368d9ed-e088-46c8-8e98-9b9f6db105bd",
+    "status": "observed",
+    "fees": {
+      "fee_eth": "2.710316E-12",
+      "fee_usd": "3.881824416E-9",
+      "row_count": 2
+    },
+    "attempts": [
+      {
+        "attempt_number": 1,
+        "cost_class": "delivered",
+        "fees": {
+          "fee_eth": "2.710316E-12",
+          "fee_usd": "3.881824416E-9",
+          "row_count": 2
+        }
+      }
+    ],
+    "first_observed_at": "2026-12-09T01:04:16.540668Z",
+    "updated_at": "2026-12-09T01:04:16.540675Z",
+    "billable": {
+      "fee_eth": "2.710316E-12",
+      "fee_usd": "3.881824416E-9",
+      "row_count": 2
+    }
+  },
+  "deployment": "fbff47c4-a491-4677-98a8-88863bb88212"
+}

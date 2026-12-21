@@ -1,5 +1,13 @@
 # ISS-35: Isolation, recovery and accounting replay
 
+> **Questions locked on 12 and 13 November 2026.** Mike answered every open question; see [Questions
+> locked](#questions-locked). Where an answer differs from the proposal below, the answer wins, and that
+> section says which part it replaces. The answers are decision D79 in
+> [m4-decisions.md](../m4-decisions.md).
+>
+> **Amended on 18 November 2026** by the payment clearinghouse (D82 to D86). See [Amended on 18
+> November 2026](#amended-on-18-november-2026).
+
 **Status:** proposal for discussion, 29 October 2026. Nothing here is decided until it is locked.\
 **Tracker:** ISS-35 ([Network-Engineering-SPE#49](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/49)),
 source task V3. Extends ISS-23 ([guide](../m3-guides/iss-23-verification.md)).\
@@ -69,8 +77,9 @@ systems of record and must reproduce the incremental answer.**
 ### 1. Isolation sweep (injected)
 
 One table-driven test per surface: the FastAPI route table, the facade (`api.py`), and the MCP tool
-list (ISS-30). Principals: owner actor, other actor same application, actor of another application,
-auditor same application, auditor other application, admin, revoked key, expired JWT, no credential.
+list (ISS-30). Principals: owner actor, other actor same tenant, actor of another tenant, auditor same
+tenant, auditor other tenant, tenant admin same tenant, tenant admin other tenant, clearinghouse admin on
+each listener, a payment key (a credential at the signer only), revoked key, expired JWT, no credential.
 Expected outcome per (operation kind, principal) from one table (200 / 403 / 404 per D44 / 401), run
 under `LPB_AUTH=api_keys`, `jwt` and `jwt,api_keys`. A new route or tool is covered without editing the
 test; one with no row fails. Includes job results, session proxy paths and async job reads.
@@ -134,6 +143,7 @@ observed evidence for this ticket.
 | --- | --- |
 | `store/replay.py` (new) | `reset_derived(copy_url)`, `compare(live, rebuilt)` |
 | `cli.py` | `lpb costs verify` |
+| `store/schema.py`, a migration, `store/sql.py` | the content of a set-aside usage row, kept with its record (T29) |
 | `testing/` | `FailingStore` decorator; `RecordedUsageSource` (JSONL feed); integrated fixture builder |
 | `tests/unit/test_isolation_sweep.py` (new) | family 1 |
 | `tests/unit/test_recovery.py` (new) | family 2 |
@@ -151,34 +161,42 @@ tests; observed runs outside CI.
 **Seams.** `decorate` for fault injection, `FixedClock`, `FakeUsageSource`/recorded feed, the loopback
 network (`tests/unit/livepeer_net.py`) for signer behavior. Never mock the store's SQL.
 
+Marked on 15 December 2026: what holds each line is in
+[m4-traceability.md](../../product-specs/m4-traceability.md), and the observed runs are still to do. Three
+lines are met in other words than these: a purged job's fees read `purged` and not `unattributed` (R2) once
+they were matched with it, or once their rows are purged too, an
+open session that paid ends `uncertain` and only a free one `failed`, and the sweep is three tables and not
+one ([plan](../../exec-plans/completed/iss-35-replay.md#decision-log)).
+
 **Starter test:** rebuild equivalence on the smallest case: one delivered job, one row. It forces the
 `replay.py` interface.
 
 ```text
 Replay
-[ ] rebuild of one delivered job equals the incremental projection
-[ ] rebuild equals incremental for failover, ambiguous, refused, unknown-confirmed, late-row jobs
-[ ] corrected rebuilds as observed; the comparison treats them as equal               [?] Q2
-[ ] re-feeding every page twice changes nothing
-[ ] a crash after apply_usage, then a sync: same result as no crash
-[ ] property: any split, duplication, crash point → the clean-pass state
-[ ] R1 pinned: usage purge with an ambiguous key does not turn it matched            [?] Q3
-[ ] R2 pinned: job purge moves fees to unattributed; reconciliation still balances  [?] Q3
+[x] rebuild of one delivered job equals the incremental projection
+[x] rebuild equals incremental for failover, ambiguous, refused, unknown-confirmed, late-row jobs
+[x] corrected rebuilds as observed; the comparison treats them as equal
+[x] re-feeding every page twice changes nothing
+[x] a crash after apply_usage, then a sync: same result as no crash
+[x] property: any split, duplication, crash point → the clean-pass state
+[x] R1 pinned, then fixed: usage purge with an ambiguous key does not turn it matched
+[x] R2 pinned: job purge moves fees to unattributed; reconciliation still balances
+[x] R3 pinned: after a job and its usage rows are both purged, does reconciliation still balance? (decides Q3)
 Recovery
-[ ] finish_job fails once → restart → uncertain (maybe paid) or failed; no second dispatch
-[ ] each mode × crash point leaves cost pending, never none, when a session may have paid
-[ ] queued async job survives restart and runs once                                  [?] ISS-26
-[ ] open session at restart ends failed; its cost is kept                            [?] ISS-27
+[x] finish_job fails once → restart → uncertain (maybe paid) or failed; no second dispatch
+[x] each mode × crash point leaves cost pending, never none, when a session may have paid
+[x] queued async job survives restart and runs once
+[x] open session at restart ends failed; its cost is kept
 Isolation
-[ ] sweep over every route × principal × auth mode matches the table
-[ ] the same sweep over MCP tools and facade methods                                  [?] ISS-30
-[ ] admin of application A is global; auditor of A cannot read B                    [=] D46
+[x] sweep over every route × principal × auth mode matches the table
+[x] the same sweep over MCP tools and facade methods
+[x] admin of application A is global; auditor of A cannot read B                    [=] D46
 Restore
-[ ] integrated fixture survives upgrade from every revision
-[ ] backup during a sync, restore, start: reads equal
-[ ] restore then sync applies newer rows once
-[ ] wrong LPB_SECRET_KEY: the first paid job fails clearly, nothing is signed
-[ ] restore writes a new event epoch; a cursor with the old epoch gets 410 (ISS-46 Q9)
+[x] integrated fixture survives upgrade from every revision
+[x] backup during a sync, restore, start: reads equal
+[x] restore then sync applies newer rows once
+[x] wrong LPB_SECRET_KEY: the first paid job fails clearly, nothing is signed
+[x] restore writes a new event epoch; a cursor with the old epoch gets 410 (ISS-46 Q9)
 Observed (recorded once)
 [ ] engine killed mid paid job; Batteries down during sync; lpb costs verify clean afterwards
 ```
@@ -202,14 +220,75 @@ decision.
   tables already separate records from derived data; the rebuild check gives the same guarantee.
 - **Replay on the live database.** Rejected: destructive and races the sync loop; always a copy.
 
-## Open questions to lock
+## Questions locked
 
-- **Q1.** Ship `lpb costs verify` (recommended) or keep rebuild as a test only?
-- **Q2.** Keep `corrected` path-dependent (recommended; the events feed carries history: ISS-46's cost
-  events, one per `revision`), or store the first observed fees so a rebuild can reproduce it?
-- **Q3.** R1/R2: forbid usage retention shorter than job retention and re-check only within an attempt
-  window (T16's exit), or document the effect? ISS-46's Q4 asks the same of event retention; answer them
-  together.
+Locked by Mike on 13 November 2026.
+
+- **Q1, `lpb costs verify`:** shipped as a read-only operator command. Its run on the dev stack is the
+  observed evidence for this ticket.
+- **Q2, the `corrected` label:** it stays dependent on history and is left out of the rebuild comparison,
+  with `revision` and the timestamps. The history of a cost lives in the events feed. Known limit: event
+  retention can delete old correction events, after which the first figure is recorded nowhere.
+- **Q3, retention and the cost data:** "option C if R3 is confirmed". R3 was confirmed by test on 13
+  November, so option C applies. All of these effects need retention switched on, and the default keeps
+  everything. The tests that showed them are not merged yet: slice 1 of this ticket adds them
+  (`tests/store/test_retention_effects.py`). They ran on SQLite, with the ledger and the provider's
+  `spent` faked; PostgreSQL has not been run.
+  - **R1, confirmed.** A purge that leaves one cached ledger session and one engine entry for a key makes
+    the next sync call it `matched`, whoever the two are. A fee was credited to the wrong job in four
+    setups, two of which need only one retention setting. The fix: an ambiguous key is looked at again
+    only within a window after its attempt, and never after rows for that key have been purged.
+  - **R2, confirmed.** After a job purge its fee reads `unattributed`, and the books still balance.
+  - **R3, confirmed.** After a job and later its usage rows are both purged, the fees are counted nowhere
+    in the engine while Batteries still reports them as spent, and `balanced` is false on every later
+    sync.
+  - **The fix for R2 and R3:** the engine keeps a running total of fees removed by retention, per
+    allocation. Reconciliation gains a figure, "fees of purged jobs", and can balance after any purge. The
+    builder console changes with it.
+  - **R4, found by the same tests.** With usage rows purged and the job kept, a later charge on the same
+    session recomputes the job's cost from the rows that remain and stores it lower. **Locked by Mike on
+    13 November:** the usage purge skips rows that a kept job still uses. It deletes a row only when its
+    job is already purged, or when the row matches no job and is past the cutoff. This also protects
+    `uncertain` jobs, which are never purged.
+  - **A constraint on both fixes.** Cost sync reads the ledger's last page again on every sync, so a
+    purged row on that page is cached again. The total of purged fees must not count such a row twice.
+  - **The guide's startup rule** (usage retention not shorter than job retention) is not adopted. The
+    purge rule above covers what it was for.
+
+**Other decisions that touch this guide.**
+
+- **Evidence limits to record:** a charge that reaches Batteries with no ticket (builder console issue 19)
+  is recorded here as an upstream limit. A public issue in livepeer/node is John's to file.
+- **Set-aside usage rows** (#114) are named by `lpb costs verify`, and reconciliation is per allocation
+  (#115).
+- **A set-aside row's content is kept by this ticket** (Mike, 26 November 2026, #158). Today its only
+  copy is the WARNING `costs.usage_set_aside`, written after the record commits, so an engine killed
+  between the two has the record and no content (tech debt T29). This ticket adds a column to
+  `lpb_usage_set_aside` for the content (up to 2000 characters of the row as received), written in the
+  transaction that records the row, with its migration: `lpb costs verify` reads it to name each row.
+- **The isolation sweep** runs under API keys and JWT. The trusted-backend authenticator is not built
+  (ISS-32), and admin comes from a token claim (ISS-33).
+- **Event retention** has no required relation to job retention (ISS-46), and a restore writes a new event
+  epoch.
+- **The Batteries pin is `v0.0.3`** (#117). Its Kafka lag gate, which this guide names as upstream-only,
+  is now in the pin and is reviewed under T28.
+
+## Amended on 18 November 2026
+
+The payment clearinghouse (D82 to D86, the [ISS-31 guide](iss-31-payment-configurations.md)) widens the
+isolation sweep. Recovery and replay are unchanged.
+
+- **New principals.** A tenant admin of the same tenant, a tenant admin of another tenant, a clearinghouse
+  admin on each listener, and a payment key, which is a credential at the signer and 401 on every engine
+  route. The list above is changed.
+- **The payment key handover.** Allotment and rotation at a clearinghouse hand an actor's payment key to
+  that tenant's own admin, or to a clearinghouse admin, and to nobody else: another tenant's admin is 403
+  before any provider call (#166).
+- **New routes.** The clearinghouse routes join the sweep: another tenant in the path is 403, and the
+  private routes are 404 on the public listener (#165, #167).
+- **Usage isolation.** The usage route returns one tenant's records (#166).
+- **Where replay runs.** Accounting replay belongs to the work half. With a payment clearinghouse the
+  usage rows arrive through the usage route in place of Batteries (#168).
 
 ## Delivery slices
 

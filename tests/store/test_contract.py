@@ -6,10 +6,11 @@ from datetime import UTC, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import text
 
 from livepeer_builder.contracts import (
     AccessKey,
+    ActorAllocation,
     Attempt,
     AttemptCost,
     CallTimings,
@@ -17,7 +18,6 @@ from livepeer_builder.contracts import (
     Fees,
     JobCost,
     MeasuredUsage,
-    ProvisionedActor,
     ResultRef,
     SecretRef,
     SeenActor,
@@ -27,7 +27,7 @@ from livepeer_builder.contracts import (
 )
 from livepeer_builder.errors import OperationConflict, OperationExists
 from livepeer_builder.store import SqlStore
-from livepeer_builder.testing import FixedClock
+from livepeer_builder.testing import FixedClock, payment_session_of
 from tests.store.conftest import make_attempt, make_job
 
 
@@ -44,9 +44,7 @@ async def test_jobs_attempts_and_sessions_round_trip(sql: SqlStore, clock: Fixed
     await sql.start_attempt(
         make_attempt(job.id, clock).model_copy(update={"outcome": "in_flight", "ended_at": None})
     )
-    await sql.finish_attempt(
-        make_attempt(job.id, clock, manifest_ids=("b", "a", "b"), allocation_id="alloc-1")
-    )
+    await sql.finish_attempt(make_attempt(job.id, clock, manifest_ids=("b", "a"), allocation_id="alloc-1"))
     result = ResultRef(storage="inline", content_type="application/json", size_bytes=3, sha256="0" * 64)
     await sql.finish_job(job.id, "succeeded", None, result, clock.now())
     await sql.set_usage(
@@ -56,9 +54,8 @@ async def test_jobs_attempts_and_sessions_round_trip(sql: SqlStore, clock: Fixed
     assert loaded is not None
     assert loaded.state == "succeeded" and loaded.result == result
     assert [(session.manifest_id, session.match) for session in loaded.attempts[0].sessions] == [
-        ("b", "unmatched"),
-        ("a", "unmatched"),
-        ("b", "unmatched"),
+        ("b", "matched"),
+        ("a", "matched"),
     ]
     assert loaded.attempts[0].allocation_id == "alloc-1"
     assert loaded.usage is not None and loaded.usage.quantities == {"tokens": 3}
@@ -150,8 +147,8 @@ async def test_failure_and_listing(sql: SqlStore, clock: FixedClock) -> None:
 
 
 async def test_actors_keys_and_secrets(sql: SqlStore, clock: FixedClock) -> None:
-    actor = ProvisionedActor(
-        application_id="default", actor_id="alice", grant_id="g", allocation_id="a1", api_key_id="k1",
+    actor = ActorAllocation(
+        tenant_id="default", actor_id="alice", grant_id="g", allocation_id="a1", api_key_id="k1",
         secret_ref=SecretRef(ref="db:x"), currency="USD", status="active", created_at=clock.now(), updated_at=clock.now(),
     )  # fmt: skip
     await sql.save_actor(actor.model_copy(update={"label": "Alice Smith"}))
@@ -162,7 +159,7 @@ async def test_actors_keys_and_secrets(sql: SqlStore, clock: FixedClock) -> None
     assert [a.label for a in await sql.list_actors("default")] == ["Alice Smith"]
 
     key = AccessKey(
-        key_id="k", kind="actor", actor_id="alice", application_id="default", permissions=("jobs.run",),
+        key_id="k", kind="actor", actor_id="alice", tenant_id="default", permissions=("jobs.run",),
         label="", created_at=clock.now(), revoked_at=None,
     )  # fmt: skip
     await sql.insert_access_key(key, "hash")
@@ -184,7 +181,7 @@ async def test_rotating_a_key_revokes_it_and_inserts_its_replacement_together(
 ) -> None:
     def key(key_id: str) -> AccessKey:
         return AccessKey(
-            key_id=key_id, kind="actor", actor_id="alice", application_id="default", permissions=("jobs.run",),
+            key_id=key_id, kind="actor", actor_id="alice", tenant_id="default", permissions=("jobs.run",),
             label="", created_at=clock.now(), revoked_at=None,
         )  # fmt: skip
 
@@ -217,26 +214,23 @@ async def test_usage_rows_cursor_projection_and_attribution(sql: SqlStore, clock
             created_at=clock.now(),
         )
 
+    paid = payment_session_of("m1")
     new = await sql.apply_usage(
-        [row("1", "s1", "0.000000000000000001", "m1"), row("2", "orphan", "2", "forged")],
+        [row("1", paid, "0.000000000000000001", "m1"), row("2", "orphan", "2", "forged")],
         SyncCheckpoint(resume_cursor="c1"),
     )
     assert [r.id for r in new] == ["1", "2"]
-    assert await sql.apply_usage([row("1", "s1", "1", "m1")], SyncCheckpoint(resume_cursor="c2")) == []
+    assert await sql.apply_usage([row("1", paid, "1", "m1")], SyncCheckpoint(resume_cursor="c2")) == []
     checkpoint = await sql.cost_checkpoint()
     assert checkpoint is not None and checkpoint.resume_cursor == "c2"
-    (exact,) = await sql.usage_for_payment_sessions(["s1"])
+    (exact,) = await sql.usage_for_payment_sessions([paid])
     assert exact.computed_fee_eth == Decimal("0.000000000000000001")  # exact decimals, never floats
 
     job = make_job(clock)
     await sql.create_job(job, None)
     await sql.start_attempt(make_attempt(job.id, clock))
     await sql.finish_attempt(make_attempt(job.id, clock, manifest_ids=("m1",), allocation_id="a1"))
-    assert await sql.match_sessions(()) == {job.id}  # the row arrived before the attempt finished
-    matched = await sql.get_job(job.id)
-    assert matched is not None
-    assert matched.attempts[0].sessions[0].payment_session_id == "s1"
-    assert matched.attempts[0].sessions[0].match == "matched"
+    # the row arrived before the attempt finished, and is the job's as soon as the id is there
     assert [r.id for r in await sql.unattributed_usage("a1")] == ["2"]
 
     attempt_cost = AttemptCost(
@@ -249,13 +243,15 @@ async def test_usage_rows_cursor_projection_and_attribution(sql: SqlStore, clock
         first_observed_at=clock.now(), updated_at=clock.now(),
     )  # fmt: skip
     await sql.save_projection(projection, evidence_version=0)
-    await sql.save_projection(projection.model_copy(update={"status": "corrected"}), evidence_version=0)
     loaded = await sql.get_projection(job.id)
-    assert loaded is not None and loaded.status == "corrected" and loaded.fees.fee_eth == Decimal("1.5")
+    assert loaded is not None and loaded.status == "observed" and loaded.fees.fee_eth == Decimal("1.5")
     assert loaded.attempts == (attempt_cost,)
+    # the label is the store's (ISS-46): the same cost again is no correction, whatever it is called
+    await sql.save_projection(projection.model_copy(update={"status": "corrected"}), evidence_version=0)
+    assert await sql.get_projection(job.id) == loaded
 
 
-async def test_empty_attempt_lists_are_rebuilt_and_recent_reads_are_newest_first(
+async def test_jobs_with_no_stored_cost_are_worked_out_and_recent_reads_are_newest_first(
     sql: SqlStore, clock: FixedClock
 ) -> None:
     first = make_job(clock)
@@ -290,8 +286,8 @@ async def test_empty_attempt_lists_are_rebuilt_and_recent_reads_are_newest_first
         evidence_version=0,
     )
 
-    selected = {job.id for job in await sql.jobs_for_projection(())}
-    assert first.id in selected and unprojected.id in selected and latest.id not in selected
+    selected = set(await sql.jobs_for_projection())
+    assert selected == {unprojected.id}
     async with sql.cost_snapshot() as reads:
         newest = await reads.recent_with_projections("default", None, 1)
         every = await reads.recent_with_projections(
@@ -324,7 +320,7 @@ async def test_running_jobs_are_never_projected_and_reads_find_the_uncovered_job
             ),
             evidence_version=0,
         )
-    assert running.id not in {job.id for job in await sql.jobs_for_projection([running.id])}
+    assert running.id not in await sql.jobs_for_projection()
     window = (clock.now() - timedelta(hours=1), clock.now() + timedelta(hours=1))
     async with sql.cost_snapshot() as reads:
         stored, uncovered = await reads.projections_and_unprojected("default", None, *window)
@@ -332,28 +328,6 @@ async def test_running_jobs_are_never_projected_and_reads_find_the_uncovered_job
     assert {job.id for job in uncovered} == {running.id, stale.id}
     assert {cost.job_id: app for app, cost in stored} == {covered.id: "a/b", stale.id: "a/other"}  # D60
     assert none_for_bob == []
-
-
-async def test_session_rows_are_append_only(sql: SqlStore, clock: FixedClock) -> None:
-    """A stream writes its sessions at open and at end; a match made in between survives (D39)."""
-    usage = UsageRow(
-        id="u1", event_id=None, status="applied", manifest_id="m1", allocation_id="a1", payment_session_id="s1",
-        request_id=None, pipeline=None, computed_fee_eth=Decimal("1"), computed_fee_usd=None, currency=None,
-        created_at=clock.now(),
-    )  # fmt: skip
-    await sql.apply_usage([usage], SyncCheckpoint(resume_cursor="c1"))
-    job = make_job(clock, state="running")
-    await sql.create_job(job, None)
-    await sql.start_attempt(make_attempt(job.id, clock))
-    await sql.finish_attempt(make_attempt(job.id, clock, manifest_ids=("m1",), allocation_id="a1"))
-    assert await sql.match_sessions(()) == {job.id}  # cost sync matched it while the stream ran
-    await sql.finish_attempt(make_attempt(job.id, clock, manifest_ids=("m1", "m2"), allocation_id="a1"))
-    loaded = await sql.get_job(job.id)
-    assert loaded is not None
-    assert [(s.manifest_id, s.payment_session_id, s.match) for s in loaded.attempts[0].sessions] == [
-        ("m1", "s1", "matched"),
-        ("m2", None, "unmatched"),
-    ]
 
 
 async def test_a_cost_snapshot_does_not_see_a_write_committed_while_it_is_open(
@@ -376,12 +350,12 @@ async def test_a_cost_snapshot_does_not_see_a_write_committed_while_it_is_open(
 
 async def test_new_evidence_puts_a_projection_out_of_date_until_one_from_that_evidence_is_stored(
     sql: SqlStore, clock: FixedClock
-) -> None:  # #43 review: sync commits rows and matches before it stores the projection, if it gets there
+) -> None:  # #43 review: sync commits rows before it stores the projection, if it gets there
     def usage(row_id: str) -> UsageRow:
         return UsageRow(
             id=row_id, event_id=None, status="applied", manifest_id="m1", allocation_id="a1",
-            payment_session_id="s1", request_id=None, pipeline=None, computed_fee_eth=Decimal("1"),
-            computed_fee_usd=None, currency=None, created_at=clock.now(),
+            payment_session_id=payment_session_of("m1"), request_id=None, pipeline=None,
+            computed_fee_eth=Decimal("1"), computed_fee_usd=None, currency=None, created_at=clock.now(),
         )  # fmt: skip
 
     async def served() -> JobCost | None:
@@ -391,7 +365,7 @@ async def test_new_evidence_puts_a_projection_out_of_date_until_one_from_that_ev
         return found[1]
 
     async def needs_projection() -> bool:
-        return job.id in {selected.id for selected in await sql.jobs_for_projection([])}
+        return job.id in await sql.jobs_for_projection()
 
     job = make_job(clock)  # ended
     await sql.create_job(job, None)
@@ -408,12 +382,11 @@ async def test_new_evidence_puts_a_projection_out_of_date_until_one_from_that_ev
         return found[1]
 
     await sql.save_projection(stored, evidence_version=await version())
-    await sql.apply_usage([usage("u1")], SyncCheckpoint(resume_cursor="c1"))  # its session is not matched yet
     assert await served() is not None and not await needs_projection()
     before = await version()
-    assert await sql.match_sessions([usage("u1")]) == {job.id}  # the match changed
+    await sql.apply_usage([usage("u1")], SyncCheckpoint(resume_cursor="c1"))  # a charge of its session
     assert await served() is None and await needs_projection()
-    await sql.save_projection(stored, evidence_version=before)  # a sync that classified before the match
+    await sql.save_projection(stored, evidence_version=before)  # a sync that classified before the charge
     assert await served() is None and await needs_projection()  # cannot hide it
     current = await version()
     await sql.save_projection(stored, evidence_version=current)
@@ -421,7 +394,7 @@ async def test_new_evidence_puts_a_projection_out_of_date_until_one_from_that_ev
     await sql.save_projection(stored.model_copy(update={"status": "pending"}), evidence_version=before)
     served_now = await served()
     assert served_now is not None and served_now.status == "none"  # an older save never replaces a newer one
-    await sql.apply_usage([usage("u2")], SyncCheckpoint(resume_cursor="c2"))  # a new row, matched session
+    await sql.apply_usage([usage("u2")], SyncCheckpoint(resume_cursor="c2"))  # and another
     assert await served() is None and await needs_projection()
     assert await version() == current + 1
     assert await sql.get_projection(job.id) is not None  # sync still reads it (first observed, corrected)
@@ -500,7 +473,7 @@ async def test_a_late_evidence_report_on_an_ended_job_puts_its_projection_out_of
     async with sql.cost_snapshot() as reads:
         found = await reads.job_with_projection(job.id)
     assert found is not None and found[1] is None  # computed live: pending, not the stored none
-    assert job.id in {selected.id for selected in await sql.jobs_for_projection([])}
+    assert job.id in await sql.jobs_for_projection()
 
 
 # -- payment intent before signing (D54) ----------------------------------------------------------------
@@ -550,139 +523,11 @@ async def test_payment_intent_only_moves_forward(sql: SqlStore, clock: FixedCloc
     assert loaded is not None and loaded.attempts[0].payment_sent
 
 
-async def test_a_refused_intent_is_never_matched(sql: SqlStore, clock: FixedClock) -> None:
-    """Usage for a manifest the signer refused stays unattributed; it never makes a paid one ambiguous."""
-    from tests.unit.test_costs import row
-
-    job = make_job(clock)
-    await sql.create_job(job, None)
-    for number, state in [(1, "unpaid"), (2, "unknown")]:
-        attempt = make_attempt(job.id, clock, number, allocation_id="alloc_1").model_copy(
-            update={"sessions": (SignedSession(manifest_id="m", payment_state=state),)}
-        )
-        await sql.start_attempt(attempt)
-        await sql.record_payment_evidence(attempt)
-    rows = [row("u", "s", "1", manifest="m")]
-    await sql.apply_usage(rows, SyncCheckpoint(resume_cursor=None))
-    assert await sql.match_sessions(rows) == {job.id}
-    loaded = await sql.get_job(job.id)
-    assert loaded is not None
-    assert [(a.sessions[0].payment_state, a.sessions[0].match) for a in loaded.attempts] == [
-        ("unpaid", "unmatched"),
-        ("paid", "matched"),  # unique usage confirms an unknown intent
-    ]
-    assert loaded.attempts[1].payment_sent
-    assert await sql.unattributed_usage("alloc_1") == []
-
-
-async def test_a_refusal_lets_the_next_sync_resolve_an_ambiguous_manifest(
-    sql: SqlStore, clock: FixedClock
-) -> None:
-    """Two attempts on one allocation name the same manifest, so its usage is ambiguous. When the signer
-    then refuses one, the next sync matches the other, with no new usage (#64 review)."""
-    from tests.unit.test_costs import row
-
-    job = make_job(clock)
-    await sql.create_job(job, None)
-    attempts = []
-    for number, state in [(1, "unknown"), (2, "paid")]:
-        attempt = make_attempt(job.id, clock, number, allocation_id="alloc_1").model_copy(
-            update={"sessions": (SignedSession(manifest_id="m", payment_state=state),)}
-        )
-        await sql.start_attempt(attempt)
-        await sql.record_payment_evidence(attempt)
-        attempts.append(attempt)
-    rows = [row("u", "s", "1", manifest="m")]
-    await sql.apply_usage(rows, SyncCheckpoint(resume_cursor=None))
-    await sql.match_sessions(rows)
-    loaded = await sql.get_job(job.id)
-    assert loaded is not None and [a.sessions[0].match for a in loaded.attempts] == ["ambiguous", "ambiguous"]
-    refused = attempts[0].model_copy(
-        update={"sessions": (SignedSession(manifest_id="m", payment_state="unpaid"),)}
-    )
-    await sql.record_payment_evidence(refused)
-    assert await sql.match_sessions([]) == {job.id}
-    loaded = await sql.get_job(job.id)
-    assert loaded is not None
-    paid = loaded.attempts[1].sessions[0]
-    assert (paid.payment_state, paid.match, paid.payment_session_id) == ("paid", "matched", "s")
-    assert loaded.attempts[0].sessions[0].payment_state == "unpaid"
-
-
-async def test_matching_keeps_a_confirmation_that_arrived_after_its_read(
-    sql: SqlStore, clock: FixedClock
-) -> None:
-    from tests.unit.test_costs import row
-
-    job = make_job(clock)
-    attempt = make_attempt(job.id, clock, allocation_id="alloc_1").model_copy(
-        update={"sessions": (SignedSession(manifest_id="m", payment_state="unknown"),)}
-    )
-    await sql.create_job(job, None)
-    await sql.start_attempt(attempt)
-    await sql.record_payment_evidence(attempt)
-    rows = [row("u1", "s1", "1", manifest="m"), row("u2", "s2", "1", manifest="m")]
-    await sql.apply_usage(rows, SyncCheckpoint(resume_cursor=None))
-    confirmed = False
-
-    def confirm_before_match_write(conn, cursor, statement, parameters, context, executemany):  # type: ignore[no-untyped-def]
-        nonlocal confirmed
-        if not confirmed and statement.startswith("UPDATE lpb_payment_sessions"):
-            confirmed = True
-            # the signer's success callback lands after matching read the unknown intent
-            conn.execute(text("UPDATE lpb_payment_sessions SET payment_state = 'paid'"))
-
-    event.listen(sql.engine.sync_engine, "before_cursor_execute", confirm_before_match_write)
-    try:
-        await sql.match_sessions(rows)
-    finally:
-        event.remove(sql.engine.sync_engine, "before_cursor_execute", confirm_before_match_write)
-    loaded = await sql.get_job(job.id)
-    assert confirmed and loaded is not None
-    assert loaded.attempts[0].sessions[0].match == "ambiguous"
-    assert loaded.attempts[0].sessions[0].payment_state == "paid"
-
-
-async def test_a_refusal_that_lands_during_matching_is_never_billed(sql: SqlStore, clock: FixedClock) -> None:
-    """Matching read the intent as ``unknown``; the signer's refusal commits before matching writes. The
-    refusal stands: the manifest stays ``unpaid`` and unmatched, the attempt unpaid, the usage unattributed."""
-    from tests.unit.test_costs import row
-
-    job = make_job(clock)
-    attempt = make_attempt(job.id, clock, allocation_id="alloc_1").model_copy(
-        update={"payment_sent": False, "sessions": (SignedSession(manifest_id="m", payment_state="unknown"),)}
-    )
-    await sql.create_job(job, None)
-    await sql.start_attempt(attempt)
-    await sql.record_payment_evidence(attempt)
-    rows = [row("u1", "s1", "1", manifest="m", allocation="alloc_1")]
-    await sql.apply_usage(rows, SyncCheckpoint(resume_cursor=None))
-    refused = False
-
-    def refuse_before_match_write(conn, cursor, statement, parameters, context, executemany):  # type: ignore[no-untyped-def]
-        nonlocal refused
-        if not refused and statement.startswith("UPDATE lpb_payment_sessions"):
-            refused = True
-            conn.execute(text("UPDATE lpb_payment_sessions SET payment_state = 'unpaid'"))
-
-    event.listen(sql.engine.sync_engine, "before_cursor_execute", refuse_before_match_write)
-    try:
-        await sql.match_sessions(rows)
-    finally:
-        event.remove(sql.engine.sync_engine, "before_cursor_execute", refuse_before_match_write)
-    loaded = await sql.get_job(job.id)
-    assert refused and loaded is not None
-    session = loaded.attempts[0].sessions[0]
-    assert (session.payment_state, session.match) == ("unpaid", "unmatched")
-    assert not loaded.attempts[0].payment_sent
-    assert [r.computed_fee_eth for r in await sql.unattributed_usage("alloc_1")] == [Decimal(1)]
-
-
 async def test_sightings_keep_the_first_time_and_follow_the_name(sql: SqlStore, clock: FixedClock) -> None:
     """A person the identity provider signed in, before any allocation (D48)."""
     first = clock.now()
     seen = SeenActor(
-        application_id="default", actor_id="4f6c2a1e", name="alice", first_seen_at=first, last_seen_at=first
+        tenant_id="default", actor_id="4f6c2a1e", name="alice", first_seen_at=first, last_seen_at=first
     )
     await sql.save_sighting(seen)
     later = first + timedelta(hours=2)
@@ -690,7 +535,7 @@ async def test_sightings_keep_the_first_time_and_follow_the_name(sql: SqlStore, 
         seen.model_copy(update={"name": "alice.smith", "first_seen_at": later, "last_seen_at": later})
     )
     await sql.save_sighting(
-        SeenActor(application_id="app-2", actor_id="b", name="bob", first_seen_at=first, last_seen_at=first)
+        SeenActor(tenant_id="app-2", actor_id="b", name="bob", first_seen_at=first, last_seen_at=first)
     )
     nameless = later + timedelta(hours=1)  # the name claim switched off: the name is kept, the time moves
     await sql.save_sighting(
@@ -701,7 +546,7 @@ async def test_sightings_keep_the_first_time_and_follow_the_name(sql: SqlStore, 
     assert (kept.name, kept.first_seen_at, kept.last_seen_at) == ("alice.smith", first, later)
     assert await sql.get_sighting("default", "4f6c2a1e") == kept
     assert await sql.get_sighting("default", "nobody") is None
-    assert [s.actor_id for s in await sql.list_sightings()] == ["b", "4f6c2a1e"]  # by application, then actor
+    assert [s.actor_id for s in await sql.list_sightings()] == ["b", "4f6c2a1e"]  # by tenant, then actor
 
 
 async def test_an_attempts_timings_round_trip(sql: SqlStore, clock: FixedClock) -> None:

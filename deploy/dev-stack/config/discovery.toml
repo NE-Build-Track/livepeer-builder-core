@@ -1,7 +1,17 @@
+# livepeer/node's livepeer-discovery (compose.yaml `discovery`). It polls each source's /discovery and
+# serves the merged inventory; when two sources list one runner, the newer observed_at wins.
 Listen = "unsafe@0.0.0.0:8939"
 MetricsListen = "127.0.0.1:8940"
 Nodes = [
-  "https://ai1.eliteencoder.net:8936",
-  "https://livepeer-ai.xodeapp.xyz:38935",
+  # livepeer-onchain-discovery: the chain's registrations, on discovery's own loopback
+  "http://127.0.0.1:8941",
+  # a livepeer-discovery service: ai1, ai2, hky and xodeapp (xodeapp is not registered on chain)
+  "https://ai.eliteencoder.net:8936",
+  # an aggregate of orchestrators whose own /discovery does not answer
+  "https://controlcenter-api.livepeer.live",
+  # one orchestrator's own /discovery: open-pool, whose blueclaw/chat/qwen3.8-27b is the chat app ISS-36 and
+  # ChatLPT use. None of the sources above listed it on 19 December 2026
+  "https://orch-eu-central.open-pool.com:443",
 ]
+Grants = ["127.0.0.1:8941"]  # node refuses loopback sources unless granted
 RefreshInterval = "30s"

@@ -226,6 +226,15 @@ __marimo__/
 *.db.bak
 deploy/dev-stack/secrets/
 deploy/dev-stack/.env
+deploy/dev-stack/engine.env
 deploy/dev-stack/config/pinned-certs/
 coverage.json
 .idea/
+deploy/clearinghouse/secrets/
+deploy/clearinghouse/.env
+deploy/clearinghouse/config/discovery.toml
+deploy/enterprise/secrets/
+deploy/enterprise/.env
+deploy/enterprise/engine.env
+# A local stack beside the dev stack, such as a real-money one with its own credentials and wallet mount.
+deploy/dev-stack/paid/

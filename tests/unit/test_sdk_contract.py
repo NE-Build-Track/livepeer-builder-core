@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from livepeer_gateway import http, live_runner
+from livepeer_gateway import http, live_runner, selection
 from livepeer_gateway.remote_signer import (
     GetPaymentResponse,
     LivePaymentChallenge,
@@ -20,24 +20,59 @@ from livepeer_gateway.remote_signer import (
     get_signer_info,
 )
 
-from livepeer_builder.adapters import runner_call, runner_price
+from livepeer_builder.adapters import reservation, runner_call, runner_price
 
-COPIED_AT = "2017a80"
+COPIED_AT = "v1.1.0"
 # The first 16 hex digits of each function's source sha256 at COPIED_AT. When one fails: read the SDK
 # diff, carry what matters into adapters/runner_call.py or adapters/runner_price.py (_runner_payment_type,
 # _pad_runner_price), then update the digest and COPIED_AT.
+#
+# 7dc2a07 -> v1.1.0 (11 December; #96, #97 and the release): call_runner and stop_runner_session gained
+# an optional validate_url (#97) that refuses redirects; the engine pins runner origins itself in
+# PaidRequest.__init__, and its own runner call and session stop already send allow_redirects=False.
+# http._open_request gained refuse_redirects for that path. #96 refreshes the O2R reader, which the
+# engine does not use. Nothing here changes what the engine's copies do.
 COPIED = {
-    "live_runner.call_runner": "deff844bd224b1a6",
+    "live_runner.call_runner": "7be05682e3d73ea4",
     "live_runner._parse_runner_payment_challenge": "379451580ba148b3",
     "live_runner._runner_payment_type": "19d390438f197d34",
     "live_runner._pad_runner_price": "6d9b23d21957da77",
     "live_runner._start_funding": "109226506dcb7277",
     "live_runner._stop_funding": "f518f7d17f4b7b83",
     "live_runner._is_json_content_type": "5e8dad829aed9d1f",
-    "http._open_request": "c523ab00c1072621",
+    "http._open_request": "1c30e83a33d5df4b",
     "http._request_parts": "9b572a482cc870b0",
+    # adapters/reservation.py reads a reserve answer and stops a session as these two do (ISS-27)
+    "selection.reserve_session": "5ef5282fa64ea840",
+    "live_runner.stop_runner_session": "43f7214cccc74ac0",
 }
-_MODULES = {"live_runner": live_runner, "http": http}
+_MODULES = {"live_runner": live_runner, "http": http, "selection": selection}
+
+
+# How a renewal reaches the signer. The engine counts signings in its own ``get_payment``
+# (adapters/signer_state.py), so a funding loop that signs some other way would pay without being counted.
+COUNTED = {
+    "run_payments": "b435d9d0796de7cc",
+    "send_payment": "0691fa003fc1089d",
+    "_send_payment": "ff051edd6b3105ff",
+    "get_payment": "6342871b114cb48c",
+    "_payment_request": "fc3327824f1ce8af",
+}
+
+
+@pytest.mark.parametrize("name", sorted(COUNTED))
+def test_every_signing_still_goes_through_get_payment_and_keeps_the_state(name: str) -> None:
+    source = inspect.getsource(getattr(LivePaymentSession, name))
+    assert hashlib.sha256(source.encode()).hexdigest()[:16] == COUNTED[name], (
+        f"LivePaymentSession.{name} changed since {COPIED_AT}: check that each renewal still calls "
+        "self.get_payment when no validate_url is given, and that the signer's answer is kept in _state, "
+        "then update its digest. CountedPaymentSession (adapters/signer_state.py) relies on both"
+    )
+
+
+def test_the_engine_gives_the_sdk_no_validate_url() -> None:
+    """With one, the funding loop signs past ``get_payment``, and no renewal would be counted."""
+    assert "validate_url=" not in inspect.getsource(runner_call)
 
 
 def _accepts(function: Callable[..., Any], *keywords: str, positional: int = 0) -> bool:
@@ -54,12 +89,15 @@ def test_the_copied_sdk_call_path_is_unchanged(name: str) -> None:
     digest = hashlib.sha256(source.encode()).hexdigest()[:16]
     assert digest == COPIED[name], (
         f"livepeer_gateway {name} changed since {COPIED_AT}: review the diff, update "
-        "adapters/runner_call.py (or adapters/runner_price.py, for _runner_payment_type and _pad_runner_price) "
+        "adapters/runner_call.py (or adapters/runner_price.py, for _runner_payment_type and _pad_runner_price; "
+        "adapters/reservation.py, for reserve_session and stop_runner_session) "
         "to match, then update its digest in this test"
     )
 
 
-@pytest.mark.parametrize("module", [runner_call, runner_price], ids=lambda module: module.__name__)
+@pytest.mark.parametrize(
+    "module", [runner_call, runner_price, reservation], ids=lambda module: module.__name__
+)
 def test_the_copy_keeps_the_sdk_s_mit_notice(module: Any) -> None:
     """MIT asks every copy of a substantial portion to carry the copyright and permission notice."""
     source = inspect.getsource(module)

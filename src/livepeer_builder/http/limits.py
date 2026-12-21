@@ -2,13 +2,15 @@
 
 FastAPI reads a whole body into memory before it validates anything, so the limit sits in front of the
 app: a declared ``Content-Length`` over it is refused at once, and a body streamed without one is cut off
-when the bytes received pass it. Only ``/v1/`` is limited; routes an operator adds elsewhere, and a
-persistent endpoint's proxy, carry traffic whose limits are their own.
+when the bytes received pass it. Only ``/v1/`` is limited, a session's proxy too (ISS-27), whose body is
+read whole before it is sent on; routes an operator adds elsewhere carry traffic whose limits are their own.
 """
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from livepeer_builder.problems import PROBLEM_CONTENT_TYPE, problem
 
 DEFAULT_MAX_REQUEST_BYTES = 16 * 1024 * 1024  # an 8 MiB raw_body is about 10.7 MiB as base64 in JSON
 
@@ -23,9 +25,19 @@ class RequestTooLarge(HTTPException):
 
 
 def refusal(exc: RequestTooLarge) -> JSONResponse:
-    return JSONResponse(
-        {"error": exc.detail, "code": "request_too_large", "limit_bytes": exc.limit}, status_code=413
-    )
+    """A problem (ISS-29) with code ``request_too_large`` and the limit in ``limit_bytes``."""
+    refused = problem(413, "request_too_large", str(exc.detail), limit_bytes=exc.limit)
+    return JSONResponse(refused.body, status_code=413, media_type=PROBLEM_CONTENT_TYPE)
+
+
+def _route_path(scope: Scope) -> str:
+    """The path below a mount: a ``Mount`` leaves its prefix on ``path`` and puts it in ``root_path``.
+    The rule of Starlette's private ``get_route_path``, kept here so a Starlette upgrade cannot move it."""
+    path: str = scope["path"]
+    root: str = scope.get("root_path", "")
+    if root and (path == root or path.startswith(f"{root}/")):
+        return path[len(root) :]
+    return path
 
 
 class RequestSizeLimit:
@@ -35,7 +47,7 @@ class RequestSizeLimit:
         self.prefix = prefix
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope["path"].startswith(self.prefix):
+        if scope["type"] != "http" or not _route_path(scope).startswith(self.prefix):
             await self.app(scope, receive, send)
             return
         declared = dict(scope["headers"]).get(b"content-length")

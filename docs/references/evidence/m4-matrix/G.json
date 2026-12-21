@@ -1,0 +1,340 @@
+{
+  "row": "G",
+  "matrix": {
+    "what": "chat, streamed",
+    "mode": "immediate",
+    "interface": "facade",
+    "integration": "embedded",
+    "access": "app",
+    "payment_configuration": 2
+  },
+  "collected_at": "2026-12-19T21:52:34+00:00",
+  "tenant": "<tenant>",
+  "pins": {
+    "reported": {
+      "engine": {
+        "role": "work",
+        "version": "0.4.0"
+      },
+      "clearinghouse": {
+        "role": "clearinghouse",
+        "version": "0.4.0"
+      },
+      "sdk": "1.1.0",
+      "runners": []
+    },
+    "stated": {
+      "node": "7fafb26",
+      "batteries": "3ce0471",
+      "discovery": "7fafb26",
+      "sdk": "1.1.0",
+      "application": "1204164"
+    }
+  },
+  "command": "# ChatLPT at the commit pinned below, run with `uv run chatlpt serve` as tenant two's worker (LPB_ROLE=work), its web pages built from that commit.\n# In a browser at http://localhost:3060, Mike signed up a new account and sent, in one conversation:\n#   in one short sentence what is hte capital of france?\n#   write a paragraph of about 100 words about Paris\n# The second was sent with the browser's developer tools open, to see the reply arrive in pieces: it did.\n# The account was then made an admin with `uv run chatlpt make-admin <the account email> --allow-unverified`,\n# and the admin page showed its network cost: $0.0005556.\n",
+  "outcomes": {
+    "1_credential": {
+      "kind": "the application's own sign-in",
+      "actor_id": "5dbc9151-cb56-4c44-8acf-37258e652cc4"
+    },
+    "2_discover": [
+      {
+        "app": "blueclaw/chat/qwen3.8-27b",
+        "modes": [
+          "single-shot"
+        ],
+        "runner_count": 1,
+        "ready_count": 1,
+        "observed_at": "2026-12-19T21:47:22.950364Z",
+        "stale": false,
+        "orchestrators": [
+          "orch-eu-central.open-pool.com"
+        ]
+      }
+    ],
+    "3_rate": [
+      {
+        "app": "blueclaw/chat/qwen3.8-27b",
+        "low": {
+          "amount": "8887896769",
+          "currency": "wei",
+          "unit": "seconds",
+          "price_usd": "0.000013888888888888888888888888888889",
+          "source": "orchestrator",
+          "observed_at": "2026-12-19T21:47:13.078530Z",
+          "observed_by": "orchestrator"
+        },
+        "high": {
+          "amount": "8887896769",
+          "currency": "wei",
+          "unit": "seconds",
+          "price_usd": "0.000013888888888888888888888888888889",
+          "source": "orchestrator",
+          "observed_at": "2026-12-19T21:47:13.078530Z",
+          "observed_by": "orchestrator"
+        },
+        "known_before_the_job": true,
+        "age_s": 83.114638
+      }
+    ],
+    "4_invoke": [
+      {
+        "job": "99d147a4-e91c-47b6-9fe8-04cf636661de",
+        "operation_ref": "0e226020-90ce-41bb-9d43-a7384fef840f",
+        "mode": "immediate",
+        "app": "blueclaw/chat/qwen3.8-27b",
+        "created_at": "2026-12-19T21:48:46.065002Z",
+        "started_at": null
+      },
+      {
+        "job": "c02d90a9-9150-4881-87e1-db0f14e0779a",
+        "operation_ref": "7aa5ebde-3b27-4f07-89f0-c0177f188230",
+        "mode": "immediate",
+        "app": "blueclaw/chat/qwen3.8-27b",
+        "created_at": "2026-12-19T21:50:35.765427Z",
+        "started_at": null
+      }
+    ],
+    "5_result": [
+      {
+        "job": "99d147a4-e91c-47b6-9fe8-04cf636661de",
+        "state": "succeeded",
+        "completed_at": "2026-12-19T21:48:47.653502Z",
+        "result": {
+          "storage": "inline",
+          "content_type": "text/event-stream; charset=utf-8",
+          "size_bytes": 7137,
+          "sha256": "bf31ec6d90b428f8ca829295b1e870ef91bcadb45e73fa3e75d5b224495a4280"
+        },
+        "failure": null
+      },
+      {
+        "job": "c02d90a9-9150-4881-87e1-db0f14e0779a",
+        "state": "succeeded",
+        "completed_at": "2026-12-19T21:50:54.967833Z",
+        "result": {
+          "storage": "inline",
+          "content_type": "text/event-stream; charset=utf-8",
+          "size_bytes": 393562,
+          "sha256": "5d87269ffa43192ed0ff912bad1e65d2e1a0f112ac2c8e729b8e0dabab85972a"
+        },
+        "failure": null
+      }
+    ],
+    "6_pay": {
+      "funding_ref": "chatlpt-allot-5dbc9151-cb56-4c44-8acf-37258e652cc4",
+      "allowance": {
+        "granted": "0.01",
+        "spent": "0.000555555555572851",
+        "available": "0.009444444444427149",
+        "status": "active"
+      },
+      "attempts": [
+        {
+          "job": "99d147a4-e91c-47b6-9fe8-04cf636661de",
+          "attempt": 1,
+          "outcome": "succeeded",
+          "orchestrator": "orch-eu-central.open-pool.com",
+          "allocation_id": "AaKQR15ddFGRppi0hyZJ2Q",
+          "payment_sent": true,
+          "sessions": [
+            {
+              "manifest": "<manifest-1>",
+              "payment_session_id": "AaKQR2EYdYelXe-XwySc8Q",
+              "payment_state": "paid",
+              "match": "matched"
+            }
+          ]
+        },
+        {
+          "job": "c02d90a9-9150-4881-87e1-db0f14e0779a",
+          "attempt": 1,
+          "outcome": "succeeded",
+          "orchestrator": "orch-eu-central.open-pool.com",
+          "allocation_id": "AaKQR15ddFGRppi0hyZJ2Q",
+          "payment_sent": true,
+          "sessions": [
+            {
+              "manifest": "<manifest-2>",
+              "payment_session_id": "AaKQSQvgejuB2Y66vuL1NA",
+              "payment_state": "paid",
+              "match": "matched"
+            }
+          ]
+        }
+      ]
+    },
+    "7_usage_and_charge": {
+      "usage_rows": [
+        {
+          "id": "AaKQR2HFe96MtEy0vSf_GQ",
+          "status": "applied",
+          "allocation_id": "AaKQR15ddFGRppi0hyZJ2Q",
+          "payment_session_id": "AaKQR2EYdYelXe-XwySc8Q",
+          "manifest": "<manifest-1>",
+          "fee_eth": "0.00000008887896769",
+          "fee_usd": "0.000138888888893213",
+          "created_at": "2026-12-19T21:48:46.917000+00:00"
+        },
+        {
+          "id": "AaKQSQwtcaishgb_hiBK2w",
+          "status": "applied",
+          "allocation_id": "AaKQR15ddFGRppi0hyZJ2Q",
+          "payment_session_id": "AaKQSQvgejuB2Y66vuL1NA",
+          "manifest": "<manifest-2>",
+          "fee_eth": "0.00000008887896769",
+          "fee_usd": "0.000138888888893213",
+          "created_at": "2026-12-19T21:50:36.077000+00:00"
+        },
+        {
+          "id": "AaKQSRgrd6eq92RVOxCJ1A",
+          "status": "applied",
+          "allocation_id": "AaKQR15ddFGRppi0hyZJ2Q",
+          "payment_session_id": "AaKQSQvgejuB2Y66vuL1NA",
+          "manifest": "<manifest-2>",
+          "fee_eth": "0.000000035551587076",
+          "fee_usd": "0.000055555555557285",
+          "created_at": "2026-12-19T21:50:39.147000+00:00"
+        },
+        {
+          "id": "AaKQSSeDdVu2_yYxs-D2JQ",
+          "status": "applied",
+          "allocation_id": "AaKQR15ddFGRppi0hyZJ2Q",
+          "payment_session_id": "AaKQSQvgejuB2Y66vuL1NA",
+          "manifest": "<manifest-2>",
+          "fee_eth": "0.000000035551587076",
+          "fee_usd": "0.000055555555557285",
+          "created_at": "2026-12-19T21:50:43.075000+00:00"
+        },
+        {
+          "id": "AaKQSTN2e06BJ6R3hMxDcA",
+          "status": "applied",
+          "allocation_id": "AaKQR15ddFGRppi0hyZJ2Q",
+          "payment_session_id": "AaKQSQvgejuB2Y66vuL1NA",
+          "manifest": "<manifest-2>",
+          "fee_eth": "0.000000035551587076",
+          "fee_usd": "0.000055555555557285",
+          "created_at": "2026-12-19T21:50:46.134000+00:00"
+        },
+        {
+          "id": "AaKQSUL_cg6-U_ecSrozyA",
+          "status": "applied",
+          "allocation_id": "AaKQR15ddFGRppi0hyZJ2Q",
+          "payment_session_id": "AaKQSQvgejuB2Y66vuL1NA",
+          "manifest": "<manifest-2>",
+          "fee_eth": "0.000000035551587076",
+          "fee_usd": "0.000055555555557285",
+          "created_at": "2026-12-19T21:50:50.111000+00:00"
+        },
+        {
+          "id": "AaKQSU7vcimZvQbzHxQoZQ",
+          "status": "applied",
+          "allocation_id": "AaKQR15ddFGRppi0hyZJ2Q",
+          "payment_session_id": "AaKQSQvgejuB2Y66vuL1NA",
+          "manifest": "<manifest-2>",
+          "fee_eth": "0.000000035551587076",
+          "fee_usd": "0.000055555555557285",
+          "created_at": "2026-12-19T21:50:53.167000+00:00"
+        }
+      ],
+      "jobs": [
+        {
+          "job": "99d147a4-e91c-47b6-9fe8-04cf636661de",
+          "status": "observed",
+          "fees": {
+            "fee_eth": "0.00000008887896769",
+            "fee_usd": "0.000138888888893213",
+            "rows": 1
+          },
+          "billable": {
+            "fee_eth": "0.00000008887896769",
+            "fee_usd": "0.000138888888893213",
+            "rows": 1
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "class": "delivered",
+              "fee_eth": "0.00000008887896769",
+              "fee_usd": "0.000138888888893213",
+              "rows": 1
+            }
+          ]
+        },
+        {
+          "job": "c02d90a9-9150-4881-87e1-db0f14e0779a",
+          "status": "observed",
+          "fees": {
+            "fee_eth": "0.000000266636903070",
+            "fee_usd": "0.000416666666679638",
+            "rows": 6
+          },
+          "billable": {
+            "fee_eth": "0.000000266636903070",
+            "fee_usd": "0.000416666666679638",
+            "rows": 6
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "class": "delivered",
+              "fee_eth": "0.000000266636903070",
+              "fee_usd": "0.000416666666679638",
+              "rows": 6
+            }
+          ]
+        }
+      ],
+      "earlier_rows_on_the_allocation": {
+        "fee_eth": "0",
+        "fee_usd": "0",
+        "rows": 0
+      },
+      "reconciliation": [
+        {
+          "allocation_id": "AaKQR15ddFGRppi0hyZJ2Q",
+          "balanced": true,
+          "provider_spent": {
+            "amount": "0.000555555555572851",
+            "currency": "USD"
+          },
+          "by_class": {
+            "delivered": {
+              "fee_eth": "0.000000355515870760",
+              "fee_usd": "0.000555555555572851",
+              "rows": 7
+            },
+            "failed_after_payment": {
+              "fee_eth": "0",
+              "fee_usd": "0",
+              "rows": 0
+            },
+            "uncertain": {
+              "fee_eth": "0",
+              "fee_usd": "0",
+              "rows": 0
+            },
+            "pending": {
+              "fee_eth": "0",
+              "fee_usd": "0",
+              "rows": 0
+            }
+          },
+          "unattributed": {
+            "fee_eth": "0",
+            "fee_usd": "0",
+            "rows": 0
+          },
+          "purged": {
+            "fee_eth": "0",
+            "fee_usd": "0",
+            "rows": 0
+          },
+          "costs_pending_too_long": 0
+        }
+      ]
+    }
+  },
+  "spent_usd": "0.000555555555572851",
+  "limitations": []
+}

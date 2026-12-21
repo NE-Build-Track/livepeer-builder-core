@@ -18,19 +18,25 @@ dependencies = [
     "alembic>=1.13",
     "aiosqlite>=0.20",
     "cryptography>=42",
-    "aiohttp>=3.9", # adapters/sdk.py; the SDK depends on it too, but the engine imports it directly
+    "aiohttp>=3.10", # adapters/sdk.py, and ConnectionTimeoutError (3.10) in adapters/signer_failures.py; the SDK allows 3.9
     "yarl>=1.9", # aiohttp's URL parser; adapters/discovery_inventory.py keeps a URL only as aiohttp reads it
-    # Pin to livepeer/livepeer-python-gateway main at 2017a80 (26 October): Enforce TLS (#76),
-    # streamable runner bodies (#80), on_payment_session (#81; reports LivePaymentSession.manifest_id)
-    # and the runner-side session stop (#83; unused here). PyPI 1.0.0 lacks the callback, so this
-    # stays a git SHA until a release (tech debt T1).
-    "livepeer-gateway @ git+https://github.com/livepeer/livepeer-python-gateway.git@2017a80c740af5fcb0fef4ee84659af9b07fb90c",
+    # livepeer-gateway 1.1.0 (11 December) is the first PyPI release that carries what the engine
+    # needs: Enforce TLS (#76), streamable runner bodies (#80), on_payment_session reporting
+    # manifest_id (#81), the runner-side session stop (#83; unused here) and the challenge probe
+    # before a streamed upload (#90; unused here: the engine sends a buffered body). It was pinned by
+    # git SHA (7dc2a07) until the release (tech debt T1, closed); the direct reference blocked the
+    # PyPI upload. The upper limit is the tested minor version: the engine reads the charge's id from
+    # the SDK's private LivePaymentSession._state (D88), so a later minor is tested before it is let in.
+    "livepeer-gateway>=1.1.0,<1.2",
     "pyjwt[crypto]>=2.13",
 ]
 
 [project.optional-dependencies]
-server = ["fastapi>=0.115", "starlette>=0.37.2", "uvicorn>=0.30"]
+server = ["fastapi>=0.115", "starlette>=0.37.2", "uvicorn>=0.30", "websockets>=13"]
 postgres = ["asyncpg>=0.29"]
+# ISS-30: the MCP endpoint `lpb serve` mounts with LPB_MCP=true. Exact pin: the SDK's API moved in 2.x.
+# mcp-types is the SDK's own types package, imported directly, so it is named at the SDK's version.
+mcp = ["livepeer-builder[server]", "mcp==2.3.0", "mcp-types==2.3.0"]
 
 [project.scripts]
 lpb = "livepeer_builder.cli:main"
@@ -44,9 +50,8 @@ dev = [
     "pytest-asyncio>=0.24",
     "mypy>=1.11",
     "ruff>=0.6",
-    "fastapi>=0.115",
-    "uvicorn>=0.30",
-    "asyncpg>=0.29",
+    "livepeer-builder[server,postgres,mcp]",  # the extras, so tests import every part
+    "pytest-xdist>=3.6",
 ]
 
 [tool.hatch.version]
@@ -78,14 +83,21 @@ ignore = ["S101"]  # assert is how pytest checks
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "S108", "PT018", "E501"]  # fixture tokens, temp paths, compact asserts
+"examples/**" = ["S105", "S106", "S108", "PT018", "E501"]
 "src/livepeer_builder/cli.py" = ["T201"]  # the CLI prints its results
 
 [tool.mypy]
 strict = true
 mypy_path = "src"
-# The package, the test that proves the engine and FakeEngine satisfy the facade Protocols, and the live
-# probe (ISS-23), which talks to a real stack and runs outside the test suite.
-files = ["src/livepeer_builder", "tests/structure/test_conformance.py", "scripts/live_probe.py"]
+# The package, the test that proves the engine and FakeEngine satisfy the facade Protocols, and the two
+# scripts that talk to a real stack and run outside the test suite: the live probe (ISS-23) and the
+# evidence collector (ISS-36).
+files = [
+    "src/livepeer_builder",
+    "tests/structure/test_conformance.py",
+    "scripts/live_probe.py",
+    "scripts/collect_evidence.py",
+]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
@@ -117,7 +129,8 @@ exclude_also = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["tests"]
+testpaths = ["tests", "examples"]
+pythonpath = ["examples/embedded", "examples/service", "examples/commerce"]
 markers = [
     "postgres: needs LPB_TEST_POSTGRES_URL (CI runs a Postgres service)",
 ]

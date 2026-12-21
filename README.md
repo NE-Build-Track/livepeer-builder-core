@@ -4,15 +4,17 @@ The shared builder engine for Livepeer. It discovers capabilities, runs paid job
 Python gateway SDK, controls access, and reports network cost. Use it in two ways:
 
 - **Embed it** in your Python backend.
-- **Run it as a REST service** with `lpb serve`.
+- **Run it as a REST service** with `lpb serve`, optionally with an MCP endpoint beside it.
 
 Retail pricing, customer accounts and billing stay in your application. The engine reports
 wholesale **network** cost and classifies every charge, so you can reconcile what you bill.
 
-> Status: **M3 closed on 9 November 2026**; M4 is next (Cloud SPE Build Track). The first builder journey works
-> end to end: access, discovery, paid jobs, history and network-cost reports.
-> Async jobs, persistent sessions and the events feed are defined but not yet implemented (M4): they
-> answer `501`. See [docs/PLANS.md](docs/PLANS.md).
+> Status: the current release is **v0.4.0** (`livepeer-builder` 0.4.0 on PyPI). M3 closed on 9 November
+> 2026, and M4 is open (Cloud SPE Build Track). The builder journey works end to end: access, discovery,
+> paid jobs, history and network-cost reports, in both payment configurations. Async jobs, persistent
+> sessions and the events feed are built (M4); an engine whose supplied store or transport cannot keep
+> them answers `501` for them.
+> See [docs/PLANS.md](docs/PLANS.md).
 
 ## Install
 
@@ -20,10 +22,11 @@ wholesale **network** cost and classifies every charge, so you can reconcile wha
 uv sync --all-extras          # development
 pip install "livepeer-builder[server]"            # REST service
 pip install "livepeer-builder[server,postgres]"   # optional PostgreSQL store
+pip install "livepeer-builder[mcp]"               # REST service with the MCP endpoint (LPB_MCP=true)
 ```
 
-The engine pins the SDK to [livepeer/livepeer-python-gateway](https://github.com/livepeer/livepeer-python-gateway)
-`main` at `2017a80` (see [docs/references/upstream-baseline.md](docs/references/upstream-baseline.md)).
+The engine installs the SDK from PyPI: `livepeer-gateway>=1.1.0,<1.2` (see
+[docs/references/upstream-baseline.md](docs/references/upstream-baseline.md)).
 
 ## Embed it
 
@@ -47,6 +50,7 @@ async def quick_start(
     settings: EngineSettings, supply: EngineSupply | None = None, decorate: Decorate | None = None
 ) -> JobCost:
     """Run one paid job for a customer and read what it cost. ``supply`` replaces parts and ``decorate`` wraps them."""
+    settings.require_discovery_url()  # an engine does not start without it: refuse before the database is opened
     async with await BuilderEngine.create(settings, supply=supply, decorate=decorate) as engine:
         actor = ActorContext(
             actor_id="customer-42",
@@ -58,7 +62,12 @@ async def quick_start(
 ```
 
 Run it with `asyncio.run(quick_start(EngineSettings.from_env()))`. `async with` starts the engine and
-stops it, closing what it opened. This block is tested (`tests/unit/test_readme_example.py`).
+stops it, closing what it opened. `create` opens the database and migrates it, so the address the
+engine needs to start is asked for first. This block is tested (`tests/unit/test_readme_example.py`).
+
+The customer needs an allocation before its first job: an admin allots one, once
+([embedded-mode.md](docs/guides/embedded-mode.md#3-allot-before-paid-work)). A job for an actor
+with no allocation fails `not_provisioned`, and nothing is paid.
 
 ## Run the service
 
@@ -67,7 +76,7 @@ export LPB_DATABASE_URL=sqlite+aiosqlite:///./livepeer-builder.db
 export LPB_DISCOVERY_URL=http://discovery:8939/discovery
 export LPB_SIGNER_URL=https://signer.example LPB_BATTERIES_URL=https://batteries.example
 export LPB_BATTERIES_TOKEN=... LPB_SECRET_KEY="$(uv run lpb gen-secret-key)"
-export LPB_BATTERIES_OPERATOR_TOKEN=...   # optional: turns on the grant desk (list and create grants)
+export LPB_BATTERIES_GRANTS_TOKEN=...     # optional: turns on the tenant desk (onboard and list tenants)
 uv run lpb migrate
 uv run lpb bootstrap-admin   # prints the first admin key once
 uv run lpb serve
@@ -81,7 +90,8 @@ Configuration, backup/restore and retention are covered in
 
 See [AGENTS.md](AGENTS.md) for the repository map and commands, and
 [ARCHITECTURE.md](ARCHITECTURE.md) for the layers. To run a real node stack locally, see
-[deploy/dev-stack](deploy/dev-stack/README.md). This repository does not deploy.
+[deploy/dev-stack](deploy/dev-stack/README.md); for a payment clearinghouse and an enterprise that uses
+it, see [deploy/](deploy/README.md). This repository does not deploy.
 
 ## License
 

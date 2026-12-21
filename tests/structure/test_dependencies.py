@@ -22,6 +22,8 @@ DISTRIBUTIONS = {
     "httpx": "httpx",
     "jwt": "pyjwt",
     "livepeer_gateway": "livepeer-gateway",
+    "mcp": "mcp",
+    "mcp_types": "mcp-types",
     "pydantic": "pydantic",
     "sqlalchemy": "sqlalchemy",
     "starlette": "starlette",
@@ -29,7 +31,7 @@ DISTRIBUTIONS = {
     "yarl": "yarl",
 }
 # Package directory -> the extra its imports may also come from.
-EXTRAS = {"http": "server"}
+EXTRAS = {"http": "server", "mcp_server": "mcp"}
 
 
 def distribution(requirement: str) -> str:

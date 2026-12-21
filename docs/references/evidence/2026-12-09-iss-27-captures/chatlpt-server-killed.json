@@ -1,0 +1,87 @@
+{
+  "mode": "kill",
+  "call_id": "cb94c7f6-6715-4d8b-b253-b31e96724f05",
+  "socket_close": {
+    "code": null,
+    "reason": null,
+    "after_s": 0.01
+  },
+  "events_after_live": [
+    "chatlpt.live"
+  ],
+  "ended_event": null,
+  "server_exit_s": 0.01,
+  "row_after_stop": {
+    "state": "live",
+    "ending": null,
+    "session_id": "675fbec9-7d20-4518-8845-5963b6be1663",
+    "live_at": "2026-12-09 16:36:27.940034",
+    "ended_at": null
+  },
+  "row_after_restart": {
+    "id": "cb94c7f6-6715-4d8b-b253-b31e96724f05",
+    "user_id": "<demo-user>",
+    "conversation_id": "e7cd8c04-c984-465f-a0df-0a67e8518c00",
+    "state": "ended",
+    "ending": "abandoned",
+    "session_id": "675fbec9-7d20-4518-8845-5963b6be1663",
+    "max_duration_s": 150,
+    "voice": "serena",
+    "created_at": "2026-12-09T16:36:27.473517Z",
+    "live_at": "2026-12-09T16:36:27.940034Z",
+    "ended_at": "2026-12-09T16:36:37.824254Z",
+    "first_audio_ms": null,
+    "retail": {
+      "amount": "0.010000",
+      "currency": "USD"
+    }
+  },
+  "next_call_attempts": [
+    [
+      0.5,
+      "live"
+    ]
+  ],
+  "next_call": {
+    "id": "3852da6b-4d95-4f62-ba66-4a102e955f5e",
+    "went_live": true,
+    "close": {
+      "code": 1000,
+      "reason": "hangup",
+      "after_s": 0.17
+    },
+    "row": {
+      "id": "3852da6b-4d95-4f62-ba66-4a102e955f5e",
+      "user_id": "<demo-user>",
+      "conversation_id": "e7cd8c04-c984-465f-a0df-0a67e8518c00",
+      "state": "ended",
+      "ending": "hangup",
+      "session_id": "4a2f1cf2-589e-4469-a366-5db1073ca588",
+      "max_duration_s": 150,
+      "voice": "serena",
+      "created_at": "2026-12-09T16:36:38.091448Z",
+      "live_at": "2026-12-09T16:36:38.541011Z",
+      "ended_at": "2026-12-09T16:36:41.713102Z",
+      "first_audio_ms": null,
+      "retail": {
+        "amount": "0.003000",
+        "currency": "USD"
+      }
+    }
+  },
+  "about": "ISS-27 through ChatLPT: a live call, SIGKILL to ChatLPT's server, a restart, the user's next call",
+  "first_attempt": {
+    "note": "transcribed from ChatLPT's server log (its driver stopped when the next call was refused busy, so it wrote no record): the same case run a minute earlier",
+    "call_id": "2db39110-8f08-4621-a2fa-219495f707c2",
+    "session_id": "483feabe-fe5f-4075-8cc7-e8966a0c24e1",
+    "live_at": "2026-12-09T16:35:48.788Z",
+    "restart_recovered_sessions": 1,
+    "restart_at": "2026-12-09T16:35:58.624Z",
+    "chatlpt_ending": "abandoned",
+    "next_call": {
+      "call_id": "aff46c2a-b042-41d7-95c7-7b22c8ad8462",
+      "after_restart_s": 0.3,
+      "ending": "busy"
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "stack": "PymtHouse / Livepeer production demo",
+  "app": "live/voice-agent",
+  "input": "Synthetic spoken squirrel image prompt, PCM16 mono 24 kHz",
+  "discovery": [
+    {
+      "mode": "persistent",
+      "available": 1
+    }
+  ],
+  "session_id": "3262830c-1080-4f7d-b80c-ee7fa29344c7",
+  "job_id": "3262830c-1080-4f7d-b80c-ee7fa29344c7",
+  "opened": "2026-12-09T00:38:38.535442Z",
+  "operation_ref": "b2c36034-0a74-4ba1-8f69-6fa1aafeb27c",
+  "open_replay_same_id": true,
+  "upgrade_status": 101,
+  "events": [
+    "start",
+    "session.created",
+    "input_audio_buffer.speech_started",
+    "input_audio_buffer.speech_stopped",
+    "input_audio_buffer.committed",
+    "conversation.item.created",
+    "conversation.item.input_audio_transcription.completed",
+    "end"
+  ],
+  "input_sha256": "7dbc22afdedd085e6541d4c932c518e1bfb2ac772ef13b8b22345f6290fe8e61",
+  "transcript": "Make an image of a red squirrel sitting upright on a mossy oak branch, gripping an acorn, in golden morning sunlight.",
+  "result_item_id": "item_342666b0bbe44248afc8",
+  "end_reason": "closed",
+  "state": "closed",
+  "ending": "closed",
+  "closed": "2026-12-09T00:38:48.716380Z",
+  "job_mode": "session",
+  "job_state": "succeeded",
+  "payment_references": [
+    {
+      "manifest_id": "hmac-sha256:a4b67ffa642fa374dab2c3d64d30d6cb",
+      "payment_session_id": "AaJYPO9Iee69p3WuYxK65Q",
+      "match": "matched",
+      "payment_state": "paid"
+    }
+  ],
+  "cost": {
+    "job_id": "3262830c-1080-4f7d-b80c-ee7fa29344c7",
+    "status": "observed",
+    "fees": {
+      "fee_eth": "1.94083E-12",
+      "fee_usd": "2.769405133E-9",
+      "row_count": 1
+    },
+    "attempts": [
+      {
+        "attempt_number": 1,
+        "cost_class": "delivered",
+        "fees": {
+          "fee_eth": "1.94083E-12",
+          "fee_usd": "2.769405133E-9",
+          "row_count": 1
+        }
+      }
+    ],
+    "first_observed_at": null,
+    "updated_at": null,
+    "billable": {
+      "fee_eth": "1.94083E-12",
+      "fee_usd": "2.769405133E-9",
+      "row_count": 1
+    }
+  }
+}

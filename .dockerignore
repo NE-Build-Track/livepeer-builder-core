@@ -2,8 +2,30 @@
 # Never send local secrets, environments or caches into a build context.
 deploy/dev-stack/secrets/
 deploy/dev-stack/.env
+deploy/dev-stack/engine.env
 deploy/dev-stack/config/pinned-certs/
+deploy/clearinghouse/secrets/
+deploy/clearinghouse/config/discovery.toml
+deploy/enterprise/secrets/
+deploy/enterprise/engine.env
+# A local stack beside the dev stack, such as a real-money one, holds its own secrets and env files.
+deploy/dev-stack/paid/
+# Any secrets folder or env file the lines above do not name.
+**/secrets/
 **/.env
+**/*.env
+# A file named as an env file with something after it: a copy kept as engine.env.bak, or another tenant's
+# engine.env.two. The committed examples are let in again: left out, they would read as deleted, and the
+# version built in the image as one of a changed checkout. Each is let in by its own path. An exception
+# is asked after the rules above and wins, so one with a wildcard would let in an example filled in under
+# secrets/ or in a local stack's folder.
+**/*.env.*
+!deploy/clearinghouse/.env.example
+!deploy/dev-stack/.env.example
+!deploy/dev-stack/engine.env.example
+!deploy/dev-stack/keycloak/.env.example
+!deploy/enterprise/.env.example
+!deploy/enterprise/engine.env.example
 .venv/
 dist/
 build/

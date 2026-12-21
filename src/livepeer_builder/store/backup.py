@@ -6,13 +6,17 @@ deployments use pg_dump/pg_restore; these commands refuse non-SQLite URLs with t
 """
 
 import asyncio
+import shutil
 import sqlite3
+import tempfile
+from contextlib import closing
 from pathlib import Path
+from uuid import uuid4
 
 from sqlalchemy.engine import make_url
 
 from livepeer_builder.errors import InvalidRequest, UnsupportedForBackend
-from livepeer_builder.store.schema import VERSION_TABLE
+from livepeer_builder.store.schema import VERSION_TABLE, event_log
 
 
 def sqlite_path(database_url: str) -> Path:
@@ -36,10 +40,15 @@ async def backup(database_url: str, destination: Path) -> Path:
 
 
 async def restore(database_url: str, backup_file: Path) -> None:
-    """Replace the database with a verified backup. Stop the engine first."""
+    """Replace the database with a verified backup. Stop the engine first.
+
+    The restored event log is behind its readers, so it gets a new epoch and they resync (ISS-46). The epoch
+    is set on a staging copy, which is then installed in one backup step: a restore that stops between the
+    two leaves the live database as it was, and never the backup under the old epoch, whose readers would
+    skip new events (review of #106)."""
     target = sqlite_path(database_url)
     await asyncio.to_thread(verify, backup_file)
-    await asyncio.to_thread(_copy, backup_file, target)
+    await asyncio.to_thread(_install, backup_file, target)
 
 
 def verify(path: Path) -> str:
@@ -53,7 +62,7 @@ def verify(path: Path) -> str:
 
 
 def _verify(path: Path) -> str:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         status = conn.execute("PRAGMA integrity_check").fetchone()[0]
         if status != "ok":
             raise InvalidRequest(f"{path} failed integrity_check: {status}")
@@ -66,7 +75,33 @@ def _verify(path: Path) -> str:
     return str(row[0])
 
 
+def _install(backup_file: Path, target: Path) -> None:
+    """The staging copy is in a folder of its own beside the target, which only the owner can enter: SQLite
+    makes a new file with the process's umask, and the snapshot holds the whole database (review of #332)."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # mode 0700; a short name of its own, since the database's may already be as long as a name can be
+    private = Path(tempfile.mkdtemp(prefix=".lpb-restore-", dir=target.parent))
+    staging = private / target.name
+    try:
+        _copy(backup_file, staging)
+        _new_epoch(staging)
+        _copy(staging, target)  # one backup step: SQLite writes it to the target as one transaction
+    finally:
+        shutil.rmtree(private, ignore_errors=True)
+
+
 def _copy(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(source) as src, sqlite3.connect(destination) as dst:
+    # Each connection is closed, not only committed: an open one keeps the file on Windows (review of #332).
+    with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(destination)) as dst:
         src.backup(dst)
+
+
+def _new_epoch(path: Path) -> None:
+    with closing(sqlite3.connect(path)) as conn, conn:  # committed, then closed
+        try:
+            conn.execute(f"UPDATE {event_log.name} SET epoch = ?", (str(uuid4()),))  # noqa: S608 - constant
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+            # a backup from before migration 0024, which gives the log its first epoch

@@ -1,0 +1,48 @@
+# An enterprise that uses a payment clearinghouse, on one host (D82, D87): its own engine, in its `work`
+# role. Optional; not part of CI. See README.md, and ../README.md for the proofs.
+#
+# The engine runs the enterprise's jobs and sends them straight to orchestrators. It knows the
+# clearinghouse's address, its tenant admin key and its tenant's id, and the address of the signer the
+# clearinghouse publishes, where it signs each payment itself with the key it was handed. It knows
+# nothing of Batteries, and there is no Batteries and no signer here. Start the clearinghouse project
+# first: this one joins its edge network, where the clearinghouse's public listener and its signer are,
+# and nothing else.
+name: lpb-enterprise
+
+services:
+  engine:
+    build:
+      context: ../..
+      dockerfile: deploy/dev-stack/engine/Dockerfile
+    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-roles/engine:local
+    # The engine's settings that differ from one enterprise to the next are a file of its own: who it is
+    # at the clearinghouse, the published signer's address and its secret key. A value written out in
+    # the file reaches the container as written, so a variable of the same name exported in the shell
+    # that runs Compose does not replace it: an LPB_SIGNER_URL left there does not make an engine pay
+    # whose file says to run unpaid, and another project's LPB_SECRET_KEY does not start this one (review
+    # of #106). Compose does expand a ${NAME} written inside a value, from that shell: the file holds
+    # none (review of #349). Compose checks none of the settings: the engine refuses to start without
+    # the three clearinghouse settings or the key, and names what is missing. ENGINE_ENV_FILE names
+    # another file for the project run a second time, as another tenant (../README.md, step 3). Keep
+    # it under secrets/ or outside the checkout: the image is built from the whole checkout, and a file
+    # of a name .dockerignore does not know is copied into it (review of #106).
+    env_file: ["${ENGINE_ENV_FILE:-engine.env}"]
+    environment:
+      LPB_ROLE: work
+      LPB_ENGINE_ID: lpb-enterprise  # namespaces its provider idempotency keys (docs/RELIABILITY.md)
+      # No LPB_DISCOVERY_URL: the clearinghouse's runner list is the default (D87).
+      LPB_DEFAULT_CURRENCY: USD
+    ports:
+      - "127.0.0.1:${ENTERPRISE_PORT:-8280}:8080"  # the engine's one listener: the work routes
+    volumes:
+      - engine-data:/data
+      - ./allot.py:/opt/enterprise/allot.py:ro
+    networks: [default, edge]
+
+networks:
+  edge:
+    external: true
+    name: lpb-clearinghouse-edge
+
+volumes:
+  engine-data:

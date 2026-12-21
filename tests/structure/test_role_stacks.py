@@ -15,6 +15,7 @@ The files are read as text, as tests/structure/test_dev_stack.py reads the dev s
 import base64
 import ipaddress
 import re
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -447,6 +448,36 @@ def test_what_is_not_committed_is_ignored_by_git_and_kept_out_of_the_image() -> 
         assert line in dockerignore, (
             f".dockerignore lacks {line}: the engine image is built from the repository root"
         )
+
+
+def test_another_engine_file_is_kept_out_of_git_and_out_of_the_image() -> None:
+    """Review of #106. ``ENGINE_ENV_FILE`` names any file, and the engine image is built from the
+    repository root with ``COPY . .``: a file of tenant credentials in the checkout under a name the
+    ignore rules do not know went into the image. The runbook keeps the second enterprise's file under
+    ``secrets/``, which git and the image both leave out, and the README says to keep one there or
+    outside the checkout. The image also leaves out a file named as an env file with something after it,
+    such as a copy kept as ``engine.env.bak``, and only the committed examples are let in again."""
+    text = runbook()
+    assert "CS=$D/clearinghouse/secrets ES=$D/enterprise/secrets" in text and "ES2=$ES/two" in text
+    assert "ENGINE_ENV_FILE=$ES2/engine.env" in text, "the second enterprise's file is under secrets/"
+    assert "deploy/enterprise/secrets/" in (ROOT / ".gitignore").read_text().splitlines()
+    rules = (ROOT / ".dockerignore").read_text().splitlines()
+    for rule in ("**/secrets/", "**/*.env", "**/*.env.*", "!**/*.env.example"):
+        assert rule in rules, f".dockerignore lacks {rule}"
+    assert rules.index("**/*.env.*") < rules.index("!**/*.env.example"), "the last rule that matches decides"
+    # A committed file the image left out would read as deleted, and the version built in the image as
+    # one of a changed checkout (hatch-vcs): the rule takes no committed file but lets the examples in.
+    git = shutil.which("git")
+    committed = subprocess.run(  # noqa: S603 - git, on this checkout
+        [git or "git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=False
+    )
+    if git and committed.returncode == 0:  # a checkout, and not an unpacked source archive
+        named = [name for name in committed.stdout.splitlines() if re.search(r"\.env\.[^/]+$", name)]
+        assert named and all(name.endswith(".env.example") for name in named), named
+    readme = " ".join((ENTERPRISE / "README.md").read_text().split())
+    assert "under `secrets/`" in readme and "outside the checkout" in readme, (
+        "the README says where a file ENGINE_ENV_FILE names is kept"
+    )
 
 
 # -- who can read which credential (the reviewer's comments on #183) ----------------------------------------

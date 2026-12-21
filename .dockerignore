@@ -14,6 +14,11 @@ deploy/dev-stack/paid/
 **/secrets/
 **/.env
 **/*.env
+# A file named as an env file with something after it: a copy kept as engine.env.bak, or another tenant's
+# engine.env.two. The committed examples are let in again: left out, they would read as deleted, and the
+# version built in the image as one of a changed checkout.
+**/*.env.*
+!**/*.env.example
 .venv/
 dist/
 build/

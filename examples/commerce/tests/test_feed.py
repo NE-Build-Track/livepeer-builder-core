@@ -232,9 +232,9 @@ async def test_changes_reach_events_past_the_first_page(
     assert [call[1] for call in asked] == [0, 2, 4, 6, 8, 9]
 
 
-@pytest.mark.parametrize("page_size", [0, -1])
-def test_a_page_size_below_one_is_refused(page_size: int) -> None:
-    with pytest.raises(ValueError, match="at least 1"):
+@pytest.mark.parametrize("page_size", [0, -1, 501])
+def test_a_page_size_the_jobs_list_refuses_is_refused(page_size: int) -> None:
+    with pytest.raises(ValueError, match="from 1 to 500"):
         EngineChanges(object(), page_size=page_size)  # type: ignore[arg-type]
 
 

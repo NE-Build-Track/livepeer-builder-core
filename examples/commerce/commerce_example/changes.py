@@ -39,8 +39,8 @@ class EngineChanges:
         engine: EngineApi,
         page_size: int = 100,
     ) -> None:
-        if page_size < 1:  # the feed refuses it, and a resync could not page the jobs list
-            raise ValueError("page_size must be at least 1")
+        if not 1 <= page_size <= 500:  # a resync pages the jobs list too, which takes 1 to 500
+            raise ValueError("page_size is from 1 to 500")
         self._engine = engine
         self._page_size = page_size
 

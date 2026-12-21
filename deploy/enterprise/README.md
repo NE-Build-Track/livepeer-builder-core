@@ -29,9 +29,6 @@ is then sent to the clearinghouse alone.
   from that shell, so `LPB_SIGNER_URL=${SIGNER_URL}` is read from it. Compose checks none of the
   settings: without the three clearinghouse settings or the secret key the engine refuses to start
   and names what is missing (`docker compose logs engine`).
-- **Moving from a `.env` that held these settings:** copy the values the running engine holds, not
-  the `.env` lines, and `LPB_SECRET_KEY` first
-  ([upgrade notes](../../docs/contracts/index.md#upgrading-to-the-sixth-review-round-of-106)).
 - **A second project has a file of its own.** `ENGINE_ENV_FILE` names the engine's file, `engine.env`
   when it is unset. The runbook's second enterprise sets it
   ([../README.md](../README.md#3-the-enterprise-as-tenant-one)).

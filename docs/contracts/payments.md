@@ -550,30 +550,9 @@ checks stop that:
   allocation, under an idempotency key the provider had not seen, and in both cases the answer was
   the new allocation's row.
 
-  **A record with no note is never resumed.** A release before the note left such a record when a
-  top-up was interrupted: `started`, and silent on which allocation the top-up was for. Its first run
-  may have been applied. A repeat under its reference is refused with `operation_conflict` (409),
-  whatever allocation the actor holds now and however old the record is:
-
-  - nothing is sent to the payment provider, and the provider is not made ready for a call;
-  - the record is not taken over: it stays `started`, with the token and the start time of its first
-    run, and every later repeat gets the same answer;
-  - the actor's row is not changed.
-
-  The engine does not settle it, and reading the allocation does not either. `granted` is a running
-  total and says nothing of one top-up: from 5, a top-up of 1 whose answer was lost and another of 1
-  under another reference read 6 whichever of the two was applied. So:
-
-  - the amount counts as added, or as not added, only on the payment provider's own record of that
-    top-up, or on a total known from before it and reconciled against every change to the allocation
-    since;
-  - without one of those the outcome is unknown. The record stays unresolved, and no top-up is sent
-    in its place: under a new `operation_ref`, an amount that had been added would be added again.
-
-  The record itself stays `started`: no command finishes it, and it keeps its reference. Before,
-  the resume began on the allocation the actor held at that moment, under the idempotency key that
-  names it: after a revoke and a new allotment that was a key the provider had not seen, so the
-  amount was sent a second time, for another allocation.
+  **A record with no note is never resumed.** Only a database from a release before the note can
+  hold one, and every deployment is new until M5 (D89). A repeat under its reference is refused with
+  `operation_conflict` (409): nothing is sent to the payment provider, and the record stays `started`.
 
   A top-up repeated while its actor is revoked and not allotted again is refused as before: 404, as
   for any actor with no allocation, before the record is read. The record stays `started`.

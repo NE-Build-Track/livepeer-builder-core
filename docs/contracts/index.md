@@ -26,6 +26,7 @@ public and its private listener's routes in one document, each tagged with its l
 | --- | --- | --- |
 | `deploy/enterprise`: the engine's settings (`LPB_CLEARINGHOUSE_URL`, `LPB_CLEARINGHOUSE_TOKEN`, `LPB_CLEARINGHOUSE_TENANT_ID`, `LPB_SIGNER_URL`, `LPB_SECRET_KEY`) | In `.env`, read by Compose: a variable of the same name exported in the shell that ran Compose replaced the line, so an `LPB_SIGNER_URL` left there made an engine pay whose `.env` left it empty | In a file of the engine's own, `engine.env` (`engine.env.example`), handed to the container as written. Move those lines from `.env` to `engine.env` unchanged, `LPB_SECRET_KEY` above all: the stored keys are read under it. `.env` keeps `IMAGE_REGISTRY` and `ENTERPRISE_PORT` |
 | `deploy/enterprise`: a clearinghouse setting or `LPB_SECRET_KEY` left out | Compose refused to load the project and named the variable | The engine refuses to start and names it (`docker compose logs engine`) |
+| `deploy/dev-stack/keycloak`: when Keycloak counts as healthy | When its readiness answer held `UP` anywhere, a 503 that named one check as `UP` included | When `/health/ready` answers 200 |
 
 ## Upgrading to the fifth review round of #106
 

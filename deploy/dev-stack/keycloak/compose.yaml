@@ -21,7 +21,9 @@ services:
       default:
         aliases: [keycloak.localhost]
     healthcheck:
-      test: [CMD-SHELL, "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      # Healthy when /health/ready answers 200, read from the first line of the answer. A 503 names each
+      # check that passed as UP beside the one that failed, so the body is not looked at (review of #106).
+      test: [CMD-SHELL, "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q '^HTTP/[0-9.]* 200'"]
       interval: 5s
       retries: 30
 

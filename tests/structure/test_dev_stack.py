@@ -7,9 +7,16 @@ the stack builds is a commit docs/references/upstream-baseline.md records.
 """
 
 import ipaddress
+import json
 import re
+import shutil
+import socket
+import subprocess
+import threading
 import tomllib
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 STACK = ROOT / "deploy" / "dev-stack"
@@ -119,6 +126,68 @@ def test_the_engine_s_settings_are_a_file_of_its_own() -> None:
         assert "deploy/dev-stack/engine.env" in (ROOT / ignore).read_text().splitlines(), (
             f"{ignore} lacks engine.env"
         )
+
+
+def _keycloak_is_healthy(answer: bytes | None) -> bool:
+    """Runs the Keycloak overlay's healthcheck, as written in its compose.yaml, against a listener that
+    sends ``answer`` to whatever it is asked; with None, against a port nothing listens on."""
+    overlay = (STACK / "keycloak" / "compose.yaml").read_text()
+    found = re.search(r'^      test: \[CMD-SHELL, ("(?:[^"\\]|\\.)*")\]$', overlay, flags=re.M)
+    assert found, "the Keycloak overlay's healthcheck is one CMD-SHELL line"
+    command = json.loads(found.group(1))  # YAML's double-quoted escapes here are JSON's
+    assert "$" not in command, "Compose reads a $ in the command as a variable of its own: write $$"
+    assert "/dev/tcp/127.0.0.1/9000" in command, "Keycloak's management port, where /health/ready is"
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        if answer is not None:
+            listener.listen()
+
+            def serve() -> None:
+                peer, _ = listener.accept()
+                with peer:
+                    asked = b""
+                    while not asked.endswith(
+                        b"\r\n\r\n"
+                    ):  # the whole request: closing on unread bytes resets
+                        asked += peer.recv(4096)
+                    assert asked == b"GET /health/ready HTTP/1.0\r\n\r\n"
+                    peer.sendall(answer)
+                    peer.shutdown(socket.SHUT_WR)
+                    while peer.recv(4096):  # until the check closes its end
+                        pass
+
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+        ran = subprocess.run(  # noqa: S603 - the command is this repository's own, read from its file
+            [shutil.which("bash") or "bash", "-c", command.replace("127.0.0.1/9000", f"127.0.0.1/{port}")],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        if answer is not None:
+            thread.join(timeout=10)
+    return ran.returncode == 0
+
+
+def _answer(status: str, body: str) -> bytes:
+    head = f"HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {len(body)}\r\n\r\n"
+    return (head + body).encode()
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="the healthcheck is a bash command")
+def test_keycloak_is_healthy_only_when_it_answers_200() -> None:
+    """Review of #106. The engine waits for ``service_healthy``. The check looked for ``UP`` anywhere in
+    the answer, and a 503 names each check that passed as ``UP`` beside the one that failed, so the engine
+    could start before Keycloak took requests. It reads the status line now."""
+    ready = '{"status": "UP", "checks": []}'
+    starting = '{"status": "DOWN", "checks": [{"name": "Keycloak database connections", "status": "UP"}]}'
+    assert _keycloak_is_healthy(_answer("200 OK", ready))
+    assert not _keycloak_is_healthy(_answer("503 Service Unavailable", starting)), (
+        "a 503 that names a check as UP counts as healthy"
+    )
+    assert not _keycloak_is_healthy(_answer("503 Service Unavailable", "HTTP/1.1 200 is not this answer's"))
+    assert not _keycloak_is_healthy(None), "nothing listens on the port"
 
 
 def test_only_discovery_reaches_onchain_discovery() -> None:

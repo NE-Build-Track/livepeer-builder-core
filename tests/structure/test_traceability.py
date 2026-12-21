@@ -32,9 +32,21 @@ EVIDENCE_HEADER = "| Behavior | Check | Evidence |"
 TAGS = ("injected", "observed", "observed, **to do**")
 _PIPE = re.compile(r"(?<!\\)\|")  # a pipe that is not escaped: every one ends a cell, spaces or not
 _DASHES = re.compile(r":?-+:?")
+# The block tags of CommonMark's HTML blocks of kinds 1 and 6. A line that opens or closes one ends a table;
+# inline HTML, an autolink or a "<" in text does not (review of #348).
+_HTML_TAGS = (
+    "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|"
+    "div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|"
+    "legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|"
+    "style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul"
+)
+_HTML_BLOCK = rf"<(/?({_HTML_TAGS})(\s|/?>|$)|!--|\?|![A-Za-z]|!\[CDATA\[)"
 # The start of another block, which ends a table as a blank line does: a heading, a quote, a fence, a list
-# item, a thematic break or HTML, after at most three spaces (review of #348).
-_BLOCK = re.compile(r" {0,3}(#{1,6}(\s|$)|>|```|~~~|[-*+](\s|$)|\d{1,9}[.)](\s|$)|([-*_]\s*){3,}$|<)")
+# item, a thematic break or an HTML block, after at most three spaces (review of #348).
+_BLOCK = re.compile(
+    rf" {{0,3}}(#{{1,6}}(\s|$)|>|```|~~~|[-*+](\s|$)|\d{{1,9}}[.)](\s|$)|([-*_]\s*){{3,}}$|{_HTML_BLOCK})",
+    re.IGNORECASE,
+)
 
 
 def cells(row: str) -> list[str]:
@@ -129,6 +141,9 @@ def test_a_row_without_its_evidence_cell_or_with_a_cell_too_many_is_reported() -
         (["Continues the table | check | injected"], []),
         (["| Kept | check | injected |", "| --- | --- | --- |"], ["---"]),
         (["| Kept | check | injected |", "| --- | --- |"], ["---"]),
+        (["< 100 ms | timing check | observed", "| Retry | check | unknown |"], ["Retry"]),
+        (["<https://example.com> | check | injected", "| Missing | check |"], ["Missing"]),
+        (["<em>Inline</em> HTML | check | injected", "| Untagged | check | later |"], ["Untagged"]),
     ],
     ids=[
         "an indented row",
@@ -139,6 +154,9 @@ def test_a_row_without_its_evidence_cell_or_with_a_cell_too_many_is_reported() -
         "no outer pipes",
         "a row of dashes",
         "a short row of dashes",
+        "a comparison",
+        "an autolink",
+        "inline html",
     ],
 )
 def test_a_row_is_read_as_markdown_reads_it(rows: list[str], reported: list[str]) -> None:
@@ -166,6 +184,12 @@ def test_a_row_is_read_as_markdown_reads_it(rows: list[str], reported: list[str]
         "2) An item",
         "***",
         "<details>",
+        "</div>",
+        "<pre class=x>",
+        "<!-- a note -->",
+        "<?xml",
+        "<!DOCTYPE html>",
+        "<![CDATA[",
     ],
 )
 def test_a_block_that_starts_on_the_next_line_ends_the_table(block: str) -> None:

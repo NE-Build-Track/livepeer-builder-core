@@ -28,7 +28,7 @@ SHAs on `main` and every `releases/*` branch with livepeer/node, Batteries and t
 - A **payer keystore** whose account has a funded TicketBroker deposit and reserve on Arbitrum One.
 - An **Arbitrum One RPC URL**. It may contain an API key; it lives only in `secrets/rpc-url`, which
   the signer reads, and in `.env` as `LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL`, which `onchain-discovery`
-  reads from its environment. The engine loads `.env` too, so its container also receives it.
+  reads from its environment. No other container receives it: the engine is handed its own settings by name.
 - No orchestrator list. `onchain-discovery` reads the chain's registrations hourly (its directory
   interval) and GETs each registered orchestrator's `/discovery` every 30 seconds (`--refresh-interval`).
   `discovery` GETs its four sources every 30 seconds (`RefreshInterval`). Both use livepeer/node's
@@ -53,8 +53,10 @@ docker compose up -d --build engine
 docker compose up -d discovery onchain-discovery
 ```
 
-`.env` comes before the first `docker compose` command: the engine's `env_file` names it, and Compose
-loads no service of the project without it ("env file ... not found").
+`.env` comes before the first `docker compose` command: Compose reads it for the values `compose.yaml`
+names. The engine is handed its own six `LPB_` settings from it and nothing else, so the RPC URL reaches
+`onchain-discovery` alone. Another `LPB_` setting for the engine goes in an override file's `environment`,
+as [keycloak/compose.yaml](keycloak/compose.yaml) does: a line added to `.env` alone does not reach it.
 
 Check the signer: `docker compose exec clearinghouse curl -s http://127.0.0.1:8938/readyz` (it checks
 chain funds and price policy). Check discovery: `curl -s http://127.0.0.1:8939/discovery` (the runners

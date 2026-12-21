@@ -73,9 +73,17 @@ services:
       context: ../..
       dockerfile: deploy/dev-stack/engine/Dockerfile
     image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/engine:local
-    env_file: [.env]
+    # The engine's own settings, each named: it is handed nothing else of .env, where the RPC URL of
+    # onchain-discovery is, which may hold a provider's key (review of #106). An empty value is unset.
+    # Another LPB_ setting goes here, or in an override file's `environment`.
     environment:
       LPB_DISCOVERY_URL: http://discovery:8939/discovery
+      LPB_SIGNER_URL: ${LPB_SIGNER_URL:-}
+      LPB_BATTERIES_URL: ${LPB_BATTERIES_URL:-}
+      LPB_BATTERIES_TOKEN: ${LPB_BATTERIES_TOKEN:-}
+      LPB_BATTERIES_GRANTS_TOKEN: ${LPB_BATTERIES_GRANTS_TOKEN:-}
+      LPB_SECRET_KEY: ${LPB_SECRET_KEY:-}
+      LPB_DEFAULT_CURRENCY: ${LPB_DEFAULT_CURRENCY:-}
     ports: ["127.0.0.1:8080:8080"]
     volumes: [engine-data:/data]
     depends_on: [signer]

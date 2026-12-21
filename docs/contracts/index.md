@@ -28,6 +28,7 @@ public and its private listener's routes in one document, each tagged with its l
 | `deploy/enterprise`: a clearinghouse setting or `LPB_SECRET_KEY` left out | Compose refused to load the project and named the variable | The engine refuses to start and names it (`docker compose logs engine`) |
 | `deploy/dev-stack/keycloak`: when Keycloak counts as healthy | When its readiness answer held `UP` anywhere, a 503 that named one check as `UP` included | When `/health/ready` answers 200 |
 | The examples (`examples/commerce`, `embedded`, `service`) | Required `livepeer-builder`, any version | Require `livepeer-builder>=0.4.0` |
+| `FakeUsageSource` (`livepeer_builder.testing`): a cursor whose offset has more digits than `int` reads | `ValueError` | `CursorMismatch`, as any other cursor that is not its own |
 
 ## Upgrading to the fifth review round of #106
 

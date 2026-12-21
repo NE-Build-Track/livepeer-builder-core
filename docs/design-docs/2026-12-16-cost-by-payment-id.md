@@ -1,7 +1,7 @@
 # Costs by payment id
 
 **Status:** proposed on 16 December 2026, amended on 17 December after review, and approved by Mike and John (#309).
-Built on 17 December 2026: the [plan](../exec-plans/active/iss-49-cost-by-payment-id.md) says what the building
+Built on 17 December 2026: the [plan](../exec-plans/completed/iss-49-cost-by-payment-id.md) says what the building
 changed, and the contract is [payments.md](../contracts/payments.md#correlation). The paid runs were made on 17
 and 18 December 2026 (the plan's progress), and it is released in `v0.4.0`.
 **Replaces** (D88): the matching half of D20, and part of D79 ([decisions](index.md)).

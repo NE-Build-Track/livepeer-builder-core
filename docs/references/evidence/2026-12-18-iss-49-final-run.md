@@ -1,6 +1,6 @@
 # Runtime evidence: costs by payment id (ISS-49), the run on the last commit, 18 December 2026
 
-The paid checks of [the ISS-49 plan](../../exec-plans/active/iss-49-cost-by-payment-id.md) once more, after the
+The paid checks of [the ISS-49 plan](../../exec-plans/completed/iss-49-cost-by-payment-id.md) once more, after the
 review of #315 to #318 was answered, on the commit that review left. It repeats
 [the run earlier that day](2026-12-18-iss-49-cost-by-payment-id.md) and adds retention on a copy of the real
 database, checked against the real ledger, and the refusal of a downgrade. The run was made between 01:20 and

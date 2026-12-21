@@ -1,6 +1,6 @@
 # Runtime evidence: costs by payment id (ISS-49), 17 December 2026
 
-A first paid run of [the ISS-49 plan](../../exec-plans/active/iss-49-cost-by-payment-id.md), on real
+A first paid run of [the ISS-49 plan](../../exec-plans/completed/iss-49-cost-by-payment-id.md), on real
 components. It is not the whole of the plan's paid checks: no paid job succeeded, and no job signed more
 than once. See "Not shown".
 

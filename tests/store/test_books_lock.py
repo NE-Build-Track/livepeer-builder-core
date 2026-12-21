@@ -29,7 +29,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from livepeer_builder.errors import InvalidRequest, NotFound
@@ -119,11 +119,44 @@ def has_rows(_: AsyncConnection, rows: Any, *__: Any) -> bool:
     return bool(rows)
 
 
+async def waiting_on_a_lock(books: Books) -> bool:
+    """On PostgreSQL: a backend of this test's database waits for a lock, the advisory lock or a row's."""
+    query = text(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    async with books.store.engine.connect() as conn:
+        return bool((await conn.execute(query)).scalar_one())
+
+
+async def blocks(books: Books, two: "asyncio.Future[Any]") -> bool:
+    """Whether ``two`` is held up by the first operation. On PostgreSQL it must be seen waiting for a lock: a
+    slow start is not taken for one (review of #341). SQLite shows nobody who waits, so there a second that has
+    not finished after a moment is taken as waiting, the weaker check."""
+    if books.store.engine.dialect.name != "postgresql":
+        await asyncio.wait({two}, timeout=0.3)
+        return not two.done()
+    for _ in range(400):
+        if two.done():
+            return False
+        if await waiting_on_a_lock(books):
+            return not two.done()
+        await asyncio.sleep(0.05)
+    return False
+
+
 async def interleave(
-    hold: Hold, first: Coroutine[Any, Any, Any], second: Coroutine[Any, Any, Any], *, waits: bool
+    books: Books,
+    hold: Hold,
+    first: Coroutine[Any, Any, Any],
+    second: Coroutine[Any, Any, Any],
+    *,
+    waits: bool,
+    refused: tuple[type[BaseException], ...] = (),
 ) -> tuple[Any, Any]:
     """Run ``first`` to its hold, then ``second`` until it is seen to wait or has finished, then let ``first``
-    go. Asserts whether ``second`` waited. Returns what each returned or raised."""
+    go. Asserts whether ``second`` waited: a second that does not wait must finish while the first is held.
+    Returns what each returned, or the error it raised when the test expects it (``refused``). Any other error
+    is raised here, so that reading the ledger again afterwards cannot hide a write that failed (#341)."""
     one = asyncio.ensure_future(first)
     tasks = [one]
     try:
@@ -134,13 +167,17 @@ async def interleave(
             assert hold.reached.is_set(), f"the first ended before its hold: {await one!r}"
             two = asyncio.ensure_future(second)
             tasks.append(two)
-            await asyncio.wait({two}, timeout=0.3 if waits else 20)  # long enough to finish, short to wait
-            assert two.done() is not waits, (
-                f"the second {'did not wait' if waits else 'waited'} for the first"
-            )
+            if waits:
+                assert await blocks(books, two), "the second did not wait for the first"
+            else:
+                await asyncio.wait({two}, timeout=20)
+                assert two.done(), "the second waited for the first"
     finally:
         hold.go.set()
         done = await asyncio.gather(*tasks, return_exceptions=True)
+    for result in done:
+        if isinstance(result, BaseException) and not isinstance(result, refused):
+            raise result
     return done[0], done[1]
 
 
@@ -206,10 +243,10 @@ async def test_a_sync_from_the_start_and_a_purge_of_usage_lose_nothing(
     purging, syncing = books.purge(usage=30), books.sync_rows()
     if purge_first:
         hold = Hold(monkeypatch, purged, "usage_deleted", has_rows)
-        deleted, _ = await interleave(hold, purging, syncing, waits=locked)
+        deleted, _ = await interleave(books, hold, purging, syncing, waits=locked)
     else:
         hold = Hold(monkeypatch, sql, "bump_evidence_on_new_rows", has_rows)
-        _, deleted = await interleave(hold, syncing, purging, waits=locked)
+        _, deleted = await interleave(books, hold, syncing, purging, waits=locked)
     assert deleted == (0, 2)
     assert await places(books) == {
         "u1": ["purged total"],
@@ -217,7 +254,12 @@ async def test_a_sync_from_the_start_and_a_purge_of_usage_lose_nothing(
         "u2": ["job"],
         "u3": ["job"],
     }
-    assert await read_again(books) == await places(books)
+    assert await read_again(books) == {  # the same, once the ledger is read again
+        "u1": ["purged total"],
+        "x1": ["purged total"],
+        "u2": ["job"],
+        "u3": ["job"],
+    }
     await assert_the_books_hold(books)
 
 
@@ -235,11 +277,12 @@ async def test_a_charge_stored_while_its_job_is_purged_is_a_purged_job_s(
     purging, syncing = books.purge(jobs=30), books.sync_rows()
     if purge_first:
         hold = Hold(monkeypatch, purged, "jobs_deleted")
-        deleted, _ = await interleave(hold, purging, syncing, waits=True)
+        deleted, _ = await interleave(books, hold, purging, syncing, waits=True)
     else:
         hold = Hold(monkeypatch, sql, "bump_evidence_on_new_rows", has_rows)
-        _, deleted = await interleave(hold, syncing, purging, waits=True)
+        _, deleted = await interleave(books, hold, syncing, purging, waits=True)
     assert deleted == (1, 0)
+    assert await places(books) == {"u1": ["purged job"], "late": ["purged job"]}  # as the operations left it
     assert await read_again(books) == {"u1": ["purged job"], "late": ["purged job"]}
     await assert_the_books_hold(books)
 
@@ -257,11 +300,12 @@ async def test_a_payment_that_waits_no_longer_and_the_purge_of_its_job_lose_noth
     purging, deciding = books.purge(jobs=30), books.store.settle_waited(books.clock.now())
     if purge_first:
         hold = Hold(monkeypatch, purged, "jobs_deleted")
-        deleted, decided = await interleave(hold, purging, deciding, waits=True)
+        deleted, decided = await interleave(books, hold, purging, deciding, waits=True)
     else:
         hold = Hold(monkeypatch, sql, "settle_waited")
-        decided, deleted = await interleave(hold, deciding, purging, waits=True)
+        decided, deleted = await interleave(books, hold, deciding, purging, waits=True)
     assert (deleted, decided) == ((1, 0), 0 if purge_first else 1)
+    assert await places(books) == {"u1": ["purged job"]}  # as the operations left it
     assert await read_again(books) == {"u1": ["purged job"]}
     await assert_the_books_hold(books)
 
@@ -280,11 +324,12 @@ async def test_a_charge_read_before_its_id_is_the_job_s_while_a_purge_runs(
     sqlite = books.store.engine.dialect.name == "sqlite"
     if purge_first:
         hold = Hold(monkeypatch, purged, "usage_deleted", has_rows)
-        deleted, _ = await interleave(hold, purging, paying, waits=sqlite)
+        deleted, _ = await interleave(books, hold, purging, paying, waits=sqlite)
     else:
         hold = Hold(monkeypatch, job_writes, "append_sessions")
-        _, deleted = await interleave(hold, paying, purging, waits=sqlite)
+        _, deleted = await interleave(books, hold, paying, purging, waits=sqlite)
     assert deleted == (0, 1)
+    assert await places(books) == {"x1": ["purged total"], "u1": ["job"]}  # as the operations left it
     assert await read_again(books) == {"x1": ["purged total"], "u1": ["job"]}
     await assert_the_books_hold(books)
 
@@ -304,9 +349,9 @@ async def an_id_while_a_purge_takes_its_charge(
     purging, answering = books.purge(usage=5), answer(books, job_id=job, payment_session_id="found")
     if purge_first:
         hold = Hold(monkeypatch, purged, "usage_deleted", has_rows)
-        return await interleave(hold, purging, answering, waits=waits)
+        return await interleave(books, hold, purging, answering, waits=waits, refused=(InvalidRequest,))
     hold = Hold(monkeypatch, payment_answers, "_check_charge")
-    said, deleted = await interleave(hold, answering, purging, waits=waits)
+    said, deleted = await interleave(books, hold, answering, purging, waits=waits)
     return deleted, said
 
 
@@ -320,9 +365,11 @@ async def test_an_operator_s_id_and_a_purge_of_its_charge_take_turns_under_the_l
     if purge_first:
         assert deleted == (0, 1)
         assert isinstance(said, InvalidRequest) and "counted twice" in str(said)
+        assert await places(books) == {"u1": ["purged total"]}  # as the operations left it
         assert await read_again(books) == {"u1": ["purged total"]}
     else:
         assert deleted == (0, 0) and len(said.answers) == 1
+        assert await places(books) == {"u1": ["job"]}  # as the operations left it
         assert await read_again(books) == {"u1": ["job"]}
     await assert_the_books_hold(books)
 
@@ -362,16 +409,18 @@ async def test_an_operator_s_id_for_a_payment_whose_job_is_being_purged(
     purging, answering = books.purge(jobs=30), answer(books, job_id=job, payment_session_id="found")
     if purge_first:
         hold = Hold(monkeypatch, purged, "jobs_deleted")
-        deleted, said = await interleave(hold, purging, answering, waits=True)
+        deleted, said = await interleave(books, hold, purging, answering, waits=True, refused=(NotFound,))
     else:
         hold = Hold(monkeypatch, payment_answers, "_check_charge")
-        said, deleted = await interleave(hold, answering, purging, waits=True)
+        said, deleted = await interleave(books, hold, answering, purging, waits=True)
     assert deleted == (1, 0)
     if purge_first:
         assert isinstance(said, NotFound)
+        assert await places(books) == {"u1": ["nobody"]}  # as the operations left it
         assert await read_again(books) == {"u1": ["nobody"]}
     else:
         assert len(said.answers) == 1
+        assert await places(books) == {"u1": ["purged job"]}  # as the operations left it
         assert await read_again(books) == {"u1": ["purged job"]}
     await assert_the_books_hold(books)
 
@@ -393,10 +442,10 @@ async def test_a_write_off_over_an_allocation_while_a_purge_takes_its_jobs(
     )
     if purge_first:
         hold = Hold(monkeypatch, purged, "jobs_deleted")
-        deleted, said = await interleave(hold, purging, writing_off, waits=True)
+        deleted, said = await interleave(books, hold, purging, writing_off, waits=True, refused=(NotFound,))
     else:
         hold = Hold(monkeypatch, payment_answers, "open_on")
-        said, deleted = await interleave(hold, writing_off, purging, waits=locked)
+        said, deleted = await interleave(books, hold, writing_off, purging, waits=locked, refused=(NotFound,))
     assert deleted == (2, 0)
     if locked:
         assert len(said.answers) == (0 if purge_first else 2)

@@ -181,10 +181,9 @@ ch()  { docker compose -f "$D/clearinghouse/compose.yaml" "$@"; }   # the cleari
 ent() { docker compose -f "$D/enterprise/compose.yaml" "$@"; }      # the enterprise project
 CS=$D/clearinghouse/secrets ES=$D/enterprise/secrets
 ES2=$ES/two                           # the second enterprise's keys: git-ignored, as secrets/ is
-ent2() {  # the enterprise project again, as tenant two (step 3): another name, so its own volume
-  LPB_CLEARINGHOUSE_TOKEN=$(cat $CS/tenant-two-key 2>/dev/null) \
-  LPB_CLEARINGHOUSE_TENANT_ID=$(cat $CS/tenant-two-id 2>/dev/null) \
-  LPB_SECRET_KEY=$(cat $ES2/secret-key 2>/dev/null) ENTERPRISE_PORT=8281 \
+ent2() {  # the enterprise project again, as tenant two (step 3): another name, so its own volume,
+          # and an engine file of its own, which step 3 writes
+  ENGINE_ENV_FILE=$ES2/engine.env ENTERPRISE_PORT=8281 \
     docker compose -p lpb-enterprise-two -f "$D/enterprise/compose.yaml" "$@"
 }
 PUBLIC=http://127.0.0.1:8180 SIGNER=http://127.0.0.1:8137 WORK=http://127.0.0.1:8280 WORK2=http://127.0.0.1:8281
@@ -365,14 +364,19 @@ Costs nothing. Check:
   says `work_engine`. The read of the allocation carries no key.
 
 **A second enterprise, as tenant two.** The same project runs once more under another name, with
-tenant two's key and id, a secret key of its own and another port: `ent2`, defined in step 0, which
-reads the three from files. Compose reads a variable set in the shell before the one in `.env`, so
-nothing of tenant one's project changes:
+tenant two's key and id, a secret key of its own and another port: `ent2`, defined in step 0. Its
+engine reads a file of its own, `$ES2/engine.env`, which `ENGINE_ENV_FILE` names: an engine setting
+set in the shell reaches no engine, so without that file the second project would run as tenant one.
+Nothing of tenant one's project changes:
 
 ```sh
 mkdir -p $ES2
 [ -s $ES2/secret-key ] ||   # a key from an earlier start stays: the engine's stored keys are under it
   python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())' > $ES2/secret-key
+cp enterprise/engine.env.example $ES2/engine.env && chmod 600 $ES2/engine.env   # written anew each time
+sed -i "s|^LPB_CLEARINGHOUSE_TOKEN=.*|LPB_CLEARINGHOUSE_TOKEN=$(cat $CS/tenant-two-key)|" $ES2/engine.env
+sed -i "s|^LPB_CLEARINGHOUSE_TENANT_ID=.*|LPB_CLEARINGHOUSE_TENANT_ID=$(cat $CS/tenant-two-id)|" $ES2/engine.env
+sed -i "s|^LPB_SECRET_KEY=.*|LPB_SECRET_KEY=$(cat $ES2/secret-key)|" $ES2/engine.env
 ent2 up -d
 ent2 exec -T engine lpb payments check                      # role work; exit 0; its tenant is tenant two's grant
 ent2 exec -T engine lpb bootstrap-admin | jq -r '.token // empty' | keep $ES2/admin-key

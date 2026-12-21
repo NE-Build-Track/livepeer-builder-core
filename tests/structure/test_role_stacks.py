@@ -66,7 +66,7 @@ def engine_environment(project: Path) -> dict[str, str]:
         return given.get(match.group(1)) or (match.group(2) or "")
 
     settings: dict[str, str] = {}
-    for file in re.findall(r"^    env_file: \[([\w.]+)\]$", block, flags=re.M):
+    for file in re.findall(r'^    env_file: \["?(?:\$\{\w+:-)?([\w.]+)\}?"?\]$', block, flags=re.M):
         settings |= {name: value for name, value in example_env(project, f"{file}.example").items() if value}
     for name, value in re.findall(r"^      (LPB_\w+): (.*)$", block, flags=re.M):
         value = VARIABLE.sub(resolve, value.split("  #")[0].strip()).strip('"')
@@ -120,7 +120,9 @@ def test_the_enterprise_engines_settings_are_a_file_of_its_own() -> None:
     the engine is handed ``engine.env`` as written, as the dev stack's is, and Compose reads none of its
     settings."""
     block = service(ENTERPRISE, "engine")
-    assert "env_file: [engine.env]" in block, "the engine's env_file is engine.env, and only that"
+    assert 'env_file: ["${ENGINE_ENV_FILE:-engine.env}"]' in block, (
+        "the engine's env_file is engine.env, or the one file ENGINE_ENV_FILE names for a second project"
+    )
     assert "${LPB_" not in block, (
         "name the setting in engine.env.example: a shell variable replaces ${LPB_...}"
     )
@@ -137,6 +139,31 @@ def test_the_enterprise_engines_settings_are_a_file_of_its_own() -> None:
     written = (ENTERPRISE / "engine.env.example").read_text().splitlines()
     trailing = [line for line in written if "=" in line and not line.startswith("#") and " #" in line]
     assert not trailing, f"Compose reads a comment after a value as the value: {trailing}"
+    # Compose expands ${NAME} in a value of an env file from the shell, so only a value with none is
+    # handed over as written (review of #349)
+    referring = [line for line in written if "=" in line and not line.startswith("#") and "$" in line]
+    assert not referring, f"a value that names a variable is read from the shell: {referring}"
+
+
+def test_the_runbooks_second_enterprise_has_an_engine_file_of_its_own() -> None:
+    """Review of #349. The runbook ran the project a second time, as tenant two, by setting the engine's
+    settings in the shell. The engine no longer reads them from there, so that project checked and
+    allotted as tenant one. It names a file of its own, with ``ENGINE_ENV_FILE``."""
+    text = runbook()
+    helper = text.split("ent2() {", 1)[1].split("\n}\n", 1)[0]
+    assert "ENGINE_ENV_FILE=$ES2/engine.env" in helper and "-p lpb-enterprise-two" in helper
+    assert not re.findall(r"^\s*LPB_\w+=\$", text, flags=re.M), (
+        "an LPB_ setting set in the shell reaches no engine: write it in the project's engine.env"
+    )
+    made = text.split("**A second enterprise, as tenant two.**", 1)[1].split("ent2 up -d", 1)[0]
+    for name, source in (
+        ("LPB_CLEARINGHOUSE_TOKEN", "$CS/tenant-two-key"),
+        ("LPB_CLEARINGHOUSE_TENANT_ID", "$CS/tenant-two-id"),
+        ("LPB_SECRET_KEY", "$ES2/secret-key"),
+    ):
+        assert re.search(rf"\^{name}=.*{re.escape(source)}.*\$ES2/engine\.env", made), (
+            f"{name} of the second enterprise's engine.env is not written from {source}"
+        )
 
 
 def test_the_enterprise_engine_runs_unpaid_when_its_file_names_no_signer() -> None:

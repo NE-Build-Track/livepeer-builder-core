@@ -22,11 +22,16 @@ is then sent to the clearinghouse alone.
   never stands in for the signer's, and `compose.yaml` gives it no default: `engine.env.example` sets
   it, and with that line empty or removed the engine pays nothing.
 - **`LPB_SECRET_KEY` is needed to start.** The engine stores the keys it is handed.
-- **The engine reads `engine.env`, and nothing of the shell.** Its container is handed every line of
-  that file as written. Compose reads none of them, so a variable exported in the shell that runs
-  Compose replaces none: an `LPB_SIGNER_URL` left there does not make an engine pay whose file says to
-  run unpaid. Compose checks none of them either: without the three clearinghouse settings or the
-  secret key the engine refuses to start and names what is missing (`docker compose logs engine`).
+- **The engine reads `engine.env`.** Its container is handed every line of that file. A value
+  written out there is handed over as written: a variable of the same name exported in the shell that
+  runs Compose does not replace it, so an `LPB_SIGNER_URL` left there does not make an engine pay
+  whose file leaves the line empty. Write each value out: Compose expands a `${NAME}` inside a value
+  from that shell, so `LPB_SIGNER_URL=${SIGNER_URL}` is read from it. Compose checks none of the
+  settings: without the three clearinghouse settings or the secret key the engine refuses to start
+  and names what is missing (`docker compose logs engine`).
+- **A second project has a file of its own.** `ENGINE_ENV_FILE` names the engine's file, `engine.env`
+  when it is unset. The runbook's second enterprise sets it
+  ([../README.md](../README.md#3-the-enterprise-as-tenant-one)).
 - **A key crosses to the signer with every payment,** as the bearer of the two signing calls, and in the
   clear here: there is no TLS on one host ([Limits](../README.md#limits)).
 

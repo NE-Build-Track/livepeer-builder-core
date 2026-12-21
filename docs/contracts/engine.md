@@ -1171,8 +1171,9 @@ The proxy keeps no cookie of its own, sends each request once (never again on a 
 adds no `Content-Type` to a body that had none. The caller receives the app's own status, its headers less
 framing, `Set-Cookie`, `Set-Cookie2`, `Server` and any that may name an address or realm (`Location`,
 `Content-Location`, `Link`, `Refresh`, `Via`, `Forwarded`, `Alt-Svc`, `WWW-Authenticate`,
-`Proxy-Authenticate`; P2), and its body as it arrives, an event stream included; nothing is decompressed
-and no redirect is followed. Every answer of the app carries `X-Content-Type-Options: nosniff`, in place of
+`Proxy-Authenticate`; P2), each field as the app sent it and in its order, so two `Vary` or two
+`Content-Security-Policy` fields both arrive, and its body as it arrives, an event stream included; nothing
+is decompressed and no redirect is followed. Every answer of the app carries `X-Content-Type-Options: nosniff`, in place of
 any the app sent, so a browser takes the app's content type as given and never sniffs another (review of
 #106). An answer the app breaks off ends without its closing chunk, so the caller
 sees a cut transfer and not a short complete body, as with a job stream. The engine answers for itself

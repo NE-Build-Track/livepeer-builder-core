@@ -124,16 +124,20 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
     async def proxy(actor: Actor, session_id: UUID, request: Request) -> StreamingResponse:
         proxied = to_the_app(request, request.method, await request.body(), credentials)
         reply = await engine.sessions.forward(actor, session_id, proxied)
-        # The app's content type is kept, for a browser that uses the app, and is never sniffed: the app
-        # is served on the engine's origin (review of #106, as the job result route).
-        headers = {name: value for name, value in reply.headers if name.lower() != "x-content-type-options"}
-        headers["X-Content-Type-Options"] = "nosniff"
-        return _ProxiedResponse(
-            reply.chunks(),
-            status_code=reply.status_code,
-            headers=headers,
-            background=BackgroundTask(reply.aclose),
+        answer = _ProxiedResponse(
+            reply.chunks(), status_code=reply.status_code, background=BackgroundTask(reply.aclose)
         )
+        # Each of the app's fields, in the app's order: a dict kept the last of two with one name, so one of
+        # two ``Vary`` or ``Content-Security-Policy`` fields was lost (review of #106). The app's content type
+        # is kept, for a browser that uses the app, and is never sniffed: the app is served on the engine's
+        # origin (review of #106, as the job result route).
+        answer.raw_headers = [
+            (name.lower().encode("latin-1"), value.encode("latin-1"))
+            for name, value in reply.headers
+            if name.lower() != "x-content-type-options"
+        ]
+        answer.raw_headers.append((b"x-content-type-options", b"nosniff"))
+        return answer
 
     @app.websocket(PROXY_PATH + "/{path:path}")
     async def relay(websocket: WebSocket, session_id: UUID) -> None:

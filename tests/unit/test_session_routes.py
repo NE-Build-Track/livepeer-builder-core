@@ -247,3 +247,27 @@ async def test_an_opened_session_behind_a_proxy_that_stripped_a_prefix_names_it(
                 status,
                 f"/engine/v1/sessions/{answer.json()['id']}",
             )
+
+
+async def test_the_proxy_keeps_each_of_the_app_s_repeated_headers(served: Served) -> None:
+    """Review of #106: the proxy built its answer from a dict, so of two fields with one name only the last
+    reached the caller. Two ``Content-Security-Policy`` fields are both enforced; with one lost, the page
+    ran under the looser policy alone."""
+    session = await opened(served)
+    sent = (
+        ("content-type", "text/html"),
+        ("vary", "Accept"),
+        ("content-security-policy", "default-src 'self'"),
+        ("x-content-type-options", "none"),
+        ("vary", "Accept-Language"),
+        ("content-security-policy", "script-src 'none'"),
+    )
+    served.held[0].replies.append(ScriptedReply(headers=sent, parts=(b"<p>hi</p>",)))
+    page = await served.client.get(f"{session['proxy_path']}/page", headers=served.alice)
+    assert page.status_code == 200
+    assert page.headers.get_list("vary") == ["Accept", "Accept-Language"]
+    assert page.headers.get_list("content-security-policy") == ["default-src 'self'", "script-src 'none'"]
+    assert page.headers.get_list("content-type") == ["text/html"]
+    assert page.headers.get_list("x-content-type-options") == ["nosniff"]
+    names = [name for name, _ in page.headers.multi_items() if name != "x-content-type-options"]
+    assert names == ["content-type", "vary", "content-security-policy", "vary", "content-security-policy"]

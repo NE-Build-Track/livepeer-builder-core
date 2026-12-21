@@ -39,9 +39,10 @@ From ISS-49, as amended on 17 December 2026. The cases behind each line are the 
   otherwise once an hour. `tests/store/test_cost_schedule.py`; on real payments on 17 December, and on PostgreSQL
   on 20 December: `pending` 5 seconds after the job, `observed` by 15 seconds, with no sync asked for.
 - [x] A charge whose signer answer was lost stays unmatched: the cost is `uncertain`, nobody is billed, and the
-  totals still balance. `tests/store/test_payment_log.py::test_an_intent_that_names_nothing_and_lost_its_answer_is_kept`,
-  `tests/store/test_charges.py`; on real payments on 20 December, with the answer dropped after the signer had
-  signed ([evidence](../../references/evidence/2026-12-20-iss-49-follow-ups.md)).
+  totals still balance.
+  `tests/unit/test_signing_intent.py::test_a_signer_that_gives_no_answer_keeps_the_manifest_and_an_uncertain_job`
+  (`uncertain`, no fee and nothing billable, the charge unattributed); the balance on real payments on 20 December,
+  with the answer dropped after the signer had signed ([evidence](../../references/evidence/2026-12-20-iss-49-follow-ups.md)).
 - [x] The `manifest_id` matching, `ambiguous`, the one-day window and the records of purged keys are gone (slice 2,
   #316). The books lock goes only when PostgreSQL shows it can: it showed it cannot, so the lock stays
   (`tests/store/test_books_lock.py`).

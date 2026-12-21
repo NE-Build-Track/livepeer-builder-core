@@ -20,11 +20,10 @@
   ([evidence](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md)). Mike closed the ticket on
   16 December 2026 with its evidence. Both embedded consumers moved to `v0.4.0` on 19 December 2026
   (chatlpt-sample-enterprise-app#35, inference-gateway#41). The console is out of scope.
-- **Follow-up:** the second acceptance item stays open on one point, for Mike to decide: the review of #106
-  asks that the commerce fixture read the events feed, which shipped with ISS-46, in place of the jobs list
-  (decision log, 19 December 2026). Also open:
-  [#286](https://github.com/NE-Build-Track/livepeer-builder-core/issues/286), an order whose job never paid
-  stays pending and is read again on every poll.
+- **Follow-up:** [#286](https://github.com/NE-Build-Track/livepeer-builder-core/issues/286), an order whose
+  job never paid stays pending. Since the fixture reads the events feed (20 December 2026), such a line is
+  no longer read again on every call. What it should show, a final zero or "not charged", is still for Mike
+  to decide.
 
 ## Goal
 
@@ -44,11 +43,16 @@ From ISS-32, as amended on 18 November 2026.
   in ChatLPT and inference-gateway, slice 5; the examples' enterprise authenticators, slice 3; the engine
   server that paid in the [clearinghouse proof](../../references/evidence/2026-12-15-iss-32-clearinghouse-proof.md),
   slice 6.)
-- [ ] Demonstrate an additional endpoint and a minimal mock-commerce/reporting integration through public
+- [x] Demonstrate an additional endpoint and a minimal mock-commerce/reporting integration through public
   interfaces, including repeat and event handling, without core patches or direct table or ledger writes.
-  Standalone use remains independent of the fixture. (Done: the endpoint, and the fixture's repeats and its
-  changes read by polling under D76's fallback, in #268 and slice 4. Open: whether polling still stands now
-  that the feed has shipped, for Mike to decide; decision log, 19 December 2026.)
+  Standalone use remains independent of the fixture. (The endpoint and the repeats in #268 and slice 4. The
+  events: since 20 December 2026 the fixture reads the events feed (decision log). In
+  `examples/commerce/tests/test_feed.py`: `test_the_feed_drives_an_invoice_line_from_pending_to_final`,
+  `test_the_cursor_survives_a_new_process`, `test_a_correction_updates_a_final_line_once`,
+  `test_a_replayed_event_changes_nothing`, `test_a_410_leads_to_a_resync_and_then_continues` and
+  `test_an_epoch_change_leads_to_a_resync`. The repeats in `test_commerce.py`:
+  `test_an_order_runs_one_job_and_a_retry_does_not_pay_again` and
+  `test_a_repeat_of_a_settled_order_leaves_its_final_line`.)
 
 ## Progress
 
@@ -137,6 +141,11 @@ From ISS-32, as amended on 18 November 2026.
 - [x] **20 December 2026, close-out.** The guide's test plan is marked: every item is `[x]`, or `[-]` with
   its reason. Mike accepted the proof and the sign-offs on 15 December 2026 and closed #46 on 16 December
   with an evidence comment. This plan is in `completed/`, with the follow-ups in Status.
+- [x] **20 December 2026, the fixture reads the events feed.** Mike's decision (decision log).
+  `EngineChanges` reads `engine.events.after`, and the jobs-list poll is gone. The 24 commerce tests drive a
+  real engine (`make_engine`): a usage row and a cost sync write each cost event, and retention with
+  `engine.purge()`, or a new epoch, expires a cursor. `test_feed.py` holds the feed's 14, and
+  `test_commerce.py` the orders and invoices.
 
 ## Decision log
 
@@ -184,3 +193,27 @@ From ISS-32, as amended on 18 November 2026.
   It is not done. #335 left it for Mike or John: about 300 to 400 lines, with decisions on who reads the
   feed with a cursor per tenant, whether `cost.corrected` may change a final invoice, and the resync after
   a 410. Mike has not decided.
+- **20 December 2026, the fixture reads the events feed (review of #106).** This closes the entry of 19
+  December. `EngineChanges` reads `engine.events.after`, and the jobs-list poll is gone. (1) The cursor is
+  one reader's, a tenant's actor as `apply_changes(actor)` reads. It is stored with its `epoch` in the
+  fixture's own SQLite (`cursors`), in one transaction with the lines of its page, so a new process goes on
+  where the last one stopped. The fixture never writes engine tables. (2) A cost event's payload writes the
+  invoice line. The fixture reads `costs.for_job` only in a resync. (3) A `cost.corrected` replaces a final
+  line's network cost and class, and the line says `corrected`. The retail price never changes. (4) A line
+  keeps the revision of the cost event it took, the `r{n}` of `cost:{job_id}:r{n}`. An event of that revision
+  or an older one changes nothing. (5) A 410, or an epoch that changed, runs the resync of
+  [events.md](../../contracts/events.md#resync). Every order's line is rebuilt from its cost, final lines
+  too, since a correction may be among the events the reader missed. The events of jobs the list no longer
+  has are applied, and the reader goes on from `resume_after` with the new epoch. (6) The port stays, and it
+  is still the one class that reads the engine's changes. Applying events also changed `Shop.apply_changes`
+  and the ledger, which now keeps the cursor and the revisions. Source: Mike.
+- **20 December 2026, what the contract set for the feed reader.** A read carries no revision, and the
+  cost it reads can be ahead of the feed by one sync. So a line written from a read (an order placed, or a
+  resync) holds revision 0, and the next cost event is applied; a snapshot applied again does no harm. In a
+  resync the reader's lines first forget their revisions, because a restored log issues the same ids again.
+  The fixture keeps no set of event ids: a job event writes nothing, and a cost event's id is its job and
+  revision, so the revision drops a repeat. A cost names its order by `operation_ref`, so a cost written
+  before the order was recorded (a crash between the two) still reaches its line. A cost that is not final
+  writes only a line the ledger holds. A job that never paid has no cost event, and its line stays pending
+  without being read again (#286, in Status). Source: proposed on `tasks/mz/commerce-events-feed`; needs
+  Mike's review.

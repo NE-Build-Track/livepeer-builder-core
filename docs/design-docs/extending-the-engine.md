@@ -11,7 +11,8 @@ core release and swaps in its own, richer implementations through
 
 **Runnable examples:** `examples/embedded` implements every enterprise variant
 shown below, wires it into a real engine, and proves the behavior in CI. `examples/service` is the
-engine server, and `examples/commerce` is the mock-commerce fixture.
+engine server, and `examples/commerce` is the mock-commerce fixture, which keeps its invoices in step with
+the [events feed](../contracts/events.md) and resyncs after a 410.
 
 ## What you can replace
 

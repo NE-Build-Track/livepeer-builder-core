@@ -127,13 +127,15 @@ through the facade or REST:
 - **Reporting.** An invoice line carries the retail price (the fixture's own table) beside the network
   cost from `GET /v1/jobs/{id}/cost`, with its class; a `pending` cost stays pending, never zero.
 - **Event handling.** Consumes `GET /v1/events` (embedded: `ActorApi.events`), applies pages,
-  de-duplicates by event `id`, and saves the cursor with the `epoch`. A 410 means resync: rebuild from
+  drops repeats, and saves the cursor with the `epoch`. A 410 means resync: rebuild from
   `GET /v1/jobs` and each job's `GET /v1/jobs/{id}/cost`, then continue from the 410's `resume_after`
   ([iss-46-events-feed.md](iss-46-events-feed.md#reading)). It accepts `job.finished` or
-  `cost.corrected` for a job it never saw created. Until ISS-46 lands, the same consumer polls
-  every page of `GET /v1/jobs` (ISS-29) behind one `EngineChanges` port of the fixture's own, so the
-  switch is one adapter (Q4). It pages with the engine cursor, not `before=`: `before=` is strict on
-  `created_at`, so jobs sharing a timestamp across a page edge would be skipped.
+  `cost.corrected` for a job it never saw created. Until 20 December 2026 the same `EngineChanges` port
+  polled every page of `GET /v1/jobs` (ISS-29) in the feed's place, D76's fallback. It reads the feed now
+  ([exec plan](../../exec-plans/completed/iss-32-embedding-and-extensions.md), decision log), and drops a
+  repeated cost event by the revision in its `id`. A resync pages the jobs list with the engine cursor, not
+  `before=`: `before=` is strict on `created_at`, so jobs sharing a timestamp across a page edge would be
+  skipped.
 - **Additional endpoint.** `GET /v1/corp/invoice/{order}` added with `extend` on the engine's service,
   authenticated by `actor_dependency`; the MCP tool equivalent arrives with ISS-30.
 - **Never writes engine tables:** the fixture opens no engine database URL and imports nothing from
@@ -194,8 +196,8 @@ Commerce fixture
 [x] an invoice line shows retail price and observed network cost side by side
 [x] a pending cost stays pending on the invoice, never 0
 [x] changes applied twice change nothing (a settled invoice is not read again); that survives a restart
-[-] events from /v1/events, with no polling adapter. The fixture polls jobs.list_jobs (D76's fallback). The feed
-    shipped with ISS-46 (#294, #295); whether the fixture moves to it is open, for Mike (exec plan, 19 December 2026)
+[x] events from /v1/events, with no polling adapter: examples/commerce/tests/test_feed.py, since
+    20 December 2026 (exec plan, decision log). The fixture polled jobs.list_jobs until then (D76's fallback)
 [x] the fixture opens no engine database and imports nothing from livepeer_builder.store
 [x] the extra endpoint answers 401 without a credential and 200 with one
 [-] the extra MCP tool goes through the same authenticator. The extension is the REST endpoint; the tool hook is built (#269, T55 closed) and tests/unit/test_mcp.py runs a host tool behind the same gate

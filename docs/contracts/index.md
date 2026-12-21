@@ -25,6 +25,14 @@ public and its private listener's routes in one document, each tagged with its l
 | What | Before | Now |
 | --- | --- | --- |
 | `EngineSupply(authenticators=...)` with `LPB_AUTH=jwt` and `LPB_MCP_RESOURCE` | The engine started, and named `LPB_JWT_ISSUER` to MCP clients (the RFC 9728 document, `resource_metadata` in a 401) while the supplied authenticators had replaced its check of that issuer's tokens | It does not start (`ValueError`, before anything is opened). Wrap the engine's own check through `decorate`, or leave `LPB_MCP_RESOURCE` unset ([mcp.md](mcp.md#authentication)) |
+| `Location` of `POST /v1/sessions`, under a mount or behind a proxy that stripped a prefix | `/v1/sessions/{id}`, outside the mount | Below the path the open was sent to, as an async submit's (`/engine/v1/sessions/{id}`) |
+| The session proxy's answer, when the app sent two fields with one name | The last of them | Each, in the app's order (two `Vary`, two `Content-Security-Policy`) |
+| The session proxy, HTTP and WebSocket, when an escape is written before the app's path (`/v1/sessions/{id}/%61pp/x`) | The app received `/` | The app receives its path, as written |
+| A `cursor` of the jobs list, the sessions list or the cost projections that spells its job's id another way (no hyphens, upper case, braces, a URN) | Continued after that job | `invalid_cursor` (400). A cursor passed back as it was given is unaffected |
+| A `limit` that is no `int`, in-process (`1.5`, `True`) | Passed when inside the bound | `InvalidRequest` (400), as REST answers 422 |
+| A downgrade of the database | Described revision by revision | Not supported (D89): restore the backup taken before the upgrade ([persistence.md](persistence.md#migrations)) |
+| `deploy/dev-stack`: a line added to `.env` | Reached the engine's container, the RPC URL of `onchain-discovery` with it | The engine is handed its six settings by name; another goes in an override file's `environment` |
+| `deploy/enterprise`: `LPB_SIGNER_URL` empty or absent in `.env` | The signer at `http://signer:8937` | No signer: the engine runs its jobs unpaid. `.env.example` sets the address |
 
 ## Upgrading to credentials the session proxy keeps (review of #106)
 

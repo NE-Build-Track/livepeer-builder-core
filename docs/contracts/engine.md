@@ -744,8 +744,9 @@ should handle a failed load ("the provider no longer serves this file") instead 
 
 `GET /v1/jobs` (`jobs.list_jobs` in-process) lists jobs **newest first**, by `created_at` and then by
 id: an actor's own; for an admin or an auditor, every actor's in its tenant
-([access.md](access.md#answers)). `limit` is 1 to 500 (default 50), over REST and in-process alike: in
-process, one outside it is `InvalidRequest` (400), after the permission. The sessions list holds its
+([access.md](access.md#answers)). `limit` is a whole number from 1 to 500 (default 50), over REST and
+in-process alike: in process, one outside it, or one that is no `int` (`1.5`, `True`), is `InvalidRequest`
+(400), after the permission. The sessions list holds its
 `limit` to the same bound, the cost projections to 1 to 25, an admin's actors list and a tenant's usage
 page to 1 to 1000.
 

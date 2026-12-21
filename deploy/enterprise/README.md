@@ -19,7 +19,8 @@ is then sent to the clearinghouse alone.
 
 - **`LPB_SIGNER_URL` is needed to pay.** Without it the engine starts and runs its jobs unpaid, as any
   engine without a signer, and `lpb payments check` fails and says so. The clearinghouse's address
-  never stands in for the signer's.
+  never stands in for the signer's, and `compose.yaml` gives it no default: `.env.example` sets it, and
+  with that line empty or removed the engine pays nothing.
 - **`LPB_SECRET_KEY` is needed to start.** The engine stores the keys it is handed.
 - **A key crosses to the signer with every payment,** as the bearer of the two signing calls, and in the
   clear here: there is no TLS on one host ([Limits](../README.md#limits)).

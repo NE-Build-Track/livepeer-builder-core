@@ -40,13 +40,12 @@ from livepeer_builder.contracts.paging import MOST_JOBS, SESSIONS, job_cursor
 from livepeer_builder.contracts.sessions import PROXY_PATH, credential_headers, to_app
 from livepeer_builder.errors import EngineError, InvalidRequest, SessionAppUnavailable
 from livepeer_builder.http.auth import actor_dependency, socket_actor
-from livepeer_builder.http.paging import QueryCursor, link_next
+from livepeer_builder.http.paging import QueryCursor, link_next, public_path
 from livepeer_builder.http.query_names import engine_routes, passes_its_query
 from livepeer_builder.http.replies import JOB_ID_HEADER, replayed
 from livepeer_builder.http.session_relay import RelayPlan
 from livepeer_builder.problems import PROBLEM_CONTENT_TYPE, Problem, describe
 
-SESSION_LOCATION = "/v1/sessions/{session_id}"
 PROXIED_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 _APP_PATH = {
     "name": "path",
@@ -88,10 +87,12 @@ def add_session_routes(app: FastAPI, engine: WorkApi) -> None:
         status_code=201,
         responses={200: {"model": Session, "description": "The session the `operation_ref` already named"}},
     )
-    async def open_session(actor: Actor, body: SessionRequest) -> Response:
+    async def open_session(actor: Actor, body: SessionRequest, request: Request) -> Response:
         session = await engine.sessions.open(actor, body)
         replay = replayed()
-        location = SESSION_LOCATION.format(session_id=session.id)
+        # Below the path the open was sent to, so a mount or a proxy's prefix is kept, as an async submit's
+        # ``Location`` keeps it (``http/job_handles.py``, review of #106).
+        location = f"{public_path(request).rstrip('/')}/{session.id}"
         headers = {"Location": location, JOB_ID_HEADER: str(session.job_id), **replay}
         status = 200 if replay else 201
         return JSONResponse(session.model_dump(mode="json"), status_code=status, headers=headers)

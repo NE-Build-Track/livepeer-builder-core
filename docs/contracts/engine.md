@@ -1152,7 +1152,8 @@ any job left running (`uncertain` when anything may have paid). `get` and `list_
 list does). Its cost is the job's.
 
 **Over REST** ([rest.md](rest.md)). `POST /v1/sessions` is 201 with the session, `Location` and
-`Livepeer-Job-Id`, or 200 with `Idempotent-Replayed: true` for a repeat. `GET /v1/sessions` and
+`Livepeer-Job-Id`, or 200 with `Idempotent-Replayed: true` for a repeat. `Location` is below the path the
+open was sent to, so a mount's or a proxy's prefix is kept, as an async submit's is. `GET /v1/sessions` and
 `GET /v1/sessions/{session_id}` read them (`jobs.read`); `POST /v1/sessions/{session_id}/close` closes one
 (`jobs.run`) and answers it as it ended.
 

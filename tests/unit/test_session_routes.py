@@ -13,6 +13,8 @@ from dataclasses import dataclass
 
 import httpx
 import pytest
+from starlette.applications import Starlette
+from starlette.routing import Mount
 
 from livepeer_builder import EngineSupply
 from livepeer_builder.contracts import ActorContext
@@ -215,3 +217,33 @@ async def test_an_answer_the_app_broke_off_is_cut_off_and_not_closed(served: Ser
     bodies = [m for m in sent if m["type"] == "http.response.body"]
     assert [m["body"] for m in bodies] == [b"half"]
     assert all(m["more_body"] for m in bodies)
+
+
+async def test_a_mounted_engine_points_an_opened_session_at_its_own_prefix(served: Served) -> None:
+    """Review of #106: ``Location`` was ``/v1/sessions/{id}`` wherever the engine was mounted, as an async
+    submit's once was. Behind ``mount("/engine", ...)`` the session is read at ``/engine/v1/sessions/{id}``."""
+    host = Starlette(routes=[Mount("/engine", app=create_app(served.engine, manage_lifecycle=False))])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url="http://host") as client:
+        named = {"app": APP, "operation_ref": "mounted-1"}
+        first = await client.post("/engine/v1/sessions", json=named, headers=served.alice)
+        assert first.status_code == 201, first.text
+        session_id = first.json()["id"]
+        assert first.headers["location"] == f"/engine/v1/sessions/{session_id}"
+        followed = await client.get(first.headers["location"], headers=served.alice)
+        assert (followed.status_code, followed.json()["id"]) == (200, session_id)
+        again = await client.post("/engine/v1/sessions", json=named, headers=served.alice)
+        assert (again.status_code, again.headers["location"]) == (200, f"/engine/v1/sessions/{session_id}")
+
+
+async def test_an_opened_session_behind_a_proxy_that_stripped_a_prefix_names_it(served: Served) -> None:
+    """Review of #106: uvicorn's ``--root-path``, the prefix a proxy took off before the engine saw it."""
+    app = create_app(served.engine, manage_lifecycle=False)
+    proxied = httpx.ASGITransport(app=app, root_path="/engine")
+    async with httpx.AsyncClient(transport=proxied, base_url="http://host") as client:
+        named = {"app": APP, "operation_ref": "proxied-1"}
+        for status in (201, 200):  # opened, then the replay
+            answer = await client.post("/v1/sessions", json=named, headers=served.alice)
+            assert (answer.status_code, answer.headers["location"]) == (
+                status,
+                f"/engine/v1/sessions/{answer.json()['id']}",
+            )

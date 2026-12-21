@@ -16,8 +16,8 @@
   part of this.
 - **Follow-up:** ten items of the guide's
   [test plan](../../design-docs/m4-guides/iss-46-events-feed.md#test-plan-test-driven) name no test that
-  shows all of them. Each is left `[ ]` there and says what is missing. Whether the commerce example reads
-  this feed is open in [ISS-32's plan](iss-32-embedding-and-extensions.md), for Mike to decide.
+  shows all of them. Each is left `[ ]` there and says what is missing. The commerce example reads this feed
+  since 20 December 2026 ([ISS-32's plan](iss-32-embedding-and-extensions.md), decision log).
 
 ## Goal
 

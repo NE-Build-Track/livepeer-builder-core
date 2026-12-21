@@ -28,177 +28,165 @@ def test_a_cited_file_that_does_not_exist_is_reported() -> None:
     ]
 
 
-EVIDENCE_HEADER = "| Behavior | Check | Evidence |"
+EVIDENCE = ("Behavior", "Check", "Evidence")
+HEADERS = (EVIDENCE, ("Evidence", "Meaning"), ("Limit", "What follows"))  # every table the file has
 TAGS = ("injected", "observed", "observed, **to do**")
-_PIPE = re.compile(r"(?<!\\)\|")  # a pipe that is not escaped: every one ends a cell, spaces or not
+_PIPE = re.compile(r"(?<!\\)\|")  # a pipe that is not escaped
 _DASHES = re.compile(r":?-+:?")
-# The block tags of CommonMark's HTML blocks of kinds 1 and 6. A line that opens or closes one ends a table;
-# inline HTML, an autolink or a "<" in text does not (review of #348).
-_HTML_TAGS = (
-    "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|"
-    "div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|"
-    "legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|"
-    "style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul"
-)
-_HTML_BLOCK = rf"<(/?({_HTML_TAGS})(\s|/?>|$)|!--|\?|![A-Za-z]|!\[CDATA\[)"
-# The start of another block, which ends a table as a blank line does: a heading, a quote, a fence, a list
-# item, a thematic break or an HTML block, after at most three spaces (review of #348).
-_BLOCK = re.compile(
-    rf" {{0,3}}(#{{1,6}}(\s|$)|>|```|~~~|[-*+](\s|$)|\d{{1,9}}[.)](\s|$)|([-*_]\s*){{3,}}$|{_HTML_BLOCK})",
-    re.IGNORECASE,
-)
+M4 = SCRIPT.parents[1] / "docs" / "product-specs" / "m4-traceability.md"
 
 
 def cells(row: str) -> list[str]:
-    """A row's cells as Markdown reads them: its indentation and one pipe at each end dropped, then split on
-    every pipe that is not escaped. An empty cell is kept (review of #348)."""
-    text = row.strip()
-    text = text.removeprefix("|")
+    """A row's cells: one pipe at each end dropped, then split on every pipe that is not escaped. An empty
+    cell is kept."""
+    text = row.strip().removeprefix("|")
     if text.endswith("|") and not text.endswith("\\|"):
         text = text[:-1]
     return [cell.strip() for cell in _PIPE.split(text)]
 
 
-def evidence_rows(text: str) -> list[str]:
-    """Every data row of every Behavior / Check / Evidence table, whatever it holds. A table starts at its
-    header, indented or not, and goes on until a blank line or the start of another block, as Markdown
-    reads it: an indented row, or one with no outer pipes, is still the table's (review of #348). Only the
-    line under the header is its delimiter: a row of dashes after it is a row, and is read as one."""
-    header = cells(EVIDENCE_HEADER)
-    rows: list[str] = []
-    in_table = under_header = False
-    for line in text.splitlines():
-        if not line.strip() or _BLOCK.match(line):
-            in_table = under_header = False
-        elif cells(line) == header:
-            in_table = under_header = True
-        elif under_header and all(_DASHES.fullmatch(cell) for cell in cells(line)):
-            under_header = False
-        elif in_table:
-            under_header = False
-            rows.append(line)
-    return rows
+def _is_row(line: str) -> bool:
+    """Written as every row of the file is: from a pipe in the first column to a pipe at the end."""
+    end = line.rstrip()
+    return len(end) > 1 and end.startswith("|") and end.endswith("|") and not end.endswith("\\|")
 
 
-def untagged(rows: list[str]) -> list[str]:
-    """The rows that do not have exactly a behavior, a check and an evidence tag."""
-    return [row.strip()[:80] for row in rows if len(cut := cells(row)) != 3 or cut[2] not in TAGS]
+def table_faults(text: str) -> tuple[list[str], int]:
+    """Every way ``text`` is not the one shape this check reads, and how many evidence rows it read.
+
+    The check does not read Markdown as a renderer does. Four attempts at that each left a line that ended
+    or hid a table, and the rows after it went unread with no error (reviews of #106 and #348). It holds
+    the file to a shape instead, and anything else is a fault, so no row can leave the check quietly:
+
+    - a line with a pipe is a line of a table, written from a pipe in the first column to a pipe at the end;
+    - a table is one of ``HEADERS``, then its delimiter, then its rows, each with the header's number of
+      cells, and only a blank line ends it;
+    - a row of a Behavior / Check / Evidence table ends with one of ``TAGS``.
+    """
+    faults: list[str] = []
+    evidence_rows = 0
+    table: tuple[str, ...] | None = None
+    wants_delimiter = False
+
+    def fault(number: int, what: str) -> None:
+        faults.append(f"line {number}: {what}")
+
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            if wants_delimiter:
+                fault(number - 1, "a table's header has no delimiter row under it")
+            table, wants_delimiter = None, False
+        elif table is None:
+            if not _PIPE.search(line):
+                continue  # prose
+            head = tuple(cells(line))
+            table, wants_delimiter = head, True
+            if not _is_row(line):
+                fault(number, "a pipe outside a table: write a row from `|` in the first column to `|`")
+            elif head not in HEADERS:
+                fault(
+                    number, f"no table of this file begins {head}: a header changed, or a row lost its table"
+                )
+            else:
+                continue
+            table, wants_delimiter = (), False  # reported once, here: its other lines are not read
+        elif not table:
+            continue
+        elif not _is_row(line):
+            fault(number, "a table ends only at a blank line, and each row runs from `|` to `|`")
+        elif wants_delimiter:
+            wants_delimiter = False
+            if len(cells(line)) != len(table) or not all(_DASHES.fullmatch(cell) for cell in cells(line)):
+                fault(number, "the line under a header is its delimiter row, one `---` for each column")
+        elif len(cells(line)) != len(table):
+            fault(number, f"a row of this table has {len(table)} cells, not {len(cells(line))}")
+        elif table == EVIDENCE:
+            evidence_rows += 1
+            if cells(line)[2] not in TAGS:
+                fault(number, f"an evidence row ends with one of {TAGS}, not {cells(line)[2]!r}")
+    if wants_delimiter:
+        fault(len(text.splitlines()), "a table's header has no delimiter row under it")
+    return faults, evidence_rows
 
 
 def test_every_m4_row_is_tagged_injected_or_observed() -> None:
     """ISS-35: a failure a test makes and one seen on real components are different evidence. A row that does
     not say which it is reads as the stronger."""
-    text = (SCRIPT.parents[1] / "docs" / "product-specs" / "m4-traceability.md").read_text()
-    rows = evidence_rows(text)
-    assert len(rows) > 30
-    assert not untagged(rows), f"give each row a behavior, a check and one of {TAGS}: {untagged(rows)}"
+    faults, evidence_rows = table_faults(M4.read_text())
+    assert not faults, "docs/product-specs/m4-traceability.md: " + "; ".join(faults)
+    assert evidence_rows > 30
 
 
-def test_a_row_without_its_evidence_cell_or_with_a_cell_too_many_is_reported() -> None:
-    """Review of #106: rows were picked by counting ``" | "``, so a row whose Evidence cell was left out, which
-    has one, was dropped before it was read."""
+HEAD = ["| Behavior | Check | Evidence |", "| --- | --- | --- |"]
+GOOD = "| Kept | `tests/unit/test_a.py::test_a` | injected |"
+BAD = "| Lost | `tests/unit/test_b.py::test_b` | unknown |"
+
+
+def test_a_file_of_the_shape_has_no_fault() -> None:
     text = "\n".join(
         (
-            "Some prose, and a table of another shape:",
-            "| Evidence | Meaning |",
-            "| --- | --- |",
-            "| `injected` | not a behavior row |",
+            "Prose, with no pipe in it.",
             "",
-            EVIDENCE_HEADER,
-            "| --- | --- | --- |",
-            "| Kept | `tests/unit/test_a.py::test_a` | injected |",
-            "| No evidence | `tests/unit/test_b.py::test_b` |",
-            "| A cell too many | `tests/unit/test_c.py::test_c` | injected | extra |",
-            "| Untagged | `tests/unit/test_d.py::test_d` | seen once |",
+            "| Evidence | Meaning |",
+            "|:---|---:|",
+            "| `injected` | made by a test |",
+            "",
+            "## A heading",
+            *HEAD,
+            GOOD,
+            "| An escaped pipe | a \\| b | observed |",
             "| Seen | a run on the release | observed, **to do** |",
             "",
-            "| Not a row of the table above | x | y |",
+            "- a list, after a blank line",
         )
     )
-    rows = evidence_rows(text)
-    assert len(rows) == 5
-    assert [row.split(" | ")[0] for row in untagged(rows)] == [
-        "| No evidence",
-        "| A cell too many",
-        "| Untagged",
-    ]
+    assert table_faults(text) == ([], 3)
 
 
-@pytest.mark.parametrize(
-    ("rows", "reported"),
-    [
-        (
-            [
-                " | Indented | `tests/a.py::test_a` | injected |",
-                "| After it | `tests/b.py::test_b` | seen once |",
-            ],
-            ["After it"],
-        ),
-        (["| Unpadded | check| unknown | observed |"], ["Unpadded"]),
-        (["| Empty cell after | check | injected ||"], ["Empty cell after"]),
-        (["|| Empty cell before | check | injected |"], [""]),
-        (["| Escaped pipe | a \\| b | injected |"], []),
-        (["Continues the table | check | injected"], []),
-        (["| Kept | check | injected |", "| --- | --- | --- |"], ["---"]),
-        (["| Kept | check | injected |", "| --- | --- |"], ["---"]),
-        (["< 100 ms | timing check | observed", "| Retry | check | unknown |"], ["Retry"]),
-        (["<https://example.com> | check | injected", "| Missing | check |"], ["Missing"]),
-        (["<em>Inline</em> HTML | check | injected", "| Untagged | check | later |"], ["Untagged"]),
-    ],
-    ids=[
-        "an indented row",
-        "a pipe with no space",
-        "an empty cell after",
-        "an empty cell before",
-        "an escaped pipe",
-        "no outer pipes",
-        "a row of dashes",
-        "a short row of dashes",
-        "a comparison",
-        "an autolink",
-        "inline html",
-    ],
-)
-def test_a_row_is_read_as_markdown_reads_it(rows: list[str], reported: list[str]) -> None:
-    """Review of #348. Markdown lets a row be indented, and splits a row on every pipe that is not escaped,
-    whatever spaces are around it, keeping an empty cell. The table goes on until a blank line."""
-    text = "\n".join(
-        ("  " + EVIDENCE_HEADER, "|:---|---|---:|", *rows, "", "| Not this table's | x | y | z |")
-    )
-    found = evidence_rows(text)
-    assert len(found) == len(rows)
-    assert [cells(row)[0] for row in untagged(found)] == reported
+SHORT = "| No evidence | `tests/unit/test_b.py::test_b` |"
+FAULTS: dict[str, tuple[list[str], list[int]]] = {
+    # Review of #106: a row that lacked its Evidence cell was dropped before it was read.
+    "no evidence cell": ([*HEAD, GOOD, SHORT], [4]),
+    "a cell too many": ([*HEAD, "| A | check | injected | extra |"], [3]),
+    "an untagged row": ([*HEAD, BAD], [3]),
+    # Reviews of #348: each of these ended or hid the table, and the row after it was not read.
+    "an indented row": ([*HEAD, " | A | check | injected |", BAD], [3, 4]),
+    "a pipe with no space": ([*HEAD, "| A | check| unknown | observed |"], [3]),
+    "an empty cell after": ([*HEAD, "| A | check | injected ||"], [3]),
+    "an empty cell before": ([*HEAD, "|| A | check | injected |"], [3]),
+    "no outer pipes": ([*HEAD, "A | check | injected", BAD], [3, 4]),
+    "a row of dashes": ([*HEAD, GOOD, "| --- | --- | --- |"], [4]),
+    "a heading with no blank line": ([*HEAD, GOOD, "## Next", BAD], [4, 5]),
+    "a comparison": ([*HEAD, "< 100 ms | check | observed", BAD], [3, 4]),
+    "an autolink": ([*HEAD, "<https://example.com> | check | injected", BAD], [3, 4]),
+    "a code span": ([*HEAD, "```retry``` | check | observed", BAD], [3, 4]),
+    "a fence": ([*HEAD, GOOD, "```", BAD], [4, 5]),
+    "an html block": ([*HEAD, GOOD, "<details>", BAD], [4, 5]),
+    "a break of one marker": ([*HEAD, GOOD, "***", BAD], [4, 5]),
+    "a break of mixed markers": ([*HEAD, GOOD, "-*_", BAD], [4, 5]),
+    "a list item": ([*HEAD, GOOD, "1. retry | check | unknown", BAD], [4, 5]),
+    "a header again": ([*HEAD, GOOD, HEAD[0], HEAD[1], BAD], [4, 5, 6]),
+    "a header twice": ([HEAD[0], *HEAD, BAD], [2, 3, 4]),
+    "a header in another case": (["| behavior | check | evidence |", HEAD[1], BAD], [1]),
+    "a header in bold": (["| **Behavior** | Check | Evidence |", HEAD[1], BAD], [1]),
+    "a header with a column more": (["| Behavior | Check | Evidence | Notes |", "|---|---|---|---|"], [1]),
+    "a quoted table": ([f"> {line}" for line in (*HEAD, BAD)], [1]),
+    "a table in a list": (["- item", "", *(f"  {line}" for line in (*HEAD, BAD))], [3]),
+    "a row with no table": (["Prose.", "", BAD], [3]),
+    "a header with no delimiter": ([HEAD[0], BAD], [2]),
+    "a short delimiter": ([HEAD[0], "| --- | --- |", GOOD], [2]),
+    "a header alone": ([HEAD[0]], [1]),
+    "a header then a blank line": ([HEAD[0], "", "Prose."], [1]),
+}
 
 
-@pytest.mark.parametrize(
-    "block",
-    [
-        "## Next section",
-        "# Next",
-        "> A quote",
-        "```text",
-        "~~~",
-        "- An item",
-        "* An item",
-        "1. An item",
-        "2) An item",
-        "***",
-        "<details>",
-        "</div>",
-        "<pre class=x>",
-        "<!-- a note -->",
-        "<?xml",
-        "<!DOCTYPE html>",
-        "<![CDATA[",
-    ],
-)
-def test_a_block_that_starts_on_the_next_line_ends_the_table(block: str) -> None:
-    """Review of #348: Markdown ends a table at the start of another block as well as at a blank line, so
-    what follows it is not read as an untagged row, nor a table of another shape after it as evidence."""
-    text = "\n".join(
-        (EVIDENCE_HEADER, "| --- | --- | --- |", "| Kept | check | injected |", block, "| Other | table |")
-    )
-    assert evidence_rows(text) == ["| Kept | check | injected |"]
+@pytest.mark.parametrize(("lines", "at"), FAULTS.values(), ids=FAULTS.keys())
+def test_a_line_that_is_not_of_the_shape_is_a_fault(lines: list[str], at: list[int]) -> None:
+    """No line leaves the check quietly: one that is not of the shape is reported by its number, and so is
+    each line after it in the same table. A table that does not begin as one of the file's is reported once,
+    at its first line."""
+    faults, _ = table_faults("\n".join(lines))
+    assert [int(fault.split(":")[0].removeprefix("line ")) for fault in faults] == at, faults
 
 
 def test_existing_tests_pass_whether_async_or_parametrized() -> None:

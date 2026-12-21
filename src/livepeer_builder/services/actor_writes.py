@@ -229,15 +229,17 @@ def resumes(held: OperationRecord) -> None:
     and did not finish. It does not say which allocation the top-up was for, and its first run may have
     been applied. Begun again on the allocation the actor holds now, it could add the amount a second
     time, under an idempotency key the provider never saw, or to an allocation allotted since. The ledger
-    asks before it takes the record over: nothing is sent or written, and the record stays ``started``,
-    to be settled by reading the allocation at the provider. A new top-up takes a new reference."""
+    asks before it takes the record over: nothing is sent or written, and the record stays ``started``.
+    The allocation's total cannot settle it: it does not say which top-up made it (review of #349)."""
     if BEGAN_AS not in held.context:
         raise OperationConflict(
             held,
             f"operation_ref {held.operation_ref!r} is a top-up an earlier release began and did not "
             "finish. Its record does not say which allocation it was for, so it is not resumed: nothing "
-            "was sent now. Read the actor's allocation to see whether the amount was added, and top up "
-            "under a new operation_ref if it was not (docs/contracts/payments.md, Allotment)",
+            "was sent now. The allocation's total does not show whether its amount was added. Top up "
+            "under a new operation_ref only once the payment provider's record of this top-up, or a "
+            "total reconciled against every change since, shows that it was not; until then it stays "
+            "unresolved (docs/contracts/payments.md, Allotment)",
         )
 
 

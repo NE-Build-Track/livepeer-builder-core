@@ -278,6 +278,7 @@ async def test_a_top_up_whose_record_notes_no_actor_is_never_resumed(
         with pytest.raises(OperationConflict, match="does not say which allocation") as refused:
             await top_up(desk)
         assert refused.value.operation == left
+        assert "total does not show whether its amount was added" in str(refused.value)
         assert sent == []
         assert await record(store) == left  # not taken over: its token and its start are the first run's
         assert await stored(desk) == held

@@ -560,15 +560,15 @@ checks stop that:
     run, and every later repeat gets the same answer;
   - the actor's row is not changed.
 
-  It is settled by hand, and the record does not name the allocation, so what can be read depends
-  on the actor:
+  The engine does not settle it, and reading the allocation does not either. `granted` is a running
+  total and says nothing of one top-up: from 5, a top-up of 1 whose answer was lost and another of 1
+  under another reference read 6 whichever of the two was applied. So:
 
-  - **The actor holds the allocation it held then** (not revoked since). Read it with the actor's
-    allocation route: `granted` shows whether the amount was added. If it was not, top up under a new
-    `operation_ref`.
-  - **The actor was revoked and allotted again.** The allocation the top-up was for has ended. What
-    was added to it and not spent went back to the grant at the revoke, and the allocation the actor
-    holds now got none of it. Top it up under a new `operation_ref` if it needs the amount.
+  - the amount counts as added, or as not added, only on the payment provider's own record of that
+    top-up, or on a total known from before it and reconciled against every change to the allocation
+    since;
+  - without one of those the outcome is unknown. The record stays unresolved, and no top-up is sent
+    in its place: under a new `operation_ref`, an amount that had been added would be added again.
 
   The record itself stays `started`: no command finishes it, and it keeps its reference. Before,
   the resume began on the allocation the actor held at that moment, under the idempotency key that

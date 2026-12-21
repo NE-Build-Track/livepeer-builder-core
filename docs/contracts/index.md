@@ -24,7 +24,7 @@ public and its private listener's routes in one document, each tagged with its l
 
 | What | Before | Now |
 | --- | --- | --- |
-| A repeat of `top_up` under the `operation_ref` of a record left `started` by a release before #158, which notes no actor (`began_as`) | Resumed on the allocation the actor held at that moment: the provider was sent a top-up for it, under a new idempotency key when the actor had been revoked and allotted again | `operation_conflict` (409). Nothing is sent, the provider is not made ready, and the record stays `started` as it was, for good. How it is settled, and under a new `operation_ref`, is in [payments.md](payments.md#allotment) |
+| A repeat of `top_up` under the `operation_ref` of a record left `started` by a release before #158, which notes no actor (`began_as`) | Resumed on the allocation the actor held at that moment: the provider was sent a top-up for it, under a new idempotency key when the actor had been revoked and allotted again | `operation_conflict` (409). Nothing is sent, the provider is not made ready, and the record stays `started` as it was, for good. It stays unresolved until the provider's own record shows whether the amount was added: the allocation's total does not ([payments.md](payments.md#allotment)) |
 | A record a top-up of this release or any since #158 began | | Unchanged: it notes its actor as it begins, and is resumed as before |
 | `began_elsewhere`, and `began_as(run, actor)` (`livepeer_builder.services.actor_writes`, internal) | | `sends_nothing(held, actor)`, `resumes(held)` and `began_as(record)` |
 

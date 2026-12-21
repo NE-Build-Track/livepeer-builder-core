@@ -1,5 +1,7 @@
 """``FakeUsageSource`` refuses a malformed cursor as Batteries does, with ``CursorMismatch``."""
 
+import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
@@ -33,11 +35,25 @@ def row(number: int) -> UsageRow:
     )
 
 
-@pytest.mark.parametrize("digits", [4301, 5000])
+LIMIT = 4300  # Python's own default for the digits ``int`` reads
+
+
+@pytest.fixture
+def int_limit() -> Iterator[None]:
+    """The limit the test is written for, whatever the process was started with: ``PYTHONINTMAXSTRDIGITS``
+    may raise it or turn it off, and the offsets below would then be read (review of #349)."""
+    before = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(LIMIT)
+    yield
+    sys.set_int_max_str_digits(before)
+
+
+@pytest.mark.usefixtures("int_limit")
+@pytest.mark.parametrize("digits", [LIMIT + 1, 5000])
 async def test_an_offset_with_more_digits_than_int_reads_is_a_cursor_mismatch(digits: int) -> None:
-    """Review of #106. Every character is an ASCII digit, and ``int`` still refuses the text: it reads at
-    most 4300 digits. That is no cursor of the fake's, so it is refused as any other is, in the list of
-    every row and in one tenant's."""
+    """Review of #106. Every character is an ASCII digit, and ``int`` still refuses the text when it has
+    more digits than its limit. That is no cursor of the fake's, so it is refused as any other is, in the
+    list of every row and in one tenant's."""
     source = FakeUsageSource([row(1), row(2)], page_size=1, grant_of={"alloc-1": "acme"})
     every = (await source.page(None)).next_cursor
     tenant = (await source.tenant_page("acme", None)).next_cursor

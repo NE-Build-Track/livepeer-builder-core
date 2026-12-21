@@ -168,7 +168,7 @@ class ScriptedStream:
             self.delivered += 1
             yield event
 
-    async def aclose(self) -> None:
+    async def aclose(self) -> None:  # NOSONAR - async by protocol (RunnerStream); the fake awaits nothing
         self.closed = True
 
 
@@ -409,7 +409,7 @@ class FakeAllocationManager(FakeEscrow):
         more = end < len(self.grants)
         return GrantPage(grants=tuple(self.grants[start:end]), next_cursor=str(end) if more else None)
 
-    async def create_grant(
+    async def create_grant(  # NOSONAR - async by protocol (AllocationManager)
         self, name: str, amount: Money, metadata: Mapping[str, str] | None = None
     ) -> GrantRecord:
         self._called("create_grant")

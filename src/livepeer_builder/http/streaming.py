@@ -27,9 +27,16 @@ class _Aborted(Exception):
 class _AbortableStreamingResponse(StreamingResponse):
     body_iterator: AsyncGenerator[bytes, None]
 
-    def __init__(self, stream: JobStreamApi, body: AsyncGenerator[bytes, None], **kwargs: Any) -> None:
+    def __init__(
+        self,
+        stream: JobStreamApi,
+        body: AsyncGenerator[bytes, None],
+        source: AsyncGenerator[bytes, None],
+        **kwargs: Any,
+    ) -> None:
         super().__init__(body, **kwargs)
         self._job_stream = stream
+        self._source = source  # the job stream's iterator, which ``body`` reads
 
     async def stream_response(self, send: Send) -> None:
         start = {"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers}
@@ -40,7 +47,11 @@ class _AbortableStreamingResponse(StreamingResponse):
         except _Aborted:
             return  # the server closes the connection; the job record says what happened
         finally:
-            await self.body_iterator.aclose()  # a disconnect ends the job stream now, not at collection
+            # A disconnect ends the job stream now, not at collection. Both are closed here: when the
+            # headers could not be sent, ``body`` had not started, and closing it runs none of its code
+            # (review of #106). Closing an iterator that has ended does nothing.
+            await self.body_iterator.aclose()
+            await self._source.aclose()
         await send({"type": "http.response.body", "body": b"", "more_body": False})
 
     async def _send(self, send: Send, message: Message) -> None:
@@ -61,14 +72,14 @@ async def stream_response(stream: JobStreamApi, headers: dict[str, str]) -> Resp
     except StopAsyncIteration:  # the runner answered with an empty body
         return Response(b"", status_code=stream.status_code, headers=headers)
 
-    async def body() -> AsyncGenerator[bytes, None]:
+    async def body() -> AsyncGenerator[bytes, None]:  # ``chunks`` is closed by the response
         try:
             yield first
             async for chunk in chunks:
                 yield chunk
         except JobFailed:
             raise _Aborted from None
-        finally:
-            await chunks.aclose()
 
-    return _AbortableStreamingResponse(stream, body(), status_code=stream.status_code, headers=headers)
+    return _AbortableStreamingResponse(
+        stream, body(), chunks, status_code=stream.status_code, headers=headers
+    )

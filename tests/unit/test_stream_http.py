@@ -3,11 +3,14 @@ and a client that disconnects ends the job and frees its slot under a real anyio
 
 import asyncio
 import contextlib
+import inspect
 import json
+from collections.abc import AsyncGenerator
 from typing import Any
 from uuid import UUID
 
 import httpx
+import pytest
 from starlette.requests import ClientDisconnect
 
 from livepeer_builder import EngineSupply
@@ -15,6 +18,7 @@ from livepeer_builder.contracts import ActorContext
 from livepeer_builder.errors import RunnerCallError
 from livepeer_builder.http import create_app
 from livepeer_builder.runtime import BuilderEngine
+from livepeer_builder.services.streams import JobStream
 from livepeer_builder.testing import ScriptedStreamTransport, ScriptedTransport, StreamScript
 from tests.conftest import EngineFactory
 from tests.unit.test_stream_lifecycle import ended
@@ -78,6 +82,24 @@ async def raw_stream(
     return sent
 
 
+@pytest.fixture
+def iterators(monkeypatch: pytest.MonkeyPatch) -> list[AsyncGenerator[bytes, None]]:
+    """Every iterator the HTTP layer takes from a job stream, to see that each was closed (review of #106)."""
+    taken: list[AsyncGenerator[bytes, None]] = []
+    own = JobStream.__aiter__
+
+    def recorded(stream: JobStream) -> AsyncGenerator[bytes, None]:
+        taken.append(own(stream))
+        return taken[-1]
+
+    monkeypatch.setattr(JobStream, "__aiter__", recorded)
+    return taken
+
+
+def closed(iterator: AsyncGenerator[bytes, None]) -> bool:
+    return inspect.getasyncgenstate(iterator) == inspect.AGEN_CLOSED
+
+
 def job_id_of(sent: list[Message]) -> str:
     start = next(m for m in sent if m["type"] == "http.response.start")
     return dict(start["headers"])[b"livepeer-job-id"].decode()
@@ -123,13 +145,18 @@ async def test_failures_before_the_first_chunk_are_ordinary_error_responses(
 
 
 async def test_a_client_disconnect_ends_the_job_and_frees_the_slot(
-    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedStreamTransport
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    alice: ActorContext,
+    transport: ScriptedStreamTransport,
+    iterators: list[AsyncGenerator[bytes, None]],
 ) -> None:
     engine = await allotted(make_engine, admin, max_concurrent_jobs=1, stream_settle_s=0.05)
     token = await bearer(engine, admin)
     for spec in ("2.3", "2.4"):  # uvicorn's cancel-scope path, and a server whose send raises
         transport.opens = [StreamScript(events=[b"a", 0.05, b"b", 5.0, b"c"])]
         sent = await raw_stream(engine, token, disconnect_after=1, spec=spec)
+        assert closed(iterators[-1]), spec  # by the response, as it ends
         await ended(engine)
         job = await engine.jobs.get(alice, UUID(job_id_of(sent)))
         assert job.state == "uncertain" and job.attempts[0].outcome == "abandoned", spec
@@ -201,16 +228,22 @@ async def headers_never_sent(engine: BuilderEngine, token: str, spec: str) -> No
 
 
 async def test_a_disconnect_before_the_headers_settles_like_any_other(
-    make_engine: EngineFactory, admin: ActorContext, alice: ActorContext, transport: ScriptedStreamTransport
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    alice: ActorContext,
+    transport: ScriptedStreamTransport,
+    iterators: list[AsyncGenerator[bytes, None]],
 ) -> None:
     """#113 C27: the header send was outside the guarded block, so the stream was never told: the job
-    stayed running and held its slot."""
+    stayed running and held its slot. Review of #106: the body had not started then, so closing it skipped
+    its cleanup, and the job stream's own iterator was left open for the garbage collector."""
     engine = await allotted(make_engine, admin, max_concurrent_jobs=1, stream_settle_s=0.05)
     token = await bearer(engine, admin)
     for spec in ("2.3", "2.4"):
         seen = {job.id for job in await engine.jobs.list_jobs(alice)}
         transport.opens = [StreamScript(events=[b"a", 0.05, b"b", 5.0, b"c"])]
         await headers_never_sent(engine, token, spec)
+        assert closed(iterators[-1]), spec  # by the response, before it returned
         await ended(engine)
         (job,) = [job for job in await engine.jobs.list_jobs(alice) if job.id not in seen]
         assert job.state == "uncertain" and job.attempts[0].outcome == "abandoned", spec

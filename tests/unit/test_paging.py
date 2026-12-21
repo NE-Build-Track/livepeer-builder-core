@@ -9,6 +9,7 @@ another list is 400 ``invalid_cursor``. The jobs list, the cost projections and 
 """
 
 import base64
+import json
 import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -149,6 +150,55 @@ def test_a_cursor_whose_last_character_carries_other_unused_bits_is_not_the_engi
     assert decode(ACTORS, cursor, 2) == ("acme", "alice")
     with pytest.raises(ValueError, match="not a cursor"):
         decode(ACTORS, other, 2)
+
+
+def written(payload: str) -> str:
+    """``payload`` as a cursor's text, base64 as the engine writes it, whatever JSON it holds."""
+    return base64.urlsafe_b64encode(payload.encode()).decode("ascii").rstrip("=")
+
+
+REWRITTEN: dict[str, Callable[[str, list[str]], str]] = {
+    "a space after each separator": lambda kind, key: json.dumps({"k": kind, "v": key}),
+    "the keys the other way round": lambda kind, key: json.dumps(
+        {"v": key, "k": kind}, separators=(",", ":")
+    ),
+    "a field of its own": lambda kind, key: json.dumps({"k": kind, "v": key, "x": 1}, separators=(",", ":")),
+    "a line break after": lambda kind, key: json.dumps({"k": kind, "v": key}, separators=(",", ":")) + "\n",
+}
+
+
+@pytest.mark.parametrize("rewrite", REWRITTEN.values(), ids=REWRITTEN.keys())
+async def test_a_cursor_that_holds_its_key_in_json_the_engine_did_not_write_is_invalid_cursor(
+    api: tuple[httpx.AsyncClient, BuilderEngine, dict[str, str], list[str]],
+    rewrite: Callable[[str, list[str]], str],
+) -> None:
+    """Each decodes to the right list and the right key, and continued after that item: only the base64
+    was held to the engine's own text (review of #106). Last, a character escaped: ``json.dumps`` writes
+    ``é`` as ``\\u00e9`` unless told not to, and the engine writes it as it is."""
+    client, engine, alice, ids = api
+    assert engine.keys is not None
+    admin = {"Authorization": f"Bearer {(await engine.keys.bootstrap_admin()).token}"}
+    lists = (
+        ("/v1/jobs", alice, JOBS, [ids[0]], job_cursor(UUID(ids[0]))),
+        (
+            "/v1/clearinghouse/tenants/default/actors",
+            admin,
+            ACTORS,
+            ["default", "alice"],
+            actor_cursor("default", "alice"),
+        ),
+    )
+    for url, caller, kind, key, cursor in lists:
+        assert (await client.get(url, params={"cursor": cursor}, headers=caller)).status_code == 200
+        other = written(rewrite(kind, key))
+        assert other != cursor
+        answer = await client.get(url, params={"cursor": other}, headers=caller)
+        assert (answer.status_code, answer.json()["code"]) == (400, "invalid_cursor"), url
+    escaped = written(json.dumps({"k": ACTORS, "v": ["default", "andré"]}, separators=(",", ":")))
+    assert escaped != actor_cursor("default", "andré")
+    with pytest.raises(ValueError, match="not a cursor"):
+        decode(ACTORS, escaped, 2)
+    assert decode(ACTORS, actor_cursor("default", "andré"), 2) == ("default", "andré")
 
 
 SPELLINGS: dict[str, Callable[[str], str]] = {

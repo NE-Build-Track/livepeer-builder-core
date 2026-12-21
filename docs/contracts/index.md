@@ -20,6 +20,12 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to the fifth review round of #106
+
+| What | Before | Now |
+| --- | --- | --- |
+| A `cursor` of any paged list (jobs, sessions, cost projections, the actors lists) whose JSON is not the engine's own text: other spacing, its keys in another order, a field of its own, a character escaped (`\u00e9`) | Continued after the item it named | `invalid_cursor` (400). A cursor passed back as it was given, or written with `job_cursor` or `actor_cursor`, is unaffected |
+
 ## Upgrading to the fourth review round of #106
 
 | What | Before | Now |

@@ -33,7 +33,8 @@ may carry either.
 **Paging.** A list answers an array. A page that holds `limit` items has a `Link: <...>; rel="next"`
 header whose opaque `cursor` continues after its last item; a page with fewer is the last
 ([engine.md](engine.md#job-history)). The rows below marked *paged* do this; a bad cursor is
-`invalid_cursor`.
+`invalid_cursor`, and so is one that names the right item in any text but the engine's own (review of
+#106).
 
 **Versioning.** Every route but health (`/readyz`, `/livez`) is under `/v1`. Within `/v1` a change is additive: a new route, a new
 optional member or field, a new code or enum value, all of which a client tolerates. Until the M5 release

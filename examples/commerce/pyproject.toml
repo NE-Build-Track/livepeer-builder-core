@@ -7,7 +7,7 @@ name = "livepeer-builder-example-commerce"
 version = "0.0.0"
 description = "Mock commerce fixture: orders, invoices and the engine's events feed, through the public API"
 requires-python = ">=3.12"
-dependencies = ["livepeer-builder[server]"]
+dependencies = ["livepeer-builder[server]>=0.4.0"]
 
 [project.optional-dependencies]
 test = ["livepeer-builder-example-embedded"]  # the tests sign in with its SSO authenticator

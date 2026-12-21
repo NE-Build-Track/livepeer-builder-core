@@ -235,5 +235,6 @@ deploy/clearinghouse/.env
 deploy/clearinghouse/config/discovery.toml
 deploy/enterprise/secrets/
 deploy/enterprise/.env
+deploy/enterprise/engine.env
 # A local stack beside the dev stack, such as a real-money one with its own credentials and wallet mount.
 deploy/dev-stack/paid/

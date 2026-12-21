@@ -550,11 +550,9 @@ checks stop that:
   allocation, under an idempotency key the provider had not seen, and in both cases the answer was
   the new allocation's row.
 
-  A record written before the actor was noted, by a release before this one, does not say where
-  the top-up began. Its resume begins on the allocation the actor holds now: it notes that actor
-  before its provider call and tops that allocation up, under the idempotency key that names it.
-  When the first run was sent for an allocation revoked since, that is another key, and the provider
-  applies it as a new top-up.
+  **A record with no note is never resumed.** Only a database from a release before the note can
+  hold one, and every deployment is new until M5 (D89). A repeat under its reference is refused with
+  `operation_conflict` (409): nothing is sent to the payment provider, and the record stays `started`.
 
   A top-up repeated while its actor is revoked and not allotted again is refused as before: 404, as
   for any actor with no allocation, before the record is read. The record stays `started`.

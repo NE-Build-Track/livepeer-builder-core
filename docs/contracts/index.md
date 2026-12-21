@@ -20,6 +20,23 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to top-ups that are never resumed without their note
+
+| What | Before | Now |
+| --- | --- | --- |
+| A repeat of `top_up` under the `operation_ref` of a record with no `began_as` note, which only a database from before #158 can hold (none is carried over: D89) | Resumed on the allocation the actor held at that moment | `operation_conflict` (409). Nothing is sent, and the record stays `started` ([payments.md](payments.md#allotment)) |
+
+## Upgrading to the sixth review round of #106
+
+| What | Before | Now |
+| --- | --- | --- |
+| `deploy/enterprise`: the engine's settings (`LPB_CLEARINGHOUSE_URL`, `LPB_CLEARINGHOUSE_TOKEN`, `LPB_CLEARINGHOUSE_TENANT_ID`, `LPB_SIGNER_URL`, `LPB_SECRET_KEY`) | In `.env`, read by Compose: a variable of the same name exported in the shell that ran Compose replaced the line, and `LPB_CLEARINGHOUSE_URL` had a default | In a file of the engine's own, `engine.env`, set up from `engine.env.example`. A value written out there is handed to the container as written, and none has a default. `.env` keeps `IMAGE_REGISTRY` and `ENTERPRISE_PORT` |
+| `deploy/enterprise` run a second time under another project name (the runbook's `ent2`) | Took the second tenant's settings from the shell | Takes a file of its own, which `ENGINE_ENV_FILE` names |
+| `deploy/enterprise`: a clearinghouse setting or `LPB_SECRET_KEY` left out | Compose refused to load the project and named the variable | The engine refuses to start and names it (`docker compose logs engine`) |
+| `deploy/dev-stack/keycloak`: when Keycloak counts as healthy | When its readiness answer held `UP` anywhere, a 503 that named one check as `UP` included | When `/health/ready` answers 200 |
+| The examples (`examples/commerce`, `embedded`, `service`) | Required `livepeer-builder`, any version | Require `livepeer-builder>=0.4.0` |
+| `FakeUsageSource` (`livepeer_builder.testing`): a cursor whose offset has more digits than `int` reads | `ValueError` | `CursorMismatch`, as any other cursor that is not its own |
+
 ## Upgrading to the fifth review round of #106
 
 | What | Before | Now |
@@ -551,7 +568,7 @@ key it has not seen:
 
 | Recorded before the upgrade | Repeated after it |
 | --- | --- |
-| An allocation's top-up, a payment key rotation, a key issue or rotation | As before: replayed, or resumed under the same provider key. Their requests did not change |
+| An allocation's top-up, a payment key rotation, a key issue or rotation | As before: replayed, or resumed under the same provider key. Their requests did not change. A top-up left `started` by a release before #158 is the exception: it is [never resumed](#upgrading-to-top-ups-that-are-never-resumed-without-their-note) |
 | A grant's top-up | Replayed, or resumed under the same provider key, when it is sent to `.../tenants/{that grant's id}/grant/top-up`: the fingerprint and the key hash the same text |
 | An allotment that finished, whose request named its grant | Replayed, when the actor's record still names that grant. The request no longer names one, so the engine takes it from the record |
 | An allotment that finished, whose request named no grant (the caller's own allocation chose it) | 409 `operation_conflict`. Nothing is sent. The allocation exists: read it |

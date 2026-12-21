@@ -57,7 +57,9 @@ def test_the_signer_and_discovery_listen_where_the_engine_calls_them() -> None:
     ``unsafe@`` and exits. The engine calls both over the compose network, so neither may listen on
     loopback. Their metrics stay on loopback: those ports are not published."""
     engine_calls = {
-        "signer": _engine_url_port((STACK / ".env.example").read_text(), "LPB_SIGNER_URL", "clearinghouse"),
+        "signer": _engine_url_port(
+            (STACK / "engine.env.example").read_text(), "LPB_SIGNER_URL", "clearinghouse"
+        ),
         "discovery": _engine_url_port((STACK / "compose.yaml").read_text(), "LPB_DISCOVERY_URL", "discovery"),
     }
     for name, port in engine_calls.items():
@@ -92,6 +94,27 @@ def test_onchain_discoverys_rpc_url_comes_from_env_not_the_command_line() -> Non
     assert "LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL: ${LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL" in block
     assert "--rpc-url" not in block, "onchain-discovery takes the RPC URL as an argument"
     assert "LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL=" in (STACK / ".env.example").read_text()
+
+
+def test_the_engine_s_settings_are_a_file_of_its_own() -> None:
+    """Reviews of #106 and #347. The engine is handed ``engine.env`` and nothing of ``.env``, where the RPC
+    URL is. Its settings are not read from ``.env`` by Compose either: Compose takes a variable exported in
+    the shell before the one in ``.env``, so another project's ``LPB_SECRET_KEY`` in that shell would start
+    the engine with a key that reads none of its stored credentials."""
+    block = _service((STACK / "compose.yaml").read_text(), "engine")
+    assert "env_file: [engine.env]" in block, "the engine's env_file is engine.env, and only that"
+    assert "${LPB_" not in block, (
+        "name the setting in engine.env.example: a shell variable would replace ${LPB_...}"
+    )
+    compose_s, engine_s = (STACK / ".env.example").read_text(), (STACK / "engine.env.example").read_text()
+    assert not re.search(r"^LPB_", compose_s, re.M), (
+        ".env.example holds an engine setting: move it to engine.env.example"
+    )
+    assert "RPC_URL" not in engine_s, "engine.env.example holds the RPC URL: the engine never reads it"
+    for ignore in (".gitignore", ".dockerignore"):
+        assert "deploy/dev-stack/engine.env" in (ROOT / ignore).read_text().splitlines(), (
+            f"{ignore} lacks engine.env"
+        )
 
 
 def test_only_discovery_reaches_onchain_discovery() -> None:
@@ -129,7 +152,9 @@ def test_batteries_listens_where_the_engine_and_signer_call_it() -> None:
     assert management.startswith("unsafe@"), f"EnableManagementAPI {management!r} needs the unsafe@ prefix"
     host, port = _batteries_bind(management)
     assert not host.is_loopback, f"EnableManagementAPI {management!r} is loopback; the engine cannot reach it"
-    engine_port = _engine_url_port((STACK / ".env.example").read_text(), "LPB_BATTERIES_URL", "clearinghouse")
+    engine_port = _engine_url_port(
+        (STACK / "engine.env.example").read_text(), "LPB_BATTERIES_URL", "clearinghouse"
+    )
     assert port == engine_port, f"the management API listens on {port}; the engine calls {engine_port}"
 
     webhook = config["EnableAuthWebhook"]

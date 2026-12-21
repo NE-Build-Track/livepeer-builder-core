@@ -31,7 +31,7 @@ public and its private listener's routes in one document, each tagged with its l
 | A `cursor` of the jobs list, the sessions list or the cost projections that spells its job's id another way (no hyphens, upper case, braces, a URN) | Continued after that job | `invalid_cursor` (400). A cursor passed back as it was given is unaffected |
 | A `limit` that is no `int`, in-process (`1.5`, `True`) | Passed when inside the bound | `InvalidRequest` (400), as REST answers 422 |
 | A downgrade of the database | Described revision by revision | Not supported (D89): restore the backup taken before the upgrade ([persistence.md](persistence.md#migrations)) |
-| `deploy/dev-stack`: a line added to `.env` | Reached the engine's container, the RPC URL of `onchain-discovery` with it | The engine is handed its six settings by name; another goes in an override file's `environment` |
+| `deploy/dev-stack`: the engine's settings | In `.env`, every line of which reached the engine's container, the RPC URL of `onchain-discovery` with it | In a file of the engine's own, `engine.env` (`engine.env.example`). `.env` keeps `IMAGE_REGISTRY` and the RPC URL, and reaches no container. A stack that has a `.env` moves its `LPB_` lines to `engine.env` as they are, `LPB_SECRET_KEY` unchanged: a new key reads none of the credentials the engine stored |
 | `deploy/enterprise`: `LPB_SIGNER_URL` empty or absent in `.env` | The signer at `http://signer:8937` | No signer: the engine runs its jobs unpaid. `.env.example` sets the address |
 
 ## Upgrading to credentials the session proxy keeps (review of #106)

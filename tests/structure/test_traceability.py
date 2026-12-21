@@ -32,6 +32,9 @@ EVIDENCE_HEADER = "| Behavior | Check | Evidence |"
 TAGS = ("injected", "observed", "observed, **to do**")
 _PIPE = re.compile(r"(?<!\\)\|")  # a pipe that is not escaped: every one ends a cell, spaces or not
 _DASHES = re.compile(r":?-+:?")
+# The start of another block, which ends a table as a blank line does: a heading, a quote, a fence, a list
+# item, a thematic break or HTML, after at most three spaces (review of #348).
+_BLOCK = re.compile(r" {0,3}(#{1,6}(\s|$)|>|```|~~~|[-*+](\s|$)|\d{1,9}[.)](\s|$)|([-*_]\s*){3,}$|<)")
 
 
 def cells(row: str) -> list[str]:
@@ -46,17 +49,21 @@ def cells(row: str) -> list[str]:
 
 def evidence_rows(text: str) -> list[str]:
     """Every data row of every Behavior / Check / Evidence table, whatever it holds. A table starts at its
-    header, indented or not, and goes on until a blank line, as Markdown reads it: an indented row, or one
-    with no outer pipes, is still the table's (review of #348)."""
+    header, indented or not, and goes on until a blank line or the start of another block, as Markdown
+    reads it: an indented row, or one with no outer pipes, is still the table's (review of #348). Only the
+    line under the header is its delimiter: a row of dashes after it is a row, and is read as one."""
     header = cells(EVIDENCE_HEADER)
     rows: list[str] = []
-    in_table = False
+    in_table = under_header = False
     for line in text.splitlines():
-        if not line.strip():
-            in_table = False
+        if not line.strip() or _BLOCK.match(line):
+            in_table = under_header = False
         elif cells(line) == header:
-            in_table = True
-        elif in_table and not all(_DASHES.fullmatch(cell) for cell in cells(line)):
+            in_table = under_header = True
+        elif under_header and all(_DASHES.fullmatch(cell) for cell in cells(line)):
+            under_header = False
+        elif in_table:
+            under_header = False
             rows.append(line)
     return rows
 
@@ -120,6 +127,8 @@ def test_a_row_without_its_evidence_cell_or_with_a_cell_too_many_is_reported() -
         (["|| Empty cell before | check | injected |"], [""]),
         (["| Escaped pipe | a \\| b | injected |"], []),
         (["Continues the table | check | injected"], []),
+        (["| Kept | check | injected |", "| --- | --- | --- |"], ["---"]),
+        (["| Kept | check | injected |", "| --- | --- |"], ["---"]),
     ],
     ids=[
         "an indented row",
@@ -128,6 +137,8 @@ def test_a_row_without_its_evidence_cell_or_with_a_cell_too_many_is_reported() -
         "an empty cell before",
         "an escaped pipe",
         "no outer pipes",
+        "a row of dashes",
+        "a short row of dashes",
     ],
 )
 def test_a_row_is_read_as_markdown_reads_it(rows: list[str], reported: list[str]) -> None:
@@ -139,6 +150,31 @@ def test_a_row_is_read_as_markdown_reads_it(rows: list[str], reported: list[str]
     found = evidence_rows(text)
     assert len(found) == len(rows)
     assert [cells(row)[0] for row in untagged(found)] == reported
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "## Next section",
+        "# Next",
+        "> A quote",
+        "```text",
+        "~~~",
+        "- An item",
+        "* An item",
+        "1. An item",
+        "2) An item",
+        "***",
+        "<details>",
+    ],
+)
+def test_a_block_that_starts_on_the_next_line_ends_the_table(block: str) -> None:
+    """Review of #348: Markdown ends a table at the start of another block as well as at a blank line, so
+    what follows it is not read as an untagged row, nor a table of another shape after it as evidence."""
+    text = "\n".join(
+        (EVIDENCE_HEADER, "| --- | --- | --- |", "| Kept | check | injected |", block, "| Other | table |")
+    )
+    assert evidence_rows(text) == ["| Kept | check | injected |"]
 
 
 def test_existing_tests_pass_whether_async_or_parametrized() -> None:

@@ -271,3 +271,40 @@ async def test_the_proxy_keeps_each_of_the_app_s_repeated_headers(served: Served
     assert page.headers.get_list("x-content-type-options") == ["nosniff"]
     names = [name for name, _ in page.headers.multi_items() if name != "x-content-type-options"]
     assert names == ["content-type", "vary", "content-security-policy", "vary", "content-security-policy"]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "/v1/sessions/{id}/%61pp/x/y%20z",  # a letter of ``app``
+        "/%761/sessions/{id}/app/x/y%20z",  # a letter of ``v1``
+        "/v1/%73essions/{id}/app/x/y%20z",  # a letter of ``sessions``
+        "/v1/sessions/{id}/app%2Fx/y%20z",  # the slash after ``app``
+    ],
+)
+async def test_an_escape_before_the_app_s_path_does_not_send_the_app_its_root(
+    served: Served, written: str
+) -> None:
+    """Review of #106: the route matches the decoded path, and the proxy looked for ``/app`` in the path
+    as written. With an escape in that part it found none, and sent the request to ``/``."""
+    session = await opened(served)
+    answer = await served.client.post(written.format(id=session["id"]), content=b"1", headers=served.alice)
+    assert answer.status_code == 200, answer.text
+    assert served.held[0].forwarded[-1].path == "/x/y%20z"
+
+
+async def test_escapes_in_the_app_s_own_path_stay_as_the_caller_wrote_them(served: Served) -> None:
+    """``%3F`` in the app's path is the app's to read: decoded, it would start a query. An encoded slash is
+    still refused as written, not read as a separator (``request_path``). Under a mount as well."""
+    session = await opened(served)
+    kept = "/a/c%3Fd/%E6%9D%B1%20e"
+    await served.client.get(f"{session['proxy_path']}{kept}?q=1", headers=served.alice)
+    assert (served.held[0].forwarded[-1].path, served.held[0].forwarded[-1].query) == (kept, "q=1")
+    refused = await served.client.get(f"{session['proxy_path']}/a%2Fb", headers=served.alice)
+    assert (refused.status_code, refused.json()["code"]) == (400, "invalid_request")
+    host = Starlette(routes=[Mount("/engine", app=create_app(served.engine, manage_lifecycle=False))])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url="http://host") as client:
+        for prefix in ("/engine/v1/sessions/{id}/app", "/%65ngine/v1/sessions/{id}/%61pp"):
+            answer = await client.get(prefix.format(id=session["id"]) + kept, headers=served.alice)
+            assert answer.status_code == 200, answer.text
+            assert served.held[0].forwarded[-1].path == kept

@@ -15,7 +15,7 @@ from livepeer_builder.contracts.common import CursorText
 
 # What RFC 3986 lets a path hold as it is (unreserved, sub-delims, ":", "@", "/"), and "%" for its escapes.
 _PATH_BYTES = frozenset(string.ascii_letters.encode() + string.digits.encode() + b"-._~!$&'()*+,;=:@/%")
-_PATH_SAFE = "/:@!$&'()*+,;="  # what RFC 3986 lets a path segment hold as it is, besides letters and digits
+PATH_SAFE = "/:@!$&'()*+,;="  # what RFC 3986 lets a path segment hold as it is, besides letters and digits
 
 QueryCursor = Annotated[
     CursorText | None,
@@ -44,7 +44,7 @@ def public_path(request: Request) -> str:
     the mount twice (``/api/engine`` + ``/engine/v1/...``). With no mount, the stripped prefix is
     ``root_path`` itself (uvicorn ``--root-path``)."""
     raw = request.scope.get("raw_path")  # optional in ASGI (review of #106): the decoded path, encoded again
-    raw_path = _escaped(raw) if isinstance(raw, bytes) else quote(str(request.scope["path"]), safe=_PATH_SAFE)
+    raw_path = _escaped(raw) if isinstance(raw, bytes) else quote(str(request.scope["path"]), safe=PATH_SAFE)
     path = str(request.scope.get("path", raw_path))
     root = request.scope.get("root_path") or ""
     root_path = root if isinstance(root, str) else ""
@@ -59,7 +59,7 @@ def public_path(request: Request) -> str:
     # again, or the header cannot be written as Latin-1, a 500 after an async job was queued (review of #332).
     # A trailing slash is dropped: ``root_path="/"`` joined to ``/v1/jobs`` made ``//v1/jobs``, which a client
     # reads as the host ``v1`` (review of #332).
-    return _one_leading_slash(f"{quote(prefix.rstrip('/'), safe=_PATH_SAFE)}{raw_path}")
+    return _one_leading_slash(f"{quote(prefix.rstrip('/'), safe=PATH_SAFE)}{raw_path}")
 
 
 def _escaped(raw: bytes) -> str:

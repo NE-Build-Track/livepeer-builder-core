@@ -23,8 +23,8 @@ of its own (docs/contracts/engine.md#persistent-sessions).
 
 import asyncio
 import contextlib
-import re
 from typing import Annotated
+from urllib.parse import quote, unquote
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
@@ -40,7 +40,7 @@ from livepeer_builder.contracts.paging import MOST_JOBS, SESSIONS, job_cursor
 from livepeer_builder.contracts.sessions import PROXY_PATH, credential_headers, to_app
 from livepeer_builder.errors import EngineError, InvalidRequest, SessionAppUnavailable
 from livepeer_builder.http.auth import actor_dependency, socket_actor
-from livepeer_builder.http.paging import QueryCursor, link_next, public_path
+from livepeer_builder.http.paging import PATH_SAFE, QueryCursor, link_next, public_path
 from livepeer_builder.http.query_names import engine_routes, passes_its_query
 from livepeer_builder.http.replies import JOB_ID_HEADER, replayed
 from livepeer_builder.http.session_relay import RelayPlan
@@ -54,10 +54,6 @@ _APP_PATH = {
     "schema": {"type": "string"},
     "description": "The path on the session's app, after `/app/` (empty: its root); the query is the app's",
 }
-# What follows /app, as the caller wrote it. ``.`` takes a line break and ``\Z`` is the end of the text, so
-# the first match is the one found: with ``$``, a line break made every repeat of the prefix fail and
-# backtrack, in time that grew with the square of the path (CodeQL, review of #106).
-_AFTER_APP = re.compile(r"/v1/sessions/[^/]+/app(/.*)?\Z", re.DOTALL)
 
 
 class _ProxiedResponse(StreamingResponse):
@@ -188,16 +184,14 @@ def to_the_app(
     body: bytes,
     credentials: frozenset[str] = frozenset(),
 ) -> ProxiedRequest:
-    """What the session's app receives: the path after ``/app`` as the caller wrote it (the route's own
-    copy is decoded), the query as written, the headers ``to_app`` passes, less ``credentials``, the
-    headers the engine's authenticators read a credential from, and the body."""
-    raw = connection.scope.get("raw_path") or connection.url.path.encode()
-    after = _AFTER_APP.search(raw.decode("latin-1"))
+    """What the session's app receives: the path after ``/app`` as the caller wrote it (``app_path``), the
+    query as written, the headers ``to_app`` passes, less ``credentials``, the headers the engine's
+    authenticators read a credential from, and the body."""
     sent = connection.headers.raw
     try:
         return ProxiedRequest(
             method=method,  # one of PROXIED_METHODS: the routes take no other
-            path=(after.group(1) if after else None) or "/",
+            path=app_path(connection),
             query=connection.scope["query_string"].decode("latin-1"),
             headers=to_app(
                 ((name.decode("latin-1"), value.decode("latin-1")) for name, value in sent), credentials
@@ -206,6 +200,35 @@ def to_the_app(
         )
     except ValidationError as invalid:
         raise InvalidRequest(invalid.errors()[0]["msg"]) from None
+
+
+def app_path(connection: HTTPConnection) -> str:
+    """The path the session's app receives: what the route matched after ``/app/``, as the caller wrote it.
+
+    The route matches the decoded path, so its own copy (``path_params["path"]``) has every escape decoded,
+    and the app must be the one to read a ``%2F`` or a ``%3F``. The written form is the end of ``raw_path``
+    that decodes to that copy. It is found by where the route's match ends, not by looking for ``/app`` in
+    the text: with an escape before it (``/%61pp/x``) that text is not there, and the app was sent ``/``
+    (review of #106).
+
+    Each end that begins after a ``/`` is decoded, from the longest. A shorter end decodes to a shorter text,
+    so the first that is shorter than the route's copy ends the search: only the ends that begin in the
+    route's own prefix are ever decoded, however long the path. When none decodes to the copy, the copy is
+    sent, escaped again: the ``/`` before it was itself written as an escape (``/app%2Fx``), the server
+    decoded the path by another rule than ``unquote``, or it gave no ``raw_path``."""
+    matched = str(connection.path_params.get("path", ""))
+    raw = connection.scope.get("raw_path")
+    written = raw.decode("latin-1") if isinstance(raw, bytes) else ""
+    begins = written.find("/") + 1
+    while begins:
+        end = written[begins:]
+        decoded = unquote(end)
+        if decoded == matched:
+            return "/" + end
+        if len(decoded) < len(matched):
+            break
+        begins = written.find("/", begins) + 1
+    return "/" + quote(matched, safe=PATH_SAFE)
 
 
 async def relayed(websocket: WebSocket, socket: SessionSocket) -> bool:

@@ -17,6 +17,7 @@ import aiohttp
 import pytest
 import uvicorn
 from fastapi import FastAPI
+from yarl import URL
 
 from livepeer_builder import EngineSupply
 from livepeer_builder.contracts import ActorContext, ProxiedRequest, SessionRequest
@@ -114,6 +115,18 @@ async def test_frames_pass_both_ways_between_the_engines_start_and_end(served: S
     assert asked is not None and (asked.path, asked.query) == ("/stream", "lang=en")
     assert "authorization" not in dict(asked.headers)  # the caller's credential stays with the engine
     assert app_side.received == ["hello", b"\x00\x01"]
+
+
+async def test_a_socket_s_path_is_the_app_s_whatever_escapes_come_before_it(served: Served) -> None:
+    """Review of #106: with a letter of ``/app`` written as an escape, the app was connected at ``/``."""
+    session = await opened(served, relay="verbatim")
+    written = f"/v1/sessions/{session['id']}/%61pp/stream/a%20b?lang=en"
+    url = URL(f"ws://{served.base}{written}", encoded=True)  # as written: yarl would decode the ``%61``
+    async with aiohttp.ClientSession() as client, client.ws_connect(url, headers=served.alice) as socket:
+        await socket.send_str("hello")
+        assert await socket.receive_str() == "hello"
+    asked = served.held[0].connected[0].request
+    assert asked is not None and (asked.path, asked.query) == ("/stream/a%20b", "lang=en")
 
 
 async def test_a_session_that_ends_closes_its_socket_with_its_ending(served: Served) -> None:

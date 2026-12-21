@@ -1,9 +1,12 @@
 """ISS-23: a traceability file cites checks by name (``tests/...::test_name``), so every name it cites must
 exist. scripts/check_docs.py runs the check on every traceability file; these pin what it catches."""
 
+import re
 import runpy
 from collections.abc import Callable
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_docs.py"
 Check = Callable[[str], list[str]]
@@ -27,28 +30,40 @@ def test_a_cited_file_that_does_not_exist_is_reported() -> None:
 
 EVIDENCE_HEADER = "| Behavior | Check | Evidence |"
 TAGS = ("injected", "observed", "observed, **to do**")
+_PIPE = re.compile(r"(?<!\\)\|")  # a pipe that is not escaped: every one ends a cell, spaces or not
+_DASHES = re.compile(r":?-+:?")
+
+
+def cells(row: str) -> list[str]:
+    """A row's cells as Markdown reads them: its indentation and one pipe at each end dropped, then split on
+    every pipe that is not escaped. An empty cell is kept (review of #348)."""
+    text = row.strip()
+    text = text.removeprefix("|")
+    if text.endswith("|") and not text.endswith("\\|"):
+        text = text[:-1]
+    return [cell.strip() for cell in _PIPE.split(text)]
 
 
 def evidence_rows(text: str) -> list[str]:
-    """Every data row of every Behavior / Check / Evidence table, whatever it holds: a table ends at the
-    first line that is no row of it."""
+    """Every data row of every Behavior / Check / Evidence table, whatever it holds. A table starts at its
+    header, indented or not, and goes on until a blank line, as Markdown reads it: an indented row, or one
+    with no outer pipes, is still the table's (review of #348)."""
+    header = cells(EVIDENCE_HEADER)
     rows: list[str] = []
     in_table = False
     for line in text.splitlines():
-        if line.strip() == EVIDENCE_HEADER:
-            in_table = True
-        elif in_table and line.startswith("|"):
-            if not line.startswith("| --- |"):
-                rows.append(line)
-        else:
+        if not line.strip():
             in_table = False
+        elif cells(line) == header:
+            in_table = True
+        elif in_table and not all(_DASHES.fullmatch(cell) for cell in cells(line)):
+            rows.append(line)
     return rows
 
 
 def untagged(rows: list[str]) -> list[str]:
     """The rows that do not have exactly a behavior, a check and an evidence tag."""
-    cells = [[cell.strip() for cell in row.strip().strip("|").split(" | ")] for row in rows]
-    return [row[:80] for row, cut in zip(rows, cells, strict=True) if len(cut) != 3 or cut[2] not in TAGS]
+    return [row.strip()[:80] for row in rows if len(cut := cells(row)) != 3 or cut[2] not in TAGS]
 
 
 def test_every_m4_row_is_tagged_injected_or_observed() -> None:
@@ -88,6 +103,42 @@ def test_a_row_without_its_evidence_cell_or_with_a_cell_too_many_is_reported() -
         "| A cell too many",
         "| Untagged",
     ]
+
+
+@pytest.mark.parametrize(
+    ("rows", "reported"),
+    [
+        (
+            [
+                " | Indented | `tests/a.py::test_a` | injected |",
+                "| After it | `tests/b.py::test_b` | seen once |",
+            ],
+            ["After it"],
+        ),
+        (["| Unpadded | check| unknown | observed |"], ["Unpadded"]),
+        (["| Empty cell after | check | injected ||"], ["Empty cell after"]),
+        (["|| Empty cell before | check | injected |"], [""]),
+        (["| Escaped pipe | a \\| b | injected |"], []),
+        (["Continues the table | check | injected"], []),
+    ],
+    ids=[
+        "an indented row",
+        "a pipe with no space",
+        "an empty cell after",
+        "an empty cell before",
+        "an escaped pipe",
+        "no outer pipes",
+    ],
+)
+def test_a_row_is_read_as_markdown_reads_it(rows: list[str], reported: list[str]) -> None:
+    """Review of #348. Markdown lets a row be indented, and splits a row on every pipe that is not escaped,
+    whatever spaces are around it, keeping an empty cell. The table goes on until a blank line."""
+    text = "\n".join(
+        ("  " + EVIDENCE_HEADER, "|:---|---|---:|", *rows, "", "| Not this table's | x | y | z |")
+    )
+    found = evidence_rows(text)
+    assert len(found) == len(rows)
+    assert [cells(row)[0] for row in untagged(found)] == reported
 
 
 def test_existing_tests_pass_whether_async_or_parametrized() -> None:

@@ -87,6 +87,14 @@ implements it with SQLAlchemy Core (async) for **SQLite (default)** and **Postgr
 Alembic migrations are **package data** (`store/migrations/`), so an installed wheel migrates exactly
 like a source checkout. Version table: `lpb_alembic_version`.
 
+**Downgrades are not supported (D89).** The way back from an upgrade is the backup taken before it
+([below](#backup-and-restore)). `lpb` has no downgrade command. `migrate.downgrade` is a function for tests
+and development: what the notes below say a downgrade does is what that function does, and no path an
+operator is promised. Two of them are known to lose or misread data (review of #106): one below 0015
+drops `credential_custody`, and the guard of one below 0014 does not see a tenant onboarded with API keys
+off. Until M5 is released a deployment starts on an empty database; when the M4 work is done the revisions
+become one script for a new database, and the downgrade functions and these notes go.
+
 - **Apply:** `lpb migrate`. Settings `auto_migrate=true` (the default) also migrate on start.
 - **Refuse a mismatch:** with `auto_migrate=false`, `BuilderEngine.start()` compares the store's
   revision with the package head before anything else and raises `RuntimeError` on any mismatch,

@@ -2,6 +2,7 @@
 # Never send local secrets, environments or caches into a build context.
 deploy/dev-stack/secrets/
 deploy/dev-stack/.env
+deploy/dev-stack/engine.env
 deploy/dev-stack/config/pinned-certs/
 deploy/clearinghouse/secrets/
 deploy/clearinghouse/config/discovery.toml

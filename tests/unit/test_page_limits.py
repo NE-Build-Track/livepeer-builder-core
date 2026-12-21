@@ -84,3 +84,29 @@ async def test_the_fake_engine_refuses_the_same_limits(limit: int) -> None:
         await fake.jobs.list_jobs(ALICE, limit=limit)
     with pytest.raises(InvalidRequest, match=f"limit is from 1 to {MOST_JOBS}"):
         await fake.sessions.list_sessions(ALICE, limit=limit)
+
+
+NOT_WHOLE: list[object] = [1.5, 2.0, True, "5", None]
+
+
+@pytest.mark.parametrize("limit", NOT_WHOLE, ids=repr)
+async def test_a_limit_that_is_no_whole_number_is_refused_as_rest_refuses_it(
+    engine: BuilderEngine, limit: object
+) -> None:
+    """Review of #106: ``1.5`` is from 1 to the bound, so it passed and reached the fake's slice as a
+    ``TypeError`` and a store's ``LIMIT`` as whatever its database makes of it. REST refuses it before the
+    facade is called, and ``True``, which counts as 1, with it."""
+    given: int = limit  # type: ignore[assignment]  # what a caller without a type checker passes
+    with pytest.raises(InvalidRequest, match="limit is a whole number from 1 to 25"):
+        page_limit(given, 25)
+    fake = FakeEngine()
+    for listing in (
+        engine.jobs.list_jobs(ALICE, limit=given),
+        engine.sessions.list_sessions(ALICE, limit=given),
+        engine.costs.recent(ALICE, limit=given),
+        engine.payments.list_actors(OPERATOR, limit=given),
+        fake.jobs.list_jobs(ALICE, limit=given),
+        fake.sessions.list_sessions(ALICE, limit=given),
+    ):
+        with pytest.raises(InvalidRequest, match="limit is a whole number from 1 to"):
+            await listing

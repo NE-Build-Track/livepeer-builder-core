@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import pytest
+
 from livepeer_builder import EngineSettings
 from livepeer_builder.mcp_server.metadata import SCOPES
 
@@ -57,24 +59,27 @@ def audiences(client_id: str) -> set[str]:
     return {audience(scope) for scope in scopes if scope.endswith("-audience")}
 
 
-def example_env(folder: Path) -> dict[str, str]:
-    """A ``.env.example`` as Compose reads it: an unquoted value ends at a `` #`` comment."""
-    lines = (folder / ".env.example").read_text().splitlines()
+def example_env(folder: Path, name: str = ".env.example") -> dict[str, str]:
+    """An example env file as Compose reads it: an unquoted value ends at a `` #`` comment."""
+    lines = (folder / name).read_text().splitlines()
     pairs = (line.split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
     return {name: value.split(" #", 1)[0].strip() for name, value in pairs}
 
 
-def engine_environment() -> dict[str, str]:
-    """The engine's ``LPB_*`` settings as Compose would pass them: the dev stack's example environment,
-    its compose file's, then the overlay's, with a tenant id set as the README says."""
-    settings = example_env(STACK)
+def engine_environment(tenant_id: str | None = "a-grant-id") -> dict[str, str]:
+    """The engine's ``LPB_*`` settings as Compose would pass them: the engine's own example file, with the
+    tenant's id added to it as the README says, then its compose file's, then the overlay's."""
+    settings = example_env(STACK, "engine.env.example")
+    if tenant_id is not None:
+        settings["LPB_JWT_TENANT_ID"] = tenant_id
     base = (STACK / "compose.yaml").read_text()
     settings |= dict(re.findall(r"(LPB_\w+): (\S+)", base.split("\n  engine:\n", 1)[1].split("\n  ", 1)[0]))
-    given = {"LPB_JWT_TENANT_ID": "a-grant-id"}
     engine = overlay().split("\n  engine:\n", 1)[1]
     for name, value in re.findall(r"^      (LPB_\w+): (.*)$", engine, flags=re.M):
-        value = VARIABLE.sub(lambda match: given[match.group(1)], value.split("  #")[0].strip())
-        settings[name] = value.strip('"')
+        assert not VARIABLE.search(value), (
+            f"{name} is read from .env: the engine's settings are in engine.env"
+        )
+        settings[name] = value.split("  #")[0].strip().strip('"')
     return settings
 
 
@@ -84,7 +89,9 @@ def test_the_engine_loads_with_jwt_beside_its_keys_and_the_mcp_endpoint_on() -> 
     assert settings.mcp and settings.mcp_resource == "http://localhost:8080/mcp"
     assert settings.jwt_tenant_id == "a-grant-id" and settings.jwt_tenant_claim is None
     assert settings.jwt_role_claim is None, "nobody is an admin by token here, as the README says"
-    assert "${LPB_JWT_TENANT_ID:?" in overlay(), "a start without the tenant's id refuses, naming it"
+    with pytest.raises(ValueError, match="LPB_JWT_TENANT_ID"):  # a start without the tenant's id refuses
+        EngineSettings.from_env(engine_environment(tenant_id=None))
+    assert 'echo "LPB_JWT_TENANT_ID=$TENANT" >> engine.env' in (OVERLAY / "README.md").read_text()
     published = re.search(r'"127\.0\.0\.1:(\d+):8080"', (STACK / "compose.yaml").read_text())
     assert published, "the dev stack publishes the engine on loopback"
     assert urlsplit(settings.mcp_resource).port == int(published.group(1)), (

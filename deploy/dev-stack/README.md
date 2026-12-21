@@ -28,7 +28,8 @@ SHAs on `main` and every `releases/*` branch with livepeer/node, Batteries and t
 - A **payer keystore** whose account has a funded TicketBroker deposit and reserve on Arbitrum One.
 - An **Arbitrum One RPC URL**. It may contain an API key; it lives only in `secrets/rpc-url`, which
   the signer reads, and in `.env` as `LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL`, which `onchain-discovery`
-  reads from its environment. The engine loads `.env` too, so its container also receives it.
+  reads from its environment. No other container receives it: the engine's settings are a file of its own,
+  `engine.env`.
 - No orchestrator list. `onchain-discovery` reads the chain's registrations hourly (its directory
   interval) and GETs each registered orchestrator's `/discovery` every 30 seconds (`--refresh-interval`).
   `discovery` GETs its four sources every 30 seconds (`RefreshInterval`). Both use livepeer/node's
@@ -42,19 +43,24 @@ SHAs on `main` and every `releases/*` branch with livepeer/node, Batteries and t
 cd deploy/dev-stack
 python3 config/init-secrets.py            # Batteries creds, engine token, webhook, Kafka users
 # add (mode 0600; no trailing newline): secrets/rpc-url, secrets/keystore.json, secrets/keystore-password
-cp .env.example .env && chmod 600 .env     # fill LPB_BATTERIES_TOKEN (secrets/engine-token),
+cp .env.example .env && chmod 600 .env     # fill LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL
+                                           #   (the address in secrets/rpc-url)
+cp engine.env.example engine.env && chmod 600 engine.env
+                                           # fill LPB_BATTERIES_TOKEN (secrets/engine-token),
                                            # LPB_BATTERIES_GRANTS_TOKEN (secrets/grant-desk-token;
                                            #   turns on the tenant desk, which onboards a tenant),
-                                           # LPB_SECRET_KEY (uv run lpb gen-secret-key),
-                                           # LIVEPEER_ONCHAIN_DISCOVERY_RPC_URL
-                                           #   (the address in secrets/rpc-url)
+                                           # LPB_SECRET_KEY (uv run lpb gen-secret-key)
 docker compose up -d --build clearinghouse signer
 docker compose up -d --build engine
 docker compose up -d discovery onchain-discovery
 ```
 
-`.env` comes before the first `docker compose` command: the engine's `env_file` names it, and Compose
-loads no service of the project without it ("env file ... not found").
+Both files come before the first `docker compose` command. Compose reads `.env` for the values
+`compose.yaml` names, and hands it to no container, so the RPC URL reaches `onchain-discovery` alone. The
+engine's `env_file` names `engine.env`, and Compose loads no service of the project without it ("env file
+... not found"). The engine is handed every line of `engine.env` as written: an `LPB_` setting added there
+reaches it, and a variable exported in the shell does not replace one, as it would a value Compose reads
+from `.env`.
 
 Check the signer: `docker compose exec clearinghouse curl -s http://127.0.0.1:8938/readyz` (it checks
 chain funds and price policy). Check discovery: `curl -s http://127.0.0.1:8939/discovery` (the runners
@@ -109,7 +115,7 @@ For MCP and sign-in through an identity provider, add the Keycloak overlay:
 - **Stacks created before 16 October** lack the `grant-desk` credential, and their `builder-engine`
   credential lacks `grants.fund`. Add both to `secrets/clearinghouse.toml` (as `config/init-secrets.py`
   writes them), save the grant-desk secret as `secrets/grant-desk-token`, set
-  `LPB_BATTERIES_GRANTS_TOKEN` in `.env`, and recreate `clearinghouse` and `engine`. Without the
+  `LPB_BATTERIES_GRANTS_TOKEN` in `engine.env`, and recreate `clearinghouse` and `engine`. Without the
   grants token the engine starts with the tenant desk off (onboarding and the tenant list are absent).
 - **Stacks created before 18 November 2026** have a `grant-desk` credential with `grants.read` and
   `grants.create` only. The tenant desk also needs `grants.fund` (to onboard a tenant with an amount),
@@ -127,7 +133,7 @@ and the [tech-debt tracker](../../docs/exec-plans/tech-debt-tracker.md).
 
 ## Notes
 
-- **`secrets/` and `.env` are git-ignored.** Keep the RPC URL and keys only there.
+- **`secrets/`, `.env` and `engine.env` are git-ignored.** Keep the RPC URL and keys only there.
 - **Image registry:** `IMAGE_REGISTRY` in `.env` prefixes the images this stack builds
   (`<registry>/livepeer-builder-dev/{clearinghouse,node,onchain-discovery,engine}`). This environment
   uses `registry.livepeer.tools`; leave it empty for local-only names. Builds never push; publishing an
@@ -157,7 +163,7 @@ and the [tech-debt tracker](../../docs/exec-plans/tech-debt-tracker.md).
   `escrow` is empty here: the deposit and reserve are reported once Batteries runs with
   `--enable-onchain-listener`, an RPC address of its own and the signer's address
   ([payments.md](../../docs/contracts/payments.md#the-wallet-report)).
-- **The engine image runs as `lpb` (uid 10001)**, and `/.dockerignore` keeps `secrets/`, `.env`,
+- **The engine image runs as `lpb` (uid 10001)**, and `/.dockerignore` keeps `secrets/`, the env files,
   `.venv` and caches out of the build context. An `engine-data` volume created by an older, root-run
   image needs its ownership fixed once:
   `docker compose run --rm --user 0 engine chown -R 10001:10001 /data`.

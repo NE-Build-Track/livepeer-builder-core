@@ -33,7 +33,7 @@ release ([what changes](contracts/index.md#upgrading-to-the-domain-language-name
 | `LPB_ASYNC_DRAIN_TIMEOUT_S` | `30` | On stop, how long running async jobs may take to end before they are cancelled: one stopped before its first attempt goes back to the queue (on the third claim that counts it ends `failed`, `interrupted`; a claim given back by a job that only had to wait does not count), and any other ends `uncertain` when it may have paid |
 | `LPB_DISCOVERY_INTERVAL_S` | `15` | How often the runner list is read |
 | `LPB_COST_SYNC_INTERVAL_S` | `3600` | The longest the engine goes without reading usage. A job's own cost is read seconds after it ended, whatever this says ([contract](contracts/payments.md#when-usage-is-read)). `30`, the default before, still asks every 30 seconds |
-| `LPB_MCP_RESOURCE` | unset | The MCP endpoint's URL (its path is `LPB_MCP_PATH`): with `jwt`, the engine serves RFC 9728 metadata for it, and the endpoint takes only tokens for it, REST only the others ([mcp.md](contracts/mcp.md#authentication)) |
+| `LPB_MCP_RESOURCE` | unset | The MCP endpoint's URL (its path is `LPB_MCP_PATH`): with `jwt`, the engine serves RFC 9728 metadata for it, and the endpoint takes only tokens for it, REST only the others ([mcp.md](contracts/mcp.md#authentication)). With `jwt` and supplied authenticators the engine does not start: they replace its own check of the issuer's tokens, and the metadata would name an issuer nothing verifies. Wrap the engine's check through `decorate`, or leave this unset |
 | `LPB_MCP`, `LPB_MCP_PATH`, `LPB_MCP_ALLOWED_ORIGINS`, `LPB_MCP_MAX_RESULT_BYTES` | `false`, `/mcp`, none, `1048576` | The MCP endpoint (ISS-30, the `[mcp]` extra): on, where it is served beside the work routes, the `Origin`s it takes (any other is 403), and the largest result returned inline ([mcp.md](contracts/mcp.md)) |
 | `LPB_COST_PENDING_ALERT_S` | `3600` | How long after its job ended a cost may stay `pending` before health counts it and reconciliation lists it (ISS-28, Q4). Its usage has not arrived or not matched: look at the usage feed. The job and its cost class do not change |
 | `LPB_RATE_MAX_AGE_S` | `600` | An orchestrator-stamped rate older than this makes its offering `stale` ([engine.md](contracts/engine.md#rates-iss-10)). Catalog policy (D62 (3)). The default is two of livepeer/node `livepeer-discovery`'s default 5-minute refreshes |
@@ -130,7 +130,7 @@ keys, `both` and `work`, and not in the `clearinghouse` role, which stores none 
 
 | Command | When |
 | --- | --- |
-| `lpb migrate` / `lpb revision` | Before starting a new version; `revision` exits 2 when the database is not at the package's revision, behind or ahead. To revision 0017, only once every process of the earlier version is stopped |
+| `lpb migrate` / `lpb revision` | Before starting a new version; `revision` exits 2 when the database is not at the package's revision, behind or ahead. To revision 0017, only once every process of the earlier version is stopped. There is no downgrade: go back by restoring the backup taken before ([persistence.md](contracts/persistence.md#migrations), D89) |
 | `lpb bootstrap-admin` | Once per deployment; prints the first admin key once |
 | `lpb gen-secret-key` | Once; store the key in your secret manager, never in the database |
 | `lpb serve` | Run the REST service (`[server]` extra) |

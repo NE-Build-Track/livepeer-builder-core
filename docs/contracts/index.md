@@ -20,6 +20,20 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to the fourth review round of #106
+
+| What | Before | Now |
+| --- | --- | --- |
+| `EngineSupply(authenticators=...)` with `LPB_AUTH=jwt` and `LPB_MCP_RESOURCE` | The engine started, and named `LPB_JWT_ISSUER` to MCP clients (the RFC 9728 document, `resource_metadata` in a 401) while the supplied authenticators had replaced its check of that issuer's tokens | It does not start (`ValueError`, before anything is opened). Wrap the engine's own check through `decorate`, or leave `LPB_MCP_RESOURCE` unset ([mcp.md](mcp.md#authentication)) |
+| `Location` of `POST /v1/sessions`, under a mount or behind a proxy that stripped a prefix | `/v1/sessions/{id}`, outside the mount | Below the path the open was sent to, as an async submit's (`/engine/v1/sessions/{id}`) |
+| The session proxy's answer, when the app sent two fields with one name | The last of them | Each, in the app's order (two `Vary`, two `Content-Security-Policy`) |
+| The session proxy, HTTP and WebSocket, when an escape is written before the app's path (`/v1/sessions/{id}/%61pp/x`) | The app received `/` | The app receives its path, as written. With the slash before the app's path itself written as an escape (`/app%2Fx`), where the app also received `/`: 400 `invalid_request`, as for an encoded separator inside the app's path |
+| A `cursor` of the jobs list, the sessions list or the cost projections that spells its job's id another way (no hyphens, upper case, braces, a URN) | Continued after that job | `invalid_cursor` (400). A cursor passed back as it was given is unaffected |
+| A `limit` that is no `int`, in-process (`1.5`, `True`) | Passed when inside the bound | `InvalidRequest` (400), as REST answers 422 |
+| A downgrade of the database | Described revision by revision | Not supported (D89): restore the backup taken before the upgrade ([persistence.md](persistence.md#migrations)) |
+| `deploy/dev-stack`: the engine's settings | In `.env`, every line of which reached the engine's container, the RPC URL of `onchain-discovery` with it | In a file of the engine's own, `engine.env` (`engine.env.example`). `.env` keeps `IMAGE_REGISTRY` and the RPC URL, and reaches no container. A stack that has a `.env` moves its `LPB_` lines to `engine.env` as they are, `LPB_SECRET_KEY` unchanged: a new key reads none of the credentials the engine stored |
+| `deploy/enterprise`: `LPB_SIGNER_URL` empty or absent in `.env` | The signer at `http://signer:8937` | No signer: the engine runs its jobs unpaid. `.env.example` sets the address |
+
 ## Upgrading to credentials the session proxy keeps (review of #106)
 
 | What | Before | Now |

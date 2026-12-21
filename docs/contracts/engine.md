@@ -744,8 +744,9 @@ should handle a failed load ("the provider no longer serves this file") instead 
 
 `GET /v1/jobs` (`jobs.list_jobs` in-process) lists jobs **newest first**, by `created_at` and then by
 id: an actor's own; for an admin or an auditor, every actor's in its tenant
-([access.md](access.md#answers)). `limit` is 1 to 500 (default 50), over REST and in-process alike: in
-process, one outside it is `InvalidRequest` (400), after the permission. The sessions list holds its
+([access.md](access.md#answers)). `limit` is a whole number from 1 to 500 (default 50), over REST and
+in-process alike: in process, one outside it, or one that is no `int` (`1.5`, `True`), is `InvalidRequest`
+(400), after the permission. The sessions list holds its
 `limit` to the same bound, the cost projections to 1 to 25, an admin's actors list and a tenant's usage
 page to 1 to 1000.
 
@@ -1152,14 +1153,17 @@ any job left running (`uncertain` when anything may have paid). `get` and `list_
 list does). Its cost is the job's.
 
 **Over REST** ([rest.md](rest.md)). `POST /v1/sessions` is 201 with the session, `Location` and
-`Livepeer-Job-Id`, or 200 with `Idempotent-Replayed: true` for a repeat. `GET /v1/sessions` and
+`Livepeer-Job-Id`, or 200 with `Idempotent-Replayed: true` for a repeat. `Location` is below the path the
+open was sent to, so a mount's or a proxy's prefix is kept, as an async submit's is. `GET /v1/sessions` and
 `GET /v1/sessions/{session_id}` read them (`jobs.read`); `POST /v1/sessions/{session_id}/close` closes one
 (`jobs.run`) and answers it as it ended.
 
 **The proxy.** `{proxy_path}/{path}` takes GET, POST, PUT, PATCH and DELETE (`jobs.run`, the session's own
 actor; `sessions.forward` in-process), authenticated on every request, so a key revoked mid-session is
 refused at once. The app receives `{app_url}{path}`, with the path as the caller wrote it and normal as a
-job's path must be, the query as written (it is the app's: the route reads no query name of its own and
+job's path must be (it is what the route matched after `/app/`, so an escape written before it, such as
+`/%61pp/`, changes nothing; that slash itself written as `%2F` is an encoded separator, and the request is
+refused with 400 as one inside the app's path is), the query as written (it is the app's: the route reads no query name of its own and
 refuses none), the body (bounded by `LPB_HTTP_MAX_REQUEST_BYTES`, as every `/v1/` body), and the caller's
 headers less its credentials (`Authorization`, `Cookie`, API keys, and every header an authenticator of
 the engine names as its own, [access.md](access.md#protocols)), the connection's framing, `Forwarded`,
@@ -1170,8 +1174,9 @@ The proxy keeps no cookie of its own, sends each request once (never again on a 
 adds no `Content-Type` to a body that had none. The caller receives the app's own status, its headers less
 framing, `Set-Cookie`, `Set-Cookie2`, `Server` and any that may name an address or realm (`Location`,
 `Content-Location`, `Link`, `Refresh`, `Via`, `Forwarded`, `Alt-Svc`, `WWW-Authenticate`,
-`Proxy-Authenticate`; P2), and its body as it arrives, an event stream included; nothing is decompressed
-and no redirect is followed. Every answer of the app carries `X-Content-Type-Options: nosniff`, in place of
+`Proxy-Authenticate`; P2), each field as the app sent it and in its order, so two `Vary` or two
+`Content-Security-Policy` fields both arrive, and its body as it arrives, an event stream included; nothing
+is decompressed and no redirect is followed. Every answer of the app carries `X-Content-Type-Options: nosniff`, in place of
 any the app sent, so a browser takes the app's content type as given and never sniffs another (review of
 #106). An answer the app breaks off ends without its closing chunk, so the caller
 sees a cut transfer and not a short complete body, as with a job stream. The engine answers for itself

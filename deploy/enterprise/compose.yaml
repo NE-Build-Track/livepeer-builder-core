@@ -22,8 +22,10 @@ services:
       LPB_CLEARINGHOUSE_URL: ${LPB_CLEARINGHOUSE_URL:-http://clearinghouse:8080}
       LPB_CLEARINGHOUSE_TOKEN: ${LPB_CLEARINGHOUSE_TOKEN:?set LPB_CLEARINGHOUSE_TOKEN in .env to the tenant admin key from onboarding}
       LPB_CLEARINGHOUSE_TENANT_ID: ${LPB_CLEARINGHOUSE_TENANT_ID:?set LPB_CLEARINGHOUSE_TENANT_ID in .env to the tenant's id from onboarding}
-      # The clearinghouse's published signer. Unset, the engine would run its jobs unpaid.
-      LPB_SIGNER_URL: ${LPB_SIGNER_URL:-http://signer:8937}
+      # The clearinghouse's published signer; .env.example sets the one of the clearinghouse project. Empty
+      # or unset, the engine runs its jobs unpaid: no default stands in, so a job meant to run unpaid does
+      # not pay (review of #106).
+      LPB_SIGNER_URL: ${LPB_SIGNER_URL:-}
       # This engine stores the key the clearinghouse hands over for each actor, under this key.
       LPB_SECRET_KEY: ${LPB_SECRET_KEY:?set LPB_SECRET_KEY in .env to a key of this project's own}
       # No LPB_DISCOVERY_URL: the clearinghouse's runner list is the default (D87).

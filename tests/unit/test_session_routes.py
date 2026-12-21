@@ -10,9 +10,12 @@ authenticated and owned: another actor's session is 404, and a key revoked mid-s
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from uuid import UUID
 
 import httpx
 import pytest
+from starlette.applications import Starlette
+from starlette.routing import Mount
 
 from livepeer_builder import EngineSupply
 from livepeer_builder.contracts import ActorContext
@@ -215,3 +218,131 @@ async def test_an_answer_the_app_broke_off_is_cut_off_and_not_closed(served: Ser
     bodies = [m for m in sent if m["type"] == "http.response.body"]
     assert [m["body"] for m in bodies] == [b"half"]
     assert all(m["more_body"] for m in bodies)
+
+
+async def test_a_mounted_engine_points_an_opened_session_at_its_own_prefix(served: Served) -> None:
+    """Review of #106: ``Location`` was ``/v1/sessions/{id}`` wherever the engine was mounted, as an async
+    submit's once was. Behind ``mount("/engine", ...)`` the session is read at ``/engine/v1/sessions/{id}``."""
+    host = Starlette(routes=[Mount("/engine", app=create_app(served.engine, manage_lifecycle=False))])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url="http://host") as client:
+        named = {"app": APP, "operation_ref": "mounted-1"}
+        first = await client.post("/engine/v1/sessions", json=named, headers=served.alice)
+        assert first.status_code == 201, first.text
+        session_id = first.json()["id"]
+        assert first.headers["location"] == f"/engine/v1/sessions/{session_id}"
+        followed = await client.get(first.headers["location"], headers=served.alice)
+        assert (followed.status_code, followed.json()["id"]) == (200, session_id)
+        again = await client.post("/engine/v1/sessions", json=named, headers=served.alice)
+        assert (again.status_code, again.headers["location"]) == (200, f"/engine/v1/sessions/{session_id}")
+
+
+async def test_an_opened_session_behind_a_proxy_that_stripped_a_prefix_names_it(served: Served) -> None:
+    """Review of #106: uvicorn's ``--root-path``, the prefix a proxy took off before the engine saw it."""
+    app = create_app(served.engine, manage_lifecycle=False)
+    proxied = httpx.ASGITransport(app=app, root_path="/engine")
+    async with httpx.AsyncClient(transport=proxied, base_url="http://host") as client:
+        named = {"app": APP, "operation_ref": "proxied-1"}
+        for status in (201, 200):  # opened, then the replay
+            answer = await client.post("/v1/sessions", json=named, headers=served.alice)
+            assert (answer.status_code, answer.headers["location"]) == (
+                status,
+                f"/engine/v1/sessions/{answer.json()['id']}",
+            )
+
+
+async def test_the_proxy_keeps_each_of_the_app_s_repeated_headers(served: Served) -> None:
+    """Review of #106: the proxy built its answer from a dict, so of two fields with one name only the last
+    reached the caller. Two ``Content-Security-Policy`` fields are both enforced; with one lost, the page
+    ran under the looser policy alone."""
+    session = await opened(served)
+    sent = (
+        ("content-type", "text/html"),
+        ("vary", "Accept"),
+        ("content-security-policy", "default-src 'self'"),
+        ("x-content-type-options", "none"),
+        ("vary", "Accept-Language"),
+        ("content-security-policy", "script-src 'none'"),
+    )
+    served.held[0].replies.append(ScriptedReply(headers=sent, parts=(b"<p>hi</p>",)))
+    page = await served.client.get(f"{session['proxy_path']}/page", headers=served.alice)
+    assert page.status_code == 200
+    assert page.headers.get_list("vary") == ["Accept", "Accept-Language"]
+    assert page.headers.get_list("content-security-policy") == ["default-src 'self'", "script-src 'none'"]
+    assert page.headers.get_list("content-type") == ["text/html"]
+    assert page.headers.get_list("x-content-type-options") == ["nosniff"]
+    names = [name for name, _ in page.headers.multi_items() if name != "x-content-type-options"]
+    assert names == ["content-type", "vary", "content-security-policy", "vary", "content-security-policy"]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "/v1/sessions/{id}/%61pp/x/y%20z",  # a letter of ``app``
+        "/%761/sessions/{id}/app/x/y%20z",  # a letter of ``v1``
+        "/v1/%73essions/{id}/app/x/y%20z",  # a letter of ``sessions``
+    ],
+)
+async def test_an_escape_before_the_app_s_path_does_not_send_the_app_its_root(
+    served: Served, written: str
+) -> None:
+    """Review of #106: the route matches the decoded path, and the proxy looked for ``/app`` in the path
+    as written. With an escape in that part it found none, and sent the request to ``/``."""
+    session = await opened(served)
+    answer = await served.client.post(written.format(id=session["id"]), content=b"1", headers=served.alice)
+    assert answer.status_code == 200, answer.text
+    assert served.held[0].forwarded[-1].path == "/x/y%20z"
+
+
+@pytest.mark.parametrize("after_app", ["%2Fa%2Fb", "%2Fa/b", "%2f", "%2Fx/y%20z"])
+async def test_the_slash_before_the_app_s_path_written_as_an_escape_is_refused(
+    served: Served, after_app: str
+) -> None:
+    """Review of #347: the route still matches ``/app%2Fa%2Fb``, as ``a/b``, and no end of the written path
+    decodes to that. Sent on escaped again it was ``/a/b``: both encoded separators arrived as real ones,
+    where ``/app/a%2Fb`` is refused. The slash before the app's path is an encoded separator too."""
+    session = await opened(served)
+    sent = len(served.held[0].forwarded)
+    answer = await served.client.get(f"/v1/sessions/{session['id']}/app{after_app}", headers=served.alice)
+    assert (answer.status_code, answer.json()["code"]) == (400, "invalid_request")
+    assert "cannot be read from the path as written" in answer.json()["detail"]
+    assert len(served.held[0].forwarded) == sent  # the app was not asked
+
+
+async def test_escapes_in_the_app_s_own_path_stay_as_the_caller_wrote_them(served: Served) -> None:
+    """``%3F`` in the app's path is the app's to read: decoded, it would start a query. An encoded slash is
+    still refused as written, not read as a separator (``request_path``). Under a mount as well."""
+    session = await opened(served)
+    kept = "/a/c%3Fd/%E6%9D%B1%20e"
+    await served.client.get(f"{session['proxy_path']}{kept}?q=1", headers=served.alice)
+    assert (served.held[0].forwarded[-1].path, served.held[0].forwarded[-1].query) == (kept, "q=1")
+    refused = await served.client.get(f"{session['proxy_path']}/a%2Fb", headers=served.alice)
+    assert (refused.status_code, refused.json()["code"]) == (400, "invalid_request")
+    host = Starlette(routes=[Mount("/engine", app=create_app(served.engine, manage_lifecycle=False))])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url="http://host") as client:
+        for prefix in ("/engine/v1/sessions/{id}/app", "/%65ngine/v1/sessions/{id}/%61pp"):
+            answer = await client.get(prefix.format(id=session["id"]) + kept, headers=served.alice)
+            assert answer.status_code == 200, answer.text
+            assert served.held[0].forwarded[-1].path == kept
+
+
+async def test_a_sessions_cursor_that_spells_its_session_another_way_is_invalid_cursor(
+    served: Served,
+) -> None:
+    """Review of #106: as the jobs list, the sessions list continued after a cursor ``job_cursor`` never
+    wrote."""
+    from livepeer_builder.contracts.paging import SESSIONS, encode, job_cursor
+
+    older, newer = await opened(served), await opened(served)
+    assert older["id"] != newer["id"]
+    page = await served.client.get("/v1/sessions", params={"limit": 1}, headers=served.alice)
+    last = page.json()[0]["id"]
+    written = job_cursor(UUID(last), SESSIONS)
+    assert written in page.headers["link"]
+    assert (
+        await served.client.get("/v1/sessions", params={"cursor": written}, headers=served.alice)
+    ).status_code == 200
+    for other in (UUID(last).hex, last.upper()):
+        answer = await served.client.get(
+            "/v1/sessions", params={"cursor": encode(SESSIONS, other)}, headers=served.alice
+        )
+        assert (answer.status_code, answer.json()["code"]) == (400, "invalid_cursor")

@@ -17,15 +17,27 @@ def after_job(cursor: str | None, kind: str = JOBS) -> UUID | None:
         return None
     try:
         (job_id,) = decode(kind, cursor, 1)
-        return UUID(job_id)
+        after = UUID(job_id)
     except ValueError:
         raise InvalidCursor(_INVALID) from None
+    # ``UUID()`` also reads spellings ``job_cursor`` never writes: no hyphens, upper case, braces, a URN. A
+    # cursor is passed back as it was given, so one with another spelling is not the engine's (review of
+    # #106).
+    if str(after) != job_id:
+        raise InvalidCursor(_INVALID)
+    return after
 
 
 def page_limit(limit: int, most: int) -> int:
-    """``limit`` when it is from 1 to ``most``, the bound REST puts on it; ``InvalidRequest`` otherwise. An
-    in-process caller is held to it too: a store read 0 as an empty page, which a caller paging until a
-    short page never left, and SQLite reads a negative one as no limit at all."""
+    """``limit`` when it is a whole number from 1 to ``most``, the bound REST puts on it; ``InvalidRequest``
+    otherwise. An in-process caller is held to it too: a store read 0 as an empty page, which a caller
+    paging until a short page never left, and SQLite reads a negative one as no limit at all. A caller
+    with no type checker can pass what is no ``int``: 1.5 is inside the bound, and reached a fake's slice as
+    a ``TypeError`` and a store's ``LIMIT`` as its database reads it; ``True`` counts as 1 (review of
+    #106)."""
+    given: object = limit
+    if isinstance(given, bool) or not isinstance(given, int):
+        raise InvalidRequest(f"limit is a whole number from 1 to {most}")
     if not 1 <= limit <= most:
         raise InvalidRequest(f"limit is from 1 to {most}")
     return limit

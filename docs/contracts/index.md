@@ -20,6 +20,14 @@ of an engine in its `both` role, each tagged with its half. The routes of an eng
 into [../generated/openapi-clearinghouse.json](../generated/openapi-clearinghouse.json) (#169): its
 public and its private listener's routes in one document, each tagged with its listener.
 
+## Upgrading to top-ups that are never resumed without their note
+
+| What | Before | Now |
+| --- | --- | --- |
+| A repeat of `top_up` under the `operation_ref` of a record left `started` by a release before #158, which notes no actor (`began_as`) | Resumed on the allocation the actor held at that moment: the provider was sent a top-up for it, under a new idempotency key when the actor had been revoked and allotted again | `operation_conflict` (409). Nothing is sent, the provider is not made ready, and the record stays `started` as it was, for good. How it is settled, and under a new `operation_ref`, is in [payments.md](payments.md#allotment) |
+| A record a top-up of this release or any since #158 began | | Unchanged: it notes its actor as it begins, and is resumed as before |
+| `began_elsewhere`, and `began_as(run, actor)` (`livepeer_builder.services.actor_writes`, internal) | | `sends_nothing(held, actor)`, `resumes(held)` and `began_as(record)` |
+
 ## Upgrading to the sixth review round of #106
 
 | What | Before | Now |
@@ -561,7 +569,7 @@ key it has not seen:
 
 | Recorded before the upgrade | Repeated after it |
 | --- | --- |
-| An allocation's top-up, a payment key rotation, a key issue or rotation | As before: replayed, or resumed under the same provider key. Their requests did not change |
+| An allocation's top-up, a payment key rotation, a key issue or rotation | As before: replayed, or resumed under the same provider key. Their requests did not change. A top-up left `started` by a release before #158 is the exception: it is [never resumed](#upgrading-to-top-ups-that-are-never-resumed-without-their-note) |
 | A grant's top-up | Replayed, or resumed under the same provider key, when it is sent to `.../tenants/{that grant's id}/grant/top-up`: the fingerprint and the key hash the same text |
 | An allotment that finished, whose request named its grant | Replayed, when the actor's record still names that grant. The request no longer names one, so the engine takes it from the record |
 | An allotment that finished, whose request named no grant (the caller's own allocation chose it) | 409 `operation_conflict`. Nothing is sent. The allocation exists: read it |

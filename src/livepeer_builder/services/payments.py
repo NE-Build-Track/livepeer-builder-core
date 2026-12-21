@@ -48,7 +48,7 @@ from livepeer_builder.protocols import (
     Clock,
     SecretStore,
 )
-from livepeer_builder.services.actor_writes import ActorWrites, began_as, began_elsewhere, begins_as
+from livepeer_builder.services.actor_writes import ActorWrites, began_as, begins_as, resumes, sends_nothing
 from livepeer_builder.services.allocation_delivery import DeliverySecrets, delivered
 from livepeer_builder.services.allocation_read import for_a_builder, known_actors, with_allowance
 from livepeer_builder.services.grants import allotted_from_grant, idempotency_key, manager_for_command
@@ -312,30 +312,30 @@ class PaymentsService:
         """Add to the actor's allocation, on the ledger (D57). A top-up acts only on the allocation it
         began on, which its record notes as it begins (Mike, 29 November 2026; #158). Repeated after the
         actor was revoked and allotted again, it sends nothing for the new allocation and answers with
-        the one it began on, ``revoked``, as it does when that happened while it was at the provider."""
+        the one it began on, ``revoked``, as it does when that happened while it was at the provider. A
+        record with no note, left unfinished by a release before it, is never resumed (``resumes``)."""
         self._policy.check(admin, Operation.ADMIN_ALLOCATIONS, _allocation(tenant_id, actor_id))
         actor = await self._require_actor(tenant_id, actor_id)
         if request.amount.currency != actor.currency or request.amount.amount <= 0:
             raise InvalidRequest(f"a top-up must be a positive amount in {actor.currency}")
-        held = await self._ledger.held(admin, request.operation_ref)
-        manager = None if began_elsewhere(held, actor) else await self._manager_for(tenant_id, actor_id)
+        ref = request.operation_ref
+        held = await self._ledger.held(admin, ref)
+        manager = None if sends_nothing(held, actor) else await self._manager_for(tenant_id, actor_id)
 
         async def steps(run: RunningOperation) -> ActorAllocation:
-            began = await began_as(run, actor)
+            began = began_as(run.record)
             if began.allocation_id != actor.allocation_id:  # allotted again since: not this top-up's
                 return self._writes.revoked(began)
             await (manager or await self._manager_for(tenant_id, actor_id)).top_up_allocation(
                 actor.allocation_id,
                 request.amount,
-                idempotency_key(
-                    self._engine_id, f"fund:{actor.allocation_id}:{request.operation_ref}", "fund"
-                ),
+                idempotency_key(self._engine_id, f"fund:{actor.allocation_id}:{ref}", "fund"),
             )
             return await self._writes.topped_up(actor, began)  # exhausted becomes active (#115, C4)
 
         target = {"tenant_id": tenant_id, "actor_id": actor_id, "amount": request.amount}
         return await self._ledger.run(
-            admin, "top_up", request.operation_ref, target, steps, _ACTOR, context=begins_as(actor)
+            admin, "top_up", ref, target, steps, _ACTOR, context=begins_as(actor), resumable=resumes
         )
 
     async def top_up_grant(self, admin: ActorContext, tenant_id: str, request: TopUpRequest) -> None:

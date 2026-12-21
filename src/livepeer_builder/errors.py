@@ -83,7 +83,8 @@ class OperationConflict(EngineError):
 
     Also the answer to an allotment or a payment key rotation that would resume a run the other kind of
     command began (docs/contracts/payments.md, "Payment keys"): ``message`` then says which command began
-    it."""
+    it. And to a top-up whose unfinished record notes no actor, which is never resumed (#106 review):
+    ``message`` says how it is settled."""
 
     def __init__(self, holder: Job | OperationRecord, message: str | None = None) -> None:
         super().__init__(

@@ -550,11 +550,30 @@ checks stop that:
   allocation, under an idempotency key the provider had not seen, and in both cases the answer was
   the new allocation's row.
 
-  A record written before the actor was noted, by a release before this one, does not say where
-  the top-up began. Its resume begins on the allocation the actor holds now: it notes that actor
-  before its provider call and tops that allocation up, under the idempotency key that names it.
-  When the first run was sent for an allocation revoked since, that is another key, and the provider
-  applies it as a new top-up.
+  **A record with no note is never resumed.** A release before the note left such a record when a
+  top-up was interrupted: `started`, and silent on which allocation the top-up was for. Its first run
+  may have been applied. A repeat under its reference is refused with `operation_conflict` (409),
+  whatever allocation the actor holds now and however old the record is:
+
+  - nothing is sent to the payment provider, and the provider is not made ready for a call;
+  - the record is not taken over: it stays `started`, with the token and the start time of its first
+    run, and every later repeat gets the same answer;
+  - the actor's row is not changed.
+
+  It is settled by hand, and the record does not name the allocation, so what can be read depends
+  on the actor:
+
+  - **The actor holds the allocation it held then** (not revoked since). Read it with the actor's
+    allocation route: `granted` shows whether the amount was added. If it was not, top up under a new
+    `operation_ref`.
+  - **The actor was revoked and allotted again.** The allocation the top-up was for has ended. What
+    was added to it and not spent went back to the grant at the revoke, and the allocation the actor
+    holds now got none of it. Top it up under a new `operation_ref` if it needs the amount.
+
+  The record itself stays `started`: no command finishes it, and it keeps its reference. Before,
+  the resume began on the allocation the actor held at that moment, under the idempotency key that
+  names it: after a revoke and a new allotment that was a key the provider had not seen, so the
+  amount was sent a second time, for another allocation.
 
   A top-up repeated while its actor is revoked and not allotted again is refused as before: 404, as
   for any actor with no allocation, before the record is read. The record stays `started`.

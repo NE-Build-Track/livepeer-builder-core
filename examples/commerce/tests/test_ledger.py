@@ -1,8 +1,8 @@
 """The ledger's writes, which keep the fixture's books whatever runs at once (review of #342).
 
-An order and its line are recorded together. A page, or a resync, is saved only while its reader is still where
-it was read from, and each scope of a reader keeps its own place. A revision counts only in the log it came
-from, and a resync never writes over a line another reader wrote since it began.
+Each tenant has one reader, the only writer of a line's cost. An order and its pending line are recorded
+together. A page, or a resync, is saved only while the reader is still where it was read from. A line takes a
+cost only from later in the feed than the one it holds: a later position, or another log after a restore.
 """
 
 import sqlite3
@@ -13,10 +13,10 @@ import pytest
 from commerce_example import InvoiceLine
 from commerce_example.ledger import Ledger
 
-from conftest import BUYER, OTHER, World
+from conftest import BUYER, World
 
 
-def line(actor: str, network: str | None, revision: int) -> InvoiceLine:
+def line(network: str | None, actor: str = "alice") -> InvoiceLine:
     return InvoiceLine(
         tenant_id="acme",
         order_id="1001",
@@ -25,8 +25,18 @@ def line(actor: str, network: str | None, revision: int) -> InvoiceLine:
         network=None if network is None else Decimal(network),
         cost_class="pending" if network is None else "delivered",
         pending=network is None,
-        revision=revision,
     )
+
+
+def held(ledger: Ledger) -> Decimal | None:
+    found = ledger.invoice("acme", "alice", "1001")
+    assert found is not None
+    return found.network
+
+
+@pytest.fixture
+def ledger(tmp_path: Path) -> Ledger:
+    return Ledger(tmp_path / "ledger.db")
 
 
 async def test_an_order_whose_line_cannot_be_written_is_not_recorded(world: World) -> None:
@@ -46,65 +56,58 @@ async def test_an_order_whose_line_cannot_be_written_is_not_recorded(world: Worl
     other.close()
     job_id = await world.shop.place_order(BUYER, "1001")  # the repeat reads the job, and records both
     assert world.shop.ledger.order_of(str(job_id)) == ("acme", "alice", "1001")
-    held = world.shop.invoice(BUYER, "1001")
-    assert held is not None and held.pending
+    found = world.shop.invoice(BUYER, "1001")
+    assert found is not None and found.pending
 
 
-def test_a_page_read_from_a_place_the_reader_has_left_is_not_saved(tmp_path: Path) -> None:
+def test_a_page_read_from_a_place_the_reader_has_left_is_not_saved(ledger: Ledger) -> None:
     """Two calls read from cursor 0. One saves its page, to 4. The other's answer comes later, an empty page at
-    0: it writes nothing and returns ``None``, so the cursor never goes back."""
-    ledger = Ledger(tmp_path / "ledger.db")
-    assert ledger.apply("acme", "alice", [line("alice", "0.01", 1)], 4, "e1", read_at=(0, None)) == 1
-    assert ledger.apply("acme", "alice", [], 0, "e1", read_at=(0, None)) is None
-    assert ledger.cursor("acme", "alice") == (4, "e1")
-    assert ledger.rebuild("acme", "alice", [], [], 2, "e2", read_at=(0, None)) is None
-    assert ledger.cursor("acme", "alice") == (4, "e1")
-    ledger.close()
+    0: it writes nothing and returns ``None``, so the cursor never goes back. A resync from 0 neither."""
+    assert ledger.apply("acme", [(line("0.01"), 3)], 4, "e1", read_at=(0, None)) == 1
+    assert ledger.apply("acme", [], 0, "e1", read_at=(0, None)) is None
+    assert ledger.cursor("acme") == (4, "e1")
+    assert ledger.rebuild("acme", [], [], 2, "e2", read_at=(0, None)) is None
+    assert ledger.cursor("acme") == (4, "e1")
 
 
-def test_a_revision_counts_only_in_the_log_it_came_from(tmp_path: Path) -> None:
-    """Alice's line was written from r2 of the log ``before``. The engine is restored, and its log ``restored``
-    issues r1 again for her job. A reader new to the tenant reads it with no 410 to tell it of the restore: the
-    event replaces the line, though its revision is lower. In the same log, r1 after r2 changes nothing."""
-    ledger = Ledger(tmp_path / "ledger.db")
-    ledger.apply("acme", "alice", [line("alice", "0.03", 2)], 6, "before")
-    ledger.apply("acme", "alice", [line("alice", "0.05", 1)], 7, "before")
-    held = ledger.invoice("acme", "alice", "1001")
-    assert held is not None and (held.network, held.revision) == (Decimal("0.03"), 2)
-    ledger.apply("acme", "auditor", [line("alice", "0.02", 1)], 3, "restored", tenant_wide=True)
-    held = ledger.invoice("acme", "alice", "1001")
-    assert held is not None and (held.network, held.revision) == (Decimal("0.02"), 1)
-    ledger.close()
+def test_a_line_takes_a_cost_only_from_later_in_the_feed(ledger: Ledger) -> None:
+    """In one log, a cost from an earlier position, or the same one read again, changes nothing. A restored log
+    counts its positions again: its costs replace the line whatever their position."""
+    ledger.apply("acme", [(line("0.03"), 4)], 4, "e1")
+    assert ledger.apply("acme", [(line("0.05"), 3), (line("0.04"), 4)], 4, "e1") == 0
+    assert held(ledger) == Decimal("0.03")
+    assert ledger.apply("acme", [(line("0.04"), 6)], 6, "e1") == 1
+    assert ledger.apply("acme", [(line("0.02"), 2)], 2, "restored") == 1
+    assert held(ledger) == Decimal("0.02")
 
 
-def test_a_resync_leaves_a_line_another_reader_wrote_since_it_began(tmp_path: Path) -> None:
-    """An auditor's resync takes the lines' versions, then reads alice's cost, $0.02. Meanwhile alice reads a
-    correction, $0.03, and saves it. The resync writes its read over nothing that changed since it began: the
-    correction stays, and alice, whose cursor is past it, never reads it again."""
-    ledger = Ledger(tmp_path / "ledger.db")
-    ledger.apply("acme", "alice", [line("alice", "0.02", 1)], 4, "e1")
-    held = ledger.versions("acme", None)
-    ledger.apply("acme", "alice", [line("alice", "0.03", 2)], 6, "e1")
-    read = [(line("alice", "0.02", 0), True)]
-    assert ledger.rebuild("acme", "auditor", read, [], 6, "e1", tenant_wide=True, versions=held) == 0
-    kept = ledger.invoice("acme", "alice", "1001")
-    assert kept is not None and (kept.network, kept.revision) == (Decimal("0.03"), 2)
-    ledger.close()
+def test_what_a_resync_read_is_never_replaced_by_an_older_event(ledger: Ledger) -> None:
+    """A resync reads the corrected $0.03 up to position 4. An event from before that place, the first cost of
+    $0.02 at 3, changes nothing when it comes after (review of #342). One from later does."""
+    ledger.rebuild("acme", [(line("0.03"), True)], [], 4, "e1")
+    assert ledger.apply("acme", [(line("0.02"), 3)], 4, "e1") == 0
+    assert held(ledger) == Decimal("0.03")
+    assert ledger.apply("acme", [(line("0.05"), 7)], 7, "e1") == 1
 
 
-async def test_an_actor_read_as_a_tenant_admin_keeps_a_cursor_of_its_own(world: World) -> None:
-    """Bob's cost comes before alice's in the feed. Alice reads her own events past it. Read as the tenant's
-    admin, alice's feed holds bob's too: it starts from its own cursor, not hers, and bob's line is settled."""
-    world.transport.steps = [world.transport.ok(), world.transport.ok()]
-    bobs = await world.shop.place_order(OTHER, "2001")
-    alices = await world.shop.place_order(BUYER, "1001")
-    await world.charge(OTHER, bobs, "0.02")
-    await world.charge(BUYER, alices, "0.01")
-    await world.shop.apply_changes(BUYER)
-    own = world.shop.ledger.cursor("acme", "alice")
-    assert own[0] > 0 and world.shop.invoice(OTHER, "2001").pending  # type: ignore[union-attr]
-    admin = BUYER.model_copy(update={"credential_kind": "tenant_admin"})
-    await world.shop.apply_changes(admin)
-    settled = world.shop.invoice(OTHER, "2001")
-    assert settled is not None and settled.network == Decimal("0.02")
-    assert world.shop.ledger.cursor("acme", "alice") == own  # the own-events place is untouched
+def test_what_a_resync_read_never_replaces_a_later_event(ledger: Ledger) -> None:
+    """The line holds a cost from position 7. A resync that read up to 5 takes nothing over it."""
+    ledger.apply("acme", [(line("0.03"), 7)], 7, "e1")
+    assert ledger.rebuild("acme", [(line("0.02"), True)], [], 5, "e1") == 0
+    assert held(ledger) == Decimal("0.03")
+
+
+def test_an_order_recorded_during_a_resync_still_takes_its_final_cost(ledger: Ledger) -> None:
+    """A retry of the order opens its pending line while a resync reads the costs (review of #342). The pending
+    line holds no place in the feed, so the final cost the resync read replaces it."""
+    ledger.record_order("job-1", line(None))
+    assert ledger.rebuild("acme", [(line("0.02"), True)], [], 5, "e2") == 1
+    assert held(ledger) == Decimal("0.02")
+    ledger.record_order("job-1", line(None))  # a repeat leaves the final line as it is
+    assert held(ledger) == Decimal("0.02")
+
+
+def test_a_cost_that_is_not_final_opens_no_line(ledger: Ledger) -> None:
+    pending = (line(None, actor="bob"), False)
+    assert ledger.rebuild("acme", [pending], [], 5, "e1") == 0
+    assert ledger.invoice("acme", "bob", "1001") is None

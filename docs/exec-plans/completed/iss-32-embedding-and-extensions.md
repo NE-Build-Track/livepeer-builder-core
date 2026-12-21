@@ -141,11 +141,11 @@ From ISS-32, as amended on 18 November 2026.
 - [x] **20 December 2026, close-out.** The guide's test plan is marked: every item is `[x]`, or `[-]` with
   its reason. Mike accepted the proof and the sign-offs on 15 December 2026 and closed #46 on 16 December
   with an evidence comment. This plan is in `completed/`, with the follow-ups in Status.
-- [x] **20 December 2026, the fixture reads the events feed.** Mike's decision (decision log).
-  `EngineChanges` reads `engine.events.after`, and the jobs-list poll is gone. The 24 commerce tests drive a
-  real engine (`make_engine`): a usage row and a cost sync write each cost event, and retention with
-  `engine.purge()`, or a new epoch, expires a cursor. `test_feed.py` holds the feed's 14, and
-  `test_commerce.py` the orders and invoices.
+- [x] **20 December 2026, the fixture reads the events feed,** as each tenant's one reader. Mike's decisions
+  (decision log). `EngineChanges` reads `engine.events.after`, and the jobs-list poll is gone. The 33 commerce
+  tests drive a real engine (`make_engine`): a usage row and a cost sync write each cost event, and retention
+  with `engine.purge()`, or a new epoch, expires a cursor. `test_feed.py` holds the feed's 16,
+  `test_ledger.py` the ledger's 7, and `test_commerce.py` the orders and invoices.
 
 ## Decision log
 
@@ -194,39 +194,36 @@ From ISS-32, as amended on 18 November 2026.
   feed with a cursor per tenant, whether `cost.corrected` may change a final invoice, and the resync after
   a 410. Mike has not decided.
 - **20 December 2026, the fixture reads the events feed (review of #106).** This closes the entry of 19
-  December. `EngineChanges` reads `engine.events.after`, and the jobs-list poll is gone. (1) The cursor is
-  one reader's, a tenant's actor as `apply_changes(actor)` reads. It is stored with its `epoch` in the
-  fixture's own SQLite (`cursors`), in one transaction with the lines of its page, so a new process goes on
-  where the last one stopped. The fixture never writes engine tables. (2) A cost event's payload writes the
-  invoice line. The fixture reads `costs.for_job` only in a resync. (3) A `cost.corrected` replaces a final
-  line's network cost and class, and the line says `corrected`. The retail price never changes. (4) A line
-  keeps the revision of the cost event it took, the `r{n}` of `cost:{job_id}:r{n}`. An event of that revision
-  or an older one changes nothing. (5) A 410, or an epoch that changed, runs the resync of
-  [events.md](../../contracts/events.md#resync). Every order's line is rebuilt from its cost, final lines
-  too, since a correction may be among the events the reader missed. The events of jobs the list no longer
-  has are applied, and the reader goes on from `resume_after` with the new epoch. (6) The port stays, and it
-  is still the one class that reads the engine's changes. Applying events also changed `Shop.apply_changes`
-  and the ledger, which now keeps the cursor and the revisions. Source: Mike.
-- **20 December 2026, what the contract set for the feed reader.** A read carries no revision, and the
-  cost it reads can be ahead of the feed by one sync. So a line written from a read (an order placed, or a
-  resync) holds revision 0, and the next cost event is applied; a snapshot applied again does no harm. In a
-  resync, and in every write, a revision counts only in the log it came from, its `epoch`, because a restored
-  log issues the same ids again (review of #342).
-  The fixture keeps no set of event ids: a job event writes nothing, and a cost event's id is its job and
-  revision, so the revision drops a repeat. A cost names its order by `operation_ref`, so a cost written
-  before the order was recorded (a crash between the two) still reaches its line. A cost that is not final
-  writes only a line the ledger holds. A job that never paid has no cost event, and its line stays pending
-  without being read again (#286, in Status). Source: proposed on `tasks/mz/commerce-events-feed`; needs
-  Mike's review.
-- **20 December 2026, what the review of #342 added.** (1) An order and its pending line are recorded in one
-  transaction, so a recorded order always has its line, also when its job never pays. (2) A page or a resync
-  is saved only while its reader is still at the cursor and epoch it was read from, checked under SQLite's write
-  lock. A late answer to a second call at once is dropped and read again, and never takes the cursor back.
-  (3) A line keeps the epoch of its revision: an event of another log replaces it whatever its revision, so a
-  reader new to a restored engine, which gets no 410, still replaces costs of the log before. (4) A reader's
-  cursor is kept
-  for its scope too, so an actor read as an admin or an auditor reads the whole tenant's feed from a place of
-  its own, and never from the place it reached reading its own events. (5) A line counts its writes, and a
-  resync takes the counts before it reads costs: it writes a cost it read only over a line nobody wrote since,
-  so a slow resync never undoes a correction another reader saved meanwhile. Shown by
-  `examples/commerce/tests/test_ledger.py`. Source: the review bot's findings on #342.
+  December. Mike chose the feed over reading each order's job by id, as ChatLPT and inference-gateway do.
+  `EngineChanges` reads `engine.events.after`, and the jobs-list poll is gone. The fixture reads a cost
+  (`costs.for_job`) only in a resync. Source: Mike.
+- **20 December 2026, one reader for each tenant.** The fixture reads a tenant's feed as one reader, with a
+  credential whose feed holds every actor's events: a tenant admin's or an auditor's
+  (`Shop.apply_changes(reader)` refuses any other). That reader is the only writer of a line's cost;
+  `place_order` only opens the pending line, with the order, in one transaction. The first build read one feed
+  for each actor, and four rounds of the review of #342 each found another way two readers sharing a line could
+  undo each other: a scope inherited between readers, a restore one of them never learned of, a resync that
+  wrote over a newer correction, an older event after a resync. With one writer for each line none of them can
+  happen, and one reader for each tenant is how an integration consumes the feed. Source: proposed by Claude
+  after those rounds; Mike chose it (option 1). The reader for each actor had been Claude's own choice, not
+  Mike's.
+- **20 December 2026, how the reader keeps its place and its lines.** (1) The cursor is the tenant's,
+  stored with its `epoch` in the fixture's own SQLite, in one transaction with the lines of its page, so a new
+  process goes on where the last one stopped. The fixture never writes engine tables. (2) A page, or a resync,
+  is saved only while the reader is still at the cursor and epoch it was read from, checked under SQLite's write
+  lock: a late answer to a second call at once is read again, and never takes the cursor back. (3) A cost
+  event's payload writes the invoice line. A line keeps the place in the feed of the cost it took: the event's
+  `sequence`, in its `epoch`. It takes a cost only from later in the feed: a later position, or another log,
+  since a restored log counts its positions again. So a repeated or an older event changes nothing. (4) A
+  `cost.corrected` replaces a final line's network cost and class, and the line says `corrected`. The retail
+  price never changes. (5) A 410, or an epoch that changed, runs the resync of
+  [events.md](../../contracts/events.md#resync). Every order's cost is read, final lines too, since a
+  correction may be among the events the reader missed, and taken at `resume_after`: a read is at least as new
+  as every event up to there. A cost that is not final changes only a line the ledger holds. The events of jobs
+  the list no longer has are taken at their own place. The reader goes on from `resume_after` with the new
+  epoch. A pending line holds no place, so a final cost a resync read replaces one an order's retry opened
+  meanwhile. (6) A cost names its order by `operation_ref`, so a cost written before the order was recorded (a
+  crash between the job and the record) still reaches its line. A job that never paid has no cost event, and
+  its line stays pending without being read again (#286, in Status). Shown by
+  `examples/commerce/tests/test_feed.py` and `test_ledger.py`. Source: Claude, reviewed by the review bot on
+  #342; needs Mike's review.

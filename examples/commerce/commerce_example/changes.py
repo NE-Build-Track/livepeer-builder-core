@@ -32,7 +32,8 @@ class Resync:
 
 
 class EngineChanges:
-    """One reader's events after its cursor, a page at a time, and the resync when the cursor has expired."""
+    """A tenant's events after its cursor, a page at a time, as the tenant's one reader, and the resync when the
+    cursor has expired."""
 
     def __init__(
         self,

@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
 from commerce_example.changes import EngineChanges
-from commerce_example.ledger import InvoiceLine, Ledger
+from commerce_example.ledger import InvoiceLine, Ledger, Taken
 from livepeer_builder import (
     ActorContext,
     CursorExpired,
@@ -25,8 +25,8 @@ RETAIL = Decimal("1.50")
 APP = "example/echo"
 ORDER = "order:"  # an order's job names it in its operation_ref
 FINAL = ("observed", "corrected")
-# The readers whose feed holds every actor's events of their tenant, as the engine scopes the feed.
-TENANT_WIDE = ("clearinghouse_admin", "tenant_admin", "auditor")
+# The credentials whose feed holds every actor's events of their tenant, as the engine scopes the feed.
+TENANT_READERS = ("tenant_admin", "auditor")
 
 
 class Shop:
@@ -54,32 +54,31 @@ class Shop:
         self.ledger.record_order(str(job.id), _opened(actor.tenant_id, actor.actor_id, order_id))
         return job.id
 
-    async def apply_changes(self, actor: ActorContext) -> int:
-        """Read this reader's events after its cursor (one cursor for each tenant and actor), and count the
-        invoice lines they wrote. A page is saved with its cursor in one transaction: one that fails is read
-        again on the next call, and one that was saved is not read again. A 410, or an epoch that changed,
-        is answered with the resync of docs/contracts/events.md."""
+    async def apply_changes(self, reader: ActorContext) -> int:
+        """Read a tenant's events after its cursor, as its one reader, and count the invoice lines they wrote.
+
+        ``reader`` is the fixture's own credential for the tenant, a tenant admin's or an auditor's: its feed
+        holds every actor's events. One reader for each tenant is the only writer of a line's cost, so readers
+        never write over each other's lines (review of #342). A page is saved with the cursor in one transaction:
+        one that fails is read again on the next call, and one that was saved is not read again. A 410, or an
+        epoch that changed, is answered with the resync of docs/contracts/events.md."""
+        if reader.credential_kind not in TENANT_READERS:
+            raise ValueError(
+                "the tenant's feed is read whole: give the fixture a tenant admin's or an auditor's key"
+            )
         written = 0
-        wide = actor.credential_kind in TENANT_WIDE  # its feed, and so its cursor, is the tenant's
         while True:
-            read_at = self.ledger.cursor(actor.tenant_id, actor.actor_id, tenant_wide=wide)
+            read_at = self.ledger.cursor(reader.tenant_id)
             cursor, epoch = read_at
             try:
-                page = await self.changes.after(actor, cursor, epoch)
+                page = await self.changes.after(reader, cursor, epoch)
             except CursorExpired as expired:
-                written += await self._resync(actor, expired, read_at) or 0
+                written += await self._resync(reader, expired, read_at) or 0
                 continue
-            costs = _costs(page.events)
             saved = self.ledger.apply(
-                actor.tenant_id,
-                actor.actor_id,
-                costs,
-                page.next_cursor,
-                page.epoch,
-                tenant_wide=wide,
-                read_at=read_at,
+                reader.tenant_id, _costs(page.events), page.next_cursor, page.epoch, read_at=read_at
             )
-            if saved is None:  # another call moved this reader on meanwhile: read again from there
+            if saved is None:  # another call moved the reader on meanwhile: read again from there
                 continue
             written += saved
             if not page.events:
@@ -89,30 +88,18 @@ class Shop:
         return self.ledger.invoice(actor.tenant_id, actor.actor_id, order_id)
 
     async def _resync(
-        self, actor: ActorContext, expired: CursorExpired, read_at: tuple[int, str | None]
+        self, reader: ActorContext, expired: CursorExpired, read_at: tuple[int, str | None]
     ) -> int | None:
-        """Every line rebuilt from what the engine holds now, final lines too, since a correction may be among
-        the events the reader missed. The fixture reads a cost (``costs.for_job``) here and nowhere else."""
-        wide = actor.credential_kind in TENANT_WIDE
-        held = self.ledger.versions(
-            actor.tenant_id, None if wide else actor.actor_id
-        )  # before the costs are read
-        found = await self.changes.resync(actor, expired, lambda job: _order(job.operation_ref) is not None)
+        """Every order's line rebuilt from what the engine holds now, final lines too, since a correction may be
+        among the events the reader missed. The fixture reads a cost (``costs.for_job``) here and nowhere else."""
+        found = await self.changes.resync(reader, expired, lambda job: _order(job.operation_ref) is not None)
         read = [
             (_line(job.tenant_id, job.actor_id, order_id, cost), cost.status in FINAL)
             for job, cost in found.costs
             if (order_id := _order(job.operation_ref)) is not None
         ]
         return self.ledger.rebuild(
-            actor.tenant_id,
-            actor.actor_id,
-            read,
-            _costs(found.events),
-            found.resume_after,
-            found.epoch,
-            tenant_wide=wide,
-            read_at=read_at,
-            versions=held,
+            reader.tenant_id, read, _costs(found.events), found.resume_after, found.epoch, read_at=read_at
         )
 
 
@@ -122,19 +109,18 @@ def _order(operation_ref: str | None) -> str | None:
     return operation_ref.removeprefix(ORDER)
 
 
-def _costs(events: Iterable[EngineEvent]) -> list[InvoiceLine]:
-    """The lines a page's cost events write. A cost event carries the whole cost, and its id its revision
-    (``cost:{job_id}:r{n}``). A job event writes nothing: the line opened with the order, and a cost event
-    names its order itself, so a crash between the job and the order's record loses nothing."""
-    lines = []
+def _costs(events: Iterable[EngineEvent]) -> list[Taken]:
+    """The costs a page's events carry, each with the event's place in the feed. A cost event carries the whole
+    cost. A job event writes nothing: the line opened with the order, and a cost event names its order itself,
+    so a crash between the job and the order's record loses nothing."""
+    taken: list[Taken] = []
     for event in events:
         order_id = _order(event.operation_ref)
         if order_id is None or not event.type.startswith("cost."):
             continue
         cost = JobCost.model_validate(event.payload)
-        revision = int(event.id.rpartition(":r")[2])
-        lines.append(_line(event.tenant_id, event.actor_id, order_id, cost, revision))
-    return lines
+        taken.append((_line(event.tenant_id, event.actor_id, order_id, cost), event.sequence))
+    return taken
 
 
 def _opened(tenant_id: str, actor_id: str, order_id: str) -> InvoiceLine:
@@ -149,7 +135,7 @@ def _opened(tenant_id: str, actor_id: str, order_id: str) -> InvoiceLine:
     )
 
 
-def _line(tenant_id: str, actor_id: str, order_id: str, cost: JobCost, revision: int = 0) -> InvoiceLine:
+def _line(tenant_id: str, actor_id: str, order_id: str, cost: JobCost) -> InvoiceLine:
     """The network figure is ``billable``, the delivered attempts' fees (D52). A final cost the engine has
     not priced in USD stays pending, never an empty final figure. A correction replaces the figure and the
     class, and the line says it was corrected; the retail price stays."""
@@ -164,7 +150,6 @@ def _line(tenant_id: str, actor_id: str, order_id: str, cost: JobCost, revision:
         cost_class="pending" if pending else _cost_class(cost),
         pending=pending,
         corrected=cost.status == "corrected",
-        revision=revision,
     )
 
 

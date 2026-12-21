@@ -132,8 +132,9 @@ through the facade or REST:
   ([iss-46-events-feed.md](iss-46-events-feed.md#reading)). It accepts `job.finished` or
   `cost.corrected` for a job it never saw created. Until 20 December 2026 the same `EngineChanges` port
   polled every page of `GET /v1/jobs` (ISS-29) in the feed's place, D76's fallback. It reads the feed now
-  ([exec plan](../../exec-plans/completed/iss-32-embedding-and-extensions.md), decision log), and drops a
-  repeated cost event by the revision in its `id`. A resync pages the jobs list with the engine cursor, not
+  ([exec plan](../../exec-plans/completed/iss-32-embedding-and-extensions.md), decision log) as each
+  tenant's one reader, a tenant admin's or an auditor's credential, and drops a repeated or older cost event
+  by its place in the feed (`sequence`, in its `epoch`). A resync pages the jobs list with the engine cursor, not
   `before=`: `before=` is strict on `created_at`, so jobs sharing a timestamp across a page edge would be
   skipped.
 - **Additional endpoint.** `GET /v1/corp/invoice/{order}` added with `extend` on the engine's service,

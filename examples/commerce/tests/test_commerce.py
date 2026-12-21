@@ -12,7 +12,7 @@ from commerce_example import InvoiceLine, invoice_routes
 from commerce_example.app import _line
 from embedded_example import SECRET, sign
 
-from conftest import BUYER, ELSEWHERE, OTHER, World
+from conftest import BUYER, ELSEWHERE, OTHER, READER, World
 from livepeer_builder import AttemptCost, Fees, JobCost
 from livepeer_builder.http import create_app
 
@@ -67,11 +67,11 @@ async def test_a_repeat_of_a_settled_order_leaves_its_final_line(world: World) -
     """The line opens once. A retry of the order after its cost came reads the job and changes nothing."""
     job_id = await world.shop.place_order(BUYER, "1003")
     await world.charge(BUYER, job_id, "0.02")
-    assert await world.shop.apply_changes(BUYER) == 1
+    assert await world.shop.apply_changes(READER) == 1
     assert await world.shop.place_order(BUYER, "1003") == job_id
     line = world.shop.invoice(BUYER, "1003")
     assert line is not None and (line.pending, line.network) == (False, Decimal("0.02"))
-    assert await world.shop.apply_changes(BUYER) == 0
+    assert await world.shop.apply_changes(READER) == 0
     assert len(world.transport.calls) == 1
 
 

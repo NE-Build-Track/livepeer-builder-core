@@ -40,6 +40,17 @@ BUYER = ActorContext(actor_id="alice", tenant_id="acme", permissions=PERMISSIONS
 OTHER = ActorContext(actor_id="bob", tenant_id="acme", permissions=PERMISSIONS)
 ELSEWHERE = ActorContext(actor_id="alice", tenant_id="globex", permissions=PERMISSIONS)
 OPERATOR = ActorContext(actor_id="ops", credential_kind="clearinghouse_admin")
+READS = frozenset({Operation.JOBS_READ, Operation.COSTS_READ, Operation.EVENTS_READ})
+
+
+def reader(tenant_id: str) -> ActorContext:
+    """The fixture's own credential for a tenant: an auditor's, whose feed holds every actor's events."""
+    return ActorContext(
+        actor_id="invoicing", tenant_id=tenant_id, credential_kind="auditor", permissions=READS
+    )
+
+
+READER = reader("acme")
 
 
 @dataclass

@@ -1,5 +1,6 @@
-"""Orders become jobs. Invoices keep the retail price beside the network cost."""
+"""Orders become jobs. Invoices keep the retail price beside the network cost, from the events feed."""
 
+from collections.abc import Iterable
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
@@ -9,11 +10,21 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
 from commerce_example.changes import EngineChanges
 from commerce_example.ledger import InvoiceLine, Ledger
-from livepeer_builder import ActorContext, EngineApi, JobCost, JobRequest, OperationExists
+from livepeer_builder import (
+    ActorContext,
+    CursorExpired,
+    EngineApi,
+    EngineEvent,
+    JobCost,
+    JobRequest,
+    OperationExists,
+)
 from livepeer_builder.http import actor_dependency
 
 RETAIL = Decimal("1.50")
 APP = "example/echo"
+ORDER = "order:"  # an order's job names it in its operation_ref
+FINAL = ("observed", "corrected")
 
 
 class Shop:
@@ -29,8 +40,9 @@ class Shop:
         self.changes = EngineChanges(engine)
 
     async def place_order(self, actor: ActorContext, order_id: str) -> UUID:
-        """One job whose ``operation_ref`` names the order. A retry reads that job and does not pay again."""
-        request = JobRequest(app=APP, operation_ref=f"order:{order_id}")
+        """One job whose ``operation_ref`` names the order. A retry reads that job and does not pay again.
+        The line starts pending: its cost comes from the feed."""
+        request = JobRequest(app=APP, operation_ref=ORDER + order_id)
         try:
             job = (await self._engine.jobs.run(actor, request)).job
         except OperationExists as existing:
@@ -38,37 +50,83 @@ class Shop:
                 raise
             job = existing.job
         self.ledger.order_job(actor.tenant_id, actor.actor_id, order_id, str(job.id))
-        await self._write_invoice(actor, actor.tenant_id, actor.actor_id, order_id, job.id)
+        self.ledger.open_line(_opened(actor.tenant_id, actor.actor_id, order_id))
         return job.id
 
     async def apply_changes(self, actor: ActorContext) -> int:
-        """Refresh the invoice of every order whose line is not final yet, and count them. A settled line
-        is never read again, so applying the same jobs twice changes nothing. A job whose refresh fails
-        stays unsettled and is read again on the next poll."""
-        applied = 0
-        for job in await self.changes.pull(actor):
-            found = self.ledger.unsettled_order(str(job.id))
-            if found is None:
+        """Read this reader's events after its cursor (one cursor for each tenant and actor), and count the
+        invoice lines they wrote. A page is saved with its cursor in one transaction: one that fails is read
+        again on the next call, and one that was saved is not read again. A 410, or an epoch that changed,
+        is answered with the resync of docs/contracts/events.md."""
+        written = 0
+        while True:
+            cursor, epoch = self.ledger.cursor(actor.tenant_id, actor.actor_id)
+            try:
+                page = await self.changes.after(actor, cursor, epoch)
+            except CursorExpired as expired:
+                written += await self._resync(actor, expired)
                 continue
-            await self._write_invoice(actor, *found, job.id)
-            applied += 1
-        return applied
+            costs = _costs(page.events)
+            written += self.ledger.apply(actor.tenant_id, actor.actor_id, costs, page.next_cursor, page.epoch)
+            if not page.events:
+                return written
 
     def invoice(self, actor: ActorContext, order_id: str) -> InvoiceLine | None:
         return self.ledger.invoice(actor.tenant_id, actor.actor_id, order_id)
 
-    async def _write_invoice(
-        self, actor: ActorContext, tenant_id: str, owner: str, order_id: str, job_id: UUID
-    ) -> None:
-        cost = await self._engine.costs.for_job(actor, job_id)
-        self.ledger.write_invoice(_line(tenant_id, owner, order_id, cost))
+    async def _resync(self, actor: ActorContext, expired: CursorExpired) -> int:
+        """Every line rebuilt from what the engine holds now, final lines too, since a correction may be among
+        the events the reader missed. The fixture reads a cost (``costs.for_job``) here and nowhere else."""
+        found = await self.changes.resync(actor, expired, lambda job: _order(job.operation_ref) is not None)
+        read = [
+            (_line(job.tenant_id, job.actor_id, order_id, cost), cost.status in FINAL)
+            for job, cost in found.costs
+            if (order_id := _order(job.operation_ref)) is not None
+        ]
+        return self.ledger.rebuild(
+            actor.tenant_id, actor.actor_id, read, _costs(found.events), found.resume_after, found.epoch
+        )
 
 
-def _line(tenant_id: str, actor_id: str, order_id: str, cost: JobCost) -> InvoiceLine:
+def _order(operation_ref: str | None) -> str | None:
+    if operation_ref is None or not operation_ref.startswith(ORDER):
+        return None
+    return operation_ref.removeprefix(ORDER)
+
+
+def _costs(events: Iterable[EngineEvent]) -> list[InvoiceLine]:
+    """The lines a page's cost events write. A cost event carries the whole cost, and its id its revision
+    (``cost:{job_id}:r{n}``). A job event writes nothing: the line opened with the order, and a cost event
+    names its order itself, so a crash between the job and the order's record loses nothing."""
+    lines = []
+    for event in events:
+        order_id = _order(event.operation_ref)
+        if order_id is None or not event.type.startswith("cost."):
+            continue
+        cost = JobCost.model_validate(event.payload)
+        revision = int(event.id.rpartition(":r")[2])
+        lines.append(_line(event.tenant_id, event.actor_id, order_id, cost, revision))
+    return lines
+
+
+def _opened(tenant_id: str, actor_id: str, order_id: str) -> InvoiceLine:
+    return InvoiceLine(
+        tenant_id=tenant_id,
+        order_id=order_id,
+        actor_id=actor_id,
+        retail=RETAIL,
+        network=None,
+        cost_class="pending",
+        pending=True,
+    )
+
+
+def _line(tenant_id: str, actor_id: str, order_id: str, cost: JobCost, revision: int = 0) -> InvoiceLine:
     """The network figure is ``billable``, the delivered attempts' fees (D52). A final cost the engine has
-    not priced in USD stays pending, never an empty final figure."""
+    not priced in USD stays pending, never an empty final figure. A correction replaces the figure and the
+    class, and the line says it was corrected; the retail price stays."""
     network = cost.billable.fee_usd
-    pending = cost.status in {"pending", "none"} or network is None
+    pending = cost.status not in FINAL or network is None
     return InvoiceLine(
         tenant_id=tenant_id,
         order_id=order_id,
@@ -77,6 +135,8 @@ def _line(tenant_id: str, actor_id: str, order_id: str, cost: JobCost) -> Invoic
         network=None if pending else network,
         cost_class="pending" if pending else _cost_class(cost),
         pending=pending,
+        corrected=cost.status == "corrected",
+        revision=revision,
     )
 
 

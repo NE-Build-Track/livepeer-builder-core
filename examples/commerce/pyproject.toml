@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "livepeer-builder-example-commerce"
 version = "0.0.0"
-description = "Mock commerce fixture: orders, invoices and polled engine changes, through the public API"
+description = "Mock commerce fixture: orders, invoices and the engine's events feed, through the public API"
 requires-python = ">=3.12"
 dependencies = ["livepeer-builder[server]"]
 

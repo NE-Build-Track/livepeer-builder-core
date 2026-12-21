@@ -1,6 +1,7 @@
 """The fixture's own SQLite. It is not the engine's database."""
 
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -8,7 +9,11 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class InvoiceLine:
-    """Retail is the fixture's price. Network cost stays absent while it is pending, and only then."""
+    """Retail is the fixture's price. Network cost stays absent while it is pending, and only then.
+
+    ``corrected`` says the network cost replaced an earlier final one. ``revision`` is the ``r{n}`` of the
+    cost event the line was last written from, and 0 when it was written from a read, which carries none.
+    """
 
     tenant_id: str
     order_id: str
@@ -17,6 +22,8 @@ class InvoiceLine:
     network: Decimal | None
     cost_class: str
     pending: bool
+    corrected: bool = False
+    revision: int = 0
 
     def __post_init__(self) -> None:
         if self.pending and self.network is not None:
@@ -33,12 +40,32 @@ class InvoiceLine:
             "network": None if self.network is None else str(self.network),
             "cost_class": self.cost_class,
             "pending": self.pending,
+            "corrected": self.corrected,
         }
 
 
+_INSERT = (
+    "INSERT INTO invoice_lines"
+    " (tenant_id, actor_id, order_id, retail, network, cost_class, pending, corrected, revision)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+# A cost written over a line: the retail price is never written again.
+_REPLACE = (
+    _INSERT + " ON CONFLICT(tenant_id, actor_id, order_id) DO UPDATE SET network = excluded.network,"
+    " cost_class = excluded.cost_class, pending = excluded.pending, corrected = excluded.corrected,"
+    " revision = excluded.revision"
+)
+_NEWER = _REPLACE + " WHERE excluded.revision > invoice_lines.revision"
+_UPDATE = (
+    "UPDATE invoice_lines SET network = ?, cost_class = ?, pending = ?, corrected = ?, revision = ?"
+    " WHERE tenant_id = ? AND actor_id = ? AND order_id = ?"
+)
+
+
 class Ledger:
-    """``orders`` and ``invoice_lines``, both keyed by tenant, actor and
-    order: an actor id is unique only inside its tenant. ``path`` is this app's file, never the engine's. A job is settled once its order's line is final; until then each poll reads its cost again."""
+    """``orders`` and ``invoice_lines``, both keyed by tenant, actor and order: an actor id is unique only
+    inside its tenant. ``cursors`` holds each reader's place in the events feed, with its epoch. ``path`` is
+    this app's file, never the engine's."""
 
     def __init__(
         self,
@@ -63,7 +90,16 @@ class Ledger:
                 network TEXT,
                 cost_class TEXT NOT NULL,
                 pending INTEGER NOT NULL,
+                corrected INTEGER NOT NULL,
+                revision INTEGER NOT NULL,
                 PRIMARY KEY (tenant_id, actor_id, order_id)
+            );
+            CREATE TABLE IF NOT EXISTS cursors (
+                tenant_id TEXT NOT NULL,
+                actor_id TEXT NOT NULL,
+                cursor INTEGER NOT NULL,
+                epoch TEXT,
+                PRIMARY KEY (tenant_id, actor_id)
             );
             """
         )
@@ -79,41 +115,62 @@ class Ledger:
         )
         self._db.commit()
 
-    def unsettled_order(self, job_id: str) -> tuple[str, str, str] | None:
-        """``(tenant_id, actor_id, order_id)`` of the order ``job_id`` ran, while its line is missing or pending."""
+    def order_of(self, job_id: str) -> tuple[str, str, str] | None:
+        """``(tenant_id, actor_id, order_id)`` of the order ``job_id`` ran."""
         row = self._db.execute(
-            "SELECT o.tenant_id, o.actor_id, o.order_id FROM orders o LEFT JOIN invoice_lines l"
-            " ON l.tenant_id = o.tenant_id AND l.actor_id = o.actor_id AND l.order_id = o.order_id"
-            " WHERE o.job_id = ? AND (l.pending IS NULL OR l.pending = 1)",
-            (job_id,),
+            "SELECT tenant_id, actor_id, order_id FROM orders WHERE job_id = ?", (job_id,)
         ).fetchone()
         return None if row is None else (str(row[0]), str(row[1]), str(row[2]))
 
-    def write_invoice(self, line: InvoiceLine) -> None:
-        self._db.execute(
-            """
-            INSERT INTO invoice_lines (tenant_id, actor_id, order_id, retail, network, cost_class, pending)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(tenant_id, actor_id, order_id) DO UPDATE SET
-                network = excluded.network,
-                cost_class = excluded.cost_class,
-                pending = excluded.pending
-            """,
-            (
-                line.tenant_id,
-                line.actor_id,
-                line.order_id,
-                str(line.retail),
-                None if line.network is None else str(line.network),
-                line.cost_class,
-                int(line.pending),
-            ),
-        )
+    def open_line(self, line: InvoiceLine) -> None:
+        """The order's line, unless it has one: a repeat of the order leaves a final line as it is."""
+        self._db.execute(_INSERT + " ON CONFLICT DO NOTHING", _values(line))
         self._db.commit()
+
+    def cursor(self, tenant_id: str, actor_id: str) -> tuple[int, str | None]:
+        """Where this reader is in the feed, and the epoch of its log: ``(0, None)`` before its first page."""
+        row = self._db.execute(
+            "SELECT cursor, epoch FROM cursors WHERE tenant_id = ? AND actor_id = ?", (tenant_id, actor_id)
+        ).fetchone()
+        return (0, None) if row is None else (int(row[0]), None if row[1] is None else str(row[1]))
+
+    def apply(
+        self, tenant_id: str, actor_id: str, costs: Sequence[InvoiceLine], cursor: int, epoch: str | None
+    ) -> int:
+        """One page: the lines its cost events write, and the reader's cursor, in one transaction. A line takes
+        an event's cost only when its revision is newer, so a repeat changes nothing. Counts the lines written."""
+        with self._db:
+            written = sum(self._newer(line) for line in costs)
+            self._save_cursor(tenant_id, actor_id, cursor, epoch)
+        return written
+
+    def rebuild(
+        self,
+        tenant_id: str,
+        actor_id: str,
+        read: Sequence[tuple[InvoiceLine, bool]],
+        costs: Sequence[InvoiceLine],
+        cursor: int,
+        epoch: str,
+    ) -> int:
+        """A resync, in one transaction. The reader's lines forget their revisions: a restored log issues
+        them again (step 1). Each line read replaces the one held; when its cost is final (the ``bool``) it
+        is written where the ledger has none, as a cost event's is (step 2). The events of jobs no longer
+        listed apply as a page's do (step 3), and the reader goes on from ``cursor`` (step 4). Counts the
+        lines written."""
+        with self._db:
+            self._db.execute(
+                "UPDATE invoice_lines SET revision = 0 WHERE tenant_id = ? AND actor_id = ?",
+                (tenant_id, actor_id),
+            )
+            written = sum(self._replace(line, final) for line, final in read)
+            written += sum(self._newer(line) for line in costs)
+            self._save_cursor(tenant_id, actor_id, cursor, epoch)
+        return written
 
     def invoice(self, tenant_id: str, actor_id: str, order_id: str) -> InvoiceLine | None:
         row = self._db.execute(
-            "SELECT retail, network, cost_class, pending FROM invoice_lines"
+            "SELECT retail, network, cost_class, pending, corrected, revision FROM invoice_lines"
             " WHERE tenant_id = ? AND actor_id = ? AND order_id = ?",
             (tenant_id, actor_id, order_id),
         ).fetchone()
@@ -128,8 +185,40 @@ class Ledger:
             network=network,
             cost_class=str(row[2]),
             pending=bool(row[3]),
+            corrected=bool(row[4]),
+            revision=int(row[5]),
         )
 
     def invoice_count(self) -> int:
         row = self._db.execute("SELECT COUNT(*) FROM invoice_lines").fetchone()
         return int(row[0])
+
+    def _newer(self, line: InvoiceLine) -> bool:
+        return self._db.execute(_NEWER, _values(line)).rowcount > 0
+
+    def _replace(self, line: InvoiceLine, final: bool) -> bool:
+        if final:
+            return self._db.execute(_REPLACE, _values(line)).rowcount > 0
+        cost = _values(line)[4:]  # network, cost_class, pending, corrected, revision
+        return self._db.execute(_UPDATE, (*cost, line.tenant_id, line.actor_id, line.order_id)).rowcount > 0
+
+    def _save_cursor(self, tenant_id: str, actor_id: str, cursor: int, epoch: str | None) -> None:
+        self._db.execute(
+            "INSERT INTO cursors (tenant_id, actor_id, cursor, epoch) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(tenant_id, actor_id) DO UPDATE SET cursor = excluded.cursor, epoch = excluded.epoch",
+            (tenant_id, actor_id, cursor, epoch),
+        )
+
+
+def _values(line: InvoiceLine) -> tuple[str | int | None, ...]:
+    return (
+        line.tenant_id,
+        line.actor_id,
+        line.order_id,
+        str(line.retail),
+        None if line.network is None else str(line.network),
+        line.cost_class,
+        int(line.pending),
+        int(line.corrected),
+        line.revision,
+    )

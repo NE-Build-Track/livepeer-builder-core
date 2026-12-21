@@ -17,9 +17,15 @@ def after_job(cursor: str | None, kind: str = JOBS) -> UUID | None:
         return None
     try:
         (job_id,) = decode(kind, cursor, 1)
-        return UUID(job_id)
+        after = UUID(job_id)
     except ValueError:
         raise InvalidCursor(_INVALID) from None
+    # ``UUID()`` also reads spellings ``job_cursor`` never writes: no hyphens, upper case, braces, a URN. A
+    # cursor is passed back as it was given, so one with another spelling is not the engine's (review of
+    # #106).
+    if str(after) != job_id:
+        raise InvalidCursor(_INVALID)
+    return after
 
 
 def page_limit(limit: int, most: int) -> int:

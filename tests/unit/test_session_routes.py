@@ -10,6 +10,7 @@ authenticated and owned: another actor's session is 404, and a key revoked mid-s
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from uuid import UUID
 
 import httpx
 import pytest
@@ -308,3 +309,26 @@ async def test_escapes_in_the_app_s_own_path_stay_as_the_caller_wrote_them(serve
             answer = await client.get(prefix.format(id=session["id"]) + kept, headers=served.alice)
             assert answer.status_code == 200, answer.text
             assert served.held[0].forwarded[-1].path == kept
+
+
+async def test_a_sessions_cursor_that_spells_its_session_another_way_is_invalid_cursor(
+    served: Served,
+) -> None:
+    """Review of #106: as the jobs list, the sessions list continued after a cursor ``job_cursor`` never
+    wrote."""
+    from livepeer_builder.contracts.paging import SESSIONS, encode, job_cursor
+
+    older, newer = await opened(served), await opened(served)
+    assert older["id"] != newer["id"]
+    page = await served.client.get("/v1/sessions", params={"limit": 1}, headers=served.alice)
+    last = page.json()[0]["id"]
+    written = job_cursor(UUID(last), SESSIONS)
+    assert written in page.headers["link"]
+    assert (
+        await served.client.get("/v1/sessions", params={"cursor": written}, headers=served.alice)
+    ).status_code == 200
+    for other in (UUID(last).hex, last.upper()):
+        answer = await served.client.get(
+            "/v1/sessions", params={"cursor": encode(SESSIONS, other)}, headers=served.alice
+        )
+        assert (answer.status_code, answer.json()["code"]) == (400, "invalid_cursor")

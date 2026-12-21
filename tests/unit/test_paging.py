@@ -20,7 +20,17 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from livepeer_builder.contracts import ActorContext, JobRequest
-from livepeer_builder.contracts.paging import ACTORS, actor_cursor, decode, job_cursor
+from livepeer_builder.contracts.paging import (
+    ACTORS,
+    COSTS,
+    JOBS,
+    SESSIONS,
+    actor_cursor,
+    decode,
+    encode,
+    job_cursor,
+)
+from livepeer_builder.errors import InvalidCursor
 from livepeer_builder.http import create_app
 from livepeer_builder.http.paging import link_next
 from livepeer_builder.runtime import BuilderEngine
@@ -139,6 +149,45 @@ def test_a_cursor_whose_last_character_carries_other_unused_bits_is_not_the_engi
     assert decode(ACTORS, cursor, 2) == ("acme", "alice")
     with pytest.raises(ValueError, match="not a cursor"):
         decode(ACTORS, other, 2)
+
+
+SPELLINGS: dict[str, Callable[[str], str]] = {
+    "no hyphens": lambda written: UUID(written).hex,
+    "upper case": str.upper,
+    "braces": lambda written: "{" + written + "}",
+    "a urn": lambda written: "urn:uuid:" + written,
+}
+
+
+@pytest.mark.parametrize("respell", SPELLINGS.values(), ids=SPELLINGS.keys())
+async def test_a_cursor_that_spells_its_job_another_way_is_invalid_cursor(
+    api: tuple[httpx.AsyncClient, BuilderEngine, dict[str, str], list[str]], respell: Callable[[str], str]
+) -> None:
+    """``UUID()`` reads spellings ``job_cursor`` never writes, so a cursor with one continued after the same
+    job, where a client passes a cursor back as it was given (review of #106)."""
+    from livepeer_builder.services.paging import after_job
+    from livepeer_builder.testing import FakeEngine
+
+    client, engine, alice, _ids = api
+    newest = (await engine.jobs.list_jobs(ALICE, limit=1))[0].id
+    for kind, url in ((JOBS, "/v1/jobs"), (COSTS, "/v1/costs/projections")):
+        written, other = job_cursor(newest, kind), encode(kind, respell(str(newest)))
+        assert (await client.get(url, params={"cursor": written}, headers=alice)).status_code == 200
+        answer = await client.get(url, params={"cursor": other}, headers=alice)
+        assert (answer.status_code, answer.json()["code"]) == (400, "invalid_cursor")
+    with pytest.raises(InvalidCursor):
+        await engine.jobs.list_jobs(ALICE, cursor=encode(JOBS, respell(str(newest))))
+    with pytest.raises(InvalidCursor):
+        await engine.costs.recent(ALICE, cursor=encode(COSTS, respell(str(newest))))
+    for kind in (JOBS, COSTS, SESSIONS):  # the one reader of all three lists, and of the fakes'
+        assert after_job(job_cursor(newest, kind), kind) == newest
+        with pytest.raises(InvalidCursor):
+            after_job(encode(kind, respell(str(newest))), kind)
+    fake = FakeEngine()
+    made = (await fake.jobs.run(ALICE, JobRequest(app="example/echo"))).job.id
+    assert list(await fake.jobs.list_jobs(ALICE, cursor=job_cursor(made))) == []
+    with pytest.raises(InvalidCursor):
+        await fake.jobs.list_jobs(ALICE, cursor=encode(JOBS, respell(str(made))))
 
 
 async def test_a_cursor_from_another_actors_list_or_another_list_is_invalid_cursor(

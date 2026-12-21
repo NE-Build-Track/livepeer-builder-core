@@ -200,6 +200,26 @@ keep() {  # keep FILE: save the token on stdin as FILE. With no token, a key FIL
   esac
   (umask 077; printf '%s\n' "$token" > "$1")
 }
+newkey() {  # newkey FILE: a new secret key in FILE, which only its owner reads. One FILE holds stays: an
+  # engine's stored keys are under it. The key is shown nowhere: not printed, and on no command line
+  [ -s "$1" ] || python3 -c '
+import base64, os, sys
+file = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+os.write(file, base64.urlsafe_b64encode(os.urandom(32)))
+os.close(file)' "$1"
+}
+setting() {  # setting FILE NAME < VALUE: the NAME= line of FILE becomes NAME=<the first line of its input>.
+  # The value comes in on the input, so it is on no command line, where sed would carry it, and is not shown
+  python3 -c '
+import sys
+path, name = sys.argv[1:]
+value = sys.stdin.readline().strip()
+lines = open(path).read().splitlines()
+if not value or sum(line.startswith(name + "=") for line in lines) != 1:
+    sys.exit(f"{path}: no value was given for {name}, or the file has no one {name}= line; nothing is written")
+lines = [f"{name}={value}" if line.startswith(name + "=") else line for line in lines]
+open(path, "w").write("\n".join(lines) + "\n")' "$1" "$2"
+}
 admin()   { private -H "Authorization: Bearer $(cat $CS/admin-key)" "$@"; }       # the clearinghouse admin
 tenant()  { curl -sS -H "Authorization: Bearer $(cat $CS/tenant-$1-key)" "${@:2}"; }   # tenant one|two ...
 actor()   { curl -sS -H "Authorization: Bearer $(cat $ES/$1-key)" "${@:2}"; }     # actor alice|carol ...
@@ -327,17 +347,18 @@ stores no secret, and its record says the work engine keeps bob's key.
 
 ```sh
 cp enterprise/.env.example enterprise/.env
-cp enterprise/engine.env.example enterprise/engine.env && chmod 600 enterprise/engine.env
-sed -i "s|^LPB_CLEARINGHOUSE_TOKEN=.*|LPB_CLEARINGHOUSE_TOKEN=$(cat $CS/tenant-one-key)|" enterprise/engine.env
-sed -i "s|^LPB_CLEARINGHOUSE_TENANT_ID=.*|LPB_CLEARINGHOUSE_TENANT_ID=$ONE|" enterprise/engine.env
-sed -i "s|^LPB_SECRET_KEY=.*|LPB_SECRET_KEY=$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')|" enterprise/engine.env
+mkdir -p $ES
+newkey $ES/secret-key      # kept from an earlier start: the engine's stored keys are under it
+cp enterprise/engine.env.example enterprise/engine.env && chmod 600 enterprise/engine.env   # written anew
+setting enterprise/engine.env LPB_CLEARINGHOUSE_TOKEN < $CS/tenant-one-key
+setting enterprise/engine.env LPB_CLEARINGHOUSE_TENANT_ID < $CS/tenant-one-id
+setting enterprise/engine.env LPB_SECRET_KEY < $ES/secret-key
 ent up -d --build
 ent exec -T engine lpb payments check                       # role work; exit 0
 curl -s $WORK/readyz | jq '{role, ready}'                   # "work", true
 curl -s $WORK/v1/offerings | jq 'map({app, rate_low, rate_high, stale})'   # the clearinghouse's runner list
 curl -s -o /dev/null -w '%{http_code}\n' $WORK$OWN/grant                    # 404: no clearinghouse route
 
-mkdir -p $ES
 ent exec -T engine lpb bootstrap-admin | jq -r '.token // empty' | keep $ES/admin-key
 issue() {  # issue ACTOR: an access key for an actor of tenant one, at the enterprise's engine
   curl -sS -H "Authorization: Bearer $(cat $ES/admin-key)" -H 'Content-Type: application/json' \
@@ -371,12 +392,11 @@ Nothing of tenant one's project changes:
 
 ```sh
 mkdir -p $ES2
-[ -s $ES2/secret-key ] ||   # a key from an earlier start stays: the engine's stored keys are under it
-  python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())' > $ES2/secret-key
+newkey $ES2/secret-key     # a key from an earlier start stays: the engine's stored keys are under it
 cp enterprise/engine.env.example $ES2/engine.env && chmod 600 $ES2/engine.env   # written anew each time
-sed -i "s|^LPB_CLEARINGHOUSE_TOKEN=.*|LPB_CLEARINGHOUSE_TOKEN=$(cat $CS/tenant-two-key)|" $ES2/engine.env
-sed -i "s|^LPB_CLEARINGHOUSE_TENANT_ID=.*|LPB_CLEARINGHOUSE_TENANT_ID=$(cat $CS/tenant-two-id)|" $ES2/engine.env
-sed -i "s|^LPB_SECRET_KEY=.*|LPB_SECRET_KEY=$(cat $ES2/secret-key)|" $ES2/engine.env
+setting $ES2/engine.env LPB_CLEARINGHOUSE_TOKEN < $CS/tenant-two-key
+setting $ES2/engine.env LPB_CLEARINGHOUSE_TENANT_ID < $CS/tenant-two-id
+setting $ES2/engine.env LPB_SECRET_KEY < $ES2/secret-key
 ent2 up -d
 ent2 exec -T engine lpb payments check                      # role work; exit 0; its tenant is tenant two's grant
 ent2 exec -T engine lpb bootstrap-admin | jq -r '.token // empty' | keep $ES2/admin-key

@@ -12,6 +12,7 @@ variable; and nothing real is committed.
 The files are read as text, as tests/structure/test_dev_stack.py reads the dev stack's.
 """
 
+import base64
 import ipaddress
 import re
 import subprocess
@@ -156,12 +157,13 @@ def test_the_runbooks_second_enterprise_has_an_engine_file_of_its_own() -> None:
         "an LPB_ setting set in the shell reaches no engine: write it in the project's engine.env"
     )
     made = text.split("**A second enterprise, as tenant two.**", 1)[1].split("ent2 up -d", 1)[0]
+    assert "newkey $ES2/secret-key" in made, "a key from an earlier start stays: newkey leaves it"
     for name, source in (
         ("LPB_CLEARINGHOUSE_TOKEN", "$CS/tenant-two-key"),
         ("LPB_CLEARINGHOUSE_TENANT_ID", "$CS/tenant-two-id"),
         ("LPB_SECRET_KEY", "$ES2/secret-key"),
     ):
-        assert re.search(rf"\^{name}=.*{re.escape(source)}.*\$ES2/engine\.env", made), (
+        assert f"setting $ES2/engine.env {name} < {source}" in made, (
             f"{name} of the second enterprise's engine.env is not written from {source}"
         )
 
@@ -526,3 +528,59 @@ def test_keep_saves_a_token_and_leaves_a_saved_key_when_none_comes_back(tmp_path
     assert keep(tmp_path, "") == (0, "lpk_first\n")  # a refused repeat: the saved key stays
     assert keep(tmp_path, "null") == (0, "lpk_first\n")
     assert keep(tmp_path, "lpk_second") == (0, "lpk_second\n")  # a key that was issued replaces the old one
+
+
+# -- a secret is written, never shown (the user's and the reviewer's comments on #349) ----------------------
+
+
+def helpers(*names: str) -> str:
+    """The runbook's own shell functions, by name."""
+    found = [re.search(rf"^{name}\(\) \{{.*?^\}}$", runbook(), flags=re.S | re.M) for name in names]
+    assert all(found), f"the runbook defines {names}"
+    return "\n".join(match.group(0) for match in found if match)
+
+
+def run(script: str, *arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - the runbook's own functions, on files of this test
+        ["/bin/bash", "-c", f"{helpers('newkey', 'setting')}\n{script}", "runbook", *arguments],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_runbook_writes_a_secret_key_and_a_setting_and_shows_neither(tmp_path: Path) -> None:
+    """A new key was made with ``print`` inside a ``sed`` command, and a token was put there with
+    ``$(cat ...)``: either is on a command line, which a process list and a traced shell show. ``newkey``
+    writes the key to a file only its owner reads, and ``setting`` reads a value from its input."""
+    key, env = tmp_path / "secret-key", tmp_path / "engine.env"
+    env.write_text((ENTERPRISE / "engine.env.example").read_text())
+    script = 'newkey "$1" && newkey "$1" && setting "$2" LPB_SECRET_KEY < "$1"'
+    first = run(script, str(key), str(env))
+    assert (first.returncode, first.stdout, first.stderr) == (0, "", ""), "nothing is shown"
+    made = key.read_text()
+    assert len(base64.urlsafe_b64decode(made)) == 32 and key.stat().st_mode & 0o777 == 0o600
+    assert run('newkey "$1"', str(key)).returncode == 0 and key.read_text() == made, (
+        "a key that is there stays"
+    )
+    after = example_env(tmp_path, "engine.env")
+    assert after == example_env(ENTERPRISE, "engine.env.example") | {"LPB_SECRET_KEY": made}
+    assert env.read_text().count("\n") == (ENTERPRISE / "engine.env.example").read_text().count("\n")
+
+    for script in ('setting "$2" LPB_SECRET_KEY < /dev/null', 'echo x | setting "$2" LPB_NOT_A_LINE'):
+        refused = run(script, str(key), str(env))
+        assert refused.returncode != 0 and made not in refused.stdout + refused.stderr
+        assert example_env(tmp_path, "engine.env") == after, (
+            "a setting that cannot be written changes nothing"
+        )
+
+
+def test_no_step_puts_a_secret_on_a_command_line_or_shows_one() -> None:
+    text = runbook()
+    assert not re.findall(r"sed -i .*LPB_\w+=", text), "sed carries the value in its arguments: use setting"
+    assert "print(base64" not in text, "a new key is written to its file by newkey, and printed nowhere"
+    readme = (ENTERPRISE / "README.md").read_text()
+    assert "ENGINE_ENV_FILE=engine.env.example docker compose --env-file .env.example config" in readme
+    assert "docker compose config --quiet" in readme
+    shown = [line for line in readme.splitlines() if "docker compose config`" in line]
+    assert not shown, f"docker compose config prints the engine's token and secret key: {shown}"

@@ -63,8 +63,15 @@ docker compose exec engine lpb payments check   # its grant, its usage and the r
                                                 # requests only
 ```
 
-Compose loads no service of the project without `engine.env` ("env file ... not found"). With both
-files copied, `docker compose config` shows the project and what the engine is handed.
+Compose loads no service of the project without `engine.env` ("env file ... not found").
+
+Compose's `config` command prints what the engine is handed, the tenant admin key and the secret
+key with it. So the project is shown with the placeholders, and the filled files are only checked:
+
+```sh
+ENGINE_ENV_FILE=engine.env.example docker compose --env-file .env.example config   # the placeholders
+docker compose config --quiet                             # checks the filled files, and prints nothing
+```
 
 ## Use
 

@@ -167,7 +167,7 @@ def log_end(job: Job, state: JobState, completed: datetime, *, written: bool) ->
         _LOG.warning(message, extra={"event": "jobs.finish_missed", **said})
         return
     began = job.started_at or job.created_at  # an async job began when a worker claimed it
-    seconds = round((completed - began).total_seconds(), 3)
+    seconds = round(max(0.0, (completed - began).total_seconds()), 3)  # a clock may be set back
     _LOG.info("job finished", extra={"event": "jobs.finished", **said, "seconds": seconds})
 
 

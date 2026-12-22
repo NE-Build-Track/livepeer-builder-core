@@ -138,10 +138,10 @@ Within the retention window, retry with exactly the same request and reference.
 | What became of the first request | The same request again answers |
 | --- | --- |
 | It never arrived | Runs the job |
-| It failed before any orchestrator took it | Runs it as a new job |
+| It failed before any orchestrator took it, and nothing was paid | Runs it as a new job |
 | The job is still running | 409, `operation_in_progress`, with the job |
 | The job ran and its record still exists | 409, `operation_exists`, with the job. No second run or payment |
-| It was a background job | 200, with the same job. The exception is a job that failed before any orchestrator took it, or that you cancelled: it is queued again, and paid for |
+| It was a background job | 200, with the same job. The exception is a job that failed before any orchestrator took it with nothing paid, or that you cancelled: it is queued again, and paid for |
 
 A different request with a reference the engine still holds is 409, `operation_conflict`. A new name is a new job, and is paid for.
 

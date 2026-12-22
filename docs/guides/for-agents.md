@@ -13,12 +13,21 @@ They come first because the engine spends real money, and because some of what i
 
    | Action | What it spends |
    | --- | --- |
-   | `POST /v1/jobs`, and the MCP tool `run_job` | The price of one job |
+   | `POST /v1/jobs`, and the MCP tool `run_job` | The price of one job, and sometimes of a second try (below) |
    | `POST /v1/sessions` | A price by time, until the session is closed |
    | `livepeer-chain … --submit` | ETH from the wallet, and gas |
 
    Say what you will run, on which app, at what price and how many times, and wait for a yes. A yes for one job is not a
    yes for ten. Prices are in `/v1/offerings`, and one orchestrator may charge many times what another does.
+
+   **One job can be paid for more than once, so do not give one price as the most it can cost.** An orchestrator can take
+   the payment and then refuse the work. The engine then pays another one, at that one's price. The setting
+   `LPB_MAX_PAID_ATTEMPTS` is the most tries one job can pay for: 2 unless the operator changed it. Work out the job's
+   price at the highest rate in the offering (`rate_high`), and ask for that many times as much.
+
+   What the wallet spends and what a customer is billed are different. Every paid try is charged to the wallet and to the
+   user's budget. Only the try that delivered is billable. The engine counts a refused one as `failed_after_payment`,
+   which is the operator's own cost.
 
 2. **Ask before you give out budgets or keys.** Creating a tenant, topping up, and issuing or revoking a key change who
    may spend.

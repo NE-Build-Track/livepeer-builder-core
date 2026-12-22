@@ -58,6 +58,33 @@ async def run_shielded[T](work: Coroutine[Any, Any, T]) -> T:
     return await asyncio.shield(spawn_shielded(work))
 
 
+async def run_to_end[T](work: Coroutine[Any, Any, T], limit_s: float) -> T:
+    """``run_shielded`` for work that must be over before the caller does anything else.
+
+    A cancelled caller sees its ``CancelledError`` only once ``work`` has ended, however often it is
+    cancelled meanwhile, so its clean-up comes after ``work`` and never beside it. An error ``work`` then
+    raises gives way to the cancellation. Work that hangs does not hold a cancelled caller for good: once
+    ``limit_s`` seconds have passed since ``work`` began, it is cancelled too.
+    """
+    clock = asyncio.get_running_loop().time
+    task, gives_up = spawn_shielded(work), clock() + limit_s
+    cancelled: asyncio.CancelledError | None = None
+    while not task.done():
+        left = None if cancelled is None else gives_up - clock()
+        if left is not None and left <= 0:
+            task.cancel()
+            break
+        try:
+            await asyncio.wait({task}, timeout=left)
+        except asyncio.CancelledError as stop:
+            cancelled = stop
+    if cancelled is not None:
+        if task.done() and not task.cancelled():
+            task.exception()  # read, so asyncio does not report it as lost
+        raise cancelled
+    return task.result()
+
+
 def spawn_shielded[T](work: Coroutine[Any, Any, T]) -> "asyncio.Task[T]":
     """Start ``work`` as a task no cancellation reaches, and keep it referenced until it ends."""
     task = asyncio.ensure_future(work)

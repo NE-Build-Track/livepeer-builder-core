@@ -1,7 +1,10 @@
 """One ``jobs.finished`` line for each running job that ends, so an operator can follow jobs in the log."""
 
+import asyncio
 import logging
+from typing import Any, Literal
 
+import anyio
 import pytest
 
 from livepeer_builder.contracts import ActorContext, JobRequest, Runner
@@ -80,3 +83,116 @@ async def test_a_job_that_had_already_ended_is_not_said_to_finish_again(
 
     assert finished(caplog) == []
     assert [getattr(record, "event", "") for record in caplog.records] == ["jobs.finish_missed"]
+
+
+@pytest.mark.usefixtures("takes_2_5_s")
+@pytest.mark.parametrize("paused", ["before the commit", "after the commit"])
+@pytest.mark.parametrize("cancels", ["once", "at every await"])
+async def test_a_caller_that_leaves_while_the_end_is_written_waits_for_it_and_its_line(
+    make_engine: EngineFactory,
+    alice: ActorContext,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    paused: Literal["before the commit", "after the commit"],
+    cancels: Literal["once", "at every await"],
+) -> None:
+    """The clean-up of a cancelled run also writes an end, ``uncertain``. It must come second: the job
+    succeeded. ``at every await`` is how an anyio scope cancels, and so Starlette (D34)."""
+    engine = await make_engine()
+    await allot(engine, alice)
+    store = engine.jobs._dispatcher._store
+    write, reached, go_on = store.finish_job, asyncio.Event(), asyncio.Event()
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        ended = await write(*args, **kwargs) if paused == "after the commit" else None
+        reached.set()
+        await go_on.wait()
+        return ended if paused == "after the commit" else await write(*args, **kwargs)
+
+    monkeypatch.setattr(store, "finish_job", slow)
+    scope = anyio.CancelScope()
+
+    async def caller() -> None:
+        with scope:
+            await engine.jobs.run(alice, JobRequest(app=APP))
+
+    run = asyncio.create_task(caller())
+    await reached.wait()
+    if cancels == "once":
+        run.cancel()
+    else:
+        scope.cancel()
+    await asyncio.sleep(0.02)
+    assert not run.done() and finished(caplog) == []
+    go_on.set()
+    await asyncio.wait({run}, timeout=5)
+
+    assert run.done() and run.cancelled() == (cancels == "once")
+    await asyncio.sleep(0.05)  # an anyio scope does not wait for the clean-up
+    [job] = await engine.jobs.list_jobs(alice)
+    assert job.state == "succeeded"
+    assert finished(caplog) == [(str(job.id), "succeeded", 2.5)]
+
+
+@pytest.mark.usefixtures("takes_2_5_s")
+@pytest.mark.parametrize("cancels", ["once", "at every await"])
+async def test_a_write_that_hangs_does_not_hold_a_caller_that_leaves(
+    make_engine: EngineFactory,
+    alice: ActorContext,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    cancels: Literal["once", "at every await"],
+) -> None:
+    """The write is given up after ``finalize_timeout_s``, and the clean-up then ends the job."""
+    engine = await make_engine(stream_finalize_timeout_s=0.1)
+    await allot(engine, alice)
+    store = engine.jobs._dispatcher._store
+    write, reached = store.finish_job, asyncio.Event()
+
+    async def hangs_once(*args: Any, **kwargs: Any) -> Any:
+        if reached.is_set():
+            return await write(*args, **kwargs)
+        reached.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(store, "finish_job", hangs_once)
+    scope = anyio.CancelScope()
+
+    async def caller() -> None:
+        with scope:
+            await engine.jobs.run(alice, JobRequest(app=APP))
+
+    run = asyncio.create_task(caller())
+    await reached.wait()
+    if cancels == "once":
+        run.cancel()
+    else:
+        scope.cancel()
+    await asyncio.wait({run}, timeout=2)
+
+    assert run.done()
+    await asyncio.sleep(0.05)  # an anyio scope does not wait for the clean-up
+    [job] = await engine.jobs.list_jobs(alice)
+    assert finished(caplog) == [(str(job.id), job.state, 2.5)]
+    assert job.state == "uncertain"
+
+
+async def test_a_clock_set_back_while_a_job_runs_gives_no_negative_time(
+    make_engine: EngineFactory,
+    alice: ActorContext,
+    transport: ScriptedTransport,
+    clock: FixedClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="livepeer_builder.services.failover")
+
+    def answer(_: Runner, __: JobRequest, ___: str | None) -> RunnerReply:
+        clock.advance(-1)
+        return ScriptedTransport.ok(b"ok")
+
+    transport.steps = [answer]
+    engine = await make_engine()
+    await allot(engine, alice)
+    result = await engine.jobs.run(alice, JobRequest(app=APP))
+
+    assert finished(caplog) == [(str(result.job.id), "succeeded", 0.0)]

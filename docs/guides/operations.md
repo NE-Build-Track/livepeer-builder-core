@@ -139,6 +139,20 @@ those.
 
 **Stop the engine first.** Restoring replaces every record since the backup.
 
+> **Warning: a restore can make the engine pay for a job twice.** A background job that waited in the queue when you made
+> the backup may have run since. The restored engine does not know that, and runs it again when it starts
+> ([#364](https://github.com/NE-Build-Track/livepeer-builder-core/issues/364)). Give up the old queue before the first
+> start, as below.
+
+Add this line to `engine.env`. For the first start only, a job that has waited longer than a second fails, and nothing is
+paid for it:
+
+```sh
+echo LPB_ASYNC_QUEUE_TTL_S=1 >> engine.env
+```
+
+Then restore the backup.
+
 **SQLite:**
 
 ```sh
@@ -159,7 +173,24 @@ lpb events new-epoch
 `lpb events new-epoch` tells applications that read the events feed to read their data again. Without it they would
 miss events, because the restored engine uses the same event numbers a second time. `lpb restore` does it for you.
 
-**After either,** start the engine and check the costs:
+**After either,** start the engine, and wait until its queue is empty:
+
+```sh
+curl -s http://127.0.0.1:8080/readyz | jq .queued_jobs      # 0
+```
+
+The log has `jobs.queue_expired` with the number of jobs it gave up, if there were any. **Then take the line out of
+`engine.env` and start the engine again.** While it is there, new background jobs fail as well unless they start at once:
+
+```sh
+sed -i '/^LPB_ASYNC_QUEUE_TTL_S=1$/d' engine.env
+docker compose up -d --no-deps engine
+```
+
+Each job it gave up is `failed`, with the reason `queue_expired`. Before its owner sends it again, they should check
+their own records for its result: it may be one that ran.
+
+Now check the costs:
 
 ```sh
 lpb costs verify
@@ -169,8 +200,35 @@ It works every cost out again from the payment service's records and prints `"ok
 service knows of charges made after the backup, whose jobs the restored database does not have. They appear in
 [reconciliation](administration.md#check-that-the-books-balance) as charges of no job.
 
-**What a restore cannot bring back:** jobs, keys and allocations made after the backup. A user allotted since then has
-a budget at Batteries and no payment key in the engine; [give them a new key](#the-secret-key-is-lost).
+### What a restore cannot bring back
+
+- **Jobs that were made after the backup.** Their charges stay at the payment service. The engine has also forgotten each
+  `operation_ref`, so an application that sends one of those jobs again pays for it again.
+- **Access keys that were made after the backup.** They are refused, 401. [Make new ones](administration.md#manage-keys).
+- **A user's budget that was made after the backup.** The money is still set aside for them, but the engine does not know
+  the user: their jobs answer 402, `not_provisioned`, and a request to replace their payment key answers 404. What to do
+  depends on who keeps the budgets.
+
+**With your own Batteries,** list what it holds. Each name is the tenant's id and the user, or the label you gave them:
+
+```sh
+docker compose exec -T clearinghouse clearinghouse allocation list --config-file /etc/clearinghouse.toml \
+  | jq -c '.[] | {name, status, allocated_usd, spent_usd}'
+```
+
+For each user the engine does not know, [give them a budget](administration.md#give-a-user-a-budget-and-add-to-it) again, **with the
+same first amount and the same label**. Batteries recognizes the command and answers with the budget the user already has,
+later top-ups included. Nothing is set aside twice.
+
+- **`idempotency key was already used with different parameters`** (409) means that the first amount or the label was
+  another one. Nothing has changed. `allocated_usd` is the first amount plus every top-up.
+- **Do not end the old budget at Batteries first.** The engine would then get back a budget that has ended: it shows the
+  user as `active`, with nothing to spend. If that has happened, end the user's budget through the engine, and give them
+  a new one.
+
+**With a payment clearinghouse,** the clearinghouse refuses a second budget for the user. The tenant's admin ends the
+first one at the clearinghouse, and you give the user a new one through your engine, under a new reference
+([a key that never arrived](../contracts/payments.md#the-key-an-enterprises-engine-is-handed)).
 
 ## Upgrade it
 
@@ -328,7 +386,11 @@ On 22 December 2026, on Linux, with a build of the code this page came with, SQL
 
 - **Run:** backup, verify and restore on SQLite; dump, restore and `new-epoch` on PostgreSQL; `lpb costs verify`,
   `lpb costs open`, `lpb purge` and `lpb revision` on an engine with no jobs; a changed secret key, and the new payment
-  key that mends it.
-- **Not run from this page:** an upgrade between two database revisions, because only one exists; `lpb costs settle` on a
-  real payment; and the alerts, which were not made to fire. The engine's tests cover what `settle` writes and what a
-  restart does with each job.
+  key that mends it; the restore steps with a background job waiting in the queue; and, with Batteries, a budget made
+  after the backup, given again with the same amount, with another, and after it was ended at Batteries first.
+- **Run in a test of the engine, with a scripted app:** a job that ran after the backup ran a second time after the
+  restore. With `LPB_ASYNC_QUEUE_TTL_S=1` it did not.
+- **Not run from this page:** a paid job with a budget that was given again; a budget made after the backup at a payment
+  clearinghouse, which the engine's tests cover; an upgrade between two database revisions, because only one exists;
+  `lpb costs settle` on a real payment; and the alerts, which were not made to fire. The engine's tests cover what
+  `settle` writes and what a restart does with each job.

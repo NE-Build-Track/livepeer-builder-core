@@ -19,8 +19,9 @@ from daily work is worth the trouble: give each tenant's administrator a tenant 
 than that tenant's grant.
 
 **If your engine uses a payment clearinghouse,** the grant is the clearinghouse operator's to raise, and allocations are
-made by [a script or by your application](payments-setup.md#3-give-a-user-an-allocation), not by the routes here. The
-sections on [keys](#manage-keys) and [costs](#see-what-was-spent) apply unchanged.
+made by [a script or by your application](payments-setup.md#3-give-a-user-an-allocation), not by the routes here.
+[Make one key first](#with-a-payment-clearinghouse-make-your-own-tenant-admin-key); then use the sections on
+[keys](#manage-keys) and [costs](#see-what-was-spent).
 
 ## Before you start
 
@@ -37,6 +38,22 @@ ADMIN=$(jq -r .token secrets/admin.json)
 that a command arrived, **send exactly the same request again with the same name**: it is applied once, and the second
 answer repeats the first. A new name is a new command, and tops up a second time. Good names say what and when:
 `topup-acme-2026-12`.
+
+### With a payment clearinghouse: make your own tenant admin key
+
+There are two services, and **each accepts only the keys it issued itself.** The tenant admin key you were given is the
+clearinghouse's: it is in your engine's settings, and your engine refuses it from a caller. For your own users, keys and
+costs, make a tenant admin key at your engine:
+
+```sh
+TENANT=$(sed -n 's/^LPB_CLEARINGHOUSE_TENANT_ID=//p' engine.env)
+as $ADMIN $ENGINE/v1/keys \
+  -d '{"kind":"tenant_admin","actor_id":"our-admin","tenant_id":"'$TENANT'","operation_ref":"key-our-admin-1"}' > secrets/our-admin.json
+ACME=$(jq -r .token secrets/our-admin.json)
+```
+
+With these names set, the commands on keys and costs work at your engine as they are printed. A command with
+`clearinghouse` in its path is for the clearinghouse, and answers 404 at your engine.
 
 ## Manage a tenant
 
@@ -166,12 +183,19 @@ be shown again. [Replace it](#replace-a-key).
 ### Give a dashboard a key that only reads
 
 ```sh
-as $ACME $ENGINE/v1/clearinghouse/keys -d '{"kind":"auditor","actor_id":"dashboard","operation_ref":"key-dashboard-1"}' > secrets/dashboard.json
+as $ACME $ENGINE/v1/keys \
+  -d '{"kind":"auditor","actor_id":"dashboard","tenant_id":"'$TENANT'","operation_ref":"key-dashboard-1"}' > secrets/dashboard.json
 ```
+
+It reads that tenant's jobs and costs at your engine. With your own Batteries it reads the tenant's budget and usage there
+too. With a payment clearinghouse those are at the clearinghouse, which issues a key of its own for them, to the tenant
+admin key it gave you: `POST /v1/clearinghouse/keys` at the clearinghouse's address, with the same body and no
+`tenant_id`.
 
 ### Give another person an admin key
 
-Only a clearinghouse admin can. For another administrator of one tenant:
+Only a clearinghouse admin can. For another administrator of one tenant (with a payment clearinghouse, use
+[the command above](#with-a-payment-clearinghouse-make-your-own-tenant-admin-key) with another name):
 
 ```sh
 as $ADMIN $ENGINE/v1/clearinghouse/tenants/$TENANT/keys \
@@ -308,5 +332,7 @@ On 22 December 2026, on Linux, with a build of the code this page came with, sel
 - **Run as written:** every command, in the order of the page except that a user's budget was ended before their payment
   key was replaced, which answers 404; the replacement was run on its own. A second clearinghouse admin key was also
   used to revoke the first.
+- **Run on an engine that uses a payment clearinghouse,** with no clearinghouse behind it: the tenant admin key, every
+  command on keys, and the cost summary.
 - **Not run from this page:** a payment, so every amount spent was zero; and an engine with two addresses, which the
   tests cover.

@@ -91,6 +91,11 @@ async def test_an_app_or_a_job_id_the_contract_refuses_is_named_never_echoed(sta
         ("get_job_result", {"job_id": "secret-f\u0000"}, "job_id"),
         ("get_job_cost", {"job_id": "12345678-secret-g"}, "job_id"),
         ("list_jobs", {"cursor": "secret-h\u0000"}, "cursor"),
+        ("open_session", {"app": "secret-k\u0000"}, "app"),
+        ("get_session", {"session_id": "secret-l"}, "session_id"),
+        ("close_session", {"session_id": "secret-m"}, "session_id"),
+        ("call_session", {"session_id": "secret-n", "method": "GET", "path": "/x"}, "session_id"),
+        ("list_sessions", {"cursor": "secret-o\u0000"}, "cursor"),
     ]
     for tool, arguments, field in cases:
         refused = await _call(stack, token, tool, arguments)

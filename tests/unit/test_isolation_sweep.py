@@ -373,14 +373,20 @@ async def test_no_facade_admin_member_takes_an_actor_or_another_tenants_admin(
 
 # -- MCP -----------------------------------------------------------------------------------------------------
 
-# Every tool: who reaches the job it names, or None for one that names none and answers as a list does.
+# Every tool: who reaches the job or the session it names, or None for one that names none and answers as a list does.
 TOOLS: dict[str, dict[str, str] | None] = {
     "get_job": READ, "get_job_result": RESULT, "get_job_cost": READ, "cancel_job": WRITE,
     "list_jobs": None, "get_cost_summary": None, "get_allowance": None, "whoami": None, "get_rates": None,
-    "list_offerings": None, "describe_offering": None,
+    "list_offerings": None, "describe_offering": None, "list_sessions": None,
+    "get_session": READ, "call_session": USE,
+    "close_session": WRITE,  # last: it ends what the others ask about
 }  # fmt: skip
-MAKES_ITS_OWN = {"run_job"}
-TOOL_ARGUMENTS = {"get_rates": {"app": APP}, "describe_offering": {"app": APP}}
+MAKES_ITS_OWN = {"run_job", "open_session"}
+TOOL_ARGUMENTS = {
+    "get_rates": {"app": APP},
+    "describe_offering": {"app": APP},
+    "call_session": {"method": "GET", "path": "/x"},
+}
 
 
 async def test_every_tool_reaches_whom_its_row_says(records: Records) -> None:
@@ -398,7 +404,12 @@ async def test_every_tool_reaches_whom_its_row_says(records: Records) -> None:
                 continue
             found = {}
             for who in in_order(expected):
-                answer = await _call(stack, tokens[who], tool, {"job_id": str(records.job)})
+                named = {
+                    "session_id" if tool.endswith("_session") else "job_id": str(
+                        records.session if tool.endswith("_session") else records.job
+                    )
+                }
+                answer = await _call(stack, tokens[who], tool, named | TOOL_ARGUMENTS.get(tool, {}))
                 status = body(answer).get("status") if answer.is_error else None
                 found[who] = {404: MISSING, 403: REFUSED}.get(status, REACHED)  # type: ignore[arg-type]
             wrong += disagreements(tool, expected, found)

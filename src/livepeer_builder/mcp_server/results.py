@@ -4,7 +4,8 @@ A model answer goes in ``structuredContent`` and, as JSON, in a text block for c
 A job's result bytes map by content type: JSON and ``text/*`` as text, ``image/*`` and ``audio/*`` as image
 or audio content, anything else as an embedded blob. Above ``LPB_MCP_MAX_RESULT_BYTES`` the bytes are left
 out with a note that says where they are: an immediate job's are gone, since the engine keeps only an
-async job's result (ISS-26), and a stored result is read over REST.
+async job's result (ISS-26), and a stored result is read over REST. A session app's answer is mapped the
+same way, and one over the cap is asked for again over REST, while the session is open.
 
 An engine error is a tool result with ``isError`` and a body ``{error, status, code, ...}``: REST's body
 plus its status and a stable code, both from ``problems.describe``, so the two adapters cannot disagree.
@@ -13,6 +14,7 @@ plus its status and a stable code, both from ``problems.describe``, so the two a
 import base64
 import json
 from typing import Any
+from uuid import UUID
 
 from mcp_types import (
     AudioContent,
@@ -23,7 +25,7 @@ from mcp_types import (
     ImageContent,
     TextContent,
 )
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from livepeer_builder.contracts import Job, JobResult
 from livepeer_builder.errors import EngineError
@@ -53,17 +55,34 @@ class RunJobOutput(BaseModel):
     note: str | None = None  # why the bytes are missing, when they are
 
 
+class AppAnswer(BaseModel):
+    """What ``call_session`` answers beside the app's own content blocks."""
+
+    session_id: UUID
+    status_code: int = Field(description="The app's own HTTP status: an error of the app's is here")
+    content_type: str
+    size_bytes: int | None  # None when the answer is over the cap: it was not read to its end
+    data: Any = None  # the parsed body when the app answered JSON and it fits
+    note: str | None = None  # why the bytes are missing, when they are
+
+
 def answer(model: BaseModel) -> CallToolResult:
     data = model.model_dump(mode="json")
     return CallToolResult(content=[TextContent(type="text", text=json.dumps(data))], structured_content=data)
 
 
-def tool_error(exc: EngineError) -> CallToolResult:
+def problem_of(exc: EngineError) -> dict[str, Any]:
+    """REST's problem body for ``exc`` with its status and code. An internal error is raised again: the SDK
+    reports it as a generic tool failure."""
     problem = describe(exc)
-    if problem.code == "internal":  # an internal error: the SDK reports it as a generic tool failure
+    if problem.code == "internal":
         raise exc
-    body = {**problem.body, "status": problem.status, "code": problem.code}
-    return CallToolResult(content=[TextContent(type="text", text=json.dumps(body))], is_error=True)
+    return {**problem.body, "status": problem.status, "code": problem.code}
+
+
+def tool_error(exc: EngineError) -> CallToolResult:
+    text = json.dumps(problem_of(exc))
+    return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
 
 def invalid_arguments(exc: ValidationError) -> CallToolResult:
@@ -81,7 +100,7 @@ def invalid_arguments(exc: ValidationError) -> CallToolResult:
 
 def job_result(result: JobResult, max_bytes: int, *, kept: bool) -> CallToolResult:
     """``kept`` says whether the engine holds the bytes: a stored result's, and not an immediate job's."""
-    media = result.content_type.split(";", 1)[0].strip().lower()
+    media = _media(result.content_type)
     size = len(result.content)
     output = RunJobOutput(
         job=JobOutput.of(result.job),
@@ -101,24 +120,49 @@ def job_result(result: JobResult, max_bytes: int, *, kept: bool) -> CallToolResu
             f"the result is {size} bytes, over LPB_MCP_MAX_RESULT_BYTES ({max_bytes}): its bytes are not "
             f"returned over MCP; {where}"
         )
-    elif _is_json(media):
-        output.data = _parsed(result)
-        blocks.append(TextContent(type="text", text=result.content.decode("utf-8", errors="replace")))
-    elif media.startswith("text/"):
-        blocks.append(TextContent(type="text", text=result.content.decode("utf-8", errors="replace")))
-    elif media.startswith("image/"):
-        blocks.append(ImageContent(type="image", data=_b64(result.content), mime_type=media))
-    elif media.startswith("audio/"):
-        blocks.append(AudioContent(type="audio", data=_b64(result.content), mime_type=media))
-    elif size:
-        blob = BlobResourceContents(
-            uri=f"livepeer-job://{result.job.id}/result", mime_type=media, blob=_b64(result.content)
-        )
-        blocks.append(EmbeddedResource(type="resource", resource=blob))
+    else:
+        output.data = _parsed(result) if _is_json(media) else None
+        blocks = content_blocks(result.content, media, f"livepeer-job://{result.job.id}/result")
+    return with_content(output, blocks)
+
+
+def app_answer(
+    session_id: UUID, status_code: int, content_type: str, content: bytes
+) -> tuple[AppAnswer, list[ContentBlock]]:
+    """What a session's app answered, as ``job_result`` shows a job's result."""
+    media = _media(content_type)
+    output = AppAnswer(
+        session_id=session_id, status_code=status_code, content_type=content_type, size_bytes=len(content)
+    )
+    if _is_json(media):
+        output.data = _json(content)
+    return output, content_blocks(content, media, f"livepeer-session://{session_id}/answer")
+
+
+def with_content(output: BaseModel, blocks: list[ContentBlock]) -> CallToolResult:
+    """``output`` as the structured content and, less the parsed ``data``, as text before ``blocks``."""
     data = output.model_dump(mode="json")
     summary = {key: value for key, value in data.items() if key != "data"}
-    blocks.insert(0, TextContent(type="text", text=json.dumps(summary)))
-    return CallToolResult(content=blocks, structured_content=data)
+    text = TextContent(type="text", text=json.dumps(summary))
+    return CallToolResult(content=[text, *blocks], structured_content=data)
+
+
+def content_blocks(content: bytes, media: str, uri: str) -> list[ContentBlock]:
+    """The bytes by content type; ``uri`` names them when they are an embedded blob."""
+    if _is_json(media) or media.startswith("text/"):
+        return [TextContent(type="text", text=content.decode("utf-8", errors="replace"))]
+    if media.startswith("image/"):
+        return [ImageContent(type="image", data=_b64(content), mime_type=media)]
+    if media.startswith("audio/"):
+        return [AudioContent(type="audio", data=_b64(content), mime_type=media)]
+    if not content:
+        return []
+    blob = BlobResourceContents(uri=uri, mime_type=media, blob=_b64(content))
+    return [EmbeddedResource(type="resource", resource=blob)]
+
+
+def _media(content_type: str) -> str:
+    return content_type.split(";", 1)[0].strip().lower()
 
 
 def _is_json(media: str) -> bool:
@@ -128,8 +172,12 @@ def _is_json(media: str) -> bool:
 def _parsed(result: JobResult) -> Any:
     if result.data is not None:
         return result.data
+    return _json(result.content)
+
+
+def _json(content: bytes) -> Any:
     try:
-        return json.loads(result.content)
+        return json.loads(content)
     except (ValueError, RecursionError):  # not JSON, or nested past what the decoder reads
         return None
 

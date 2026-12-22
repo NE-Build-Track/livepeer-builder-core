@@ -41,6 +41,11 @@ TOOLS = {
     "get_job_cost",
     "get_cost_summary",
     "get_allowance",
+    "open_session",
+    "call_session",
+    "get_session",
+    "list_sessions",
+    "close_session",
 }
 OPERATOR = ActorContext(actor_id="operator", credential_kind="clearinghouse_admin")
 
@@ -74,14 +79,15 @@ class Stack:
 
 @asynccontextmanager
 async def serving(
-    engine: BuilderEngine, tools: Callable[[MCPServer[Any]], None] | None = None
+    engine: BuilderEngine, tools: Callable[[MCPServer[Any]], None] | None = None, **settings: Any
 ) -> AsyncIterator[Stack]:
-    """REST and MCP over one engine, in this task. ``tools`` adds an embedder's tools on the same sign-in."""
+    """REST and MCP over one engine, in this task. ``tools`` adds an embedder's tools on the same sign-in,
+    and ``settings`` are the endpoint's own."""
     app = create_app(engine, manage_lifecycle=False)
     mount_mcp(
         app,
         engine,
-        EngineSettings(mcp=True, mcp_allowed_origins=("http://allowed.example",)),
+        EngineSettings(mcp=True, mcp_allowed_origins=("http://allowed.example",), **settings),
         tools=tools,
     )
     asgi = httpx2.ASGITransport(app=app)
@@ -229,7 +235,9 @@ async def test_tools_list_is_the_m4_table_with_schemas(stack: Stack) -> None:
     run_job = next(tool for tool in tools if tool.name == "run_job")
     assert run_job.input_schema["required"] == ["app"]
     assert run_job.output_schema is not None and "job" in run_job.output_schema["properties"]
-    writes = {"run_job", "cancel_job"}
+    # a session is opened with open_session: a mode that only answers 400 is not offered
+    assert run_job.input_schema["properties"]["mode"]["enum"] == ["immediate", "async"]
+    writes = {"run_job", "cancel_job", "open_session", "call_session", "close_session"}
     assert all(
         tool.annotations and tool.annotations.read_only_hint for tool in tools if tool.name not in writes
     )

@@ -44,7 +44,7 @@ def persistent_only(app: str) -> str:
     """The ``no_offering`` message for an app only persistent runners serve: not served as a job yet."""
     return (
         f"only persistent runners serve app {app!r}, and a job for a persistent app is not served yet: "
-        "open a session to use it (ISS-27)"
+        "open a session to use it (sessions.open, POST /v1/sessions, or the MCP tool open_session)"
     )
 
 

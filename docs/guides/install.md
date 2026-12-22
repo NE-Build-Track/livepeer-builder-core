@@ -37,6 +37,8 @@ Give the whole address, `/discovery` included.
 
 **`curl` and `jq`,** which the checks below use.
 
+**bash.** The commands are written for it. If your terminal runs another shell, start `bash` first.
+
 ## Install the Python package
 
 ### 1. Install, and check the package

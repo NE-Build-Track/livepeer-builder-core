@@ -111,6 +111,9 @@ def test_no_step_replaces_a_saved_file(page: Path) -> None:
         assert "set -C" in text[: saved.start()], (
             f"{page.name}: {saved.group().strip()} comes before `set -C`"
         )
+    assert re.search(r"\bmv ", text) is None, (
+        f"{page.name}: `set -C` does not stop `mv` from replacing a file"
+    )
 
 
 def test_the_guides_name_one_release() -> None:

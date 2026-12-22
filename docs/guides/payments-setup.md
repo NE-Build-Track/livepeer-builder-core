@@ -283,7 +283,8 @@ An engine in the `work` role has no HTTP route that allots. An application that 
 
 ```sh
 lpb migrate
-lpb bootstrap-admin > admin.json
+mkdir -p secrets
+lpb bootstrap-admin > secrets/admin.json
 curl -fsSO https://raw.githubusercontent.com/NE-Build-Track/livepeer-builder-core/v0.4.3/deploy/enterprise/allot.py
 python allot.py alice 1 allot-alice        # user, amount in USD, a reference for this command
 ```
@@ -303,7 +304,6 @@ alice's key with your tenant's id:
 umask 077; set -C
 ENGINE=http://127.0.0.1:8080
 TENANT=$(sed -n 's/^LPB_CLEARINGHOUSE_TENANT_ID=//p' engine.env)
-mkdir -p secrets && mv admin.json secrets/
 admin() { curl -s -H "Authorization: Bearer $(jq -r .token secrets/admin.json)" -H 'Content-Type: application/json' "$@"; }
 admin $ENGINE/v1/keys \
   -d '{"kind":"actor","actor_id":"alice","tenant_id":"'$TENANT'","operation_ref":"key-alice"}' > secrets/alice.json

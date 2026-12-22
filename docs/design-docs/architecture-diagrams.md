@@ -599,8 +599,17 @@ the same project instead of a SQLite file. Nothing else in these pictures change
 
 ## 13. A background job (`mode="async"`)
 
-The caller gets an answer before anything is dispatched or paid. The queue is a table, so a restart loses no job, and
-one worker loop in the engine's process claims from it ([engine.md](../contracts/engine.md#async-jobs)).
+Submitting a job does not wait for it to run. The queue is a table, so a restart loses no job, and one worker loop in
+the engine's process claims from it ([engine.md](../contracts/engine.md#async-jobs)).
+
+**The answer and the work are independent once the job is stored.** The worker may dispatch the job and pay for it even
+if the 202 never reaches the caller. After a lost answer, submit again with the same `operation_ref`: a new reference
+could pay for the work twice.
+
+**A repeat can queue new work.** It is answered with the job its reference names, unless that job failed before any
+runner accepted it. A job cancelled or expired while queued is one of those, so repeating its submit queues a new job,
+which is paid for when it runs. To learn a job's state without starting anything, read it with `GET /v1/jobs/{id}`
+([idempotency](../contracts/engine.md#idempotency)).
 
 ```mermaid
 sequenceDiagram
@@ -612,11 +621,16 @@ sequenceDiagram
     participant D as Dispatcher
     participant O as Orchestrator / runner
     C->>J: POST /v1/jobs {mode: "async"} → submit(actor, request)
-    J->>DB: job_by_operation_ref: a repeat answers 200 with the job it named
-    J->>D: check_allocation(actor): none, and the job is recorded failed (not_provisioned)
-    J->>DB: enqueue_job(queued), NoCapacity 503 at LPB_ASYNC_MAX_QUEUED
-    J->>W: queued(job) wakes the loop
-    J-->>C: 202 Job(queued) + Location
+    J->>DB: job_by_operation_ref: does a job hold this reference?
+    alt it does, and the job is waiting, running, or may have reached a runner
+        J-->>C: 200 with that job, Idempotent-Replayed: true. Nothing is queued
+    else no job does, or its job failed before any runner accepted it
+        J->>D: check_allocation(actor): none, and the job is recorded failed (not_provisioned)
+        J->>DB: enqueue_job(queued), NoCapacity 503 at LPB_ASYNC_MAX_QUEUED
+        J->>W: queued(job) wakes the loop
+        J-->>C: 202 Job(queued) + Location
+    end
+    Note over C,O: The job is stored: the worker runs it whether or not the 202 arrived
     loop while jobs wait
         W->>DB: expire_queued: waited too long, failed (queue_expired), nothing paid
         W->>W: reserve a worker and a slot for the app

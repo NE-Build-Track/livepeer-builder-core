@@ -1,0 +1,223 @@
+{
+  "row": "E",
+  "matrix": {
+    "what": "chat",
+    "mode": "immediate",
+    "interface": "MCP",
+    "integration": "service",
+    "access": "sign-in",
+    "payment_configuration": 1
+  },
+  "collected_at": "2026-12-22T14:33:57+00:00",
+  "tenant": "<tenant>",
+  "pins": {
+    "reported": {
+      "engine": {
+        "role": "both",
+        "version": "0.4.3.dev2+g1b26324d"
+      },
+      "runners": [
+        {
+          "app": "blueclaw/chat/qwen3.8-27b",
+          "orchestrator": "orch-eu-central.open-pool.com",
+          "version": "1.2.0"
+        }
+      ]
+    },
+    "stated": {
+      "node": "7fafb26",
+      "batteries": "3ce0471",
+      "discovery": "7fafb26",
+      "sdk": "1.1.0",
+      "mcp_client": "claude-code-2.1.355"
+    }
+  },
+  "command": "claude -p \"Call run_job of lpb-oauth exactly once, with app blueclaw/chat/qwen3.8-27b, path /v1/chat/completions, max_attempts 1, operation_ref iss36-e and payload {\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"In one short sentence, what is the capital of France?\"}]}. Then call get_job_cost for that job. Call no other paying tool. Give me the job id.\" --tools \"\" --allowedTools mcp__lpb-oauth__run_job mcp__lpb-oauth__get_job_cost\n",
+  "outcomes": {
+    "1_credential": {
+      "kind": "access token of the identity provider",
+      "issuer": "http://localhost:8190/realms/livepeer",
+      "subject": "3c446b40-7123-45f1-bbdd-482f8025d1d5"
+    },
+    "2_discover": [
+      {
+        "app": "blueclaw/chat/qwen3.8-27b",
+        "modes": [
+          "single-shot"
+        ],
+        "runner_count": 1,
+        "ready_count": 1,
+        "observed_at": "2026-12-22T14:33:20.922318Z",
+        "stale": false,
+        "orchestrators": [
+          "orch-eu-central.open-pool.com"
+        ]
+      }
+    ],
+    "3_rate": [
+      {
+        "app": "blueclaw/chat/qwen3.8-27b",
+        "low": {
+          "amount": "9493630567",
+          "currency": "wei",
+          "unit": "seconds",
+          "price_usd": "0.000013888888888888888888888888888889",
+          "source": "orchestrator",
+          "observed_at": "2026-12-22T14:33:20.362452Z",
+          "observed_by": "orchestrator"
+        },
+        "high": {
+          "amount": "9493630567",
+          "currency": "wei",
+          "unit": "seconds",
+          "price_usd": "0.000013888888888888888888888888888889",
+          "source": "orchestrator",
+          "observed_at": "2026-12-22T14:33:20.362452Z",
+          "observed_by": "orchestrator"
+        },
+        "known_before_the_job": true,
+        "age_s": 8.533575
+      }
+    ],
+    "4_invoke": [
+      {
+        "job": "878340b8-7dab-4ca1-b446-6a7cf96caff1",
+        "operation_ref": "iss36-e",
+        "mode": "immediate",
+        "app": "blueclaw/chat/qwen3.8-27b",
+        "created_at": "2026-12-22T14:33:29.455893Z",
+        "started_at": null
+      }
+    ],
+    "5_result": [
+      {
+        "job": "878340b8-7dab-4ca1-b446-6a7cf96caff1",
+        "state": "succeeded",
+        "completed_at": "2026-12-22T14:33:31.441829Z",
+        "result": {
+          "storage": "inline",
+          "content_type": "application/json",
+          "size_bytes": 838,
+          "sha256": "6783b6ff0a46ecb4df771cf0129ac7f29c934cb3e9de9b84dfce539032510d6a"
+        },
+        "failure": null
+      }
+    ],
+    "6_pay": {
+      "funding_ref": "allot-3c446b40-7123-45f1-bbdd-482f8025d1d5",
+      "allowance": {
+        "granted": "0.01",
+        "spent": "0.000139621092509707",
+        "available": "0.009860378907490293",
+        "status": "active"
+      },
+      "attempts": [
+        {
+          "job": "878340b8-7dab-4ca1-b446-6a7cf96caff1",
+          "attempt": 1,
+          "outcome": "succeeded",
+          "orchestrator": "orch-eu-central.open-pool.com",
+          "allocation_id": "AaKeK-dMdx2oMO66b0lT5Q",
+          "payment_sent": true,
+          "sessions": [
+            {
+              "manifest": "<manifest-1>",
+              "payment_session_id": "AaKeK_Kvd4ixf68agmIjiw",
+              "payment_state": "paid",
+              "match": "matched"
+            }
+          ]
+        }
+      ]
+    },
+    "7_usage_and_charge": {
+      "usage_rows": [
+        {
+          "id": "AaKeK_RCfPmWkGLynioARg",
+          "status": "applied",
+          "allocation_id": "AaKeK-dMdx2oMO66b0lT5Q",
+          "payment_session_id": "AaKeK_Kvd4ixf68agmIjiw",
+          "manifest": "<manifest-1>",
+          "fee_eth": "0.00000009493630567",
+          "fee_usd": "0.000139621092509707",
+          "created_at": "2026-12-22T14:33:30.434000+00:00"
+        }
+      ],
+      "jobs": [
+        {
+          "job": "878340b8-7dab-4ca1-b446-6a7cf96caff1",
+          "status": "observed",
+          "fees": {
+            "fee_eth": "0.00000009493630567",
+            "fee_usd": "0.000139621092509707",
+            "rows": 1
+          },
+          "billable": {
+            "fee_eth": "0.00000009493630567",
+            "fee_usd": "0.000139621092509707",
+            "rows": 1
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "class": "delivered",
+              "fee_eth": "0.00000009493630567",
+              "fee_usd": "0.000139621092509707",
+              "rows": 1
+            }
+          ]
+        }
+      ],
+      "earlier_rows_on_the_allocation": {
+        "fee_eth": "0",
+        "fee_usd": "0",
+        "rows": 0
+      },
+      "reconciliation": [
+        {
+          "allocation_id": "AaKeK-dMdx2oMO66b0lT5Q",
+          "balanced": true,
+          "provider_spent": {
+            "amount": "0.000139621092509707",
+            "currency": "USD"
+          },
+          "by_class": {
+            "delivered": {
+              "fee_eth": "0.00000009493630567",
+              "fee_usd": "0.000139621092509707",
+              "rows": 1
+            },
+            "failed_after_payment": {
+              "fee_eth": "0",
+              "fee_usd": "0",
+              "rows": 0
+            },
+            "uncertain": {
+              "fee_eth": "0",
+              "fee_usd": "0",
+              "rows": 0
+            },
+            "pending": {
+              "fee_eth": "0",
+              "fee_usd": "0",
+              "rows": 0
+            }
+          },
+          "unattributed": {
+            "fee_eth": "0",
+            "fee_usd": "0",
+            "rows": 0
+          },
+          "purged": {
+            "fee_eth": "0",
+            "fee_usd": "0",
+            "rows": 0
+          },
+          "costs_pending_too_long": 0
+        }
+      ]
+    }
+  },
+  "spent_usd": "0.000139621092509707",
+  "limitations": []
+}

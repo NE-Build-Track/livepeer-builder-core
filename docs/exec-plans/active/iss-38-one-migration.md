@@ -7,8 +7,8 @@
   ([Network-Engineering-SPE#58](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/58)). This is
   the first change of M5, and the rest of M5 starts after it.
 - **Decision:** D90 in [m5-decisions.md](../../design-docs/m5-decisions.md), which carries out D89 point 3.
-- **Progress:** built, with the automated tests passing on SQLite and PostgreSQL. The live runs and the
-  retest of the two apps are open.
+- **Progress:** built and tested, automated and live, on SQLite and PostgreSQL, and with both apps. The review,
+  the tag and the apps' move to it are open.
 
 ## Goal
 
@@ -22,8 +22,8 @@ an earlier release wrote. Upgrades that M5 promises start from here.
 - [x] A database of another release is refused with a message that says what to do, and is left as it is.
 - [x] The code, the contract values and the tests that were only for records of an earlier release are gone.
 - [x] The documents of today describe no earlier release.
-- [ ] The live runs pass on a new SQLite and on a new PostgreSQL database.
-- [ ] ChatLPT and the inference gateway pass on the same commit, on new databases.
+- [x] The live runs pass on a new SQLite and on a new PostgreSQL database.
+- [x] ChatLPT and the inference gateway pass on the same commit, on new databases.
 - [ ] Mike and John have reviewed it, `v0.4.3` is tagged, and both apps are pinned to it.
 
 ## Progress
@@ -35,8 +35,11 @@ an earlier release wrote. Upgrades that M5 promises start from here.
 - [x] 22 December 2026: code, contracts, tests and documents.
 - [x] 22 December 2026: [deploy/postgres/](../../../deploy/postgres/README.md), a Compose override, so the
   live runs can be made on PostgreSQL.
-- [ ] Live runs.
-- [ ] ChatLPT, whose own four revisions become one script the same way, and the inference gateway.
+- [x] 22 December 2026: every live run, on both databases
+  ([the evidence](../../references/evidence/2026-12-22-one-migration.md)), $0.281489.
+- [x] 22 December 2026: ChatLPT, whose own four revisions are one script the same way, and the inference gateway,
+  whose accounting database had upgrade steps of its own, now one script too. Both pass every test and every live
+  check on this commit, on new databases: $0.040339 and $0.017400. Their pull requests wait for `v0.4.3`.
 
 ## Decision log
 

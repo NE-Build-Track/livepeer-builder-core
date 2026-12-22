@@ -104,7 +104,9 @@ Limits of what the engine is told. No check here removes them.
 ([the record](../references/evidence/2026-12-19-iss-35-recovery.md)). A first pass on `ec6df607` is in
 [the evidence of 16 December](../references/evidence/2026-12-16-iss-35-recovery.md), from before ISS-49. Run
 again on `releases/m4` at `f8f70159` on 20 December: all four passed
-([the record](../references/evidence/2026-12-20-m4-rerun.md)). The steps
+([the record](../references/evidence/2026-12-20-m4-rerun.md)). Run on 22 December with the one first migration,
+on SQLite and on PostgreSQL: all four passed on both
+([the record](../references/evidence/2026-12-22-one-migration.md)). The steps
 stay here for the next release. Each needs the paid [dev stack](../../deploy/dev-stack/README.md) and a funded
 wallet. The four cost about four image jobs together, $0.08 at the prices of 19 December
 ([ISS-36's cost table](../exec-plans/completed/iss-36-funded-matrix.md)). Stop if a step does not do what it says,

@@ -3,7 +3,75 @@
 Generated from `src/livepeer_builder/store/schema.py` by `lpb gen-docs`. Do not edit by hand.
 Migrations live in `src/livepeer_builder/store/migrations/versions/`.
 
+## The data model in brief
+
+From an actor to what a job cost, with the columns that connect them. A job can try several
+runners, a try can open several payments, and a payment can be charged several times. Each charge
+names its payment (`payment_session_id`), so a job's cost is a sum of recorded facts, never a guess
+from times or amounts ([cost classification](../contracts/payments.md#cost-classification)).
+
+```mermaid
+erDiagram
+    lpb_actors {
+        string tenant_id PK
+        string actor_id PK
+        string allocation_id
+        text secret_ref
+        string status
+    }
+    lpb_secrets {
+        string ref PK
+        text ciphertext
+    }
+    lpb_jobs {
+        string id PK
+        string tenant_id
+        string actor_id
+        string app
+        string mode
+        string state
+        string operation_ref
+    }
+    lpb_attempts {
+        string job_id PK, FK
+        integer number PK
+        text orchestrator_url
+        boolean payment_sent
+        string outcome
+    }
+    lpb_payment_sessions {
+        string job_id PK, FK
+        integer attempt_number PK, FK
+        integer seq PK
+        string payment_session_id
+        integer answered
+    }
+    lpb_usage_rows {
+        string id PK
+        string payment_session_id
+        string allocation_id
+        string computed_fee_usd
+    }
+    lpb_cost_projections {
+        string job_id PK, FK
+        string status
+        string fee_usd
+    }
+    lpb_attempts ||--o{ lpb_payment_sessions : "attempt_number, job_id"
+    lpb_jobs ||--o{ lpb_attempts : "job_id"
+    lpb_jobs ||--o| lpb_cost_projections : "job_id"
+    lpb_actors |o..o{ lpb_jobs : "owns (tenant_id, actor_id)"
+    lpb_actors |o..o| lpb_secrets : "secret_ref"
+    lpb_payment_sessions |o..o{ lpb_usage_rows : "payment_session_id"
+    lpb_actors |o..o{ lpb_usage_rows : "allocation_id"
+```
+
+Solid lines are foreign keys. Dashed lines are joins the code makes, which the database does not
+enforce: charges come from the payment provider, and can arrive before or without their job.
+
 ## Entity-relationship diagram
+
+Every table, with every column.
 
 ```mermaid
 erDiagram
@@ -40,7 +108,7 @@ erDiagram
         string credential_custody
     }
     lpb_attempts {
-        string job_id PK
+        string job_id PK, FK
         integer number PK
         text runner_url
         text orchestrator_url
@@ -60,7 +128,7 @@ erDiagram
         json filters
     }
     lpb_cost_projections {
-        string job_id PK
+        string job_id PK, FK
         string status
         string fee_eth
         string fee_usd
@@ -93,13 +161,13 @@ erDiagram
         json payload
     }
     lpb_job_requests {
-        string job_id PK
+        string job_id PK, FK
         json request
         largebinary raw_body
         json actor
     }
     lpb_job_results {
-        string job_id PK
+        string job_id PK, FK
         largebinary content
         text content_type
         integer size_bytes
@@ -155,8 +223,8 @@ erDiagram
         datetime answered_at
     }
     lpb_payment_sessions {
-        string job_id PK
-        integer attempt_number PK
+        string job_id PK, FK
+        integer attempt_number PK, FK
         integer seq PK
         string manifest_id
         string payment_session_id
@@ -231,14 +299,14 @@ erDiagram
     lpb_jobs ||--o| lpb_cost_projections : "job_id"
     lpb_jobs ||--o| lpb_job_requests : "job_id"
     lpb_jobs ||--o| lpb_job_results : "job_id"
-    lpb_actors ||--o{ lpb_jobs : "owns (tenant_id, actor_id)"
-    lpb_actors ||--o| lpb_secrets : "secret_ref"
-    lpb_payment_sessions }o--o| lpb_usage_rows : "payment_session_id"
-    lpb_actors ||--o{ lpb_usage_rows : "allocation_id"
+    lpb_actors |o..o{ lpb_jobs : "owns (tenant_id, actor_id)"
+    lpb_actors |o..o| lpb_secrets : "secret_ref"
+    lpb_sessions |o..o| lpb_secrets : "control_secret_ref"
+    lpb_payment_sessions |o..o{ lpb_usage_rows : "payment_session_id"
+    lpb_actors |o..o{ lpb_usage_rows : "allocation_id"
 ```
 
-Solid lines are foreign keys. `lpb_actors` and `lpb_usage_rows` links are logical joins used by
-the cost service (a charge belongs to the payment session whose id it carries).
+Solid lines are foreign keys, and dashed lines are joins the code makes.
 
 ## `lpb_access_keys`
 
@@ -285,7 +353,7 @@ the cost service (a charge belongs to the payment session whose id it carries).
 
 | Column | Type | Null | Key |
 | --- | --- | --- | --- |
-| `job_id` | VARCHAR(36) | no | PK |
+| `job_id` | VARCHAR(36) | no | PK, FK |
 | `number` | INTEGER | no | PK |
 | `runner_url` | TEXT | yes |  |
 | `orchestrator_url` | TEXT | yes |  |
@@ -311,7 +379,7 @@ the cost service (a charge belongs to the payment session whose id it carries).
 
 | Column | Type | Null | Key |
 | --- | --- | --- | --- |
-| `job_id` | VARCHAR(36) | no | PK |
+| `job_id` | VARCHAR(36) | no | PK, FK |
 | `status` | VARCHAR(16) | no |  |
 | `fee_eth` | VARCHAR(64) | no |  |
 | `fee_usd` | VARCHAR(64) | yes |  |
@@ -361,7 +429,7 @@ Indexes:
 
 | Column | Type | Null | Key |
 | --- | --- | --- | --- |
-| `job_id` | VARCHAR(36) | no | PK |
+| `job_id` | VARCHAR(36) | no | PK, FK |
 | `request` | JSON | no |  |
 | `raw_body` | BLOB | yes |  |
 | `actor` | JSON | no |  |
@@ -370,7 +438,7 @@ Indexes:
 
 | Column | Type | Null | Key |
 | --- | --- | --- | --- |
-| `job_id` | VARCHAR(36) | no | PK |
+| `job_id` | VARCHAR(36) | no | PK, FK |
 | `content` | BLOB | no |  |
 | `content_type` | TEXT | no |  |
 | `size_bytes` | INTEGER | no |  |
@@ -453,8 +521,8 @@ Indexes:
 
 | Column | Type | Null | Key |
 | --- | --- | --- | --- |
-| `job_id` | VARCHAR(36) | no | PK |
-| `attempt_number` | INTEGER | no | PK |
+| `job_id` | VARCHAR(36) | no | PK, FK |
+| `attempt_number` | INTEGER | no | PK, FK |
 | `seq` | INTEGER | no | PK |
 | `manifest_id` | VARCHAR(200) | no |  |
 | `payment_session_id` | VARCHAR(200) | yes |  |

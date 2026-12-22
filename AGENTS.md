@@ -14,7 +14,8 @@ application. Delivery track: Cloud SPE Build Track, milestone **M4** (M3 closed 
 | You need | Read |
 | --- | --- |
 | The layers, and what may import what | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| Component, sequence, state and ER diagrams | [docs/design-docs/architecture-diagrams.md](docs/design-docs/architecture-diagrams.md) |
+| Component, topology, sequence and state diagrams | [docs/design-docs/architecture-diagrams.md](docs/design-docs/architecture-diagrams.md) |
+| The data model and every table | [docs/generated/db-schema.md](docs/generated/db-schema.md) |
 | How an enterprise replaces the defaults (interfaces, class diagrams) | [docs/design-docs/extending-the-engine.md](docs/design-docs/extending-the-engine.md) |
 | How to embed the engine in a Python backend | [docs/guides/embedded-mode.md](docs/guides/embedded-mode.md) |
 | What we are building and why (scope, boundary) | [docs/product-specs/build-track-baseline.md](docs/product-specs/build-track-baseline.md) |

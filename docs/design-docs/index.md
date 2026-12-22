@@ -14,7 +14,7 @@
 | [m2-decisions.md](m2-decisions.md) | Accepted 12 October 2026 | Yes. Each decision names where it lives |
 | [m2-review-2026-10-12.md](m2-review-2026-10-12.md) | Record of the 12 October review: findings, prototype defects and their guards | Yes |
 | [extending-the-engine.md](extending-the-engine.md) | How enterprises replace the defaults through the interfaces: class diagrams, wiring, rules, runnable examples | Yes. Examples run in `examples/embedded`, `examples/service` and `examples/commerce` |
-| [architecture-diagrams.md](architecture-diagrams.md) | Context, components, integration modes, key sequences, state machines (Mermaid) | Yes. Names match the code; the ER diagram is generated |
+| [architecture-diagrams.md](architecture-diagrams.md) | Context, components, integration modes, deployment topologies, key sequences, state machines (Mermaid) | Yes, read against the code on 22 December 2026. The ER diagrams are generated |
 | [interfaces-and-http-servers.md](interfaces-and-http-servers.md) | Class and sequence diagrams of the interfaces (the facade, the ports, composition, discovery reading) and of the REST service, with questions for review | Against the discovery-service branch (`dfdd647`); discovery reading, the error table and the route table re-checked at `releases/m3`, 10 November |
 | [builder-layer-proposal.md](builder-layer-proposal.md) | The 1 October proposal: each idea and its disposition here | Yes |
 | [di-review-2026-10-23.md](di-review-2026-10-23.md) | Dependency-injection review of the package and reference server: container verdict, findings, fixes | Yes, at `6c5c689`; two read-only probes |

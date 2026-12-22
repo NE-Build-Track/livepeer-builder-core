@@ -65,6 +65,7 @@ from livepeer_builder.services.failover import (
     attempt_verdict,
     error_end,
     failure_of,
+    log_end,
     returned_failover,
     stream_timings,
 )
@@ -484,11 +485,8 @@ class Dispatcher:
         if ended is False and claim is not None:
             raise ClaimLost(job.id, claim)
         self.on_end()
-        if ended is False:  # a supplied store that answers nothing has written, as it did before the guard
-            _LOG.warning(
-                "the job had already ended; its record is unchanged",
-                extra={"event": "jobs.finish_missed", "job_id": str(job.id), "state": state},
-            )
+        # a supplied store that answers nothing has written, as it did before the guard
+        log_end(job, state, completed, written=ended is not False)
         return job.model_copy(
             update={
                 "state": state,

@@ -1,8 +1,9 @@
-"""What a failed attempt means for its job, and which runner is tried next (D52)."""
+"""What a failed attempt means for its job, which runner is tried next (D52), and how an end is logged."""
 
 import logging
 from collections.abc import Iterator, Sequence
-from typing import Literal, cast
+from datetime import datetime
+from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from livepeer_builder.contracts import (
     Failure,
     FailureKind,
     FailureReason,
+    Job,
     JobState,
     Runner,
     reason_fits,
@@ -155,6 +157,18 @@ def error_end(attempts: Sequence[Attempt], cause: str, *, session: bool = False)
         payment_sent=any(attempt.payment_sent for attempt in attempts),
     )
     return ("uncertain" if _unresolved(attempts, session) else "failed"), failure
+
+
+def log_end(job: Job, state: JobState, completed: datetime, *, written: bool) -> None:
+    """One line for a running job's end, or a warning when it had already ended (``written`` is false)."""
+    said: dict[str, Any] = {"job_id": str(job.id), "state": state}
+    if not written:
+        message = "the job had already ended; its record is unchanged"
+        _LOG.warning(message, extra={"event": "jobs.finish_missed", **said})
+        return
+    began = job.started_at or job.created_at  # an async job began when a worker claimed it
+    seconds = round((completed - began).total_seconds(), 3)
+    _LOG.info("job finished", extra={"event": "jobs.finished", **said, "seconds": seconds})
 
 
 def failure_kind(outcome: AttemptOutcome, status_code: int | None) -> FailureKind:

@@ -189,8 +189,12 @@ This costs nothing. Acme now has a grant of $5, and alice may spend $1 of it: he
 - Each command has an `operation_ref`. If an answer is lost, send the command again with the same reference: nothing is
   created or paid out twice.
 
-**If an answer was lost,** its file is empty or holds an error, and `set -C` keeps the command from writing to it again.
-Look before you delete anything:
+#### If an answer was lost
+
+Its file is empty or holds an error, and `set -C` keeps the command from writing to it again. Look before you delete
+anything.
+
+**Acme's:**
 
 ```sh
 jq '{tenant_id, name}' secrets/acme.json    # an id means that the file is good: keep it
@@ -205,7 +209,33 @@ admin $ENGINE/v1/clearinghouse/tenants/$TENANT/keys \
   -d '{"kind":"tenant_admin","actor_id":"acme-admin-2","operation_ref":"key-acme-admin-2"}' > secrets/acme-admin.json
 ```
 
-For `secrets/alice.json`, do as [the install guide](install.md#6-give-one-user-a-key) says for a lost answer.
+**Alice's key.** Delete the file only if it holds no key, and send the same command again:
+
+```sh
+jq -e .token secrets/alice.json > /dev/null || rm secrets/alice.json    # a file with a key stays
+admin $ENGINE/v1/keys \
+  -d '{"kind":"actor","actor_id":"alice","tenant_id":"'$TENANT'","operation_ref":"key-alice"}' > secrets/alice.json
+jq '{has_key: (.token != null), replayed}' secrets/alice.json
+```
+
+| The last command prints | What to do |
+| --- | --- |
+| `"has_key": true` | Nothing: you have the key |
+| `"has_key": false, "replayed": true` | The engine had already issued the key, and cannot show it a second time. Replace it, as below |
+| `"has_key": false, "replayed": null` | The engine refused, and the file holds its reason. Read it, and run the block again |
+| Nothing | This answer was lost too. Run the block again |
+
+To replace the key, run this. The new one is saved in the same file, and the lost one stops working:
+
+```sh
+jq -e .token secrets/alice.json > /dev/null || rm secrets/alice.json
+KEY=$(admin "$ENGINE/v1/keys?tenant_id=$TENANT" | jq -r '.[] | select(.actor_id == "alice" and .revoked_at == null) | .key_id')
+admin -X POST $ENGINE/v1/keys/$KEY/rotate -d '{"operation_ref":"rotate-alice"}' > secrets/alice.json
+jq '{has_key: (.token != null), replayed}' secrets/alice.json
+```
+
+If this answer is lost too, run the second block again with another `operation_ref`, such as `rotate-alice-2`. Neither
+block replaces a key you have: the shell answers `cannot overwrite existing file` and does not send the request.
 
 ### 6. Run a paid job
 
@@ -326,7 +356,8 @@ admin $ENGINE/v1/keys \
   -d '{"kind":"actor","actor_id":"alice","tenant_id":"'$TENANT'","operation_ref":"key-alice"}' > secrets/alice.json
 ```
 
-Then follow [Run a paid job](#6-run-a-paid-job), which is the same from here.
+If the answer was lost, [the steps for alice's key](#if-an-answer-was-lost) work here too. Then follow
+[Run a paid job](#6-run-a-paid-job), which is the same from here.
 
 [deploy/enterprise/](../../deploy/enterprise/README.md) is a Compose project for this engine.
 
@@ -358,7 +389,8 @@ with an empty wallet.
 
 ## When a payment fails
 
-`GET /v1/jobs/{id}` has the reason in `failure`. Nothing was paid in any of these cases.
+`GET /v1/jobs/{id}` reports the last failure in `failure`. Check `failure.payment_sent` to see whether any attempt sent a
+payment: a job that went on to another orchestrator may have paid the first one.
 
 | What you see | Cause, and what to do |
 | --- | --- |

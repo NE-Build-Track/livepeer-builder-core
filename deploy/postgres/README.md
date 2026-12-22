@@ -3,7 +3,10 @@
 An override for any of the Compose projects here ([../README.md](../README.md)). The engine keeps its
 records in PostgreSQL 16 instead of a SQLite file. It is optional and not part of CI.
 
-From the project's folder (`deploy/dev-stack`, `deploy/clearinghouse` or `deploy/enterprise`):
+Do the project's own setup first, from its README, up to its first `docker compose` command. That setup makes
+`.env`: run after the lines below, it stops because `.env` exists, or writes over it and drops the password.
+
+Then, from the project's folder (`deploy/dev-stack`, `deploy/clearinghouse` or `deploy/enterprise`):
 
 ```sh
 umask 077

@@ -43,8 +43,13 @@ OpenAI takes `/v1/chat/completions` and OpenAI's request body, for example.
 | Good for | Short jobs | Chat, and anything a person watches | Jobs that take minutes, or that must survive a lost connection |
 | You send | `POST /v1/jobs` | The same, with `?stream=true` | The same, with `"mode": "async"` |
 | You get | The app's answer | The app's answer, piece by piece | A job id at once. You ask for the answer later |
-| The engine keeps the answer | No | No | For 7 days, unless the operator changed it |
-| If your connection breaks | The job runs on, and its answer is lost | The job stops soon after, and is still paid for | Nothing is lost |
+| The engine keeps the answer | No | No | Up to 16 MiB for 7 days by default |
+| If your connection breaks | The job runs on, and its answer is lost | The job stops soon after, and is still paid for | The job continues. You can fetch a stored answer until it expires |
+
+**Check the expected answer size before choosing a background job.** If the answer exceeds
+`LPB_ASYNC_RESULT_MAX_BYTES` (16 MiB by default), the job fails with `result_not_stored`. The runner is paid,
+but the engine saves none of the answer. If you expect a larger answer, ask the app for a smaller one or
+[wait for the answer](#run-a-job-and-wait-for-its-answer) instead.
 
 All three cost the same and are paid for the same way.
 
@@ -101,10 +106,14 @@ while state=$(call $ENGINE/v1/jobs/$JOB | jq -r .state); [ "$state" = queued ] |
 echo "$state"
 ```
 
-Then read the answer, as often as you like until it expires:
+Only fetch the answer if the job succeeded. You can read it again until it expires.
 
 ```sh
-call -o result.json $ENGINE/v1/jobs/$JOB/result
+if [ "$state" = succeeded ]; then
+  call --fail -o result.json $ENGINE/v1/jobs/$JOB/result
+else
+  call $ENGINE/v1/jobs/$JOB | jq
+fi
 ```
 
 - **There is no callback.** The engine does not call your application when a job ends. Ask for the job, or read
@@ -117,18 +126,24 @@ call -o result.json $ENGINE/v1/jobs/$JOB/result
 ## Send a request again safely
 
 A network can lose an answer after the job has run. **Give every job an `operation_ref`**, a name of your own such as
-your order number, and store it before you send. If you are unsure what happened, send exactly the same request with
-the same name.
+your order number, and store it before you send.
+
+**Check how long the engine keeps jobs before retrying.** An `operation_ref` lasts only as long as its job.
+If the operator sets `LPB_RETENTION_JOBS_DAYS`, the engine purges old jobs that succeeded or failed and frees
+their references. After that, the same request can run and be paid for again. For older requests, check your own
+order and payment records before deciding whether to send them again.
+
+Within the retention window, retry with exactly the same request and reference.
 
 | What became of the first request | The same request again answers |
 | --- | --- |
 | It never arrived | Runs the job |
 | It failed before any orchestrator took it | Runs it as a new job |
 | The job is still running | 409, `operation_in_progress`, with the job |
-| The job ran | 409, `operation_exists`, with the job. It is not run or paid for twice |
+| The job ran and its record still exists | 409, `operation_exists`, with the job. No second run or payment |
 | It was a background job | 200, with the same job. The exception is a job that failed before any orchestrator took it, or that you cancelled: it is queued again, and paid for |
 
-A different request with a used name is 409, `operation_conflict`. A new name is a new job, and is paid for.
+A different request with a reference the engine still holds is 409, `operation_conflict`. A new name is a new job, and is paid for.
 
 An answer you waited for cannot be had a second time, only the record that the job ran. If losing one would hurt, run the
 job in the background.

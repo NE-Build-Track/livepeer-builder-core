@@ -25,6 +25,7 @@ PLACEHOLDER = re.compile(r"<[^<>\n]+>")  # what the reader replaces, such as <ET
 COMMAND = re.compile(r"(?:^|[(`]|\bengine |:\S+ )lpb ([a-z][^|>`)#;&\n]*)", re.MULTILINE)
 SETTING = re.compile(rf"\b{ENV_PREFIX}[A-Z0-9_]*[A-Z0-9]\b(?!_?\*)")
 ROUTE = re.compile(r"/v1/[\w/{}$-]+|(?<![\w.])/(?:readyz|livez)\b")
+SAVED = re.compile(r" > (?!/dev/)[\w./-]+")
 RELEASE = re.compile(r"(?:==|--branch v|livepeer-builder-core/v|release |engine:)(\d+\.\d+\.\d+)")
 
 
@@ -92,6 +93,17 @@ def test_every_shell_block_parses(page: Path) -> None:
             [BASH, "-n"], input=script, capture_output=True, text=True, check=False
         )
         assert parsed.returncode == 0, f"{page.name}: {parsed.stderr}\n{block}"
+
+
+@pytest.mark.parametrize("page", GUIDES, ids=lambda page: page.name)
+def test_no_step_replaces_a_saved_file(page: Path) -> None:
+    """A key is shown once. A step that saves one and is run again would leave an error in its place."""
+    text = _shell(page)
+    saved = SAVED.search(text)
+    if saved is not None:
+        assert "set -C" in text[: saved.start()], (
+            f"{page.name}: {saved.group().strip()} comes before `set -C`"
+        )
 
 
 def test_the_guides_name_one_release() -> None:

@@ -61,9 +61,13 @@ included. If the engine of the [install guide](install.md) is running, stop it f
 git clone --depth 1 --branch v0.4.3 https://github.com/NE-Build-Track/livepeer-builder-core.git
 cd livepeer-builder-core/deploy/dev-stack
 umask 077                                   # every file made here is readable by you alone
+set -C                                      # and no step replaces a file that exists
 python3 config/init-secrets.py              # the credentials the services use with each other
 read -rsp 'Arbitrum One RPC address: ' RPC && printf %s "$RPC" > secrets/rpc-url && unset RPC
 ```
+
+**Keep `set -C` on, and set both lines again in each new terminal.** Some steps make a key or a password that exists
+nowhere else. Run twice, such a step would replace it, and what it protected would be lost.
 
 Then write the two settings files. Compose reads `.env`; the engine reads `engine.env`.
 
@@ -183,7 +187,8 @@ This costs nothing. Acme now has a grant of $5, and alice may spend $1 of it: he
 - `secrets/acme.json` holds the tenant's own admin key, shown once. With it Acme's admin can manage Acme's users and
   nobody else's.
 - Each command has an `operation_ref`. If an answer is lost, send the command again with the same reference: the
-  budget is not given twice.
+  budget is not given twice. A key in a repeated answer is `"token": null`, because it is shown once.
+  [Replace a user's key](install.md#6-give-one-user-a-key), or issue the tenant another admin key.
 
 ### 6. Run a paid job
 
@@ -241,8 +246,9 @@ Start with [the installed package](install.md#1-install-and-check-the-package), 
 Create the settings with your four values:
 
 ```sh
-umask 077
-cat > engine.env <<'EOF'
+umask 077; set -C                           # no step replaces a file that exists
+{
+  cat <<'EOF'
 LPB_ROLE=work
 LPB_DATABASE_URL=sqlite+aiosqlite:///./livepeer-builder.db
 LPB_CLEARINGHOUSE_URL=<the clearinghouse's address>
@@ -250,7 +256,8 @@ LPB_SIGNER_URL=<its signer's address>
 LPB_CLEARINGHOUSE_TENANT_ID=<your tenant's id>
 LPB_CLEARINGHOUSE_TOKEN=<your tenant's admin key>
 EOF
-echo "LPB_SECRET_KEY=$(lpb gen-secret-key)" >> engine.env
+  echo "LPB_SECRET_KEY=$(lpb gen-secret-key)"
+} > engine.env
 set -a; . ./engine.env; set +a
 ```
 
@@ -293,7 +300,7 @@ Start it with `lpb serve`. In a second terminal, in the same folder, define what
 alice's key with your tenant's id:
 
 ```sh
-umask 077
+umask 077; set -C
 ENGINE=http://127.0.0.1:8080
 TENANT=$(sed -n 's/^LPB_CLEARINGHOUSE_TENANT_ID=//p' engine.env)
 mkdir -p secrets && mv admin.json secrets/

@@ -43,6 +43,7 @@ Give the whole address, `/discovery` included.
 
 ```sh
 umask 077                         # the files made here hold keys: only you can read them
+set -C                            # and no step replaces one that exists
 mkdir livepeer-engine
 cd livepeer-engine
 python3 -m venv .venv
@@ -50,6 +51,10 @@ python3 -m venv .venv
 pip install "livepeer-builder[server]==0.4.3"
 lpb smoke
 ```
+
+**Keep `set -C` on, and set both lines again in each new terminal.** Some steps below save a key that is shown once. Run
+twice, such a step would replace your only copy with an error message. With `set -C` the shell answers `cannot
+overwrite existing file` instead, and the file stays as it was.
 
 `lpb smoke` creates a throwaway database, starts an engine, checks it and stops it. It prints `"ok": true` and exits
 0. The line `discovery failed` and `"discovery_fresh": false` are expected here: the smoke test has no network to
@@ -114,7 +119,7 @@ read `discovery_fresh` as well.
 ### 6. Give one user a key
 
 ```sh
-umask 077
+umask 077; set -C
 ADMIN=$(jq -r .token admin.json)
 curl -s $ENGINE/v1/keys -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
   -d '{"kind":"actor","actor_id":"alice","tenant_id":"default","operation_ref":"key-alice"}' > alice.json
@@ -127,8 +132,18 @@ The last command answers with who the key belongs to: `alice`, in the tenant `de
 - An **actor** is one user of the engine, or one application. The engine records each job and its cost against it.
 - A **tenant** is an organization whose actors share a budget. Here it is only a name. When you set up payments, the
   tenant gets an id from its budget, and you issue its actors' keys again with that id.
-- `operation_ref` names this command. If the answer is lost, send the command again with the same reference: the
-  engine does not issue a second key.
+- `operation_ref` names this command, so that sending it twice issues one key.
+
+**If the answer was lost,** `alice.json` is empty. Delete it and send the command again. When the engine had already
+issued the key, it answers `"replayed": true` and `"token": null`: it cannot show the token a second time. Replace the
+key, under a new reference, and save that answer:
+
+```sh
+rm alice.json
+KEY=$(curl -s $ENGINE/v1/keys -H "Authorization: Bearer $ADMIN" | jq -r '.[] | select(.actor_id == "alice" and .revoked_at == null) | .key_id')
+curl -s -X POST $ENGINE/v1/keys/$KEY/rotate -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"operation_ref":"rotate-alice"}' > alice.json
+```
 
 If your users already sign in through an identity provider, they need no engine key. The engine can accept that
 provider's tokens ([access.md](../contracts/access.md#jwt-bearer)).
@@ -142,7 +157,7 @@ docker build -f deploy/dev-stack/engine/Dockerfile -t livepeer-builder-engine:0.
 docker run --rm livepeer-builder-engine:0.4.3 lpb smoke
 docker run -d --name livepeer-engine -p 127.0.0.1:8080:8080 -v livepeer-engine-data:/data \
   -e LPB_DISCOVERY_URL=https://orch-eu-central.open-pool.com:443/discovery livepeer-builder-engine:0.4.3
-umask 077
+umask 077; set -C                 # as in step 1 above: no step replaces a saved key
 docker exec livepeer-engine lpb bootstrap-admin > admin.json
 ```
 
@@ -169,7 +184,9 @@ passes the file's lines as they are written, so do not quote the values.
 | --- | --- |
 | `LPB_DISCOVERY_URL is required to start the engine` | The setting is not in the environment of the process. In a new terminal, load `engine.env` again |
 | `/v1/offerings` is `[]` and `discovery_error` is set | The engine cannot read the discovery address. Open the address with `curl`; check that it ends in `/discovery` |
-| `an admin key already exists` | `lpb bootstrap-admin` has run on this database. Use the key it printed |
+| `an admin key already exists` | `lpb bootstrap-admin` has run on this database. Use the key it printed, in `admin.json` |
+| `cannot overwrite existing file` | The step has run before, and its file is kept. Use the file |
+| 401 with a key you have just saved | Look at the saved answer. `"token": null` means that a repeat was answered: [replace the key](#6-give-one-user-a-key) |
 | The admin key is lost, and no other admin key exists | No command issues a second first key. On an engine with nothing to keep, start again with a new database |
 | `LPB_MCP=true needs: pip install 'livepeer-builder[mcp]'` | Install the `mcp` extra |
 | The engine refuses to start and names two revisions | The database belongs to another release ([migrations](../contracts/persistence.md#migrations)) |

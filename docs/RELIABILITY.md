@@ -187,6 +187,7 @@ Logs are JSON lines; every line has an `event` field (for example `jobs.recovere
 | `event` | Level | Meaning |
 | --- | --- | --- |
 | `engine.started` | info | With `role`, `version`, `api_keys`, `own_authenticators` and `tenant_desk` (`on` or `off`): what this engine runs |
+| `jobs.finished` | info | A running job ended: its `job_id`, its `state`, and the `seconds` since it began to run. An async job's time in the queue is not counted, and a session's job runs for as long as the session. A job that never ran has no such line (cancelled, expired in the queue, or submitted with no allocation), and `jobs.recovered` counts the jobs a restart ended |
 | `jobs.async_requeued` | info | A claimed job went back in the queue, with its `reason`: nothing was sent for it |
 | `jobs.async_drained` | info | The engine is stopping and its async jobs are done; `cancelled` counts those it did not wait for |
 | `jobs.queue_expired` | warning | `count` queued jobs waited longer than `LPB_ASYNC_QUEUE_TTL_S` and failed |

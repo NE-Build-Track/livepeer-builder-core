@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from livepeer_builder import EngineSupply
 from livepeer_builder.contracts import (
@@ -483,7 +483,6 @@ async def test_a_resumed_delivery_sends_the_provider_the_request_its_first_run_s
     assert manager.calls.count("create_key_for_grant") == 2  # the repeat is answered from the record
 
 
-@pytest.mark.parametrize("noted", [True, False], ids=["label-noted", "recorded-before-the-label-was-noted"])
 async def test_a_delivery_resumed_after_its_row_was_saved_and_the_person_renamed_sends_the_first_name(
     make_engine: EngineFactory,
     admin: ActorContext,
@@ -491,12 +490,10 @@ async def test_a_delivery_resumed_after_its_row_was_saved_and_the_person_renamed
     clock: FixedClock,
     store: SqlStore,
     monkeypatch: pytest.MonkeyPatch,
-    noted: bool,
 ) -> None:
     """The first run saved the actor and its answer was lost; the person then signs in under another
     name. The resume asks the provider to replay the key, and names the allocation as the first run did:
-    by the label its record noted, or, for a record written before the label was noted, by the label
-    the actor was saved with."""
+    by the label its record noted."""
     engine = await make_engine()
 
     async def sign_in(name: str) -> None:
@@ -510,8 +507,6 @@ async def test_a_delivery_resumed_after_its_row_was_saved_and_the_person_renamed
     lose_once(monkeypatch, store, "allot_actor", apply=True)
     with pytest.raises(ConnectionError):
         await engine.payments.allot_for_delivery(admin, allot_request())
-    if not noted:
-        await note_as_an_earlier_release(store, REFS["allot"], "sent_label")
     await sign_in("Alice E. Example")
     clock.advance(STALE_S)
     resumed = await allot_delivered(engine, admin, allot_request())
@@ -589,18 +584,6 @@ async def everything_written(store: SqlStore, vault: "StrictVault", command: str
     return record, actor, dict(vault.values), vault.puts, list(vault.deleted)
 
 
-async def note_as_an_earlier_release(store: SqlStore, ref: str, *dropped: str) -> None:
-    """Rewrite a record as a release that noted less wrote it: without ``dropped``."""
-    async with store.engine.begin() as conn:
-        rows = (await conn.execute(select(t.operations.c.operation_ref, t.operations.c.context))).all()
-        [context] = [row[1] for row in rows if row[0] == ref]
-        assert set(dropped) <= set(context), context
-        old = {name: value for name, value in context.items() if name not in dropped}
-        await conn.execute(
-            update(t.operations).where(t.operations.c.operation_ref == ref).values(context=old)
-        )
-
-
 async def refused_then_resumed_by_its_own_kind(
     engine: BuilderEngine,
     admin: ActorContext,
@@ -675,72 +658,6 @@ async def test_an_unfinished_command_is_resumed_only_by_the_kind_of_command_that
         await run_as(engine, admin, command, began)
     await refused_then_resumed_by_its_own_kind(
         engine, admin, alice, manager, clock, store, vault, given, command, began, other
-    )
-
-
-@BOTH_KINDS
-@pytest.mark.parametrize("command", ["allot", "rotate"])
-async def test_a_record_that_notes_only_its_secrets_custody_is_the_kind_that_custody_implies(
-    make_engine: EngineFactory,
-    admin: ActorContext,
-    alice: ActorContext,
-    manager: FakeAllocationManager,
-    clock: FixedClock,
-    store: SqlStore,
-    monkeypatch: pytest.MonkeyPatch,
-    command: str,
-    began: str,
-    other: str,
-) -> None:
-    """A record written before the kind was noted: a secret the work engine holds was stored by a
-    delivering command, and one the store holds by an admin command."""
-    vault = StrictVault()
-    engine = await make_engine(supply=EngineSupply(secret_store=vault))
-    if command == "rotate":
-        await run_as(engine, admin, "allot", began)
-    given = provider_answers(
-        manager, monkeypatch, "create_key" if command == "rotate" else "create_key_for_grant"
-    )
-    lose_once(monkeypatch, store, "set_actor_key" if command == "rotate" else "allot_actor")
-    with pytest.raises(ConnectionError):
-        await run_as(engine, admin, command, began)
-    await note_as_an_earlier_release(store, REFS[command], "begun_for")
-    record = await store.get_operation("default", "operator", REFS[command])
-    assert record is not None and record.context["new_secret_custody"] == KINDS[began]
-    await refused_then_resumed_by_its_own_kind(
-        engine, admin, alice, manager, clock, store, vault, given, command, began, other
-    )
-
-
-@pytest.mark.parametrize("command", ["allot", "rotate"])
-async def test_a_record_that_notes_neither_kind_nor_custody_is_the_admin_commands(
-    make_engine: EngineFactory,
-    admin: ActorContext,
-    alice: ActorContext,
-    manager: FakeAllocationManager,
-    clock: FixedClock,
-    store: SqlStore,
-    monkeypatch: pytest.MonkeyPatch,
-    command: str,
-) -> None:
-    """A record an earlier release wrote names no kind and no custody. Only the admin commands existed
-    then, and every secret was the configured store's: the delivering command is refused, and the admin
-    command resumes it as the store's."""
-    vault = StrictVault()
-    engine = await make_engine(supply=EngineSupply(secret_store=vault))
-    custodies = ["new_secret_custody"]
-    if command == "rotate":
-        await run_as(engine, admin, "allot", "admin")
-        custodies.append("previous_credential_custody")
-    given = provider_answers(
-        manager, monkeypatch, "create_key" if command == "rotate" else "create_key_for_grant"
-    )
-    lose_once(monkeypatch, store, "set_actor_key" if command == "rotate" else "allot_actor")
-    with pytest.raises(ConnectionError):
-        await run_as(engine, admin, command, "admin")
-    await note_as_an_earlier_release(store, REFS[command], "begun_for", *custodies)
-    await refused_then_resumed_by_its_own_kind(
-        engine, admin, alice, manager, clock, store, vault, given, command, "admin", "delivering"
     )
 
 

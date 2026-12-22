@@ -34,12 +34,11 @@ def every_session() -> list[tuple[SignedSession, int]]:
     for settled in DECISIONS:
         for answered, unanswered in COUNTS:
             found.append({"answered": answered, "unanswered": unanswered, "settled": settled, "id": True})
-        for state, match in itertools.product(("paid", "unknown", "unpaid"), ("unmatched", "ambiguous")):
-            found.append({"payment_state": state, "match": match, "settled": settled, "recorded": False})
+        for state in ("paid", "unknown", "unpaid"):  # no id, and nothing said of its counts
+            found.append({"payment_state": state, "settled": settled})
         found.append({"payment_state": "unknown", "answered": 0, "unanswered": 1, "settled": settled})
         found.append({"answered": 1, "unanswered": 0, "settled": settled})  # paid, and it named no session
         found.append({"payment_state": "unpaid", "answered": 0, "unanswered": 0, "settled": settled})
-        found.append({"settled": settled, "recorded": False, "id": True})
     sessions = []
     for number, (fields, stored) in enumerate(itertools.product(found, range(6))):
         told = dict(fields)

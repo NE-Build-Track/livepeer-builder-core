@@ -73,9 +73,9 @@ async def test_usage_that_arrives_takes_a_job_off_the_count(
 async def test_usage_retention_does_not_put_an_observed_cost_back_on_the_count(
     make_engine: EngineFactory, transport: ScriptedStreamTransport, clock: FixedClock, store: SqlStore
 ) -> None:
-    """A release before ISS-35 deleted a kept job's usage rows. Its stored projection still stands for it,
-    and classification reads that, so the cost stays ``observed``: the count and the reconciliation
-    list agree with it (#231 review). This release's purge leaves such rows (R4)."""
+    """A purge leaves the usage rows of a job that is kept (R4). Gone all the same, the job's stored
+    projection still stands for it, and classification reads that, so the cost stays ``observed``: the
+    count and the reconciliation list agree with it (#231 review)."""
     page: list[dict[str, object]] = []
     supply = EngineSupply(usage_source=batteries(page))
     engine = await make_engine(supply=supply, cost_pending_alert_s=60, retention_usage_days=1)

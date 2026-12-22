@@ -24,7 +24,7 @@ from livepeer_builder.store import SqlStore, purge
 from livepeer_builder.store import schema as t
 from livepeer_builder.testing import FixedClock
 from tests.store.conftest import make_job
-from tests.store.test_sessions_migration import session_of
+from tests.store.test_session_store import session_of
 
 JOBS = 1200
 CHILDREN = (t.attempts, t.payment_sessions)

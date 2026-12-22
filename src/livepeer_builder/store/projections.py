@@ -132,7 +132,7 @@ async def _judge(
 async def _last_said(
     conn: AsyncConnection, job_id: UUID, revision: int, row: Mapping[Any, Any] | None
 ) -> _Said | None:
-    """By the last cost event; without it (a cost from before the log, or an event retention deleted), by the
+    """By the last cost event; without it (retention deleted the event), by the
     stored row if that is final. None when neither can tell: the new cost then counts as a change, which
     may repeat a figure and never loses one."""
     event = events.cost_event_id(job_id, revision)

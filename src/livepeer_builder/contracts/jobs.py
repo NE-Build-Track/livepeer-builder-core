@@ -17,7 +17,7 @@ from livepeer_builder.contracts.operations import OperationRef
 ExecutionMode = Literal["immediate", "async", "session"]
 
 HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
-SessionMatch = Literal["unmatched", "matched", "ambiguous"]
+SessionMatch = Literal["unmatched", "matched"]
 # D54: ``unknown`` before the signer answers (it may have charged), then ``paid`` or ``unpaid`` (refused).
 PaymentState = Literal["unknown", "paid", "unpaid"]
 
@@ -123,8 +123,7 @@ class SignedSession(Contract):
     ``manifest_id`` is the orchestrator's label from the 402 challenge. ``payment_session_id`` is the payment
     provider's id of the session, from the signer's answer: every charge of the session carries it, and it is
     how the job's charges are found (D88). ``match`` is ``matched`` once the id is known and ``unmatched``
-    until then. ``ambiguous`` is only on payments from before migration 0027: more than one session or entry
-    shared the manifest, which is how charges were found then.
+    until then.
 
     ``payment_state`` is ``unknown`` until the signer answers: it may have charged. A validated
     reply makes it ``paid``, which is final, and a refusal ``unpaid``, which has no charge.
@@ -136,11 +135,9 @@ class SignedSession(Contract):
     manifest_id: str
     payment_session_id: str | None = None
     match: SessionMatch = "unmatched"
-    payment_state: PaymentState = "paid"  # rows from before D54 are signatures the signer confirmed
+    payment_state: PaymentState = "paid"
     answered: int | None = None
     unanswered: int | None = None
-    # False for a payment from before the engine recorded ids and counts (migration 0027): it is held to none
-    recorded: bool = True
     # Why no further charge is waited for (D88): ``waited``, a charge that may never have been made did not
     # come in time; ``written_off``, an operator said so. ``None``: the charges that are stored decide
     settled: Literal["waited", "written_off"] | None = None
@@ -158,9 +155,9 @@ class PaymentReport(Contract):
 
     **A count that is left out is not said, and is not 0.** A transport that lists a session and gives no
     counts says that the call paid it and that it did not count: the session is ``paid``, its counts stay
-    unknown, and its cost waits for its charge as one from before the counts did. To say that the signer
-    refused a session, give both counts as 0: with only one of them given and no signing answered, the session
-    is ``unknown``, since the count that would say whether a charge may have been made is the one left out.
+    unknown, and its cost waits for one charge at least. To say that the signer refused a session, give both
+    counts as 0: with only one of them given and no signing answered, the session is ``unknown``, since the
+    count that would say whether a charge may have been made is the one left out.
     """
 
     manifest_id: str

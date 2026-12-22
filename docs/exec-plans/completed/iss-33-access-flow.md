@@ -59,7 +59,7 @@ From D77 point 4, the engine's half.
 - [x] **15 December 2026, step 2: the documents.** [access.md](../../contracts/access.md#the-role-claim),
   the two client shapes of #51 ([access.md](../../contracts/access.md#the-two-clients-of-mode-a)),
   [RELIABILITY.md](../../RELIABILITY.md#configuration), the
-  [upgrade note](../../contracts/index.md#upgrading-to-admin-by-a-role-claim-iss-33), T19 closed. The JWT
+  [upgrade note](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/index.md#upgrading-to-admin-by-a-role-claim-iss-33), T19 closed. The JWT
   row of `docs/contracts/index.md` that the guide called stale (A7) was already corrected.
 - [x] **Step 3: ChatLPT (in its repository).** Sign-in through the identity provider; a second tenant,
   with a person in it; the access probe, run by hand, with its evidence committed there (D77 points 2 and

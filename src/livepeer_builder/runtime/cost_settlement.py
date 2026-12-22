@@ -2,19 +2,17 @@
 operator's answer for one (ISS-49, D88; docs/contracts/payments.md#settling-what-stays-open).
 
 Most open costs close by themselves: the charge comes, or the wait for one that may never have been made is
-over. Three kinds do not, and stay ``pending`` with the alert until somebody says what is true:
+over. Two kinds do not, and stay ``pending`` with the alert until somebody says what is true:
 
-- a payment from before the engine recorded ids that the signer confirmed and that was never matched. Its job
-  may have been delivered, so the upgrade does not call it ``uncertain``;
 - a payment whose charge the payment provider set aside. The provider never applies it later;
 - a payment whose charge the provider has lost, or that is older than the engine's usage retention.
 
-An answer is either the provider's id of the payment session, which the operator found in its usage, or a
-write-off: no further charge of it is to be waited for.
+Those are written off: no further charge of one is to be waited for. The other answer is for a payment the
+signer never named, whose cost is ``uncertain``: the provider's id of its payment session, which the operator
+found in the provider's usage, puts its charges in the job's cost.
 
-``open_costs`` only reads the database, and also reads one that is not upgraded yet, so that an operator sees
-before the upgrade what it will leave open. ``settle_costs`` writes to the database beside a running engine:
-both go through the same rows, in the same order, as the engine's own writers.
+``open_costs`` only reads the database. ``settle_costs`` writes to it beside a running engine: both go
+through the same rows, in the same order, as the engine's own writers.
 """
 
 import contextlib
@@ -25,11 +23,10 @@ from uuid import UUID
 
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts.settlement import OpenPayments, PaymentAnswer, Settlement
-from livepeer_builder.errors import InvalidRequest, ProviderError
+from livepeer_builder.errors import InvalidRequest
 from livepeer_builder.protocols import Clock, UsageSource
 from livepeer_builder.runtime.payment_defaults import payment_defaults
 from livepeer_builder.services.costs import CostSyncWorker
-from livepeer_builder.utils import CursorTrail
 
 if TYPE_CHECKING:
     from livepeer_builder.store import SqlStore
@@ -71,7 +68,7 @@ async def settle_costs(
     from livepeer_builder.adapters.clock import SystemClock  # here: importing the package loads no adapter
     from livepeer_builder.adapters.secrets import RoutingSecretStore
     from livepeer_builder.store import SqlStore
-    from livepeer_builder.store.payment_answers import require_head
+    from livepeer_builder.store.migrate import require_head
 
     if not by.strip() or not reason.strip():
         raise InvalidRequest("say who settles this and why: both are kept with the answer")
@@ -121,50 +118,6 @@ async def settle_costs(
         )  # fmt: skip
 
 
-async def _name_what_was_purged(store: "SqlStore", source: UsageSource | None) -> None:
-    """Before an id is taken: find the payment session of each usage row that retention deleted before 0027.
-
-    Such a row is in the purged total, and the engine kept only its id. If the payment session that is about
-    to be given to a job had one, the job would count that charge a second time, once the provider's usage is
-    read from the start and the row is cached again. The provider still lists the row with its payment
-    session, so its whole usage is read here, once, and what it says is kept: the check that follows then
-    finds it. A row the provider no longer lists can never be cached again, and stays as it is. Nothing of
-    the read is stored as usage. Without a provider to read, the question cannot be answered, and no id is
-    taken."""
-    from livepeer_builder.store import payment_answers as answers
-
-    async with store.engine.connect() as conn:
-        unnamed = await answers.purged_unnamed(conn)
-    if not unnamed:
-        return
-    if source is None:
-        raise InvalidRequest(
-            "retention deleted usage rows from this database before it recorded their payment sessions, and "
-            "there is no payment provider to read them from: whether this payment session lost a charge to "
-            "it cannot be told. Write the payment off"
-        )
-    cursor: str | None = None
-    trail = CursorTrail(None)
-    while True:
-        page = await source.page(cursor, limit=1000)
-        if page.next_cursor and trail.repeats(page.next_cursor):
-            # as cost sync has it. The read did not reach the end, so it has not shown that no deleted row
-            # is this payment session's: nothing is settled from it
-            raise ProviderError(200, "the usage cursor did not advance")
-        # a row with no payment session, or one that was not applied, is said too: it is no charge of any
-        found = {
-            row.id: (row.payment_session_id, row.status == "applied")
-            for row in page.items
-            if row.id in unnamed
-        }
-        if found:
-            async with store.engine.begin() as conn:
-                await answers.name_purged(conn, found)
-        if not page.next_cursor:
-            return
-        cursor = page.next_cursor
-
-
 async def settle(
     store: "SqlStore",
     source: UsageSource | None,
@@ -188,8 +141,6 @@ async def settle(
             wants_id = payment_session_id is not None
             await answers.check(conn, (job_id, attempt_number, seq), wants_id=wants_id)
     read = 0 if source is None else (await CostSyncWorker(source, store).sync_once()).rows_new
-    if job_id is not None and payment_session_id is not None:
-        await _name_what_was_purged(store, source)
     said: list[PaymentAnswer]
     async with store.engine.begin() as conn:
         await lock_books(conn)  # no purge takes a charge between the look at it and the answer

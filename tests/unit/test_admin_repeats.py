@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from livepeer_builder import BuilderEngine, EngineSettings, EngineSupply
 from livepeer_builder.contracts import (
@@ -1316,18 +1316,6 @@ def names_sent(manager: FakeAllocationManager, monkeypatch: pytest.MonkeyPatch, 
     return names
 
 
-async def forget_the_label(store: SqlStore, ref: str) -> None:
-    """Rewrite an allotment's record as a release that did not note the label wrote it."""
-    async with store.engine.begin() as conn:
-        rows = (await conn.execute(select(t.operations.c.operation_ref, t.operations.c.context))).all()
-        [context] = [row[1] for row in rows if row[0] == ref]
-        old = {name: value for name, value in context.items() if name != "sent_label"}
-        assert old != context, context
-        await conn.execute(
-            update(t.operations).where(t.operations.c.operation_ref == ref).values(context=old)
-        )
-
-
 @pytest.mark.parametrize("deliver", [False, True], ids=["allot", "allot_for_delivery"])
 @pytest.mark.parametrize("died", ["the-provider-answer-lost", "before-the-actor-row"])
 @pytest.mark.parametrize("before", ["", "Alice Example"], ids=["first-sign-in", "renamed"])
@@ -1384,40 +1372,6 @@ async def test_an_allotment_resumes_with_the_name_its_first_run_sent(
     assert (await manager.read_allocation(resumed.allocation_id)).granted == usd("5")
     again = await allot()  # finished: answered from the record, not sent again
     assert again.allocation_id == resumed.allocation_id and names == [before or "default/alice"] * 2
-
-
-@pytest.mark.parametrize("renamed", [False, True], ids=["the-same-name", "renamed"])
-async def test_an_allotment_recorded_before_its_label_was_noted_resumes_by_reading_the_name_again(
-    make_engine: EngineFactory,
-    admin: ActorContext,
-    manager: FakeAllocationManager,
-    clock: FixedClock,
-    store: SqlStore,
-    monkeypatch: pytest.MonkeyPatch,
-    renamed: bool,
-) -> None:
-    """A record an earlier release wrote notes no label, and nothing says what its run sent. Its resume
-    reads the sign-in name again, as that release did: it finishes when the name is the same, and is
-    still refused by the provider when the person was renamed in between."""
-    engine = await make_engine()
-    await signed_in(store, clock, "Alice Example")
-    names = names_sent(manager, monkeypatch, lose=True)
-    with pytest.raises(ProviderUnavailable):
-        await engine.payments.allot(admin, allot_request())
-    await forget_the_label(store, "allot:alice")
-    if renamed:
-        await signed_in(store, clock, "Alice E. Example")
-    clock.advance(120)
-    if renamed:
-        with pytest.raises(ProviderError) as refused:
-            await engine.payments.allot(admin, allot_request())
-        assert refused.value.status_code == 409 and "idempotency key" in refused.value.message
-        assert names == ["Alice Example", "Alice E. Example"]
-        assert await store.get_actor("default", "alice") is None
-    else:
-        resumed = await engine.payments.allot(admin, allot_request())
-        assert names == ["Alice Example"] * 2 and resumed.label == "Alice Example"
-    assert len(manager.allocations) == 1 and manager.unallocated("default") == 995
 
 
 async def test_an_allotment_refused_outright_still_frees_its_reference_though_it_noted_a_label(

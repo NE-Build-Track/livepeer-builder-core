@@ -227,7 +227,7 @@ class BuilderEngine:
             return
         mismatch = await maintenance.schema_mismatch()
         if mismatch is not None:
-            raise RuntimeError(mismatch)
+            raise RuntimeError(f"{mismatch} (checked at start: LPB_AUTO_MIGRATE is false)")
 
     async def _retention_loop(self) -> None:
         """Purge every ``retention_interval_s``, in every engine that runs jobs. The first purge runs at

@@ -2,15 +2,15 @@
 
 A run is one transaction on every database: its tables, its columns and its revision are committed
 together, or none of them is. PostgreSQL does that by itself. SQLite's driver opens a transaction at the
-first ``INSERT``, ``UPDATE`` or ``DELETE`` and not at a ``CREATE TABLE`` or an ``ALTER TABLE``, so each
-statement of a migration that ran before any row was written was committed at once, and a run that died
-left them under the old revision (#158). On SQLite the environment therefore opens the transaction itself,
-before the revision is read. ``BEGIN IMMEDIATE`` takes the database's one write lock there, so the
+first ``INSERT``, ``UPDATE`` or ``DELETE`` and not at a ``CREATE TABLE`` or an ``ALTER TABLE``, so without
+more each statement of a migration that runs before any row is written would be committed at once, and a
+run that died would leave them behind (#158). On SQLite the environment therefore opens the transaction
+itself, before the revision is read. ``BEGIN IMMEDIATE`` takes the database's one write lock there, so the
 revision is read under the lock the run writes under: a second migrate at the same moment waits for the
 first, as long as the busy timeout, and goes on from the revision that one wrote. A database already at
 the revision asked for is only read, as before: an engine that starts on a migrated database takes no lock.
-Alembic is then not run at all, so it does not read the revision a second time: a downgrade another
-process committed between the two reads would have had its revision migrated outside the lock.
+Alembic is then not run at all, so it does not read the revision a second time, and nothing can be
+migrated outside the lock.
 """
 
 from alembic import context

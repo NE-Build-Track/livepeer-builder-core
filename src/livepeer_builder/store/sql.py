@@ -100,7 +100,11 @@ class SqlStore(
     async def connect(cls, url: str, *, migrate: bool = True) -> "SqlStore":
         engine = create_engine(url)
         if migrate:
-            await upgrade(engine)
+            try:
+                await upgrade(engine)
+            except BaseException:
+                await engine.dispose()  # no store to close: a database another release made is refused
+                raise
         return cls(engine)
 
     async def close(self) -> None:

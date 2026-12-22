@@ -308,50 +308,50 @@ section; the tenant rules and the routes follow with their tickets) and the conf
 
 P2 (#163) renamed what `payments.md`, `access.md`, the other contracts, the guides, `RELIABILITY.md`,
 `SECURITY.md`, the glossary and the dev stack's files call things. The old and the new names are in
-[the contracts index](../../contracts/index.md#upgrading-to-the-domain-language-names).
+[the contracts index](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/index.md#upgrading-to-the-domain-language-names).
 
 P3 (#164) moved three groups of routes in `access.md`, `payments.md`, `RELIABILITY.md`, the
 architecture documents and the dev stack's README, and added the two halves to `ARCHITECTURE.md`. The
 old and the new paths are in
-[the contracts index](../../contracts/index.md#upgrading-to-the-work-routes-and-the-clearinghouse-routes).
+[the contracts index](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/index.md#upgrading-to-the-work-routes-and-the-clearinghouse-routes).
 
 P4 (#165) added the tenant rules and the tenant routes to `payments.md`, the kind `tenant_admin` and the
 tenant check on writes to `access.md`, the tenant boundary to `SECURITY.md`, the grant calls to
 `batteries-api.md`, and the grants credential's permissions to `RELIABILITY.md` and the dev stack. The
 old and the new routes and fields are in
-[the contracts index](../../contracts/index.md#upgrading-to-tenants-at-the-clearinghouse).
+[the contracts index](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/index.md#upgrading-to-tenants-at-the-clearinghouse).
 
 P5 (#166) added the payment key handover and a tenant's usage to `payments.md`, the runner list to
 `discovery.md`, who holds an allocation's key to `access.md` and `SECURITY.md`, `credential_custody` and
 its migration to `persistence.md`, and the amendments of D85 point 1 and D87 points 1 and 3 to the
 decision record. The old and the new answers and fields are in
-[the contracts index](../../contracts/index.md#upgrading-to-the-payment-key-handover-a-tenants-usage-and-the-runner-list).
+[the contracts index](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/index.md#upgrading-to-the-payment-key-handover-a-tenants-usage-and-the-runner-list).
 
 P8 (#169) added the roles to `RELIABILITY.md` (the setting, what each role needs, refuses and starts),
 `access.md` (the routes of each role), `payments.md` (the role of each configuration, and the role in
 `lpb payments check`), `SECURITY.md` and `ARCHITECTURE.md`, and the three READMEs under `deploy/`. What
 a deployment does is in
-[the contracts index](../../contracts/index.md#upgrading-to-the-engines-role-setting).
+[the contracts index](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/index.md#upgrading-to-the-engines-role-setting).
 
 The change of 19 November (a tenant's routes name no tenant on the public listener) amended D87 point 3
 in [m4-decisions.md](../m4-decisions.md), and changed this guide's routes, `payments.md` (the tenant
 routes, a tenant's usage, the remote adapters and `lpb payments check`), `access.md` (the tenant check,
 the listeners and a tenant's access keys), `SECURITY.md`, `ARCHITECTURE.md`, the tech debt tracker
 (T33, T38) and the READMEs under `deploy/`. The old and the new paths are in
-[the contracts index](../../contracts/index.md#upgrading-to-a-tenants-routes-that-name-no-tenant).
+[the contracts index](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/index.md#upgrading-to-a-tenants-routes-that-name-no-tenant).
 
 P6 (#167) added the listeners to `access.md`, the wallet report to `payments.md`, the two settings and
 how two listeners start and stop to `RELIABILITY.md`, the private listener to `SECURITY.md`, the escrow
 report to `batteries-api.md`, the signer's identity call as a readiness probe to `node-signer.md`, and
 `escrow.read` to the grants credential in the dev stack. What a deployment does is in
-[the contracts index](../../contracts/index.md#upgrading-to-a-public-and-a-private-listener).
+[the contracts index](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/index.md#upgrading-to-a-public-and-a-private-listener).
 
 P7 (#168) added the remote adapters, the key an enterprise's engine is handed, what a failure at the
 clearinghouse means and `lpb payments check` to `payments.md`, the clearinghouse settings and the check to
 `RELIABILITY.md`, the tenant admin key and the handed keys to `SECURITY.md`, the reader's credential to
 `discovery.md`, the allocation read's amounts to `access.md`, and the signer's identity path asked with a
 GET to `node-signer.md`. What a deployment does is in
-[the contracts index](../../contracts/index.md#upgrading-to-an-engine-that-uses-a-payment-clearinghouse).
+[the contracts index](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/index.md#upgrading-to-an-engine-that-uses-a-payment-clearinghouse).
 
 ## Code areas
 

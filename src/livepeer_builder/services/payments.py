@@ -14,7 +14,6 @@ Every provider write that moves money carries an idempotency key derived from
 
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from typing import Any
 
 from pydantic import TypeAdapter
 
@@ -48,7 +47,7 @@ from livepeer_builder.protocols import (
     Clock,
     SecretStore,
 )
-from livepeer_builder.services.actor_writes import ActorWrites, began_as, begins_as, resumes, sends_nothing
+from livepeer_builder.services.actor_writes import ActorWrites, began_as, begins_as, sends_nothing
 from livepeer_builder.services.allocation_delivery import DeliverySecrets, delivered
 from livepeer_builder.services.allocation_read import for_a_builder, known_actors, with_allowance
 from livepeer_builder.services.grants import allotted_from_grant, idempotency_key, manager_for_command
@@ -172,26 +171,14 @@ class PaymentsService:
         async def steps(run: RunningOperation) -> ActorAllocation:
             return await self._allot(run, admin, manager, request, keys)
 
-        # The grant stays in what is hashed, as it was while a request named one (the fingerprint is a
-        # format: tests/unit/test_hashed_forms.py). It is the tenant's id.
-        target = request.model_dump(exclude={"operation_ref"}) | {"grant_id": request.tenant_id}
-
-        async def as_recorded() -> dict[str, Any]:
-            """The request as a release before #165 recorded it, when it named a grant: the grant the
-            actor's record names. The repeat of such an allotment still matches its record and is
-            answered from it; one that matches neither form is a conflict. Neither is sent anywhere."""
-            actor = await self._store.get_actor(request.tenant_id, request.actor_id)
-            return target | {"grant_id": request.tenant_id if actor is None else actor.grant_id}
-
         return await self._ledger.run(
             admin,
             "allot",
             request.operation_ref,
-            target,
+            request.model_dump(exclude={"operation_ref"}),
             steps,
             _ACTOR,
             context=keys.begins({_SENT_LABEL: await self._label(request)}),  # before any provider call
-            earlier_request=as_recorded,
             resumable=keys.resumes,
         )
 
@@ -216,30 +203,18 @@ class PaymentsService:
             # provider call again, under the idempotency key it recorded: Batteries replays the original
             # success, the secret included, and never expires it (docs/references/batteries-api.md), so
             # nothing is allotted twice and the answer carries the key. It replays only the request that run
-            # sent and refuses any other (409): the name sent was the label the record noted, which is the
-            # label the actor was saved with (all a record from before the label was noted has).
+            # sent and refuses any other (409): the name sent was the label the record noted.
             replayed = None
-            sent_as = run.context.get("new_secret_sent_as")
-            if keys.delivers(existing) and sent_as is not None:
-                sent = request.model_copy(update={"label": run.context.get(_SENT_LABEL, existing.label)})
-                replayed = await allotted_from_grant(manager, sent, sent_as)
+            if keys.delivers(existing):
+                sent = request.model_copy(update={"label": run.context[_SENT_LABEL]})
+                replayed = await allotted_from_grant(manager, sent, run.context["new_secret_sent_as"])
             return await keys.shared(existing, recorded_secret(run), replayed, run)
-        if existing is not None and existing.grant_id != request.tenant_id:
-            # A record from before a tenant's id was its grant's id (#165). Its allocation was allotted
-            # from another grant, and a new one is never allotted from a grant the record does not name.
-            await keys.refused(run, existing)
-            raise InvalidRequest(
-                f"actor {request.actor_id!r} was allotted from grant {existing.grant_id!r}, which is not "
-                f"tenant {request.tenant_id!r}'s: a tenant's id is its grant's id, and an allocation is "
-                "never moved to another grant"
-            )
         # A resume sends the label the record noted: the sign-in name may have changed, and Batteries refuses
-        # another name under the first run's key for good. A record from before the note reads it again.
-        label = run.context[_SENT_LABEL] if _SENT_LABEL in run.context else await self._label(request)
-        request = request.model_copy(update={"label": label})
+        # another name under the first run's key for good.
+        request = request.model_copy(update={"label": run.context[_SENT_LABEL]})
         # Actor-derived, so two references for one actor still meet at the provider. This text is hashed
-        # into the provider's idempotency key, here and in the other commands: it keeps its first wording,
-        # or a command resumed after an upgrade would apply twice (tests/unit/test_hashed_forms.py).
+        # into the provider's idempotency key, here and in the other commands: it keeps its wording, or a
+        # command resumed after an upgrade would apply twice (tests/unit/test_hashed_forms.py).
         operation = f"provision:{request.tenant_id}:{request.actor_id}"
         if existing is not None:  # allotting again after a revoke is a new operation
             operation += f":{existing.updated_at.isoformat()}"
@@ -312,8 +287,7 @@ class PaymentsService:
         """Add to the actor's allocation, on the ledger (D57). A top-up acts only on the allocation it
         began on, which its record notes as it begins (Mike, 29 November 2026; #158). Repeated after the
         actor was revoked and allotted again, it sends nothing for the new allocation and answers with
-        the one it began on, ``revoked``, as it does when that happened while it was at the provider. A
-        record with no note, left unfinished by a release before it, is never resumed (``resumes``)."""
+        the one it began on, ``revoked``, as it does when that happened while it was at the provider."""
         self._policy.check(admin, Operation.ADMIN_ALLOCATIONS, _allocation(tenant_id, actor_id))
         actor = await self._require_actor(tenant_id, actor_id)
         if request.amount.currency != actor.currency or request.amount.amount <= 0:
@@ -334,9 +308,7 @@ class PaymentsService:
             return await self._writes.topped_up(actor, began)  # exhausted becomes active (#115, C4)
 
         target = {"tenant_id": tenant_id, "actor_id": actor_id, "amount": request.amount}
-        return await self._ledger.run(
-            admin, "top_up", ref, target, steps, _ACTOR, context=begins_as(actor), resumable=resumes
-        )
+        return await self._ledger.run(admin, "top_up", ref, target, steps, _ACTOR, context=begins_as(actor))
 
     async def top_up_grant(self, admin: ActorContext, tenant_id: str, request: TopUpRequest) -> None:
         """Add to a tenant's grant, whose id is the tenant's id. Only a clearinghouse admin enlarges a
@@ -353,7 +325,7 @@ class PaymentsService:
                 idempotency_key(self._engine_id, f"fund-grant:{tenant_id}:{request.operation_ref}", "fund"),
             )
 
-        target = {"grant_id": tenant_id, "amount": request.amount}  # hashed as before: the grant's id
+        target = {"tenant_id": tenant_id, "amount": request.amount}
         await self._ledger.run(admin, "top_up_grant", request.operation_ref, target, steps, _NOTHING)
 
     async def set_status(
@@ -457,7 +429,7 @@ class PaymentsService:
         keys.refuse_lost(run, actor_id)
         actor = await keys.began_on(run, await self._require_actor(tenant_id, actor_id))
         sent_as = idempotency_key(self._engine_id, f"rotate:{actor.allocation_id}:{operation_ref}", "api-key")
-        await keys.require_writable(run, sent_as, actor)
+        await keys.require_writable(run, sent_as)
         # the provider replays it on a resume, or the engine reads back the one it was handed once
         key = await keys.rotation_key(run, manager, actor, f"{tenant_id}/{actor_id}", sent_as)
         return await keys.rotated(run, manager, actor, key, sent_as)

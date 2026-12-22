@@ -23,8 +23,8 @@ lpb payments check     probe what the engine's role needs for payments, with GET
 lpb costs verify       rebuild every cost in a copy, from the engine's records and the provider's usage, and
                        print what differs; the database is only read (exit 0 equal, 1 something
                        differs, 2 the check could not be made)
-lpb costs open         list the payments whose charges the engine still waits for, and which of them only an
-                       operator can settle; also before the upgrade to costs by payment id. Only reads
+lpb costs open         list the payments whose charges the engine still waits for, and whether each charge is
+                       known to be missing or may still come. Only reads
 lpb costs settle       give one payment the payment session an operator found at the provider, or write
                        it off, or write off every open payment of an allocation in a time range; --by
                        and --reason are kept (exit 0 settled, 2 refused)
@@ -79,7 +79,7 @@ def _parser() -> argparse.ArgumentParser:
         sub.set_defaults(handler=handler)
         return sub
 
-    command("migrate", _migrate, "apply packaged migrations")
+    command("migrate", _migrate, "apply packaged migrations; a database another release made is refused")
     command("revision", _revision, "show database and package schema revisions")
     command("backup", _backup, "back up the SQLite database").add_argument("file", type=Path)
     restore_cmd = command("restore", _restore, "restore a verified backup (engine stopped)")

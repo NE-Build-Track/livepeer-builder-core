@@ -24,7 +24,6 @@ from sqlalchemy import delete, select, update
 
 from livepeer_builder.contracts import Fees, JobCost
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.migrate import downgrade, upgrade
 from livepeer_builder.testing import FixedClock
 from tests.store.books import Books, open_books
 
@@ -168,53 +167,6 @@ async def test_r3_each_allocation_has_its_own_total(books: Books) -> None:
     reports = [await books.reconcile(allocation) for allocation in ("alloc", "second")]
     assert [r.purged.fee_eth for r in reports if r.purged] == [1, 5]
     assert [r.balanced for r in reports] == [True, True]
-
-
-@pytest.mark.parametrize("purged_first", [False, True], ids=["sync, then purge", "purge, then sync"])
-async def test_r3_the_upgrade_brings_back_what_an_earlier_release_purged(
-    books: Books, purged_first: bool
-) -> None:
-    """That release deleted a kept job's row, and a whole job with its rows, and kept no record of either. The
-    upgrade has the ledger read again once, so nothing is missing and nothing is counted twice, also when the
-    provider refuses the cursor later (#298 review)."""
-    books.ledger.page_size = 2
-    kept = await books.job("s1")
-    gone = await books.job("s2")
-    books.ledger.charge("u1", "m1", "s1", "1", books.clock.now())
-    books.ledger.charge("u2", "m1", "s1", "2", books.clock.now())
-    books.ledger.charge("u3", "m2", "s2", "4", books.clock.now())
-    for number in range(3):  # so that the cursor is past all of them
-        books.ledger.charge(f"other{number}", "x", "s-x", "0", books.clock.now())
-    await books.sync()
-    cost = await books.store.get_projection(kept)
-    await downgrade(books.store.engine, "0024")
-    async with books.store.engine.begin() as conn:  # the earlier release's purge
-        await conn.execute(delete(t.usage_rows).where(t.usage_rows.c.id.in_(("u1", "u3"))))
-        for table in (t.payment_sessions, t.cost_projections, t.attempts):
-            await conn.execute(delete(table).where(table.c.job_id == str(gone)))
-        await conn.execute(delete(t.jobs).where(t.jobs.c.id == str(gone)))
-    await upgrade(books.store.engine)
-    assert (await books.reconcile()).balanced is False
-    books.days(40)
-    if purged_first:
-        await books.purge(jobs=30)
-        await books.sync()
-    else:
-        await books.sync()
-        again = await books.store.get_projection(kept)
-        assert cost is not None and again is not None  # the same cost from all of its rows, and no correction
-        assert again.model_copy(update={"updated_at": cost.updated_at}) == cost
-        await books.purge(jobs=30)
-    for _ in range(2):
-        report = await books.reconcile()
-        assert report.purged is not None
-        assert (report.purged.fee_eth, report.unattributed.fee_eth, report.balanced) == (3, 4, True)
-        async with books.store.engine.begin() as conn:
-            await conn.execute(update(t.cost_cursor).values(resume_cursor="no longer taken"))
-        await books.sync()
-    await books.purge(usage=30)
-    report = await books.reconcile()
-    assert report.purged is not None and (report.purged.fee_eth, report.balanced) == (7, True)
 
 
 async def test_r3_a_charge_that_arrives_after_its_job_was_purged_is_that_job_s_too(books: Books) -> None:

@@ -1,25 +1,24 @@
-"""What a job paid is stored with its attempt and with its end (ISS-49, ``store/payment_log.py``), and
-migration 0027. SQLite and PostgreSQL."""
+"""What a job paid is stored with its attempt and with its end (ISS-49, ``store/payment_log.py``). SQLite
+and PostgreSQL."""
 
 import asyncio
 from collections.abc import AsyncIterator
-from typing import Any
+from decimal import Decimal
 
 import pytest
-from sqlalchemy import insert, inspect, select, text, update
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from livepeer_builder.contracts import Attempt, Job, SignedSession, SyncCheckpoint
+from livepeer_builder.contracts import Attempt, Job, SignedSession, SyncCheckpoint, UsageRow
 from livepeer_builder.services.cost_classes import classify
 from livepeer_builder.services.costs import CostService, CostSyncWorker
 from livepeer_builder.services.policy import DefaultPolicy
-from livepeer_builder.store import SqlStore, create_engine, current_revision, head_revision, upgrade
+from livepeer_builder.store import SqlStore
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.migrate import downgrade
 from livepeer_builder.testing import FakeUsageSource, FixedClock
+from tests.store.books import ALLOCATION
 from tests.store.conftest import make_attempt, make_job
-from tests.store.test_usage_fee_migration import usage_row
 
 
 @pytest.fixture
@@ -32,6 +31,14 @@ async def sql(database_url: str) -> AsyncIterator[SqlStore]:
 def paid(session: str | None = "ps-1", **counts: int) -> SignedSession:
     match = "matched" if session else "unmatched"
     return SignedSession(manifest_id="m-1", payment_session_id=session, match=match, **counts)  # type: ignore[arg-type]
+
+
+def usage_row(row_id: str, session: str, eth: str) -> UsageRow:
+    return UsageRow(
+        id=row_id, event_id=None, status="applied", manifest_id=None, allocation_id=ALLOCATION,
+        payment_session_id=session, request_id=None, pipeline=None, computed_fee_eth=Decimal(eth),
+        computed_fee_usd=None, currency=None, created_at=FixedClock().now(),
+    )  # fmt: skip
 
 
 async def running(sql: SqlStore, clock: FixedClock, *sessions: SignedSession) -> tuple[Job, Attempt]:
@@ -155,18 +162,8 @@ async def test_a_jobs_end_and_late_evidence_for_it_never_lock_each_other_out(
         assert ended and len(await stored(sql, job)) == 1
 
 
-# -- migration 0027 -----------------------------------------------------------------------------------
-
-
-@pytest.fixture
-async def engine(database_url: str) -> Any:
-    made = create_engine(database_url)
-    yield made
-    await made.dispose()
-
-
 async def test_a_session_recorded_after_a_later_one_is_stored_with_its_manifest(
-    engine: AsyncEngine, clock: FixedClock
+    sql: SqlStore, clock: FixedClock
 ) -> None:
     """Found by John in review of #315. The later session is recorded first, so the earlier one's place is
     stored with no manifest. Its own report then brought the manifest in memory only, and the stored row kept
@@ -174,8 +171,6 @@ async def test_a_session_recorded_after_a_later_one_is_stored_with_its_manifest(
     from livepeer_builder.contracts import PaymentReport
     from livepeer_builder.services.evidence import _with_session
 
-    await upgrade(engine)
-    sql = SqlStore(engine)
     job, attempt = await running(sql, clock)
     later = PaymentReport(manifest_id="m1", payment_session_id="ps-1", answered=1, seq=1)
     attempt = _with_session(attempt, later, "paid").model_copy(update={"payment_sent": True})
@@ -194,69 +189,8 @@ async def test_a_session_recorded_after_a_later_one_is_stored_with_its_manifest(
     assert [s.manifest_id for s in attempt.sessions] == ["m0", "m1"]
 
 
-async def test_a_database_that_anything_was_purged_from_is_not_downgraded(
-    engine: AsyncEngine, clock: FixedClock
-) -> None:
-    """Review of #316. 0026 refused to match a manifest that had lost a row or a job to retention, and 0027
-    keeps no record it could be told from. After a downgrade the old release could bill a job for a charge
-    that is in the purged total already. So it is refused, before anything is changed."""
-    from livepeer_builder.store.retention import purge
-
-    await upgrade(engine)
-    sql = SqlStore(engine)
-    job, attempt = await running(sql, clock, paid(answered=1, unanswered=0))
-    await sql.finish_job(job.id, "succeeded", None, None, clock.now(), attempts=[attempt])
-    await sql.apply_usage([usage_row("u1", "ps-1", "0.1")], SyncCheckpoint(resume_cursor=None))
-    clock.advance(30 * 86400)
-    report = await purge(engine, clock.now(), jobs_days=5, usage_days=5)
-    assert (report.jobs_deleted, report.usage_rows_deleted) == (1, 1)
-    with pytest.raises(RuntimeError, match=r"cannot be downgraded below 0027.*Restore the backup"):
-        await downgrade(engine, "0026")
-    assert await current_revision(engine) == head_revision()
-    async with engine.connect() as conn:  # and nothing of the downgrade was done
-        tables = await conn.run_sync(lambda sync: set(inspect(sync).get_table_names()))
-    assert "lpb_purged_sessions" in tables and "lpb_purged_keys" not in tables
-    await downgrade(engine, "0026", despite_purge=True)  # said outright, for a test that builds an old schema
-    assert await current_revision(engine) == "0026"
-
-
-async def test_the_downgrade_marks_a_final_cost_whose_payment_has_no_match(
-    engine: AsyncEngine, clock: FixedClock
-) -> None:
-    """Review of #316. A lost first answer is ``uncertain`` at once here, and final. The release before waits
-    for its charge, and its selector takes up only a cost whose evidence moved."""
-    await upgrade(engine)
-    sql = SqlStore(engine)
-    lost = SignedSession(manifest_id="m-1", payment_state="unknown", answered=0, unanswered=1)
-    job, attempt = await running(sql, clock, lost)
-    await sql.finish_job(job.id, "succeeded", None, None, clock.now(), attempts=[attempt])
-    matched, done = await running(sql, clock, paid("ps-2", answered=1, unanswered=0))
-    await sql.finish_job(matched.id, "succeeded", None, None, clock.now(), attempts=[done])
-    async with engine.begin() as conn:
-        for each in (job, matched):  # both final, from the jobs' current evidence
-            found = await sql.job_for_projection(each.id)
-            assert found is not None
-            await conn.execute(
-                text(
-                    "INSERT INTO lpb_cost_projections (job_id, status, fee_eth, row_count, attempts, "
-                    "updated_at, evidence_version, revision) VALUES (:job, 'observed', '0', 0, '[]', :at, "
-                    ":version, 1)"
-                ),
-                {"job": str(each.id), "at": clock.now(), "version": found[1]},
-            )
-    await downgrade(engine, "0026")
-    async with engine.connect() as conn:
-        ahead = await conn.execute(
-            text(
-                "SELECT j.id, j.evidence_version > p.evidence_version FROM lpb_jobs j "
-                "JOIN lpb_cost_projections p ON p.job_id = j.id"
-            )
-        )
-        assert {job_id: bool(moved) for job_id, moved in ahead} == {str(job.id): True, str(matched.id): False}
-
-
 async def test_an_intent_that_names_nothing_and_lost_its_answer_is_kept(
-    engine: AsyncEngine, clock: FixedClock
+    sql: SqlStore, clock: FixedClock
 ) -> None:
     """Review of #315. A transport remembers a session with no manifest, loses the signer's answer, and says
     ``answered=0`` with no count of what got no answer. Nothing named it, so it was dropped, at the intent
@@ -264,8 +198,6 @@ async def test_an_intent_that_names_nothing_and_lost_its_answer_is_kept(
     from livepeer_builder.contracts import PaymentReport
     from livepeer_builder.services.evidence import _with_session
 
-    await upgrade(engine)
-    sql = SqlStore(engine)
     job, attempt = await running(sql, clock)
     lost = PaymentReport(manifest_id="", answered=0)
     attempt = _with_session(attempt, lost, "unknown")  # the intent, before the signer is asked
@@ -274,174 +206,6 @@ async def test_an_intent_that_names_nothing_and_lost_its_answer_is_kept(
     await sql.finish_job(job.id, "uncertain", None, None, clock.now(), attempts=[attempt])
     kept = [(s.manifest_id, s.payment_state, s.answered, s.unanswered) for s in await stored(sql, job)]
     assert kept == [("", "unknown", 0, None)]
-    assert await cost_open(engine, job)
+    assert await cost_open(sql.engine, job)
     nothing = PaymentReport(manifest_id="")  # and one that says nothing at all is still nothing
     assert _with_session((await running(sql, clock))[1], nothing, "unknown").sessions == ()
-
-
-async def _purged_paid_job_without_an_id(engine: AsyncEngine, clock: FixedClock) -> None:
-    from livepeer_builder.store.retention import purge
-
-    sql = SqlStore(engine)
-    job = make_job(clock, state="running")
-    await sql.create_job(job, None)
-    attempt = make_attempt(job.id, clock, allocation_id="alloc-a")
-    await sql.start_attempt(attempt)
-    session = paid(None, answered=1, unanswered=0)
-    attempt = attempt.model_copy(update={"sessions": (session,), "payment_sent": True})
-    await sql.finish_job(job.id, "succeeded", None, None, clock.now(), attempts=[attempt])
-    clock.advance(30 * 86400)
-    report = await purge(engine, clock.now(), jobs_days=5, usage_days=None)
-    assert (report.jobs_deleted, report.usage_rows_deleted) == (1, 0)
-
-
-async def test_a_purged_job_that_had_no_payment_session_still_stops_the_downgrade(
-    engine: AsyncEngine, clock: FixedClock
-) -> None:
-    """Review of #316. Its charge had not come, so it had no id, and its purge left no row in any table the
-    downgrade looked at. Its allocation is marked: a row of purged fees, at zero."""
-    await upgrade(engine)
-    await _purged_paid_job_without_an_id(engine, clock)
-    async with engine.connect() as conn:
-        marks = await conn.execute(text("SELECT fee_eth, row_count FROM lpb_purged_fees"))
-        assert [tuple(row) for row in marks] == [("0", 0)]
-        assert (await conn.execute(text("SELECT count(*) FROM lpb_purged_sessions"))).scalar() == 0
-    with pytest.raises(RuntimeError, match="cannot be downgraded below 0027"):
-        await downgrade(engine, "0026")
-
-
-async def test_a_key_the_release_before_purged_without_an_id_still_stops_the_downgrade(
-    engine: AsyncEngine, clock: FixedClock
-) -> None:
-    """The same, purged at 0026: the upgrade drops the key, which had no payment session to keep, and marks
-    its allocation. An allocation that has a purged total already keeps it."""
-    await at_0026(engine, clock)
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO lpb_purged_keys (allocation_id, manifest_id, payment_session_id) VALUES "
-                "('alloc-a', 'm-old', NULL), ('alloc-b', 'm-old', NULL)"
-            )
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO lpb_purged_fees (allocation_id, fee_eth, fee_usd, row_count) VALUES ('alloc-b', '2', '4', 3)"
-            )
-        )
-    await upgrade(engine)
-    async with engine.connect() as conn:
-        marks = await conn.execute(
-            text("SELECT allocation_id, fee_eth, row_count FROM lpb_purged_fees ORDER BY 1")
-        )
-        assert [tuple(row) for row in marks] == [("alloc-a", "0", 0), ("alloc-b", "2", 3)]
-    with pytest.raises(RuntimeError, match="lpb_purged_fees"):
-        await downgrade(engine, "0026")
-
-
-async def session_rows(engine: AsyncEngine) -> list[tuple[str, str | None]]:
-    async with engine.connect() as conn:
-        rows = await conn.execute(
-            text("SELECT match_status, payment_session_id FROM lpb_payment_sessions ORDER BY manifest_id")
-        )
-        return [(match, session) for match, session in rows]
-
-
-async def at_0026(engine: AsyncEngine, clock: FixedClock, *ids: str | None) -> list[Job]:
-    """One ended job for each id, matched with it when it has one, as the release at 0026 left them."""
-    await upgrade(engine)
-    sql, jobs = SqlStore(engine), []
-    for _ in ids:
-        job = make_job(clock)
-        await sql.create_job(job, None)
-        jobs.append(job)
-        await sql.start_attempt(make_attempt(job.id, clock, allocation_id="a1"))
-    await downgrade(engine, "0026")
-    entries = sa_payment_sessions()
-    async with engine.begin() as conn:
-        for n, (job, session) in enumerate(zip(jobs, ids, strict=True)):
-            await conn.execute(
-                insert(entries).values(
-                    job_id=str(job.id), attempt_number=1, seq=0, manifest_id=f"m-{n}",
-                    payment_session_id=session, match_status="matched" if session else "unmatched",
-                    payment_state="paid",
-                )
-            )  # fmt: skip
-    return jobs
-
-
-def sa_payment_sessions() -> Any:
-    """The table at 0026: without the counts."""
-    from sqlalchemy import column, table
-
-    kept = [c for c in t.payment_sessions.columns if c.name not in ("answered", "unanswered")]
-    return table("lpb_payment_sessions", *(column(c.name, c.type) for c in kept))
-
-
-async def test_the_upgrade_keeps_every_match_and_knows_no_count(
-    engine: AsyncEngine, clock: FixedClock
-) -> None:
-    jobs = await at_0026(engine, clock, "ps-1", "ps-2", None)
-    await upgrade(engine)
-    assert await current_revision(engine) == head_revision()
-    assert await session_rows(engine) == [("matched", "ps-1"), ("matched", "ps-2"), ("unmatched", None)]
-    sql = SqlStore(engine)
-    for job in jobs:
-        [session] = await stored(sql, job)
-        assert (session.answered, session.unanswered) == (None, None)
-
-
-async def test_an_id_two_entries_hold_is_taken_from_both_and_the_engine_starts(
-    engine: AsyncEngine, clock: FixedClock
-) -> None:
-    jobs = await at_0026(engine, clock, "ps-1", "ps-1", "ps-2")  # no release made such a pair
-    await upgrade(engine)
-    assert await session_rows(engine) == [("ambiguous", None), ("ambiguous", None), ("matched", "ps-2")]
-    sql = SqlStore(engine)
-    versions = []
-    for job in jobs:
-        found = await sql.job_for_projection(job.id)
-        assert found is not None
-        versions.append(found[1])
-    assert versions == [1, 1, 0]  # their stored costs are worked out again
-
-
-async def test_the_downgrade_drops_what_it_added_and_the_release_before_can_go_on(
-    engine: AsyncEngine, clock: FixedClock
-) -> None:
-    await upgrade(engine)
-    sql = SqlStore(engine)
-    job, attempt = await running(sql, clock, paid(answered=2, unanswered=0))
-    await sql.finish_job(job.id, "succeeded", None, None, clock.now(), attempts=[attempt])
-    await sql.apply_usage([usage_row("u1", "ps-1", "0.1")], SyncCheckpoint(resume_cursor=None))
-    found = await sql.job_for_projection(job.id)
-    assert found is not None
-    async with engine.begin() as conn:  # it waits for the second charge, from the job's current evidence
-        await conn.execute(
-            text(
-                "INSERT INTO lpb_cost_projections (job_id, status, fee_eth, row_count, attempts, updated_at, "
-                "evidence_version, revision) VALUES (:job, 'pending', '0.1', 1, '[]', :at, :version, 0)"
-            ),
-            {"job": str(job.id), "at": clock.now(), "version": found[1]},
-        )
-    await downgrade(engine, "0026")
-    async with engine.connect() as conn:  # the release before works it out again, by its own rule
-        ahead = await conn.execute(
-            text(
-                "SELECT j.evidence_version > p.evidence_version FROM lpb_jobs j "
-                "JOIN lpb_cost_projections p ON p.job_id = j.id"
-            )
-        )
-        assert [bool(each) for each in ahead.scalars()] == [True]
-    async with engine.connect() as conn:
-        jobs, sessions, indexes = await conn.run_sync(
-            lambda sync: (
-                {c["name"] for c in inspect(sync).get_columns("lpb_jobs")},
-                {c["name"] for c in inspect(sync).get_columns("lpb_payment_sessions")},
-                {i["name"]: bool(i["unique"]) for i in inspect(sync).get_indexes("lpb_payment_sessions")},
-            )
-        )
-    assert "cost_open" not in jobs and not {"answered", "unanswered"} & sessions
-    assert indexes["lpb_payment_sessions_session"] is False
-    assert await session_rows(engine) == [("matched", "ps-1")]
-    await upgrade(engine)  # what a release before it wrote has no counts, and is held to none
-    assert await stored(sql, job) == (paid().model_copy(update={"recorded": False}),)

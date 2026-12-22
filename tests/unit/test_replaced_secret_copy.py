@@ -533,34 +533,6 @@ async def test_a_resume_that_stores_nothing_keeps_the_one_path_the_actor_holds(
     assert (await engine.payments.credential(alice)).token == manager.keys[holds.api_key_id][1]
 
 
-async def test_a_resume_refused_for_an_actor_of_another_grant_deletes_the_copy_its_record_names(
-    make_engine: EngineFactory,
-    admin: ActorContext,
-    clock: FixedClock,
-    store: SqlStore,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A revoked record of the actor names another grant than the tenant's (a record from before a
-    tenant's id was its grant's id): no allotment of that actor goes through, a resumed one included.
-    The refusal is for good and keeps the record, so the copy the first run stored is deleted with it."""
-    vault = Vault()
-    engine = await make_engine(supply=EngineSupply(secret_store=vault))
-    loses_the_actor_write(store, monkeypatch, "allot_actor")
-    with pytest.raises(ConnectionError):
-        await engine.payments.allot(admin, allot_request(ref="p-b"))
-    [copy_a] = vault.values
-    earlier = await make_engine(supply=EngineSupply(secret_store=MemorySecretStore()))
-    await earlier.payments.allot(admin, allot_request(ref="p-a"))
-    revoked = await earlier.payments.revoke(admin, "default", "alice")
-    await store.save_actor(revoked.model_copy(update={"grant_id": "an-earlier-grant"}))
-    clock.advance(120)
-    with pytest.raises(InvalidRequest, match="never moved to another grant"):
-        await engine.payments.allot(admin, allot_request(ref="p-b"))
-
-    assert vault.values == {} and vault.deleted == [copy_a]
-    assert await record_row(store, "p-b") == ("started", {"new": copy_a})
-
-
 async def test_a_delivering_allotment_that_is_handed_another_key_asks_nothing_of_the_secret_store(
     make_engine: EngineFactory,
     admin: ActorContext,

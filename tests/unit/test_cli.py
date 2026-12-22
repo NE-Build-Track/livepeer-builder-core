@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from livepeer_builder import BuilderEngine, EngineSettings, cli, generate_secret_key
 from livepeer_builder.contracts import Job
-from livepeer_builder.store import SqlStore, create_engine, upgrade
+from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import FixedClock
 
 
@@ -36,20 +36,31 @@ def output(capsys: pytest.CaptureFixture[str]) -> dict[str, object]:
 
 def test_migrate_and_revision(db: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run("migrate") == 0
-    assert output(capsys) == {"revision": "0027"}
+    assert output(capsys) == {"revision": "0100"}
     assert run("revision") == 0
     assert output(capsys)["up_to_date"] is True
 
 
-def test_revision_reports_a_database_that_is_behind(db: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    async def at_first_revision() -> None:
-        engine = create_engine(f"sqlite+aiosqlite:///{db}")
-        await upgrade(engine, "0001")
-        await engine.dispose()
-
-    asyncio.run(at_first_revision())
+def test_revision_reports_a_database_that_is_empty(db: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run("revision") == 2
-    assert output(capsys) == {"database": "0001", "package_head": "0027", "up_to_date": False}
+    assert output(capsys) == {"database": None, "package_head": "0100", "up_to_date": False}
+
+
+def test_a_database_another_release_made_is_refused_and_left_as_it_is(
+    db: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run("migrate") == 0
+    with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("UPDATE lpb_alembic_version SET version_num = '0027'")
+    capsys.readouterr()
+    held = db.read_bytes()
+    assert run("revision") == 2
+    assert output(capsys) == {"database": "0027", "package_head": "0100", "up_to_date": False}
+    assert run("migrate") == 1
+    refused = json.loads(capsys.readouterr().err)  # one JSON error, and no traceback
+    assert refused["type"] == "InvalidRequest"
+    assert "Point LPB_DATABASE_URL at an empty database" in refused["error"]
+    assert db.read_bytes() == held
 
 
 def test_backup_verify_and_restore(db: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -84,7 +95,7 @@ def test_gen_secret_key_smoke_and_purge(db: Path, capsys: pytest.CaptureFixture[
     assert len(generated.out.strip()) == 44  # a Fernet key
     assert run("smoke") == 0
     smoke = output(capsys)
-    assert smoke["ok"] is True and smoke["schema_revision"] == "0027"
+    assert smoke["ok"] is True and smoke["schema_revision"] == "0100"
     assert run("purge") == 0
     assert output(capsys) == {
         "jobs_deleted": 0,

@@ -147,14 +147,13 @@ async def test_an_actor_with_one_allocation_lists_no_other(
     assert report.other_allocations == () and report.balanced is True
 
 
-async def test_a_shared_allocation_of_the_removed_mode_still_reconciles_when_it_is_named(
+async def test_an_allocation_that_is_no_actor_s_reconciles_when_it_is_named(
     make_engine: EngineFactory, store: SqlStore, admin: ActorContext, alice: ActorContext, bob: ActorContext,
     transport: ScriptedTransport, usage: FakeUsageSource, manager: FakeAllocationManager,
 ) -> None:  # fmt: skip
-    """An engine in the removed ``per_application`` mode stored every actor's attempts under its one shared
-    allocation. That allocation is no actor's, so it is never the current one, and it still reconciles
-    when it is named, over every actor of the tenant: what was paid before the upgrade can still be
-    accounted for (#162)."""
+    """Attempts of several actors under one allocation that is no actor's, as a supplied store or provider
+    may leave them. It is never the current one, and it reconciles when it is named, over every actor of
+    the tenant, so what was paid is accounted for (#162)."""
     engine = await make_engine(default_currency="ETH")
     for actor_id in ("alice", "bob"):
         mine = allot(f"allot-{actor_id}").model_copy(update={"actor_id": actor_id})
@@ -165,7 +164,7 @@ async def test_a_shared_allocation_of_the_removed_mode_still_reconciles_when_it_
     await engine.jobs.run(bob, JobRequest(app=APP))
     one_eth = Money(amount=Decimal(1), currency="ETH")
     shared = (await manager.create_key_for_grant("default", "shared", one_eth, "shared")).allocation_id
-    async with store.engine.begin() as conn:  # the attempts as the old engine stored them
+    async with store.engine.begin() as conn:
         await conn.execute(update(t.attempts).values(allocation_id=shared))
     usage.rows = [row("1", "0.2", shared, "m-1"), row("2", "0.3", shared, "m-2")]
     await engine.costs.sync_once()

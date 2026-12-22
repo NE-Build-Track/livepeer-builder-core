@@ -25,8 +25,8 @@ network-accounting ledger. The engine projects cost per job and never keeps a se
    the attempt paid before the paid request goes out. Batteries' `payment_session_id`, the `auth_id` of step
    2, is in the signer's answer, and is stored with it (D88). How often the signer signed under it is stored
    as each attempt ends and with the job's end: `answered` signings, each of which is a charge, and
-   `unanswered` ones, each of which may be. Both are `null`, which is unknown and never 0, for a payment
-   from before migration 0027 and for a call the engine did not see the end of. An expired challenge (a
+   `unanswered` ones, each of which may be. Both are `null`, which is unknown and never 0, for a call the
+   engine did not see the end of. An expired challenge (a
    signer 480) and a 400, 401, 402, 403 or 481 refusal make the session `unpaid`. If the signer charged an
    unpaid manifest anyway, the debit is unattributed on the allocation and the customer is not billed. A
    connection the signer refused, or a signer name that did not resolve, is `unpaid` too: that request never
@@ -101,26 +101,6 @@ Batteries names the reason, `kafka_lag_unavailable` or `kafka_lag_exceeded`.
 There is **no shared key**, so there is nothing to fall back to. A job for an actor with no allocation,
 or with a revoked one, fails before payment with `not_provisioned` (HTTP 402), and no runner is called.
 An application that wants one shared budget runs every job as a single actor.
-
-**Removed in M4 (#162).** The `per_application` mode took one allocation and one key from the engine's
-settings and paid every actor's jobs with it. Nobody enforced a cap per user, and one engine could serve
-only one tenant. It is gone with its settings, `LPB_ALLOCATION_MODE`, `LPB_SHARED_PAYMENT_KEY` and
-`LPB_SHARED_ALLOCATION_ID`, and with `allocation_mode` in `GET /readyz`. **Upgrading:**
-
-- **From the environment.** The three variables name no setting and are ignored, like any variable the
-  engine does not know. An engine that still has them set does not pay with the shared key: each job
-  fails `not_provisioned` until its actor has an allocation.
-- **In code.** `EngineSettings` refuses the three fields as unknown, and the error does not repeat
-  their values.
-- **What to do.** Allot an allocation for each actor, or run every job as one actor and allot
-  that one ([Allotment](#allotment)).
-- **Unpaid calls.** `per_application` with no key ran every job unpaid. Nothing replaces that: every job
-  needs an allocation. An engine with no `LPB_SIGNER_URL` still sends unpaid calls, for allotted
-  actors only.
-- **What was paid before.** Attempts stored in that mode name the shared allocation, where
-  `LPB_SHARED_ALLOCATION_ID` was set. It is no actor's allocation, so it is never the current one. It
-  still reconciles when it is named, without an `actor_id`, over every actor of the tenant
-  ([one allocation at a time](#cost-classification)).
 
 ## Tenants
 
@@ -283,10 +263,6 @@ Batteries. Cost sync attributes a fee by its `payment_session_id`
   payment session (`GET /v1/sessions`: `orchestrator`, `app`), and the route adds no call for each row to
   fetch it. An enterprise's engine has the orchestrator on its own attempt record, which cost sync joins
   the row to.
-- **Records from before a tenant's id was its grant's id** are the grant's: the route reads the grant
-  whose id the path, or the credential, names. A free-named tenant (`default`) is no grant, so its page is
-  empty, and its allocations' records are read under the id of the grant they were allotted from
-  ([below](#records-from-before-a-tenants-id-was-its-grants-id)).
 - **Optional.** The route is present with a usage source that reads one tenant's records
   (`TenantUsageSource` in `protocols`, which `BatteriesUsageSource` has), and absent without one:
   `engine.payments.usage` is then `None`.
@@ -377,26 +353,6 @@ address is there because Batteries reports it.
 `SdkRunnerTransport` has). Without the grants credential, or with a supplied part that has neither, the
 engine serves no wallet report: `engine.payments.wallet` is `None` and the route is 404.
 
-### Records from before a tenant's id was its grant's id
-
-Before #165 a tenant's id was a free name (often `default`, from `LPB_JWT_TENANT_ID`), and each allotted
-actor recorded the grant it was allotted from beside it (`lpb_actors.grant_id`). #165 rewrites and
-deletes no row: there is no migration.
-
-- **An existing allocation stays on its grant.** Top-up, status, revoke, payment key rotation, payments,
-  the allowance and reconciliation name the allocation, and Batteries keeps each allocation on the grant
-  it was allotted from. None of them sends a grant id, so none can move it. `ActorAllocation.grant_id`
-  still shows the recorded grant.
-- **Nothing new is allotted to such a tenant.** Its id is not a grant's id. Allotting a new actor is the
-  404 above, and allotting again to a revoked actor whose record names another grant is refused before
-  any provider call (400, "an allocation is never moved to another grant").
-- **Its grant is reached by its own id.** `GET /v1/clearinghouse/tenants/{grant id}/grant`, `.../top-up`
-  and `.../status` act on the grant, as the tenant it is. Actors allotted under that id are that
-  tenant's, and are not the free-named tenant's.
-- **To go on allotting,** onboard a tenant, or use the grant's id as the tenant's: issue keys for it, and
-  set `LPB_JWT_TENANT_ID` (or the tenant claim) to it. The free-named tenant's actors, jobs, keys and
-  costs stay where they are.
-
 ## Allotment
 
 **There is no automatic allotment.** Every money-moving command is explicit and needs an admin
@@ -411,8 +367,7 @@ in 200 characters, PostgreSQL refuses a NUL, and the provider key is funded befo
 The same limit applies to every id, label and reference a request carries (`StoredText`): a job's
 `app`, `capability`, `model` and `operation_ref`, and an access key's `actor_id`, `tenant_id` and
 `label`. Stored text also refuses a lone surrogate, half of a UTF-16 pair, which JSON can write
-(`"\ud800"`) and no store can keep: a 422 over REST, which repeats it as that escape. It was a 500,
-because the 422 could not be sent.
+(`"\ud800"`) and no store can keep: a 422 over REST, which repeats it as that escape.
 
 **A grant id is one segment of the provider's URL path (#113, C10).** A tenant's id is its grant's id,
 and the grant routes (`.../tenants/{tenant_id}/grant`, `.../grant/top-up` and `.../status`) place it in
@@ -452,19 +407,6 @@ checks stop that:
     call's idempotency key beside the secret's reference, and only a match skips the check. A resume
     after the actor was revoked, or allotted again, or under another `LPB_ENGINE_ID`, sends another
     provider call whose key is not stored yet, so it is asked before that call.
-  - A record with the secret's reference and no idempotency key beside it was written by a release
-    that did not yet note it (v0.2.x). A rotation resumed from such a record after the upgrade is not
-    asked when its actor already holds the key and secret the record notes: the provider call is still
-    sent and replays that key, nothing is left to store, and the old key is revoked. A record that has
-    the note is never judged by what the actor holds.
-  - Such a record cannot show that its resume runs under another `LPB_ENGINE_ID` than the run that
-    wrote it, so the rotation is not asked then either. The provider mints a new key where it would
-    have replayed one, and a store that cannot write fails the command only after that: the new key is
-    live at the provider with its secret kept nowhere, and the actor keeps the key it holds and still
-    pays. Repeat the command once the store can write: the repeat revokes that key and the key the
-    rotation began from, and ends the rotation with the refusal of one that another rotation
-    overtook. Only a record from v0.2.x can be in this state, so finish every interrupted rotation
-    before `LPB_ENGINE_ID` is changed.
   - A resume that still has a key to store is refused, and the message says that an earlier attempt
     may have reached the provider. It does not say that nothing was sent, and the refusal does not
     free the reference ([refused or unknown](#repeat-safe-commands)): the same request resumes once
@@ -525,9 +467,7 @@ checks stop that:
   writes nothing and answers with the allocation it revoked, `revoked`: the answer to a revoke is never an
   active actor, and the new allocation is read with the actor's allocation route (`GET
   /v1/clearinghouse/actors/{actor_id}/allocation`, or under `/v1/clearinghouse/tenants/{tenant_id}` for a
-  clearinghouse admin). Before, each of these commands saved the whole row it had read: a pause during a
-  rotation put back the old key, which the rotation had just revoked, and any of them could put a revoked
-  actor back to `active`.
+  clearinghouse admin).
 
   **A top-up acts only on the allocation it began on** (Mike, 29 November 2026; #158). Its record
   notes the actor as the top-up read it when the record begins, before any provider call (`began_as`
@@ -546,15 +486,9 @@ checks stop that:
   none of the amount: that one is read with the actor's allocation route, and topped up under a new
   reference. What an interrupted run sent is unknown, as for any resume. If the provider applied it,
   the amount went to the allocation the top-up began on, and a revoke that followed returned what
-  was not spent to the grant. If not, the amount was added nowhere. Before, the resume topped up the new
-  allocation, under an idempotency key the provider had not seen, and in both cases the answer was
-  the new allocation's row.
+  was not spent to the grant. If not, the amount was added nowhere.
 
-  **A record with no note is never resumed.** Only a database from a release before the note can
-  hold one, and every deployment is new until M5 (D89). A repeat under its reference is refused with
-  `operation_conflict` (409): nothing is sent to the payment provider, and the record stays `started`.
-
-  A top-up repeated while its actor is revoked and not allotted again is refused as before: 404, as
+  A top-up repeated while its actor is revoked and not allotted again is refused: 404, as
   for any actor with no allocation, before the record is read. The record stays `started`.
 
   **An allotment that another command overtook.** Allotment is the one command that writes the
@@ -570,9 +504,6 @@ checks stop that:
   | holds that allocation, `revoked` | the actor, `revoked`: the allocation was allotted and then revoked, and it stays revoked, as for a top-up |
   | holds that allocation with another key (rotated meanwhile), or another allocation (revoked and allotted again) | 409 `already_allotted`, as below |
   | holds another allocation, `revoked` | 404: revoked while this allotment was at the provider. The record stays `started`; repeated after `LPB_OPERATION_STALE_S` it is a resumed allotment of a revoked actor |
-
-  Before, it saved the row it had built from its first read: `active` on an allocation revoked or
-  paused meanwhile, or the key a rotation had just revoked.
 
   **Two rotations of one actor's key.** A rotation writes its key only over the key it began from. When
   another rotation gave the actor a key first, whether it ran to its end while this one was at the
@@ -591,10 +522,7 @@ checks stop that:
   The refusal never frees the reference: under a free reference the provider would replay the revoked
   key to a new rotation. The record stays `started` with that note. A repeat inside
   `LPB_OPERATION_STALE_S` is 409 `operation_in_progress`; a later one is refused in the same words
-  before any provider call. To replace the key again, rotate under a new reference. Before, the key
-  write asked only for the same allocation: the slower rotation overwrote the finished one, whose key
-  stayed live with its secret stored and nothing pointing at it, and a resumed rotation put back a key
-  the newer one had revoked, with the reference of a deleted secret, so the actor could not pay.
+  before any provider call. To replace the key again, rotate under a new reference.
 
   **What the guarantee covers.** Commands that write different columns, the cases named above (a
   revoke, two rotations, an allotment that another command overtook), and two status commands.
@@ -687,9 +615,6 @@ checks stop that:
   records anything and before any provider call. A zero or negative top-up or grant amount is still
   the command's own refusal, 400, unless it also breaks the format: one with more than 18
   decimal places (`-0.0000000000000000001`, `0E-19`) is refused when it is parsed, with the 422.
-  **Upgrading:** resolve any `started` operation whose amount is above the bound or has more than
-  18 decimal places before moving to this release. Its repeat is refused when it is parsed, before
-  the ledger is read, so it can no longer be replayed or resumed through that request.
 - **The new key** goes straight into the `SecretStore`. The database stores only its `SecretRef`,
   which is opaque text of any length (#115): a supplied secret store may return a long path. It has
   to be text every database keeps, so the engine checks the reference the store returns before it
@@ -730,8 +655,7 @@ checks stop that:
   the row. Not every delete makes one, and they do not make a store that returns a reference twice
   safe.
 - **Which grant.** The tenant's: a tenant's id is its grant's id ([Tenants](#tenants)), and no request
-  names a grant. Before #165 the request named it, or the grant of the caller's own allocation was used;
-  the caller's allocation chooses nothing now. Batteries still applies `grants.fund` to every grant on the
+  names a grant. The caller's own allocation chooses nothing. Batteries still applies `grants.fund` to every grant on the
   instance, so the engine draws the line: only a clearinghouse admin tops up a grant
   (`admin.tenants`), and a tenant admin allots from its own tenant's grant alone.
 - **The engine's management credential** is least-privilege: `allocations.*`, `api_keys.*`,
@@ -770,12 +694,11 @@ needs no `LPB_SECRET_KEY`, since it stores no allocation's key; the storing comm
 embedding caller reaches there, are refused before the provider is called when its store cannot write.
 
 - **Custody is recorded, never read from a reference.** `ActorAllocation.credential_custody`
-  (`lpb_actors.credential_custody`, migration 0015) says who holds the key that `secret_ref` names.
+  (`lpb_actors.credential_custody`) says who holds the key that `secret_ref` names.
   `secret_store`: the engine's configured `SecretStore` issued the reference, and resolves and deletes
   it. `work_engine`: the key was handed to the enterprise's engine, and the reference is a receipt that
   no store resolves. Every answer and read of an allocation carries the field. Nothing is inferred from
-  the text of a reference, since a supplied store may issue any handle. An allocation written before
-  migration 0015 is `secret_store`. The operation ledger notes the custody beside each secret reference
+  the text of a reference, since a supplied store may issue any handle. The operation ledger notes the custody beside each secret reference
   it records, and every delete follows it: a store's handle is deleted on the store that issued it, and a
   receipt never reaches a store.
 - **The handover.** On a standalone clearinghouse `POST .../actors/{actor_id}/allocation` answers `201`
@@ -870,7 +793,6 @@ embedding caller reaches there, are refused before the provider is called when i
   raises a plain `EngineError`, an error the engine does not name: over REST every job of that actor is a
   500 `internal` with none of the error's words, and the REST service logs it at ERROR
   (`http.engine_error`), naming `LPB_SECRET_KEY`. Over MCP the tool fails as any internal error does.
-  It was a 400 `invalid_request`, which told the caller to fix a request that had nothing wrong with it.
   The fix is to restore the key the secrets were stored under
   ([backup](persistence.md#backup-and-restore)). A reference the store does not hold is still
   `NotFound`. Storing a new key without `LPB_SECRET_KEY` stays the 400 of
@@ -895,12 +817,9 @@ Provider calls keep their derived idempotency keys, so a resumed command replays
 | names a command still `started` for longer | **Resumes** it: runs every step again from the top; each step is safe to repeat |
 
 The fingerprint and each provider idempotency key are digests, so the text they hash is a format, not a
-name: it keeps the words it was first written with (`provision`, `fund`), whatever a command or a field
-is called now. A command recorded before a rename is therefore still replayed, or resumed without
-applying twice, when it is repeated after it (#163, `tests/unit/test_hashed_forms.py`). The same holds
-for a grant's top-up since #165 moved the grant from the body to the path: the hashed text is the same.
-What a repeat of an allotment or of a grant's creation recorded before #165 gets is under
-[Upgrading to tenants at the clearinghouse](index.md#upgrading-to-tenants-at-the-clearinghouse).
+name: it keeps the words it was first written with, whatever a command or a field is called later. A
+command recorded before a rename is therefore still replayed, or resumed without applying twice, when it
+is repeated after it (`tests/unit/test_hashed_forms.py`).
 
 A 409 for an admin command carries `operation: {command, operation_ref, state}` instead of a job, and
 no `Livepeer-Job-Id`. In embedded mode the replay is the return value; `OPERATION_REPLAYED` (a context
@@ -931,9 +850,8 @@ left unfinished; a replay of a finished command is not a resume.
   the rows of its first list). A list page must have `items` as
   a list of JSON objects and `next_cursor` as a string, or no `next_cursor`. Anything else is a
   `ProviderError`: HTTP 502 from the REST service, `invalid_answer` as `cost_sync_error`, and an unknown
-  outcome to the ledger, so the reference stays held. Before, a 2xx that was not a JSON object answered
-  500, and a page with no `items` read as an empty last page. An empty 2xx body was read as `{}`; it is
-  now refused too, since Batteries answers every management route with a JSON object. A redirect (3xx)
+  outcome to the ledger, so the reference stays held. An empty 2xx body is
+  refused too, since Batteries answers every management route with a JSON object. A redirect (3xx)
   is no answer either, whatever its body: the engine follows none, and it is the same `ProviderError`
   with an unknown outcome (as `cost_sync_error` it is `unavailable`). An answer whose content encoding
   does not decode (it says `gzip` over a body that is not) is a `ProviderError` with the answer's own
@@ -941,9 +859,7 @@ left unfinished; a replay of a finished command is not a resume.
   408, an unknown outcome otherwise (#158). A malformed page
   never reads as an empty one, and one malformed item fails its page. A page whose `next_cursor` is the
   cursor it was asked with is the same `ProviderError` ("cursor did not advance"), from a grant list, a
-  resumed create's search, cost sync and [a tenant's usage page](#a-tenants-usage) alike: before, the engine
-  asked for that page again without end, and the grant list (`GET /v1/clearinghouse/tenants` since #165) and
-  `POST /v1/costs/sync` never answered. A longer cycle (a cursor that comes back after other pages: A, B, A)
+  resumed create's search, cost sync and [a tenant's usage page](#a-tenants-usage) alike. A longer cycle (a cursor that comes back after other pages: A, B, A)
   is that `ProviderError` too, from the first three of those readers (#158; a tenant's usage page reads one
   page for each request). A cursor that does not advance is refused at once, the first time its page is
   read. A longer cycle is found after at most a few turns of it and not always at its first repeat, because
@@ -951,24 +867,19 @@ left unfinished; a replay of a finished command is not a resume.
   usage row twice. A grant, in a list or read alone, must have a non-empty string `id` and a `currency` of
   `usd` or `eth`, and its `name`, `status`, total and `metadata` must be strings where present: an object
   that is not that (`{}`, an error object, `metadata` as `null` or as a JSON object) is the same
-  `ProviderError`, never a grant with no tag, and nothing is turned into text (`null` was read as the name
-  `"None"`). `metadata` that is free text, or `""`, is a grant the engine did not create, and so is
+  `ProviderError`, never a grant with no tag, and nothing is turned into text (a `null` name is not `"None"`). `metadata` that is free text, or `""`, is a grant the engine did not create, and so is
   `metadata` whose JSON is nested deeper than the decoder reads (#158): a resumed onboarding's search of the
   grants reads past it. The same holds for every value a command's result is built from: the `id` a grant
   create answers with, the `id`, `allocation_id` and `api_key` of a new key, and an allocation's `id` must
   each be a non-empty string, an allocation's `currency` `usd` or `eth`, and its `status` a string where
-  present. Before, a `null` there was recorded as the text `"None"` in a finished command (allotment
-  answered 201 with `allocation_id: "None"`), and an answer that lacked the key answered 500. Each of those
+  present. Each of those
   values must also be Unicode text: one with a lone surrogate is the same `ProviderError` (#158), so no such
   id is put in the path of a later call, the read-back of a new grant included. One id is read as the
   provider served it: that of a grant on a page a resumed onboarding searches for its tag. A grant there
-  whose id has a lone surrogate is read past like any other grant without the tag (#158). Before, it failed
-  its page on every resume: the tagged grant on that page was never found, and the search never recorded a
-  cursor past it. The id of the grant the search takes is checked then, as a new grant's is, before a record
+  whose id has a lone surrogate is read past like any other grant without the tag (#158). The id of the grant the search takes is checked then, as a new grant's is, before a record
   or a path names it. A grant's `name` and `status` are held to the same on every read that passes them on
   (#158): the tenant list, the wallet report, a tenant's own grant and the read-back of a new one. One with
-  a lone surrogate is the same `ProviderError`; before, the name reached the JSON answer of the tenant list,
-  which could not hold it, a bare 500. One such grant, by its id, its name or its status, fails the whole
+  a lone surrogate is the same `ProviderError`. One such grant, by its id, its name or its status, fails the whole
   tenant list and the whole wallet report with that 502, and is not left out of them (Mike, 2 December
   2026): a list with a grant missing would add up to less than the wallet holds and say nothing of it. Only
   the page a resumed onboarding searches reads past such a grant. An allocation's `status` is held to it
@@ -980,8 +891,7 @@ left unfinished; a replay of a finished command is not a resume.
   included, is the same `ProviderError` (502) on every read that reports a grant or an allocation: the
   tenant list, the wallet report, a tenant's own grant, the grant list and `GET /v1/allowance`. The page a
   resumed onboarding searches reads past such a grant, as it reads past an odd name (#201): it reads the tag
-  alone. Before, each reader chose its own currency for such a grant, so one served with `total_usd` and no
-  currency was listed in ETH.
+  alone.
   **An id the engine keeps** has to fit its records as well: a new key's `allocation_id` and `id`, and
   the `id` of a tenant's grant, are each at most 200 characters, with no NUL. A key or a grant with any
   other id is the same `ProviderError` ("an allocation id the engine cannot store"), whoever answered it:
@@ -991,13 +901,11 @@ left unfinished; a replay of a finished command is not a resume.
   created), so this is an unknown outcome, never a refusal: 502, the reference stays held, and a resume
   that is answered the same id is refused the same way. Such an id is quoted nowhere: not by this error,
   and not in a log line or the command's record. A new grant with such an id is not read back from
-  Batteries either (#158), so the id is in no path and the answer is this 502. Before, it was read
-  back, and when that read failed the engine's 503 carried the provider's words for the failure: a 404
-  that named the grant it was asked for put the id in the answer a caller read. So is a new grant
+  Batteries either (#158), so the id is in no path and the answer is this 502. So is a new grant
   whose id the engine keeps and no route of it can name a grant by, `a/b` or `..` for two (#158): it is
   no tenant, it is not read back, and the answer is the 502 a resumed onboarding gives for such a
-  grant, with no id in it. A new grant whose id the engine keeps and a route can name is read back as
-  before, and when that read fails the 503 names the grant by its id and carries the provider's
+  grant, with no id in it. A new grant whose id the engine keeps and a route can name is read back,
+  and when that read fails the 503 names the grant by its id and carries the provider's
   words. What follows when a payment clearinghouse answered it
   is under [the key an enterprise's engine is handed](#the-key-an-enterprises-engine-is-handed).
   **A grant's id is its tenant's id** (D83), and the routes that act on a tenant's grant (its read, its
@@ -1066,10 +974,9 @@ left unfinished; a replay of a finished command is not a resume.
     copy, with Batteries and with a payment clearinghouse alike. So when that delete fails, the
     actor's row already holds the new key and the actor pays with it; the answer is still the
     store's error and the record still `started`. The repeat finds the actor holding the rotation's
-    key, deletes the replaced copy and retires the key the rotation began from. Before, the delete
-    came first, and a rotation whose delete failed left the actor on the key it had. Batteries keeps
-    that key live until the rotation revokes it; a clearinghouse had ended it when it minted the
-    new one, so the actor could not pay until a repeat got past the delete.
+    key, deletes the replaced copy and retires the key the rotation began from. The order
+    matters: Batteries keeps the old key live until the rotation revokes it, but a clearinghouse
+    ended it when it minted the new one, so an actor still on the old key could not pay.
   - **Another key before that delete is finished.** A record has one field for a replaced copy. A
     resume that is handed yet another key while a replaced copy is still noted (the actor was
     allotted and revoked once more, or the engine's id changed again) deletes that copy first,
@@ -1107,7 +1014,6 @@ left unfinished; a replay of a finished command is not a resume.
     | --- | --- | --- |
     | of an allotment whose actor holds another key by now | 409 `already_allotted` | Deleted: the reference is free |
     | of an allotment whose actor another reference saved with the same key | The actor, as its own result | `done` |
-    | of an allotment whose actor has a revoked record from another grant ([records from before](#records-from-before-a-tenants-id-was-its-grants-id)) | 400, for every resume | Stays `started` |
     | of a rotation whose actor was revoked and allotted again | 404, for every resume | Stays `started` |
     | of a rotation whose actor already holds the rotation's key | The actor, as its own result, once the key the rotation began from is retired | `done` |
 
@@ -1117,8 +1023,7 @@ left unfinished; a replay of a finished command is not a resume.
     rotation names the allocation and the reference and no caller: two admins who rotate one actor
     under one reference are handed one key by Batteries, and each stores a copy of its secret.
     Whichever points the actor at the key first, the other's resume finds the actor holding it under
-    a copy that is not its own, and deletes the copies its own record names. Before, it ended `done`
-    with them still stored.
+    a copy that is not its own, and deletes the copies its own record names.
 
   - **What is not deleted.** A noted secret is deleted only by a run of its own command. A command
     that is never repeated keeps every secret its record names: the one for its key, a replaced
@@ -1157,10 +1062,10 @@ left unfinished; a replay of a finished command is not a resume.
     with the cursor the earlier cursor it compares each new one with, so a list that goes round (A, B, A)
     is found even when every resume reads only a page or two (#158); pages
     already read lacked the tag, and a grant created later is on a later page. A list answer the engine
-    cannot read fails the resume as an unknown outcome and never counts as "no such grant": before #114
-    (C21), a 2xx page with no `items` read as an empty last page, and a list item that was no grant (`{}`,
-    or the grant with its `metadata` as `null` or as an object) read as a grant with no tag, and the resume
-    created a second grant. A read-back of the new grant that the engine cannot read is an unknown outcome
+    cannot read fails the resume as an unknown outcome and never counts as "no such grant" (#114,
+    C21): that is a 2xx page with no `items`, or a list item that is no grant (`{}`, or a grant with its
+    `metadata` as `null` or as an object). Read as an empty page or a grant with no tag, it would make the
+    resume create a second grant. A read-back of the new grant that the engine cannot read is an unknown outcome
     too (503, the reference held), never the command's result. Tenant names stay free-form: two references
     may onboard two tenants with one name.
   - **The key, once, and its token shown once.** The token is in the answer of the run that issued the
@@ -1327,11 +1232,6 @@ A charge that Batteries sets aside (quarantine) is not applied, now or later, an
 With fewer charges than `answered` left, the cost stays `pending` until an operator writes the missing one
 off.
 
-**Payments from before migration 0027** have no counts, and an id only where the matching of those releases
-had found one (`recorded` is `false`). They are held to none: a `matched` one is final with any charge, an
-`ambiguous` one or one whose outcome is `unknown` is `uncertain`, and a `paid` one with no match stays
-`pending` until an operator says which charge it is, or that there is none.
-
 `manifest_id` is a label, and finds nothing. It is the orchestrator's name for its session, a client can put
 any string there ([evidence](../references/evidence/2026-10-07-arbitrum-run.md)), and two payment sessions can
 share one. The orchestrator mints it for each 402 challenge and reserves the runner session under it, so it is
@@ -1342,8 +1242,6 @@ the `manifest_id` of its payment challenge, and the engine stores it before the 
 A challenge whose `manifest_id` is longer than 200 characters, or holds a NUL, another control
 character (U+0000 to U+001F, U+007F to U+009F) or a lone surrogate, is refused before signing as
 `payment_refused`: nothing is stored, signed or paid, and the job fails over to another orchestrator.
-Before, PostgreSQL refused the intent write and the job ended `payment` with no failover, and SQLite
-stored the id and paid.
 
 ## When usage is read
 
@@ -1370,8 +1268,7 @@ when it has ended, an async job when its result is stored. Nothing is read for i
 - **An idle engine asks 24 times a day.** So `cost_sync_at` in `/readyz` can be an hour old on a healthy engine.
 - **A charge later than 30 minutes** is found within the hour, and so is one that corrects a final cost. Until then
   reconciliation can read as unbalanced, because the provider's figure is live. Ask for a sync first.
-- **An `LPB_COST_SYNC_INTERVAL_S` of 30,** the default before, is still an engine that asks every 30 seconds, also when
-  idle. Unset it.
+- **An `LPB_COST_SYNC_INTERVAL_S` of 30** is an engine that asks every 30 seconds, also when idle.
 
 ## Cost classification
 
@@ -1399,7 +1296,7 @@ records it and moves the cursor:
 | `unreadable_created_at` | has no `created_at_ms`, or one that is not a JSON number (a string of digits and `true` are not) or that no clock holds |
 | `unreadable_fee` | states a `computed_fee_eth` or `computed_fee_usd` that is not a decimal string as Batteries writes one: digits, then a point and digits when the fee has a fraction, after a minus sign when it is negative (`"0.000000039"`, `"7"`, `"-0.25"`). So not `NaN` or `Infinity`, not something that is no number at all (`"abc"`, `"0,5"`, `true`, an object), and not a form only Python's decimal reader takes (#158): an exponent (`"1e999999"`, `"3.9e-8"`), a digit separator (`"1_000"`), digits of another script, padded text, a plus sign, `".5"` or `"5."`. A JSON number (`0.1`, `5`) is no fee either: a fee is text, and the engine turns no number into text. `null`, `""` and `"[error]"` state no fee: Batteries serves them for a fee it has not or could not convert, and such a row is stored with no fee |
 | `unreadable_row` | is one the JSON decoder's own limits refuse: an integer of more than 4300 digits, or a field nested deeper than the decoder reads (#158). Nothing of such a row is read, its id and its fees included: it is recorded under a digest of its text, with no fee, and the log line carries the start of that text. The page's other rows are stored and the cursor moves. Also a row that passes the checks above and is still refused by the usage row's own type (a backstop: no known row reaches it), and the code for another `UsageSource` whose row fits no other reason |
-| `unstorable_<field>` | has in `<field>` a value the store's column cannot keep: one that is not text (a number, `true`, a list or an object in a text field; `null` and `""` are no value), or a text longer than the column (200 characters for an id, 64 for a fee, 8 for `currency`), with a NUL, or with a lone surrogate. A fee is measured by its digits written out with no exponent, as Batteries writes one, whatever form its source gave it (#158): `0.000000039` is eleven characters however it is written, and `9E+999999`, which another `UsageSource` can deliver (a supplied one, or a clearinghouse's usage page read by an engine in its `work` role), is a million and is set aside. So no applied fee has more than 64 digits, or more than 62 decimal places, and two applied fees can always be added. For a row stored before this rule, migration 0017 makes it true ([rows an earlier release stored](#rows-an-earlier-release-stored)). Checked before the store is asked, so SQLite and PostgreSQL do the same, whatever the `UsageSource` |
+| `unstorable_<field>` | has in `<field>` a value the store's column cannot keep: one that is not text (a number, `true`, a list or an object in a text field; `null` and `""` are no value), or a text longer than the column (200 characters for an id, 64 for a fee, 8 for `currency`), with a NUL, or with a lone surrogate. A fee is measured by its digits written out with no exponent, as Batteries writes one, whatever form its source gave it (#158): `0.000000039` is eleven characters however it is written, and `9E+999999`, which another `UsageSource` can deliver (a supplied one, or a clearinghouse's usage page read by an engine in its `work` role), is a million and is set aside. So no applied fee has more than 64 digits, or more than 62 decimal places, and two applied fees can always be added. Checked before the store is asked, so SQLite and PostgreSQL do the same, whatever the `UsageSource` |
 
 Each value is judged as it was received, and that value is the one stored: apart from a whole-number
 `id`, the engine turns no number, list or object into text.
@@ -1414,60 +1311,10 @@ recorded once per read. A row is recorded, counted and logged once, however ofte
 the first record of an id is kept. The record also keeps up to 2000 characters of the row as received, in
 `content`, written in its own transaction (ISS-35; for a row another `UsageSource` delivered as a `UsageRow`
 and the store cannot keep, the row as that source read it). A character no text column takes is kept as
-U+FFFD, and a record from before migration 0026 has no content. One WARNING `costs.usage_set_aside` says the
+U+FFFD. One WARNING `costs.usage_set_aside` says the
 same, after the record is written. `SyncReport.rows_set_aside` counts the rows a sync recorded, and
 `EngineHealth.cost_sync_set_aside` (`GET /readyz`) the rows left out in all, as of the last sync, including
 one that failed after it set rows aside.
-
-### Rows an earlier release stored
-
-Until #158 a fee was measured as Python writes it, and Python writes `9E+999999` in nine characters, so
-a row with such a fee from a usage source other than Batteries was stored. Two of them, `applied`,
-cannot be added: a job's cost, the summary and the reconciliation raised `decimal.Overflow` and
-answered 500 for as long as the rows were there. Setting the row aside when its page is read again
-does not remove the stored copy, because a stored row id is never replaced.
-
-Migration 0017 removes them ([persistence.md](persistence.md#migrations)). It holds every stored row
-to the rule above, in both fee columns and whatever the row's status, and leaves the database as it
-would be had the rule always been applied:
-
-- The row is deleted from `lpb_usage_rows` and recorded in `lpb_usage_set_aside` with the reason
-  `unstorable_computed_fee_eth` or `unstorable_computed_fee_usd` and the refused fee as `null`. A
-  record a later sync already wrote for that id is kept, and no second one is written.
-- The row's content goes to the log, as for any row set aside: one WARNING `costs.usage_set_aside`
-  for each row, with every column as it was stored, in the line's `raw` field and in its message.
-  `lpb migrate` configures no log format, so the message is what it prints (on standard error). That
-  output is the only copy: keep it. (That migration runs before the one that adds `content`.)
-- The projection of each job that had a payment session matched to such an `applied` row is deleted,
-  and logged (WARNING `costs.projection_removed`, with what it held). Every cost read computes a job
-  that has no projection from its rows, and the next cost sync stores it again, so the job's cost,
-  the summary and the reconciliation answer as soon as the migration has run, without those fees. The
-  job is then `observed` anew, with a new `first_observed_at`, and not `corrected`: such a fee was
-  never a charge (Mike, 1 December 2026), so a figure that held one was no observation. A job with
-  no applied row left on a session it paid is `pending`, as a job whose row was set aside on arrival is.
-- A projection that holds such a fee itself is deleted and logged the same way, whether or not a
-  usage row is left for it. A projection outlives its rows: usage retention
-  (`LPB_RETENTION_USAGE_DAYS`) deletes usage rows by age and leaves projections, so the pass over
-  the rows reaches none of those. Every fee a projection stores is held to the rule: its own
-  `fee_eth` and `fee_usd`, and the two fees of each attempt, which are the ones a summary and a
-  reconciliation add. A sum writes one such fee in 37 characters
-  (`9.000000000000000000000000000E+999999`), which the column kept, and two projections that held
-  one could not be added: the summary and the reconciliation answered 500 with no usage row left.
-  **A job whose usage rows retention has deleted cannot be computed again.** After the upgrade it
-  has no cost on record: its cost, the summary, the reconciliation and the list of recent costs
-  answer it `pending`, with no fee and no row, and the next cost sync stores that. The WARNING of
-  the run that migrated carries every column of the projection that was deleted, and nothing else
-  does.
-
-A row whose fees pass the rule, a projection none of whose fees fails it (one whose usage rows are
-gone included), the session log and the sync cursor are not touched. A page read again after the
-upgrade sets the same rows aside again and finds each recorded: nothing is written. A downgrade to
-0016 changes no row and brings none back.
-
-**Every process of the earlier release is stopped before the migration runs**
-([upgrade notes](index.md#upgrading-to-usage-fees-measured-by-their-digits-158)). Nothing in the
-database refuses what that release writes: its cost sync keeps such a fee and stores the row again
-as `applied`, and the migration runs once.
 
 Recording the rows is optional for a store (`UsageSetAsideRepo` in `protocols`). The packaged SQL
 store has it. A supplied store without it still syncs: such a row is left out and logged once per
@@ -1494,18 +1341,16 @@ review). Each actor has its own allocation, so it balances exactly per user.
 **One allocation at a time (#115, C9).** The provider reports `spent` per allocation, and an actor
 revoked and allotted again has a new one. The engine side therefore counts only the attempts the
 reconciled allocation paid (each attempt records its allocation when it starts), plus the unattributed
-rows on that allocation. Before, it counted every job the actor ever ran against the current
-allocation, so after a second allotment reconciliation never balanced again.
+rows on that allocation.
 
 **`purged`** is what [retention](persistence.md#what-a-purge-keeps-of-the-books) removed from the books
 (ISS-35): the fees of usage rows it deleted, and of purged jobs whose rows are still cached. A purged job's
 cached rows count there when the payment has its payment session id, which is recorded when the signer
 answers (D88), whether or not its usage had arrived when the job was purged. The rows of a payment with no
-id (its first answer was lost or named none, or it was unmatched or `ambiguous` before 0027) read
+id (its first answer was lost or named none) read
 `unattributed` until usage retention deletes them, and then they are in `purged` too. The engine no longer says what
 they were for, and the provider still counts them as spent, so reconciliation balances after any purge. It
-is zero until a retention setting removes something, and `null` when a supplied store cannot say. Before,
-a purged job's fees read `unattributed`, and once its rows were purged too they were counted nowhere.
+is zero until a retention setting removes something, and `null` when a supplied store cannot say.
 
 - **The default** is the actor's current allocation (`allocation_id` in the answer).
 - **An earlier allocation** is reconciled by naming it: `costs.reconcile(admin, tenant_id,
@@ -1527,7 +1372,7 @@ a purged job's fees read `unattributed`, and once its rows were purged too they 
 
 Which allocation paid each attempt is an optional read of a store's cost snapshot
 (`AllocationCostSnapshot` in `protocols`: `attempt_allocations`). The packaged SQL store has it. With a
-supplied store without it, reconciliation works as it did before: every attempt of the actor is
+supplied store without it, every attempt of the actor is
 counted against the current allocation, `other_allocations` is empty, and naming an earlier allocation
 is 404.
 
@@ -1575,27 +1420,27 @@ counts every row once.
 ### Settling what stays open
 
 Most open costs close by themselves: the charge comes, or the wait for one that may never have been made is
-over. Three kinds do not. They stay `pending`, with the alert, until an operator says what is true (D88):
+over. Two kinds do not. They stay `pending`, with the alert, until an operator says what is true (D88):
 
-- **A payment from before migration 0027 that the signer confirmed and that was never matched.** Its job may
-  have been delivered, so the upgrade does not call it `uncertain`.
 - **A payment whose charge the provider set aside.** Batteries never applies it later, and stores it without
   its payment session, so the engine cannot tell whose it was.
 - **A payment whose charge is gone:** lost at the provider, or older than `LPB_RETENTION_USAGE_DAYS`.
 
 `lpb costs open` lists every payment whose cost is not final, the oldest first, and for each says who closes
-it (`open_for`): `operator`, as above; `charge`, one is known to be missing; `wait`, the next read of usage
-that is late enough settles it. It names the allocation, the manifest and the job, which is what to look for
-in the provider's usage. It only reads the database. It also reads a database that is not upgraded yet
-(revision 0014 or later), and then says what the upgrade will leave open, and how many payments will be
-`uncertain` for good (`becomes_uncertain`).
+it (`open_for`): `charge`, one is known to be missing, and either it comes or an operator writes it off;
+`wait`, the next read of usage that is late enough settles it. It names the allocation, the payment session,
+the manifest and the job, which is what to look for in the provider's usage. It only reads the database.
+
+**A payment the signer never named is not in that list:** its cost is `uncertain` and final, and waits for
+nothing. It can still be given its payment session when an operator finds it in the provider's usage. The job
+is `job_id` in the `jobs.payment_without_id` log line, or any job with an `uncertain` cost.
 
 `lpb costs settle` answers for a payment. It reads usage from the provider first, and then writes one of two
 things, with who said it and why (`--by`, `--reason`), which are kept for good in `lpb_payment_answers`:
 
 | Answer | With | What it does |
 | --- | --- | --- |
-| The payment session | `--job`, `--payment-session`, and `--attempt` and `--seq` when they are not 1 and 0 | The payment has that id from then on, and its charges are the job's. One charge is enough for a payment from before 0027, which has no counts |
+| The payment session | `--job`, `--payment-session`, and `--attempt` and `--seq` when they are not 1 and 0 | The payment has that id from then on, and its charges are the job's |
 | A write-off | `--job` and `--write-off` | No further charge of it is waited for: the cost is final with the charges that are there |
 | A write-off of many | `--allocation`, `--from`, `--to` and `--write-off` | The same for every open payment the allocation made, of jobs that ended in that time. Batteries sets aside each charge of a USD allocation it has no USD price for, so one failure can leave thousands |
 
@@ -1612,18 +1457,13 @@ provider by now would be written off as missing. Run the command with the engine
 **An id is taken only with its charge.** It is refused when the engine holds no charge of that payment session
 after reading usage again (a typing error, or a charge that retention deleted), when another payment has it,
 when it was a purged job's, when its charge was made to another allocation, and when retention has counted a
-charge of it already, because it would be counted twice. That holds while the deleted charge is away too: from
-0027 on the engine keeps the payment session of each usage row it deletes. A row deleted before 0027 has none
-kept, so before an id is taken the command reads the provider's usage whole, once, and keeps the payment
-session the provider lists each such row under. Nothing of that read is stored as usage. A row the provider no
-longer lists can never be cached again, and cannot be counted twice. Only a charge that was applied counts
+charge of it already, because it would be counted twice. That holds while the deleted charge is away too:
+the engine keeps the payment session of each usage row it deletes. Only a charge that was applied counts
 here: a quarantined row that retention deleted was never in the purged total, and does not stop its payment
-session being given. Write such a payment off.
+session being given. A payment whose id is refused keeps none, and its cost stays `uncertain`.
 
 A payment whose attempt records no allocation takes no id either: nothing says which allocation paid, so the
-charge cannot be shown to be its own, and it would be in no allocation's books. A payment that was `ambiguous`
-before the engine recorded ids takes no id: nothing says whose a charge was, and its cost is `uncertain` for
-good.
+charge cannot be shown to be its own, and it would be in no allocation's books.
 
 **An id says whose the charges are, and not that the signer answered.** A payment whose answer was lost stays
 `unknown` when it is given its id: its charges are in the job's cost and the books balance, and the cost stays
@@ -1631,7 +1471,8 @@ good.
 
 ### Checking the books
 
-`lpb costs verify` (ISS-35, D79) derives every cost again from nothing and says what differs. Two things
+`lpb costs verify` (ISS-35, D79) derives every cost again from nothing and says what differs.
+`verify_costs(settings)` in `livepeer_builder.runtime` returns the same report to an embedding app. Two things
 decide a cost: the engine's records (jobs, attempts, the session log with what the signer answered) and
 the provider's ledger. Everything else is derived from them, a page at a time, over the life of the
 deployment: the cached usage rows, the sync cursor and the stored costs. What each job paid is a record and
@@ -1670,9 +1511,7 @@ difference: both sides leave them out. The event log is a record and is neither 
 Exit 0 says nothing differs and 1 that something does. 2 says the check could not be made: settings it
 refuses, a database at another revision (it migrates nothing), a provider that is away.
 
-A difference stays until somebody resolves it: the command repairs nothing. One comes from releases before
-ISS-35, with retention on: charges whose job and rows were both purged before migration 0025 are an
-`allocation` whose stored side is lower.
+A difference stays until somebody resolves it: the command repairs nothing.
 
 ### A persistent session's cost
 
@@ -1709,7 +1548,7 @@ Units, on every field:
 | `fee_usd` | USD, an exact `Decimal`. `null` when an applied row lacks a USD price; `0` when there are no rows |
 | `row_count` | Applied Batteries usage rows counted in the fees |
 | `MeasuredUsage.quantities` | The app's own units (`tokens`, `seconds`, ...), integers, per job; never summed across apps |
-| `CostSummary.start`, `end` | UTC instants; the window holds the jobs **created** in `[start, end)`. Without `end` it ends at the engine's `Clock` now; without `start` it starts 30 days of time before `end`, counted in UTC: the same instant whichever zone an embedded caller names `end` in, across a clock change too. In process, a `start` or `end` that names no offset is read as UTC, whatever `tzinfo` it carries, and never in the host's own zone. Over REST a `start` or `end` is converted to UTC when the request is parsed (one with no offset is read as UTC) and answered in UTC; one that UTC cannot hold is a 422. An `end` before `0001-01-31T00:00:00Z` with no `start` is refused (`InvalidRequest`, 400 over REST; it was a 500, #158): its start, 30 days earlier, is a time UTC cannot hold. With its own `start` it is read as before |
+| `CostSummary.start`, `end` | UTC instants; the window holds the jobs **created** in `[start, end)`. Without `end` it ends at the engine's `Clock` now; without `start` it starts 30 days of time before `end`, counted in UTC: the same instant whichever zone an embedded caller names `end` in, across a clock change too. In process, a `start` or `end` that names no offset is read as UTC, whatever `tzinfo` it carries, and never in the host's own zone. Over REST a `start` or `end` is converted to UTC when the request is parsed (one with no offset is read as UTC) and answered in UTC; one that UTC cannot hold is a 422. An `end` before `0001-01-31T00:00:00Z` with no `start` is refused (`InvalidRequest`, 400 over REST, #158): its start, 30 days earlier, is a time UTC cannot hold. With its own `start` it is accepted |
 | `jobs_with_cost`, `jobs_pending` | Jobs: `observed` or `corrected`, and `pending` |
 
 **The summary** (`GET /v1/costs/summary`) totals the jobs in its window and scope (an actor's own; an
@@ -1742,9 +1581,9 @@ what it returns.
 | --- | --- |
 | is active, paused or exhausted | The provider's amounts and its status |
 | is revoked | The same: the provider still reports what a revoked allocation spent |
-| could not be read at the provider (it is down, or answered an error) | `null`. The record is still answered, as it was before the route read the provider: unknown, never zero. The failure is logged (`payments.allocation_allowance_unread`) |
+| could not be read at the provider (it is down, or answered an error) | `null`. The record is still answered: unknown, never zero. The failure is logged (`payments.allocation_allowance_unread`) |
 
-An actor with no allocation is 404, as before, and the provider is not asked. In embedded mode the read
+An actor with no allocation is 404, and the provider is not asked. In embedded mode the read
 is `payments.get_allocation`; `payments.get_actor` still returns the record alone. An enterprise's
 engine reads an actor's allowance from this route ([the remote adapters](#the-remote-adapters)).
 
@@ -1785,30 +1624,7 @@ for a clearinghouse admin ([Tenants](#tenants)), and the runner list at `/v1/cle
 (`GET /v1/costs/reconciliation`) and cost sync (`POST /v1/costs/sync`), the allowance read, and an
 engine's own access keys (`/v1/keys`). With self-hosted payments one deployment serves both sets; an
 engine in its `work` role serves the work routes alone, and one in its `clearinghouse` role the
-clearinghouse routes alone (#169). The
-old paths of the routes that moved are under
-[Upgrading to the work routes and the clearinghouse routes](index.md#upgrading-to-the-work-routes-and-the-clearinghouse-routes).
-
-### Mode B
-
-"Mode B" was the M2 name for the second configuration: a hosted payment operator, one Batteries
-instance serving many enterprises (D23). "Mode A" was self-hosted payments. The gap D23 recorded is
-that Batteries management credentials are global (a permission covers every grant), so an operator
-cannot safely give an engine a management credential.
-
-D74 (13 November 2026) answered it with a separately operated engine in `per_application` mode. That
-was not built. D82 (18 November 2026) replaces it with the payment clearinghouse, which needs no scoped
-credential: only the clearinghouse's own engine reaches Batteries' management API, and no management
-credential leaves it. What leaves is each allocation's own key, handed once to the engine of the tenant
-it belongs to ([payment keys](#payment-keys)).
-
-### Provisioning
-
-"Provisioning" was the name of allotment until 18 November 2026 (D83, #163): an admin allots an
-allocation to an actor, where the engine said it provisioned the actor. See [Allotment](#allotment).
-The failure kind `not_provisioned` keeps its name: the failure table belongs to ISS-28. Every name that
-changed with it is under
-[Upgrading to the domain-language names](index.md#upgrading-to-the-domain-language-names).
+clearinghouse routes alone (#169).
 
 ## The remote adapters
 
@@ -2083,7 +1899,7 @@ all of it under its own tenant. So:
 
 - **Before the first request of a process** the engine reads the key's grant
   (`GET /v1/clearinghouse/grant`), whose `tenant_id` says whose key it is. The read is made when the
-  first request is, not at start: an engine starts with its clearinghouse unreachable, as before. A read
+  first request is, not at start: an engine starts with its clearinghouse unreachable. A read
   that fails is that request's failure (`ProviderUnavailable`, or what the clearinghouse answered) and
   says nothing about the key, so the next request reads again. Once one read has answered for the
   engine's tenant, no other is made while every answer agrees with it: a process has one key. Requests

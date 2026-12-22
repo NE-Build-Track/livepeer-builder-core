@@ -25,7 +25,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Column, Table, delete, exists, or_, select
+from sqlalchemy import Column, Table, delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from livepeer_builder.contracts import PurgeReport
@@ -78,19 +78,6 @@ async def _purge_jobs(engine: AsyncEngine, cutoff: datetime) -> int:
             # its attempts before their log entries, as every evidence writer locks them (D54)
             mine = select(t.attempts.c.number).where(t.attempts.c.job_id.in_(chunk))
             await conn.execute(mine.order_by(t.attempts.c.job_id, t.attempts.c.number).with_for_update())
-            # read before they go: the allocations that paid for a job that is deleted here
-            entry, attempt = t.payment_sessions.c, t.attempts.c
-            signed = exists().where(
-                entry.job_id == attempt.job_id,
-                entry.attempt_number == attempt.number,
-                entry.payment_state != "unpaid",
-            )
-            paid = select(attempt.allocation_id).where(
-                attempt.job_id.in_(chunk),
-                attempt.allocation_id.is_not(None),
-                or_(attempt.payment_sent, signed),
-            )
-            payers = sorted(set((await conn.execute(paid)).scalars()))
             gone: Sequence[Any] = ()
             for table in _JOB_ROWS:
                 rows = delete(table).where(table.c.job_id.in_(chunk))
@@ -99,7 +86,7 @@ async def _purge_jobs(engine: AsyncEngine, cutoff: datetime) -> int:
                 else:
                     await conn.execute(rows)
             deleted += (await conn.execute(delete(t.jobs).where(t.jobs.c.id.in_(chunk)))).rowcount
-            await purged.jobs_deleted(conn, gone, payers)
+            await purged.jobs_deleted(conn, gone)
     return deleted
 
 

@@ -28,9 +28,8 @@ from livepeer_builder.contracts import (
     add_fees,
     billable_fees,
 )
-from livepeer_builder.store import SqlStore, create_engine, upgrade
+from livepeer_builder.store import SqlStore
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.migrate import downgrade
 from livepeer_builder.testing import FixedClock
 from tests.store.conftest import make_attempt, make_job
 
@@ -431,59 +430,6 @@ async def test_newer_evidence_is_never_lost_to_an_older_save_that_came_first(
 
 
 # -- the migration --------------------------------------------------------------------------------------
-
-
-async def test_the_migration_starts_an_empty_log_and_counts_final_costs_as_said(
-    database_url: str, clock: FixedClock
-) -> None:
-    """No backfill (D75 point 7): a cost that was final before the log is revision 1, so its next change is a
-    correction and not a first observation."""
-    engine = create_engine(database_url)
-    await upgrade(engine, "0023")
-    jobs = {status: make_job(clock) for status in ("observed", "corrected", "pending", "none")}
-    async with engine.begin() as conn:
-        for status, job in jobs.items():
-            await conn.execute(
-                text(
-                    "INSERT INTO lpb_jobs (id, tenant_id, actor_id, mode, app, state, created_at, completed_at) "
-                    "VALUES (:id, 'default', 'alice', 'immediate', 'a/b', 'succeeded', :now, :now)"
-                ),
-                {"id": str(job.id), "now": clock.now()},
-            )
-            await conn.execute(
-                text(
-                    "INSERT INTO lpb_cost_projections (job_id, status, fee_eth, row_count, updated_at) "
-                    "VALUES (:id, :status, '1', 1, :now)"
-                ),
-                {"id": str(job.id), "status": status, "now": clock.now()},
-            )
-    await upgrade(engine)
-    store = SqlStore(engine)
-    async with engine.connect() as conn:
-        found = await conn.execute(select(t.cost_projections.c.job_id, t.cost_projections.c.revision))
-        revisions = {job_id: revision for job_id, revision in found}
-        counter = (await conn.execute(select(t.event_log))).mappings().one()
-        floor = (await conn.execute(select(t.event_floor.c.floor))).scalar_one()
-    assert revisions == {
-        str(job.id): (1 if status in ("observed", "corrected") else 0) for status, job in jobs.items()
-    }
-    assert counter["next_sequence"] == 1 and len(counter["epoch"]) == 36 and floor == 0
-    assert await log(store) == []
-
-    await store.save_projection(
-        cost(jobs["observed"].id, clock, ("delivered", fees("7"))), evidence_version=1
-    )
-    await store.save_projection(cost(jobs["pending"].id, clock, ("delivered", fees("8"))), evidence_version=1)
-    assert await costs_of(store) == [("cost.corrected", "r2", "7"), ("cost.observed", "r1", "8")]
-    corrected = next(row["payload"] for row in await log(store) if row["type"] == "cost.corrected")
-    assert [(a["attempt_number"], a["cost_class"]) for a in corrected["attempts"]] == [
-        (1, "delivered")
-    ]  # repaired
-
-    await downgrade(engine, "0023")
-    await upgrade(engine)  # an engine that went back wrote no events: the log starts again
-    assert await log(store) == []
-    await engine.dispose()
 
 
 async def test_usage_set_directly_is_written_once_too_and_a_missing_job_is_no_error(

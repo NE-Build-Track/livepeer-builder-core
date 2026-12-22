@@ -76,4 +76,12 @@ left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m
 | ISS-49 Match every charge to its job by the payment's own id | [completed/iss-49-cost-by-payment-id.md](exec-plans/completed/iss-49-cost-by-payment-id.md) | Mike (John reviews) |
 | ISS-35 Isolation, recovery and accounting replay | [completed/iss-35-replay.md](exec-plans/completed/iss-35-replay.md) | Mike |
 
+## M5: Independent installation and release (open)
+
+The implementation guides are in [design-docs/m5-guides/](design-docs/m5-guides/index.md).
+
+| Ticket | Plan | Owners |
+| --- | --- | --- |
+| ISS-38 One first migration, released as v0.4.3 (before the rest of M5) | [active/iss-38-one-migration.md](exec-plans/active/iss-38-one-migration.md) | Mike (John reviews) |
+
 Nothing closes without Mike's review. Josh reviews engine code.

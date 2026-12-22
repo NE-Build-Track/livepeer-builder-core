@@ -82,8 +82,8 @@ See [contracts/access.md](contracts/access.md#boundaries).
   tenant's grant and cannot enlarge it, issue an admin key, or act through `/v1/keys` on another
   tenant's key ([access.md](contracts/access.md#defaultpolicy)). No Batteries management credential
   leaves the engine. The one Batteries credential that leaves a standalone clearinghouse is an
-  allocation's own key, handed once to the engine of the tenant it belongs to (above). Since 19 November
-  2026 (D87 point 3, as amended) a tenant credential cannot name a tenant in a path at all: a tenant's
+  allocation's own key, handed once to the engine of the tenant it belongs to (above). A tenant
+  credential cannot name a tenant in a path at all (D87 point 3, as amended): a tenant's
   own routes take the tenant from the credential, and a path that names a tenant takes a clearinghouse
   admin only, on the private listener ([access.md](contracts/access.md#listeners)). An engine that uses
   a clearinghouse refuses a command about another tenant than its own before it sends anything, since

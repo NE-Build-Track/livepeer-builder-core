@@ -62,7 +62,9 @@ with its database untouched.
 but unused on this path), discovery from `LPB_DISCOVERY_URL`, SDK transport, Batteries, and the encrypted
 secret store.
 Settings are always passed in: read the environment with `EngineSettings.from_env()` at your edge, or
-build `EngineSettings(...)` in code. To change a part, **supply** it (`supply=EngineSupply(store=...)`)
+build `EngineSettings(...)` in code. `from_env` takes any mapping, so an application can give values of its
+own that the environment replaces: `EngineSettings.from_env({"LPB_SIGNER_URL": url, **os.environ})`. An empty
+variable in the environment is unset, and hides yours too. To change a part, **supply** it (`supply=EngineSupply(store=...)`)
 when other parts depend on it, or **decorate** the configured default
 (`decorate=lambda parts: dataclasses.replace(parts, policy=MyPolicy(parts.policy))`), as in
 [extending-the-engine.md](../design-docs/extending-the-engine.md). Scripts and tests can use

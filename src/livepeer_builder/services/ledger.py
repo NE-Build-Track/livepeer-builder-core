@@ -13,7 +13,7 @@ import json
 import math
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import TypeAdapter
 
@@ -39,24 +39,15 @@ from livepeer_builder.protocols import Clock, OperationRepo
 _REQUEST = TypeAdapter(dict[str, Any])
 
 
-# What a fingerprint hashes is a stored format, not a name: ``lpb_operations.fingerprint`` holds digests
-# written before #163 renamed the words below, and no migration can recompute a digest. The hashed text
-# keeps the word it was first written with, so the repeat of a command recorded before the upgrade still
-# matches its record (tests/unit/test_hashed_forms.py). Nothing reads these words back.
-_HASHED_COMMANDS: dict[str, str] = {"allot": "provision", "top_up": "fund", "top_up_grant": "fund_grant"}
-_HASHED_FIELDS = {"tenant_id": "application_id"}
-_HASHED_KINDS = {"clearinghouse_admin": "admin"}  # the kind of key an ``issue_key`` asked for
-
-
 def fingerprint(command: OperationCommand, request: Mapping[str, Any]) -> str:
-    """sha256 of the command and its target and validated request, the reference excluded."""
+    """sha256 of the command and its target and validated request, the reference excluded.
+
+    What it hashes is a stored format: ``lpb_operations.fingerprint`` holds digests, and no migration can
+    recompute one. A command, a field or a credential kind that is renamed keeps the word it was first
+    hashed under, or the repeat of a command recorded before the change is refused as another request
+    (tests/unit/test_hashed_forms.py)."""
     values = _REQUEST.dump_python(dict(request), mode="json")  # models and decimals as JSON
-    if "kind" in values:
-        values["kind"] = _HASHED_KINDS.get(values["kind"], values["kind"])
-    hashed = {_HASHED_FIELDS.get(name, name): value for name, value in values.items()}
-    canonical = json.dumps(
-        {"command": _HASHED_COMMANDS.get(command, command), "request": hashed}, sort_keys=True
-    )
+    canonical = json.dumps({"command": command, "request": values}, sort_keys=True)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
@@ -146,20 +137,13 @@ class OperationLedger:
         steps: Callable[[RunningOperation], Awaitable[T]],
         answer: TypeAdapter[T],
         context: Mapping[str, str] | None = None,
-        earlier_request: Callable[[], Awaitable[Mapping[str, Any]]] | None = None,
         resumable: Callable[[OperationRecord], None] | None = None,
     ) -> T:
         """Run ``steps`` once per ``operation_ref``; a repeat gets the first run's result back.
 
         ``resumable`` is shown a held record of this command that has not finished, before it is resumed
         or reported in progress, and raises when this call must not finish that run. Nothing was sent or
-        written by then, so the record stays as it was for the call that may resume it.
-
-        ``earlier_request`` is the request as an earlier release recorded it, for a command whose request
-        lost a field since. It is asked only when a held record does not match ``request``: a finished
-        record that matches the earlier form is this command's too, and is replayed as its own. One
-        still ``started`` is a conflict however old, and is never resumed: the earlier release's run is
-        not one this release can finish (docs/contracts/index.md, the upgrade notes of #165)."""
+        written by then, so the record stays as it was for the call that may resume it."""
         OPERATION_REPLAYED.set(False)
         OPERATION_RESUMED.set(False)
         record = OperationRecord(
@@ -174,8 +158,7 @@ class OperationLedger:
         )
         held = await self._repo.begin_operation(record)
         if held is not None:
-            form = await _form_held(held, record, earlier_request)
-            if form is None or (form == "earlier" and held.state != "done"):
+            if held.fingerprint != record.fingerprint:
                 raise OperationConflict(held)  # before any provider call
             if held.state == "done":
                 return _replayed(held, answer)
@@ -244,22 +227,6 @@ class OperationLedger:
         if (now - held.started_at).total_seconds() < self._stale_s:
             raise OperationInProgress(held, self._until_stale(held))
         return await self._repo.resume_operation(held, now)
-
-
-async def _form_held(
-    held: OperationRecord,
-    record: OperationRecord,
-    earlier_request: Callable[[], Awaitable[Mapping[str, Any]]] | None,
-) -> Literal["current", "earlier"] | None:
-    """Which form of this command the record holding a reference is: it has the command's fingerprint
-    (``current``), or only the fingerprint of the request as an earlier release recorded it
-    (``earlier``). ``None`` when it is another command's."""
-    if held.fingerprint == record.fingerprint:
-        return "current"
-    if earlier_request is None:
-        return None
-    earlier = fingerprint(record.command, await earlier_request())
-    return "earlier" if held.fingerprint == earlier else None
 
 
 def _replayed[T](held: OperationRecord, answer: TypeAdapter[T]) -> T:

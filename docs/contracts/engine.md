@@ -132,7 +132,7 @@ reaches no runner. The node passes `%5C` on as `%5C`; it is refused because it d
 which the contract refuses as written. A lone surrogate is half of a UTF-16 pair, which JSON can write
 (`"\ud800"`) and no request target can encode; the 422 repeats it as that escape. A trailing `/` and a
 query string stay allowed; a query's slashes, dots and escapes are data. An empty path is the runner URL
-itself, and a path that is set must start with `/` (400, as before). Every path with no leading `/` gets
+itself, and a path that is set must start with `/` (400). Every path with no leading `/` gets
 that 400, whatever its segments (`run`, `a//b`, `../run` and `a%2Fb` alike); only a backslash, a control
 character, a lone surrogate or a fragment in it is a 422. The transport then sends the address
 without re-normalizing it: it percent-encodes only what a request target cannot hold as written (a space,
@@ -163,7 +163,7 @@ or from a `SelectionPolicy` that returns a runner discovery did not list, fails 
 
 An `Attempt` is one runner call. It records `allocation_id` (the allocation whose key paid),
 `sessions` (one entry per session the signer signed, in order, each with a `manifest_id` and a
-match of `matched` once its payment session is known, else `unmatched`; `ambiguous` only from before 0027), `payment_sent`, `outcome` (`in_flight`,
+match of `matched` once its payment session is known, else `unmatched`), `payment_sent`, `outcome` (`in_flight`,
 `succeeded`, `refused`, `unreachable`, `not_connected`, `payment_refused`, `payment`, `timeout`, `http`,
 `abandoned`, `payment_unknown`), the status
 code and timestamps. The cost key is the `payment_session_id`, not the manifest.
@@ -171,8 +171,8 @@ code and timestamps. The cost key is the `payment_session_id`, not the manifest.
 An attempt also records `timings`, where the call's time went before the runner answered, in
 milliseconds: `challenge_ms` (the unpaid requests, until their 402s), `signing_ms` (the signer) and
 `response_ms` (the request the runner answered, until its response headers). A step the call never
-reached is `null`, each step adds up its repeats, and `timings` is `null` when the attempt is from
-before this, or from a transport that doesn't measure. Each call also logs them as
+reached is `null`, each step adds up its repeats, and `timings` is `null` when the
+transport doesn't measure. Each call also logs them as
 `runner.call_timings`.
 
 ### Behavior the contract fixes
@@ -346,8 +346,7 @@ Limits such as `timeout_s` and `max_attempts` may differ between repeats.
 
 A job's `operation_ref` is the admin commands' `OperationRef`: 1 to 200 characters, no NUL. An empty
 string is a 422 that names the field (a `ValidationError` in process), before anything is written
-(#113, C19); it used to count as a reference, so a second empty-reference job of the same actor was
-answered as a repeat of the first. Send a real reference, or leave the field out.
+(#113, C19). Send a real reference, or leave the field out.
 
 | The reference names a job that… | Answer | Dispatched? |
 | --- | --- | --- |
@@ -533,7 +532,7 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `not_provisioned` | 402 | The actor has no allocation |
 | `already_allotted` | 409 | An allotment for an actor that has an allocation |
 | `no_capacity` | 503 + `Retry-After` | The engine's own admission limits are full |
-| `session_app_unavailable` | 502 | A session's app could not be reached through its proxy; the session stays open, so sending again may work. `category` `execution`, `recovery` `retry` ([persistent sessions](#persistent-sessions)) |
+| `session_app_unavailable` | 502 | (`SessionAppUnavailable` in process) A session's app could not be reached through its proxy; the session stays open, so sending again may work. `category` `execution`, `recovery` `retry` ([persistent sessions](#persistent-sessions)) |
 | `cursor_mismatch` | 400 | A usage cursor the provider refuses for this tenant. `category` `validation`, `recovery` `fix_request`: read the feed again |
 | `identity_unavailable` | 503 + `Retry-After` | The identity provider's signing keys cannot be read. Nothing was sent. `category` `access`, `recovery` `retry`. Not a payment failure |
 | `provider_unavailable` | 503 + `Retry-After` | The payment provider could not be reached. Nothing was sent: `category` `payment`, `recovery` `retry` |
@@ -542,7 +541,7 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `provider_error` | 502 | Any other provider answer the engine cannot use |
 | `secret_reference_not_kept` | 500 | The secret store's reference cannot be stored; `detail` says what to do ([payments.md](payments.md#the-key-an-enterprises-engine-is-handed)) |
 | `runner_list_unread` | 503 + `Retry-After` | A clearinghouse that has read no runner list yet. `category` `capacity`, `recovery` `retry` |
-| `not_implemented` | 501 | A reserved feature, or one this engine's parts cannot run (the events feed or sessions over a supplied store or transport that cannot hold them, or in the `clearinghouse` role); `milestone` and `ticket` name the ticket that built it, and `detail` why this engine does not offer it |
+| `not_implemented` | 501 | (`NotImplementedInMilestone` in process) A reserved feature, or one this engine's parts cannot run (the events feed or sessions over a supplied store or transport that cannot hold them, or in the `clearinghouse` role); `milestone` and `ticket` name the ticket that built it, and `detail` why this engine does not offer it |
 | `internal` | 500 | An engine error that never leaves the services reached a route |
 
 A route FastAPI itself answers (a path no route has, a method a route does not take) keeps FastAPI's
@@ -666,16 +665,11 @@ runner's body unbuffered, with `Livepeer-Job-Id` in the headers.
   U+0080 to U+00FF, with no tab or space first or last (the server cannot write such a header, and the
   answer of a job that had run would be lost). Any other value is `application/octet-stream`, in `JobResult.content_type`,
   `JobStream.content_type`, the stored `ResultRef.content_type` and the REST answer alike; the job
-  succeeds and its body is unchanged. Before, a character Latin-1 cannot encode (`title="日本"` as text,
-  not as bytes) or a lone surrogate was a 500 after the job ran: the streamed job stayed `running`, and a
-  stored surrogate made every later read of the job a 500. A line break went out as written.
+  succeeds and its body is unchanged.
 
-  **Upgrading:** before this release those three fields held the media type alone, in lower case
-  (`application/json`), whatever parameters the runner sent. A caller that compares one with a bare
-  type (`content_type == "application/json"`) stops matching a runner that sends
-  `application/json; charset=utf-8`: read the media type as the part before the first `;`, without
-  regard to case. Job records written before the upgrade keep the bare value, so `GET /v1/jobs` and
-  `GET /v1/jobs/{id}` over retained jobs answer with both shapes.
+  The value carries whatever parameters the runner sent (`application/json; charset=utf-8`), so do not
+  compare it with a bare type: read the media type as the part before the first `;`, without regard to
+  case.
 
 **Transports:** streaming needs a `StreamingRunnerTransport` (`open` beside `call`). The SDK
 transport implements it. With a transport that has no `open`, `jobs.streaming` is `None` in-process and
@@ -791,28 +785,24 @@ only for a succeeded job. The value keeps its source (`app_reported`). Usage is 
 cost. Engine-side meters (`engine_meter`) are a later extension.
 
 **A repeated report (#115, C20).** The store writes usage only where the job has none and is
-`succeeded`, in one statement, so of two reports at the same moment one is stored. Before, both
-succeeded and the second replaced the first.
+`succeeded`, in one statement, so of two reports at the same moment one is stored.
 
 | A report for a job that already has usage | Answer |
 | --- | --- |
 | the same quantities (a retry after a lost answer, or the slower of two identical reports) | 200 with the job and the **stored** usage, its `reported_at` included. Nothing is written |
-| other quantities | refused as before: `InvalidRequest` (HTTP 400), "usage was already reported for this job". The stored usage stays |
+| other quantities | refused: `InvalidRequest` (HTTP 400), "usage was already reported for this job". The stored usage stays |
 
 `FakeEngine` (`livepeer_builder.testing`) answers by the same rule, from the engine's own function:
 it keeps the usage on its job and answers a repeat as the table says.
 
-**Upgrading (tests that use `FakeEngine`):** the fake now refuses what the engine refuses, in the
-engine's words. A report with no quantities (`{}`) is refused, where the fake took it. A negative
-quantity is refused with "usage needs at least one non-negative quantity", where the fake said "usage
-quantities must be non-negative". A second report with other quantities is refused, where the fake took
-every report. A test that matched the old text, or relied on one of those reports passing, needs the
-change. The engine's own answers to these three are as they were.
+The fake refuses what the engine refuses, in the engine's words: a report with no quantities (`{}`) or a
+negative one ("usage needs at least one non-negative quantity"), and a second report with other
+quantities.
 
 The conditional write is optional for a store (`UsageOnceRepo.set_usage_once` in `protocols`). The
 packaged SQL store has it. With a supplied store without it, the engine checks the job it read and
 calls `set_usage`, which updates unconditionally: a repeat is answered as in the table, but two reports
-at the same moment can still both succeed, the later write replacing the earlier, as before.
+at the same moment can still both succeed, the later write replacing the earlier.
 
 ## Async jobs
 
@@ -887,7 +877,7 @@ allocation revoked while the job waited fails it `not_provisioned`, and one that
   not pay goes on to its runners, full or not, as an immediate job does: its refusal costs nothing,
   and advertised capacity is a hint ([behavior](#behavior-the-contract-fixes), 1). A payment the
   signer refused (`payment`) and a `SelectionPolicy` that selects no runner (`no_offering`) fail the
-  job, unpaid, as they fail any job. An immediate job and a stream are asked as before: runners
+  job, unpaid, as they fail any job. An immediate job and a stream are asked in the other order: runners
   first, so `no_offering` comes before `not_provisioned`, and nothing makes them wait.
 - **An app nobody can run now is set aside, and still looked at.** An app with no runner listed, or
   whose priced runners are all full where the transport pays, is left out of a step as an app at its
@@ -1249,7 +1239,7 @@ rule: a runner it returns that is persistent, or at such a URL, is never tried. 
 persistent runners serve fails a job `no_offering`, unpaid and with nothing sent, and a queued job for it
 waits as one whose app no runner serves does ([running](#running)). This is for now: a job for a
 persistent app is to take the session path (D70 point 3), and is not served as a job until it does. A
-runner with no `mode`, or one the engine does not know, takes jobs as before. `GET /v1/offerings` and
+runner with no `mode`, or one the engine does not know, takes jobs. `GET /v1/offerings` and
 `GET /v1/runners` still list persistent runners.
 
 ## Deployment, performance and recovery assumptions
@@ -1307,8 +1297,7 @@ callers, preserving repeated fields as the runner sent them. Custom stream imple
 this property (an empty tuple when no headers exist). The shipped fakes support it. The SDK
 transport reads each name and value as its bytes in Latin-1, as it reads the `Content-Type` (#113, C27):
 no value holds a lone surrogate, so every pair can be logged, written as JSON and sent on as the bytes
-the runner sent. A value the runner wrote in UTF-8 reads as those bytes (`é` as `Ã©`); before this
-release it read as `é`, and a byte that is not UTF-8 as a lone surrogate. Nothing is replaced or left
+the runner sent. A value the runner wrote in UTF-8 reads as those bytes (`é` as `Ã©`). Nothing is replaced or left
 out here, a control character included. These
 headers are untrusted; applications must filter cookies, credentials, hop-by-hop fields and
 content framing before forwarding them to another client. The stock REST stream keeps its
@@ -1332,7 +1321,8 @@ ever sent twice: aiohttp's resend of an idempotent request on a dropped connecti
 every runner request (D56).
 
 The engine sends the runner request itself (D53), so no SDK change is needed: the SDK is installed
-from PyPI at `livepeer-gateway>=1.1.0,<1.2` (it was pinned to upstream `main`, `2017a80` when this was
-written). An earlier draft pinned NE-Build-Track SDK commit `cd6ed5e`
+from PyPI at `livepeer-gateway>=1.1.0,<1.2`. An engine that pays (`LPB_SIGNER_URL` set) does not start on an
+SDK that keeps the signer's state elsewhere (`LivePaymentSession._state`): it would pay for jobs and never
+learn their cost. An earlier draft pinned NE-Build-Track SDK commit `cd6ed5e`
 ([SDK PR #6](https://github.com/NE-Build-Track/livepeer-python-gateway/pull/6)); that PR is
 replaced by this one. No streaming uploads or provider-specific request processing is added.

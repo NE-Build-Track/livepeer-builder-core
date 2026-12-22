@@ -12,7 +12,7 @@ together.
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, case, exists, func, or_, select, update
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -41,22 +41,12 @@ def waiting() -> ColumnElement[bool]:
     """The payment session has a charge to come, or may have: its job's cost is not final."""
     entry = t.payment_sessions.c
     least = func.coalesce(entry.answered, 1)  # unknown counts: an id means that one signing was answered
-    recorded = and_(
-        entry.payment_session_id.is_not(None),
-        or_(entry.unanswered.is_(None), arrived() < least + entry.unanswered),
-        or_(arrived() < least, entry.settled.is_(None)),
-    )
-    before_ids = case(
-        (
-            entry.payment_session_id.is_(None),
-            and_(entry.payment_state == "paid", entry.match_status != "ambiguous"),
-        ),
-        else_=arrived() == 0,
-    )
     return and_(
         entry.payment_state != "unpaid",
         or_(entry.settled.is_(None), entry.settled != "written_off"),
-        or_(and_(entry.recorded, recorded), and_(~entry.recorded, before_ids)),
+        entry.payment_session_id.is_not(None),
+        or_(entry.unanswered.is_(None), arrived() < least + entry.unanswered),
+        or_(arrived() < least, entry.settled.is_(None)),
     )
 
 
@@ -70,7 +60,6 @@ async def settle_waited(conn: AsyncConnection, read_began: datetime) -> list[str
         update(t.payment_sessions)
         .where(
             due,
-            entry.recorded,
             entry.settled.is_(None),
             entry.payment_session_id.is_not(None),
             arrived() >= func.coalesce(entry.answered, 1),

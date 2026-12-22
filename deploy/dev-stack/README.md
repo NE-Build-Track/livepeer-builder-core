@@ -108,42 +108,18 @@ For MCP and sign-in through an identity provider, add the Keycloak overlay:
 [keycloak/README.md](keycloak/README.md). It runs the engine with `LPB_AUTH=jwt,api_keys` and
 `LPB_MCP=true`.
 
-## Status (19 October, at the pins of that day)
-
-- **Session-log attribution works live** on node v1.0.2 and the NE-Build-Track pins: entries
-  `matched`, reconciliation `balanced` ([evidence](../../docs/references/evidence/2026-10-19-dev-stack-session-log.md)).
-- **Stacks created before 16 October** lack the `grant-desk` credential, and their `builder-engine`
-  credential lacks `grants.fund`. Add both to `secrets/clearinghouse.toml` (as `config/init-secrets.py`
-  writes them), save the grant-desk secret as `secrets/grant-desk-token`, set
-  `LPB_BATTERIES_GRANTS_TOKEN` in `engine.env`, and recreate `clearinghouse` and `engine`. Without the
-  grants token the engine starts with the tenant desk off (onboarding and the tenant list are absent).
-- **Stacks created before 18 November 2026** have a `grant-desk` credential with `grants.read` and
-  `grants.create` only. The tenant desk also needs `grants.fund` (to onboard a tenant with an amount),
-  `grants.status` and `allocations.read`: add them to that credential in `secrets/clearinghouse.toml`
-  and recreate `clearinghouse`. A stack that allotted actors under the tenant `default` from a grant
-  made with the CLI keeps those allocations, and allots new ones under the grant's id
-  ([payments.md](../../docs/contracts/payments.md#records-from-before-a-tenants-id-was-its-grants-id)).
-- **T10 resolved:** the signer at `f970be6` pays orchestrators whose ticket recipient differs from
-  their node address. Paid jobs on public orchestrators succeed and reconcile.
-- **T9 resolved:** SDK PR 5 reads node's lower-case `"state"` key, so attempts record their `auth_id`
-  with no shim.
-
-See [the 14 October evidence](../../docs/references/evidence/2026-10-14-dev-stack-public-orchestrators.md)
-and the [tech-debt tracker](../../docs/exec-plans/tech-debt-tracker.md).
-
 ## Notes
 
 - **`secrets/`, `.env` and `engine.env` are git-ignored.** Keep the RPC URL and keys only there.
+- **Without `LPB_BATTERIES_GRANTS_TOKEN`** in `engine.env` the engine starts with the tenant desk off
+  (onboarding and the tenant list are absent). `config/init-secrets.py` writes it.
+- **A stack created before engine v0.4.3** has an engine database that this engine refuses
+  ([persistence.md](../../docs/contracts/persistence.md#migrations)). Start again with new volumes.
 - **Image registry:** `IMAGE_REGISTRY` in `.env` prefixes the images this stack builds
   (`<registry>/livepeer-builder-dev/{clearinghouse,node,onchain-discovery,engine}`). This environment
   uses `registry.livepeer.tools`; leave it empty for local-only names. Builds never push; publishing an
   image is an explicit `docker compose push <service>`. Base images (`python`, Go) still come from
   Docker Hub.
-- **Stacks on Batteries `ca09e47` need a rebuild** (`docker compose up -d --build clearinghouse`, then
-  recreate the signer as below). v0.0.3 refuses a non-loopback bind without `unsafe@`, so the old
-  `config/clearinghouse.toml` no longer starts it. On its first start it applies migrations `003` and
-  `004` to the `paid-state` database; `ca09e47` then refuses to start on it ("unknown migration")
-  ([the Batteries pin](../../docs/references/upstream-baseline.md#the-batteries-pin)).
 - **Restarting `clearinghouse` needs the signer recreated.** The signer runs in clearinghouse's network
   namespace (`network_mode: service:clearinghouse`), so after clearinghouse restarts it stays on the old
   namespace and every payment fails `signer_unavailable`. Recreate it: `docker compose up -d
@@ -156,31 +132,24 @@ and the [tech-debt tracker](../../docs/exec-plans/tech-debt-tracker.md).
 - **The signer container runs as root** (`user: "0:0"`) so its bind-mounted, owner-only secrets stay
   readable. Clearinghouse, discovery and onchain-discovery mount no secret and run as their images' own
   users. This is dev only.
-- **Stacks created before 19 November 2026** have a `grant-desk` credential without `escrow.read`,
-  which the wallet report (`GET /v1/clearinghouse/wallet`, #167) reads Batteries' escrow report with.
-  Add it to that credential in `secrets/clearinghouse.toml` and recreate `clearinghouse`; until then
-  the route answers 502. This stack runs Batteries without its on-chain listener, so the report's
-  `escrow` is empty here: the deposit and reserve are reported once Batteries runs with
+- **The wallet report's `escrow` is empty here** (`GET /v1/clearinghouse/wallet`, #167). This stack runs
+  Batteries without its on-chain listener: the deposit and reserve are reported once Batteries runs with
   `--enable-onchain-listener`, an RPC address of its own and the signer's address
   ([payments.md](../../docs/contracts/payments.md#the-wallet-report)).
 - **The engine image runs as `lpb` (uid 10001)**, and `/.dockerignore` keeps `secrets/`, the env files,
-  `.venv` and caches out of the build context. An `engine-data` volume created by an older, root-run
-  image needs its ownership fixed once:
-  `docker compose run --rm --user 0 engine chown -R 10001:10001 /data`.
+  `.venv` and caches out of the build context.
 - **The engine's management credential** (`builder-engine` in `secrets/clearinghouse.toml`) may
   `grants.fund` and has no `grants.*`. Batteries does not scope that permission to one grant, and a
   clearinghouse admin may top up any tenant's grant. `grant-desk` has what the tenant desk needs for
-  `LPB_BATTERIES_GRANTS_TOKEN`. A stack created before that credential existed needs it added to
-  `secrets/clearinghouse.toml`, plus `secrets/grant-desk-token`, before the engine can onboard or list
-  tenants.
+  `LPB_BATTERIES_GRANTS_TOKEN`.
   Any deployment gives the engine the same permissions, which `config/init-secrets.py` writes:
   - `builder-engine` (`LPB_BATTERIES_TOKEN`): `grants.fund`, `allocations.create`, `allocations.fund`,
     `allocations.read`, `allocations.status`, `allocations.revoke`, `api_keys.create`, `api_keys.read`,
     `api_keys.revoke` and `usage.read`;
   - `grant-desk` (`LPB_BATTERIES_GRANTS_TOKEN`, optional): `grants.read`, `grants.create`,
     `grants.fund`, `grants.status`, `allocations.read` and, for the wallet report, `escrow.read`.
-- **No pinned certificates.** The signer no longer discovers, so it needs no orchestrator certificates
-  (T12 closed by D43). `config/pinned-certs/` is gone. The engine still verifies runner TLS against
+- **No pinned certificates.** The signer does not discover, so it needs no orchestrator certificates
+  (D43). The engine verifies runner TLS against
   the system trust store.
 - **Docker network error:** if Docker reports "all predefined address pools have been fully
   subnetted", run `docker network prune`.

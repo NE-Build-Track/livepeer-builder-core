@@ -93,8 +93,8 @@ async def several_kinds_of_job(books: Books) -> None:
     ledger.charge("may-come", "m", "may-come", "1", now())
     await books.job("written-off", answered=2, settled="written_off")
     ledger.charge("written-off", "m", "written-off", "1", now())
-    await books.job("before-ids", answered=None, unanswered=None, recorded=False)
-    ledger.charge("before-ids", "m", "before-ids", "1", now())
+    await books.job("cut-off", answered=None, unanswered=None)  # the engine stopped during the call
+    ledger.charge("cut-off", "m", "cut-off", "1", now())
     await books.job()  # free
     running = make_job(books.clock, state="running")
     await books.store.create_job(running, None)
@@ -276,10 +276,10 @@ async def test_a_wrong_total_of_purged_fees_is_found(books: Books) -> None:
     assert (found.stored["fee_eth"], found.rebuilt["fee_eth"]) == ("12", "6")
 
 
-async def test_what_an_earlier_release_purged_without_a_record_is_found(books: Books) -> None:
-    """R3 as that release left it: the charge is counted nowhere, and no later purge can bring it back, only a
-    sync from the first page, as after the upgrade to 0025. The cursor is past that page, so no other sync reads
-    those rows again: they are no row "not synced yet", whether or not a newer row was synced since."""
+async def test_what_was_deleted_without_a_record_of_it_is_found(books: Books) -> None:
+    """A charge that is counted nowhere, and no later purge can bring it back, only a sync from the first page.
+    The cursor is past that page, so no other sync reads those rows again: they are no row "not synced yet",
+    whether or not a newer row was synced since."""
     await one_job(books)
     for table in (t.payment_sessions, t.cost_projections, t.attempts, t.jobs, t.usage_rows):
         await change(books, delete(table))
@@ -326,8 +326,7 @@ async def test_a_row_the_provider_adds_during_the_check_is_in_neither_side(books
 async def test_a_cursor_the_provider_refuses_is_read_from_the_start_as_the_next_sync_would(
     books: Books,
 ) -> None:
-    """The next sync reads the whole ledger again, so every row the engine lacks is one it would take up,
-    even one an earlier release purged."""
+    """The next sync reads the whole ledger again, so every row the engine lacks is one it would take up."""
     await one_job(books)
     for table in (t.payment_sessions, t.cost_projections, t.attempts, t.jobs, t.usage_rows):
         await change(books, delete(table))
@@ -394,8 +393,10 @@ async def test_a_database_at_another_revision_is_refused_and_not_migrated(
     database_url: str, clock: FixedClock
 ) -> None:
     engine = create_engine(database_url)
-    await upgrade(engine, "0024")
-    with pytest.raises(InvalidRequest, match="0024"):
+    await upgrade(engine)
+    async with engine.begin() as conn:  # as another release left it
+        await conn.execute(text("UPDATE lpb_alembic_version SET version_num = '0024'"))
+    with pytest.raises(InvalidRequest, match="revision 0024, which this package"):
         await verify_books(database_url, Books(SqlStore(engine), clock, None).ledger, clock)  # type: ignore[arg-type]
     async with engine.connect() as conn:
         assert (await conn.execute(text("SELECT version_num FROM lpb_alembic_version"))).scalar() == "0024"

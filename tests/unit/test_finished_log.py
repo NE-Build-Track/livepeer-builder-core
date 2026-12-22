@@ -21,6 +21,10 @@ def finished(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str, float]]:
     return [(line["job_id"], line["state"], line["seconds"]) for line in lines]
 
 
+def events(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [getattr(record, "event", "") for record in caplog.records]
+
+
 @pytest.fixture
 def takes_2_5_s(transport: ScriptedTransport, clock: FixedClock, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, logger="livepeer_builder.services.failover")
@@ -82,13 +86,13 @@ async def test_a_job_that_had_already_ended_is_not_said_to_finish_again(
     await engine.jobs._dispatcher.finish(job, "failed", None, None, job.attempts)
 
     assert finished(caplog) == []
-    assert [getattr(record, "event", "") for record in caplog.records] == ["jobs.finish_missed"]
+    assert events(caplog) == ["jobs.finish_missed"]
 
 
 @pytest.mark.usefixtures("takes_2_5_s")
 @pytest.mark.parametrize("paused", ["before the commit", "after the commit"])
 @pytest.mark.parametrize("cancels", ["once", "at every await"])
-async def test_a_caller_that_leaves_while_the_end_is_written_waits_for_it_and_its_line(
+async def test_a_caller_that_leaves_while_the_end_is_written_loses_neither_the_end_nor_its_line(
     make_engine: EngineFactory,
     alice: ActorContext,
     caplog: pytest.LogCaptureFixture,
@@ -96,8 +100,10 @@ async def test_a_caller_that_leaves_while_the_end_is_written_waits_for_it_and_it
     paused: Literal["before the commit", "after the commit"],
     cancels: Literal["once", "at every await"],
 ) -> None:
-    """The clean-up of a cancelled run also writes an end, ``uncertain``. It must come second: the job
-    succeeded. ``at every await`` is how an anyio scope cancels, and so Starlette (D34)."""
+    """The clean-up of a cancelled run would write another end, ``uncertain``. It waits for the first,
+    which says that the job succeeded. ``at every await`` is how an anyio scope cancels, and so Starlette
+    (D34): the caller is then gone at once, and nothing keeps the event loop busy until the end is
+    written."""
     engine = await make_engine()
     await allot(engine, alice)
     store = engine.jobs._dispatcher._store
@@ -123,14 +129,14 @@ async def test_a_caller_that_leaves_while_the_end_is_written_waits_for_it_and_it
     else:
         scope.cancel()
     await asyncio.sleep(0.02)
-    assert not run.done() and finished(caplog) == []
+    assert run.done() == (cancels == "at every await") and finished(caplog) == []
     go_on.set()
     await asyncio.wait({run}, timeout=5)
 
     assert run.done() and run.cancelled() == (cancels == "once")
     await asyncio.sleep(0.05)  # an anyio scope does not wait for the clean-up
     [job] = await engine.jobs.list_jobs(alice)
-    assert job.state == "succeeded"
+    assert job.state == "succeeded" and "jobs.finish_missed" not in events(caplog)
     assert finished(caplog) == [(str(job.id), "succeeded", 2.5)]
 
 
@@ -143,7 +149,7 @@ async def test_a_write_that_hangs_does_not_hold_a_caller_that_leaves(
     monkeypatch: pytest.MonkeyPatch,
     cancels: Literal["once", "at every await"],
 ) -> None:
-    """The write is given up after ``finalize_timeout_s``, and the clean-up then ends the job."""
+    """The clean-up waits half of ``finalize_timeout_s`` for it, and then ends the job itself."""
     engine = await make_engine(stream_finalize_timeout_s=0.1)
     await allot(engine, alice)
     store = engine.jobs._dispatcher._store
@@ -171,7 +177,7 @@ async def test_a_write_that_hangs_does_not_hold_a_caller_that_leaves(
     await asyncio.wait({run}, timeout=2)
 
     assert run.done()
-    await asyncio.sleep(0.05)  # an anyio scope does not wait for the clean-up
+    await asyncio.sleep(0.1)  # an anyio scope does not wait for the clean-up
     [job] = await engine.jobs.list_jobs(alice)
     assert finished(caplog) == [(str(job.id), job.state, 2.5)]
     assert job.state == "uncertain"
@@ -184,7 +190,7 @@ async def test_a_write_confirmed_after_the_caller_gave_up_is_still_said_to_finis
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Giving up ends the wait and not the write: the success is stored, and its line comes with it."""
+    """A cancellation ends the wait and not the write: the success is stored, and its line follows."""
     engine = await make_engine(stream_finalize_timeout_s=0.05)
     await allot(engine, alice)
     store = engine.jobs._dispatcher._store
@@ -233,8 +239,41 @@ async def test_a_store_that_hangs_on_every_write_holds_neither_the_caller_nor_it
     await asyncio.wait({run}, timeout=2)
 
     assert run.cancelled() and engine.admission.running == 0
-    assert "jobs.close_failed" in [getattr(record, "event", "") for record in caplog.records]
+    assert "jobs.close_failed" in events(caplog)
     assert finished(caplog) == []
+
+
+@pytest.mark.usefixtures("takes_2_5_s")
+async def test_a_stop_that_cancels_an_async_job_while_its_result_is_stored_keeps_the_result(
+    make_engine: EngineFactory,
+    alice: ActorContext,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = await make_engine(async_drain_timeout_s=0.02)
+    await allot(engine, alice)
+    store = engine.jobs._dispatcher._store
+    write, reached, go_on = store.finish_job_with_result, asyncio.Event(), asyncio.Event()
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        reached.set()
+        await go_on.wait()
+        return await write(*args, **kwargs)
+
+    monkeypatch.setattr(store, "finish_job_with_result", slow)
+    job = await engine.jobs.submit(alice, queued())
+    step = asyncio.create_task(engine.jobs.worker.run_once())
+    await reached.wait()
+    stopping = asyncio.create_task(engine.jobs.worker.drain())
+    await asyncio.sleep(0.1)  # past the drain timeout: the job's task is cancelled
+    assert not stopping.done()
+    go_on.set()
+    await asyncio.wait_for(asyncio.gather(stopping, step), timeout=5)
+
+    assert (await engine.jobs.get(alice, job.id)).state == "succeeded"
+    assert (await engine.jobs.result(alice, job.id)).content == b"the runner's words"
+    assert finished(caplog) == [(str(job.id), "succeeded", 2.5)]
+    assert "jobs.finish_missed" not in events(caplog) and "jobs.async_claim_lost" not in events(caplog)
 
 
 async def test_a_clock_set_back_while_a_job_runs_gives_no_negative_time(

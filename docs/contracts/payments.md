@@ -1384,7 +1384,7 @@ Settlement (winning-ticket redemption) is a separate operator-level figure and n
 ### Job cost status
 
 `none` (the job ended and no attempt recorded a session), `pending` (the job is still running, or a
-recorded session has a charge to come, or may have), `observed`, `corrected` (the total changed after it was
+recorded session has a charge to come, or may have), `observed`, `corrected` (its fees, or an attempt's class or fees, changed after it was
 first observed, for example by a charge that came after it was waited for).
 
 A cost that stays `pending` after its job ended waits for a charge that has not arrived. That

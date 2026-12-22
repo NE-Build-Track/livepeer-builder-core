@@ -32,10 +32,10 @@ flowchart LR
     subgraph Yours["What you run"]
         Engine["The engine<br/>a service, or inside your application"]
         DB[("SQLite or PostgreSQL")]
-        subgraph Pay["Payments: run by you, or by a clearinghouse"]
-            Batteries["Batteries<br/>budgets and charges"]
-            Signer["Signer<br/>holds the wallet's key"]
-        end
+    end
+    subgraph Pay["Payments: run by you, or by a clearinghouse"]
+        Signer["Signer<br/>holds the wallet's key"]
+        Batteries["Batteries<br/>budgets and charges"]
     end
     Orch["Orchestrators<br/>run the jobs"]
     Chain["Arbitrum One"]

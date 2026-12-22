@@ -267,6 +267,7 @@ alice $ENGINE/v1/jobs/$JOB | jq '{state, attempts: [.attempts[] | {outcome, paym
 ```
 
 **This costs the price of one job,** or of two if the first orchestrator takes the payment and then refuses the work.
+[How to estimate the cost](for-agents.md#rules) has the steps.
 `path` and `payload` are the app's own, as its runner documents them. An orchestrator is paid before the app reads the
 request, so a payload the app rejects is still charged.
 

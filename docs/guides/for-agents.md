@@ -13,17 +13,29 @@ They come first because the engine spends real money, and because some of what i
 
    | Action | What it spends |
    | --- | --- |
-   | `POST /v1/jobs`, and the MCP tool `run_job` | The price of one job, and sometimes of a second try (below) |
+   | `POST /v1/jobs`, and the MCP tool `run_job` | One job, and sometimes a second try: work out the estimate below |
    | `POST /v1/sessions` | A price by time, until the session is closed |
    | `livepeer-chain … --submit` | ETH from the wallet, and gas |
 
-   Say what you will run, on which app, at what price and how many times, and wait for a yes. A yes for one job is not a
+   Say what you will run, on which app, at what estimated cost and how many times, and wait for a yes. A yes for one job is not a
    yes for ten. Prices are in `/v1/offerings`, and one orchestrator may charge many times what another does.
 
    **One job can be paid for more than once, so do not give one price as the most it can cost.** An orchestrator can take
-   the payment and then refuse the work. The engine then pays another one, at that one's price. The setting
-   `LPB_MAX_PAID_ATTEMPTS` is the most tries one job can pay for: 2 unless the operator changed it. Work out the job's
-   price at the highest rate in the offering (`rate_high`), and ask for that many times as much.
+   the payment and then refuse the work. The engine then pays another one, at that one's price.
+
+   **Ask for an estimate on the high side, and call it an estimate.** Work it out like this:
+
+   1. Take every offering of the app that has a price. An app whose orchestrators charge in two units has two offerings,
+      and a second try may be paid at the other one.
+   2. For each, work out one try at the highest rate, `rate_high`. Use its `amount`, in wei, which is what is paid;
+      `price_usd` is for reading. A `fixed` price is paid once for each try. A price in `seconds` is paid for as long as
+      the engine funds the job: count the whole `timeout_s`, 300 unless you send another number, and 10 seconds more,
+      because the signer pays about that much ahead.
+   3. Take the dearest, and add 1.2 %. The signer may pay up to that much more than the advertised rate.
+   4. Multiply by `LPB_MAX_PAID_ATTEMPTS`, the most tries one job can pay for: 2 unless the operator changed it.
+
+   It stays an estimate, because an orchestrator can change its price before the job runs, and no setting of the engine
+   limits what one job may cost. Say so when you ask.
 
    What the wallet spends and what a customer is billed are different. Every paid try is charged to the wallet and to the
    user's budget. Only the try that delivered is billable. The engine counts a refused one as `failed_after_payment`,

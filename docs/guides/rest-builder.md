@@ -30,8 +30,9 @@ call $ENGINE/v1/offerings | jq '.[] | {app, modes, ready_count, price: .rate_low
 ```
 
 You name the app in each job. The engine chooses the orchestrator, and tries another if the first cannot take the job.
-**It does not choose the cheapest.** Look at the highest price too, because that is what a job may cost. A price that is
-`null` is set in ETH and not in USD: look at the whole of `rate_low` and `rate_high`.
+**It does not choose the cheapest.** Look at the highest price too, because a job may be paid for at that one, and
+sometimes for a second try as well. [How to estimate the cost of a job](for-agents.md#rules) has the steps. A price that
+is `null` is set in ETH and not in USD: look at the whole of `rate_low` and `rate_high`.
 
 What to send to an app is the app's own affair: `path` and `payload` go to it unchanged. An app that is compatible with
 OpenAI takes `/v1/chat/completions` and OpenAI's request body, for example.
@@ -85,7 +86,12 @@ payload tells the app to produce it in pieces; that name is OpenAI's, and anothe
 - **A failure before the first piece** is an ordinary error with a status, as below.
 - **A failure after it** cuts the connection, without an error in the text. Most clients report an incomplete transfer.
   The engine cannot write an error into a format it does not know, so **when a stream ends badly, read the job.**
-- **If you stop reading,** the engine stops the app within about a second. What was used is paid for.
+- **To stop early, close the connection.** To stop reading is not enough: while the connection is open, the job can go
+  on, and be paid for, until `timeout_s` runs out. When the engine notices that you have gone, it gives the app a short
+  time to finish by itself, one second unless the operator changed `LPB_STREAM_SETTLE_S`. Then it closes its own
+  connection to the app and stops paying. The app may still work on for a while.
+- **After you stop a stream, read the job and its cost.** The job can end `uncertain`, which means that it may have been
+  paid for. What was used is paid for.
 
 Two more limits apply to a stream: `first_byte_timeout_s` and `idle_timeout_s`, 60 seconds each, for the wait before the
 first piece and between pieces.
@@ -143,7 +149,15 @@ Within the retention window, retry with exactly the same request and reference.
 | The job ran and its record still exists | 409, `operation_exists`, with the job. No second run or payment |
 | It was a background job | 200, with the same job. The exception is a job that failed before any orchestrator took it with nothing paid, or that you cancelled: it is queued again, and paid for |
 
-A different request with a reference the engine still holds is 409, `operation_conflict`. A new name is a new job, and is paid for.
+**A different request with a reference the engine still holds** is 409, `operation_conflict`. The engine compares what
+the job is: the app, `path`, `method`, `payload` or raw body, `content_type`, `headers`, `capability`, `model`,
+`return_http_errors`, and whether it runs in the background.
+
+**It does not compare the limits:** `timeout_s`, `max_attempts`, `first_byte_timeout_s` and `idle_timeout_s`. A request
+that changes only these is the same request, and the table above applies to it. So if the first one failed before any
+orchestrator took it, the second one runs, with its own limits, and is paid for.
+
+A new name is a new job, and is paid for.
 
 An answer you waited for cannot be had a second time, only the record that the job ran. If losing one would hurt, run the
 job in the background.

@@ -25,8 +25,8 @@ Your application has already signed the user in, so it tells the engine who they
 
 ```python
 actor = ActorContext(
-    actor_id=session.user_id,      # from your own session, never from a request field
-    tenant_id=ACME_TENANT_ID,      # the id the tenant got when it was created
+    actor_id=session.user_id,  # from your own session, never from a request field
+    tenant_id=ACME_TENANT_ID,  # the id the tenant got when it was created
     permissions=frozenset({"discover", "jobs.run", "jobs.read", "costs.read"}),
 )
 ```

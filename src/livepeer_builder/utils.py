@@ -63,26 +63,28 @@ async def run_to_end[T](work: Coroutine[Any, Any, T], limit_s: float) -> T:
 
     A cancelled caller sees its ``CancelledError`` only once ``work`` has ended, however often it is
     cancelled meanwhile, so its clean-up comes after ``work`` and never beside it. An error ``work`` then
-    raises gives way to the cancellation. Work that hangs does not hold a cancelled caller for good: once
-    ``limit_s`` seconds have passed since ``work`` began, it is cancelled too.
+    raises gives way to the cancellation. Work that hangs does not hold a cancelled caller for good: it
+    stops waiting once ``limit_s`` seconds have passed since ``work`` began. ``work`` itself goes on, so
+    what it does last is still done if it ends late.
     """
     clock = asyncio.get_running_loop().time
     task, gives_up = spawn_shielded(work), clock() + limit_s
     cancelled: asyncio.CancelledError | None = None
-    while not task.done():
-        left = None if cancelled is None else gives_up - clock()
-        if left is not None and left <= 0:
-            task.cancel()
-            break
+    while not task.done() and (cancelled is None or clock() < gives_up):
         try:
-            await asyncio.wait({task}, timeout=left)
+            await asyncio.wait({task}, timeout=None if cancelled is None else gives_up - clock())
         except asyncio.CancelledError as stop:
             cancelled = stop
     if cancelled is not None:
-        if task.done() and not task.cancelled():
-            task.exception()  # read, so asyncio does not report it as lost
+        task.add_done_callback(_read)
         raise cancelled
     return task.result()
+
+
+def _read(task: "asyncio.Task[Any]") -> None:
+    """Read a task's error once nobody else will, so asyncio does not report it as lost."""
+    if not task.cancelled():
+        task.exception()
 
 
 def spawn_shielded[T](work: Coroutine[Any, Any, T]) -> "asyncio.Task[T]":

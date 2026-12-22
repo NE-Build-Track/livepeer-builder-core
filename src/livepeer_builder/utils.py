@@ -73,7 +73,7 @@ async def run_to_end[T](work: Coroutine[Any, Any, T], limit_s: float) -> T:
     while not task.done() and (cancelled is None or clock() < gives_up):
         try:
             await asyncio.wait({task}, timeout=None if cancelled is None else gives_up - clock())
-        except asyncio.CancelledError as stop:
+        except asyncio.CancelledError as stop:  # NOSONAR - re-raised below, once work has ended
             cancelled = stop
     if cancelled is not None:
         task.add_done_callback(_read)

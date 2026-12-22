@@ -182,17 +182,7 @@ drains is healthy, and one old job means nothing is being claimed. Both numbers 
 read without a database call: a count under way when a job is queued is not kept, so for a moment they may
 say more than the queue holds, and never less. An engine in its `clearinghouse` role syncs no cost, so its
 `cost_sync_at` stays `null`.
-Logs are JSON lines; every line has an `event` field (for example `jobs.recovered` or `costs.sync_failed`).
-
-| `event` | Level | Meaning |
-| --- | --- | --- |
-| `engine.started` | info | With `role`, `version`, `api_keys`, `own_authenticators` and `tenant_desk` (`on` or `off`): what this engine runs |
-| `jobs.finished` | info | A running job ended: its `job_id`, its `state`, and the `seconds` since it began to run. An async job's time in the queue is not counted, and a session's job runs for as long as the session. A job that never ran has no such line (cancelled, expired in the queue, or submitted with no allocation), and `jobs.recovered` counts the jobs a restart ended |
-| `jobs.async_requeued` | info | A claimed job went back in the queue, with its `reason`: nothing was sent for it |
-| `jobs.async_drained` | info | The engine is stopping and its async jobs are done; `cancelled` counts those it did not wait for |
-| `jobs.queue_expired` | warning | `count` queued jobs waited longer than `LPB_ASYNC_QUEUE_TTL_S` and failed |
-| `jobs.async_failed` | error | An async job raised an error the engine did not expect. The job ends, with the error's kind on it |
-| `jobs.finish_missed` | warning | A job had already ended when its run came to write the end. Its record is unchanged |
+Logs are JSON lines, and every line of the engine's own has an `event` field ([Log events](#log-events)).
 
 `/readyz` needs no credential, so `discovery_error` and `cost_sync_error` are short fixed codes, never
 an exception's text (#113, C7). The text, which can quote a URL, a provider's words or a store error's
@@ -223,6 +213,70 @@ refused before any sync (403, or 503 from an engine with no usage source) sets n
 when that is not `default` (a dev stack's tenant is its grant's id); it spends only with `--yes` and
 `LPB_PROBE_FUND_ACTOR`, at most a few cents. See
 [m3-traceability](product-specs/m3-traceability.md#live-probe).
+
+### Log events
+
+Every `event` the engine writes. A new one needs a row here (`tests/structure/test_guides.py`). What to do about
+the ones that need someone is in [the operations guide](guides/operations.md#when-something-goes-wrong).
+
+| `event` | Level | Meaning |
+| --- | --- | --- |
+| `engine.started` | info | With `role`, `version`, `api_keys`, `own_authenticators` and `tenant_desk` (`on` or `off`): what this engine runs |
+| `engine.stopped` | info | The engine has stopped, and everything it owed is written |
+| `engine.close_failed` | error | A `resource` could not be closed on stop. The others were |
+| `http.listeners_bound` | info | The `public` and `private` addresses, with two listeners |
+| `http.listener_not_bound` | error | An `address` cannot be used, for example because it is taken. The engine did not start |
+| `http.engine_error` | error | A request was answered 500: the `error_type` and the `error` |
+| `auth.jwks_unavailable` | warning | The identity provider's keys cannot be read: the `reason`, the `url` and the `error`. Its tokens are answered 503 |
+| `actors.sighting_failed` | warning | A person's first sign-in was not recorded, so they are missing from the actor list. The request went on |
+| `keys.bootstrapped` | info | The first admin key was made. This and the next three name the `key_id`, its `kind`, its owner, and `by` whom |
+| `keys.issued` | info | An access key was issued |
+| `keys.rotated` | info | A key was replaced: `replaced_key_id` is the old one |
+| `keys.revoked` | info | A key was revoked |
+| `discovery.failed` | warning | A refresh of the runner list failed: the `code` that `/readyz` shows, and the `error` |
+| `discovery.inventory_skipped` | warning | The runner list held records the engine cannot use. `entries` and `runners` count them |
+| `jobs.finished` | info | A running job ended: its `job_id`, its `state`, and the `seconds` since it began to run. An async job's time in the queue is not counted, and a session's job runs for as long as the session. A job that never ran has no such line (cancelled, expired in the queue, or submitted with no allocation), and `jobs.recovered` counts the jobs a restart ended |
+| `jobs.finish_missed` | warning | A job had already ended when its run came to write the end. Its record is unchanged |
+| `jobs.recovered` | warning | At start: `count` jobs that an earlier process left running were ended, and `requeued` went back in the queue |
+| `jobs.close_failed` | error | The end of a job could not be written. The next start resolves it |
+| `jobs.paid_attempt_cap` | info | A job was not tried again, because `paid` attempts is the limit (`LPB_MAX_PAID_ATTEMPTS`) |
+| `jobs.payment_without_id` | error | A payment does not name its payment session: the job's cost will be `uncertain` ([payments.md](contracts/payments.md#settling-what-stays-open)) |
+| `jobs.evidence_write_failed` | warning | What a payment sent could not be stored with its job |
+| `jobs.async_requeued` | info | A claimed job went back in the queue, with its `reason`: nothing was sent for it |
+| `jobs.async_drained` | info | The engine is stopping and its async jobs are done; `cancelled` counts those it did not wait for |
+| `jobs.queue_expired` | warning | `count` queued jobs waited longer than `LPB_ASYNC_QUEUE_TTL_S` and failed |
+| `jobs.async_failed` | error | An async job raised an error the engine did not expect. The job ends, with the error's kind on it |
+| `jobs.async_step_failed` | error | The async worker could not look at the queue, or claim from it. It tries again after `LPB_ASYNC_POLL_S` |
+| `jobs.async_end_failed` | error | The end of an async job could not be written. The worker keeps its slot and writes it again |
+| `jobs.async_claim_lost` | warning | A job no longer runs under this worker's `claim`, so the worker writes nothing more for it. A second engine on the database causes this |
+| `jobs.stream_ended` | info | A stream ended: its `outcome`, its job's `state` and the `bytes` sent |
+| `jobs.stream_finish_failed` | error | The end of a streamed job could not be written. The next start resolves it |
+| `jobs.streams_closed` | info | On stop: the open streams are closed, and `abandoned` counts those that did not finish in time |
+| `jobs.slot_release_failed` | error | An admission slot was not given back. One place fewer is free until a restart |
+| `sessions.ended` | info | A session ended |
+| `sessions.recovered` | warning | At start: `count` sessions that an earlier process left open were ended |
+| `sessions.held_by_keepalive` | warning | Only the runner's keepalive holds a session: its caller has sent nothing for `quiet_s` seconds, and it is still paid for |
+| `sessions.keepalive_failed` | info | A runner did not answer one keepalive |
+| `sessions.address_in_memory` | warning | No secret store keeps a session's stop address, so a restart cannot stop it at the runner |
+| `sessions.stop_released` | info | The runner had already released a session when it was stopped |
+| `sessions.stop_refused` | warning | The runner refused a stop, with this `status` |
+| `sessions.stop_failed` | warning | A stop could not be sent to the runner |
+| `sessions.watch_failed` | warning | The loop that watches a session's limits failed once |
+| `runner.call_timings` | info | Where one runner call's time went before the answer: `challenge_ms`, `signing_ms`, `response_ms` |
+| `runner.signer_refresh` | info | The signer asked for a new payment challenge. Normal |
+| `runner.signer_error` | warning | The signer refused or failed a payment: its words are in `detail` |
+| `signer.not_ready` | warning | The signer did not answer, or not as a signer does: the `reason` and the `status_code` |
+| `costs.sync_failed` | warning | A read of usage failed: the `code` that `/readyz` shows, and the `error` |
+| `costs.follow_up_failed` | warning | The open costs could not be looked at. The next step tries again |
+| `costs.pending_count_failed` | warning | `costs_pending_too_long` could not be counted, and is `null` |
+| `costs.usage_set_aside` | warning | A usage row the engine cannot read: the `reason`, its fees and its content. It is in no job's cost |
+| `costs.usage_redelivered` | warning | A known usage row came again with another fee. The stored one is kept |
+| `payments.allowance_failed` | warning | An allowance could not be read at the payment provider |
+| `payments.allocation_allowance_unread` | warning | An allocation was answered with `allowance: null`, because the provider could not be read |
+| `payments.status_read_back_failed` | warning | An allocation's status was changed, and the provider could not be asked to confirm it |
+| `payments.secret_reference_not_kept` | error | A supplied secret store returned a reference the engine cannot keep. `error` says what to do |
+| `store.purged` | info | Retention ran: how many records of each kind it deleted |
+| `store.purge_failed` | error | Retention failed. It runs again after `LPB_RETENTION_INTERVAL_S` |
 
 ## Backup and restore
 

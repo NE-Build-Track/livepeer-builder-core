@@ -21,6 +21,9 @@ wholesale **network** cost and classifies every charge, so you can reconcile wha
 1. [Choose an integration](docs/guides/choosing-an-integration.md): a service, or embedded in your Python backend.
 2. [Install the engine](docs/guides/install.md).
 3. [Set up payments](docs/guides/payments-setup.md): your own wallet, or a payment clearinghouse.
+4. [Manage tenants, budgets and keys](docs/guides/administration.md), and
+   [let people sign in with your identity provider](docs/guides/enterprise-sign-in.md).
+5. [Operate the engine](docs/guides/operations.md): watch it, back it up, upgrade it.
 
 ## Install
 

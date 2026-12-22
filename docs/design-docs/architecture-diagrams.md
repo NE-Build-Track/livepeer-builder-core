@@ -145,6 +145,10 @@ flowchart LR
 Three questions, in this order: who is it, may this listener serve them, and may they do this to that record.
 A refusal of the last kind is a 404, so a caller cannot learn that another actor's job exists.
 
+Reading a job's record and reading its result are two rules. By default an admin or an auditor may read the record of
+another actor's job in a tenant it may see. The result is for the job's own actor alone: `result()` checks the owner as
+well, and answers anyone else 404.
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -178,10 +182,10 @@ sequenceDiagram
         Svc->>P: check(actor, JOBS_READ) → 403 without the permission
         Svc->>S: get_job(job_id) → 404 if there is none
         Svc->>P: check(actor, JOBS_READ, ResourceRef(owner))
-        alt another actor's job
+        alt the policy denies access
             P-->>Svc: AccessDenied → reported as 404 (existence not revealed)
-        else allowed
-            Svc-->>C: Job
+        else the policy allows it: the job's actor, or an admin or auditor who may see the tenant
+            Svc-->>C: Job, the record without its result
         end
     end
 ```
@@ -607,9 +611,10 @@ if the 202 never reaches the caller. After a lost answer, submit again with the 
 could pay for the work twice.
 
 **A repeat can queue new work.** It is answered with the job its reference names, unless that job failed before any
-runner accepted it. A job cancelled or expired while queued is one of those, so repeating its submit queues a new job,
-which is paid for when it runs. To learn a job's state without starting anything, read it with `GET /v1/jobs/{id}`
-([idempotency](../contracts/engine.md#idempotency)).
+runner accepted it **and no attempt sent a payment**. A job cancelled or expired while queued is one of those, so
+repeating its submit queues a new job, which is paid for when it runs. A job whose runners all refused it after a payment
+is not: the repeat is answered with that job. To learn a job's state without starting anything, read it with
+`GET /v1/jobs/{id}` ([idempotency](../contracts/engine.md#idempotency)).
 
 ```mermaid
 sequenceDiagram
@@ -622,15 +627,20 @@ sequenceDiagram
     participant O as Orchestrator / runner
     C->>J: POST /v1/jobs {mode: "async"} → submit(actor, request)
     J->>DB: job_by_operation_ref: does a job hold this reference?
-    alt it does, and the job is waiting, running, or may have reached a runner
+    alt it does, and the job is waiting, running, paid for, or may have reached a runner
         J-->>C: 200 with that job, Idempotent-Replayed: true. Nothing is queued
-    else no job does, or its job failed before any runner accepted it
-        J->>D: check_allocation(actor): none, and the job is recorded failed (not_provisioned)
-        J->>DB: enqueue_job(queued), NoCapacity 503 at LPB_ASYNC_MAX_QUEUED
-        J->>W: queued(job) wakes the loop
-        J-->>C: 202 Job(queued) + Location
+    else no job does, or its job failed before any runner accepted it and no attempt sent a payment
+        J->>D: check_allocation(actor)
+        alt the actor has no allocation
+            J->>DB: create_job(failed, not_provisioned)
+            J-->>C: 402 JobFailed. Nothing is queued
+        else it has one
+            J->>DB: enqueue_job(queued), or NoCapacity 503 at LPB_ASYNC_MAX_QUEUED
+            J->>W: queued(job) wakes the loop
+            J-->>C: 202 Job(queued) + Location
+        end
     end
-    Note over C,O: The job is stored: the worker runs it whether or not the 202 arrived
+    Note over C,O: A queued job is stored: the worker runs it whether or not the 202 arrived
     loop while jobs wait
         W->>DB: expire_queued: waited too long, failed (queue_expired), nothing paid
         W->>W: reserve a worker and a slot for the app

@@ -1,0 +1,360 @@
+# Set up payments
+
+This guide is for the person who runs the engine. At its end, one user has a budget and has run one paid job, and you
+have read what the job cost.
+
+**This spends real money.** A paid job sends ETH-backed payments on Arbitrum One to the orchestrator that runs it.
+Nothing before the first job pays an orchestrator, but funding a wallet is itself a transaction. Each step below
+says what it costs.
+
+## Five terms
+
+| Term | What it is | Does money move? |
+| --- | --- | --- |
+| **Wallet** | The Ethereum account that pays orchestrators. A service called the **signer** holds its key and signs each payment | When a job runs |
+| **Deposit and reserve** | ETH the wallet has locked in Livepeer's TicketBroker contract. Payments are drawn from the deposit; the reserve backs them if the deposit runs out | When you fund them |
+| **Grant** | A tenant's budget: a figure in the ledger of **Batteries**, the service that approves each payment and records its charge | No |
+| **Allocation** | One user's share of the grant. A user without one cannot run a job | No |
+| **Fee** | What a job cost. Batteries charges it to the user's allocation | When the job runs |
+
+A grant is not backed by anything: you can create a grant of $100 on an empty wallet, and its jobs will be refused.
+Keep the deposit above the total of the grants you have not spent.
+
+**An allocation limits spending, but not exactly.** Batteries approves a payment while the balance is above zero and
+charges it afterwards, so a job can take the balance below zero ([allowance](../contracts/payments.md#allowance)).
+
+## Choose who holds the wallet
+
+| | Self-hosted payments | A payment clearinghouse |
+| --- | --- | --- |
+| Who holds the wallet and its ETH | You | The clearinghouse's operator |
+| What you run | The engine, Batteries, the signer and discovery | The engine |
+| What you need | A funded wallet and an Arbitrum One RPC address | Four values from the operator |
+| Whom you trust with payments | Nobody else | The operator, with your budget and your usage records |
+| Choose it when | You can keep a wallet's key safe and keep it funded | You want to pay for jobs without holding ETH |
+
+Jobs run the same way in both, and your application's code is the same. **In both, the orchestrator that runs a job
+sees its input and its output.** A clearinghouse sees neither.
+
+This project does not operate a
+clearinghouse; someone has to run one for you, or [you run one for others](#run-a-clearinghouse-for-others). The
+two arrangements are drawn in [deployment topologies](../design-docs/architecture-diagrams.md#12-deployment-topologies).
+
+MCP does not affect this choice. It can be turned on in an engine with either arrangement.
+
+## Self-hosted payments
+
+The Compose project [deploy/dev-stack/](../../deploy/dev-stack/README.md) runs everything on one host, its own engine
+included. If the engine of the [install guide](install.md) is running, stop it first: both use port 8080.
+
+**You need:**
+
+- Docker with Compose, Git, Python 3, `curl`, `jq` and `openssl`;
+- an Arbitrum One RPC address, from a node of your own or an RPC provider;
+- ETH on Arbitrum One: for the deposit, the reserve and the gas of one transaction.
+
+**Use a wallet that no other signer uses.** Two signers on one wallet cannot see each other's payments.
+
+### 1. Get the project and make its secrets
+
+```sh
+git clone --depth 1 --branch v0.4.3 https://github.com/NE-Build-Track/livepeer-builder-core.git
+cd livepeer-builder-core/deploy/dev-stack
+umask 077                                   # every file made here is readable by you alone
+python3 config/init-secrets.py              # the credentials the services use with each other
+read -rsp 'Arbitrum One RPC address: ' RPC && printf %s "$RPC" > secrets/rpc-url && unset RPC
+```
+
+Then write the two settings files. Compose reads `.env`; the engine reads `engine.env`.
+
+```sh
+printf 'IMAGE_REGISTRY=\nLIVEPEER_ONCHAIN_DISCOVERY_RPC_URL=%s\n' "$(cat secrets/rpc-url)" > .env
+{
+  grep -v '=$' engine.env.example           # the example, without its three empty values
+  echo "LPB_BATTERIES_TOKEN=$(cat secrets/engine-token)"
+  echo "LPB_BATTERIES_GRANTS_TOKEN=$(cat secrets/grant-desk-token)"
+  echo "LPB_SECRET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')"
+} > engine.env
+```
+
+`LPB_SECRET_KEY` encrypts the payment keys in the engine's database. **Keep a copy of it apart from the database's
+backups.** Without it the stored payment keys cannot be read.
+
+### 2. Add the wallet
+
+Build the signer's image. The first build compiles it from source, so it takes a while:
+
+```sh
+docker compose build signer
+```
+
+To make a new wallet:
+
+```sh
+openssl rand -hex 32 | tr -d '\n' > secrets/keystore-password
+docker run --rm --network none --user 0:0 -v "$PWD/secrets:/keys" --entrypoint livepeer-chain \
+  livepeer-builder-dev/node:7fafb26 account create \
+  --keystore-file /keys/keystore.json --keystore-password-file /keys/keystore-password
+```
+
+It prints the wallet's address. **Back up both files now.** Whoever has them has the ETH, and nobody can recover it
+without them.
+
+To use a wallet you have, copy its encrypted key file to `secrets/keystore.json` and its password to
+`secrets/keystore-password`, with no newline at the end.
+
+### 3. Fund the wallet
+
+`chain` runs the node's own wallet tool with the stack's files. Nothing it does is sent to the network unless you add
+`--submit`.
+
+```sh
+docker compose up -d --build clearinghouse  # the wallet tool uses this container's network
+chain() {
+  docker compose run --rm --no-deps --entrypoint livepeer-chain signer --config "" --data-dir /tmp/chain \
+    --rpc-url-file /run/secrets/rpc-url --keystore-file /run/secrets/keystore.json \
+    --keystore-password-file /run/secrets/keystore-password "$@"
+}
+chain account get                           # the address, and the ETH it holds
+```
+
+Send ETH on Arbitrum One to that address, and check with `chain account get` that it arrived. Then see what the
+funding transaction would do:
+
+```sh
+chain ticketbroker fund --deposit <ETH> --reserve <ETH>
+```
+
+It prints the amounts, the gas and `Submitted: false`. It fails with `transaction simulation failed` when the wallet
+holds less ETH than the two amounts and the gas. If the figures are right, run the same command with `--submit`. **This
+moves the ETH from the wallet into the contract**, and costs gas. Check the result:
+
+```sh
+chain ticketbroker get                      # Deposit and Reserve, both above zero
+```
+
+**How much?** Both must be above zero, and the signer signs no single payment ticket worth more than the deposit. The
+smallest amounts that work have not been measured. This project's own paid tests ran with 0.2188 ETH deposited and
+0.12 ETH in reserve. One orchestrator can claim only a small part of a reserve (0.0012 ETH of that one), so a very
+small reserve may be refused.
+
+**To take the ETH back,** run `chain ticketbroker unlock --submit`, wait until the round that `chain ticketbroker get`
+shows, then run `chain ticketbroker withdraw --submit`. The unlock period was two rounds when this was written.
+
+### 4. Start it, and check both halves
+
+```sh
+docker compose up -d --build
+sleep 30                                    # the signer reads the chain before it is ready
+docker compose exec -T engine lpb payments check | jq '{ok, probes: [.probes[] | {name, outcome}]}'
+docker compose exec -T clearinghouse curl -s -w ' %{http_code}\n' http://127.0.0.1:8938/readyz
+```
+
+This costs nothing. You need both answers:
+
+- `lpb payments check` reports `"ok": true`, with `signer`, `batteries` and `batteries_grants` each `ok`. It proves that
+  the services answer the engine. **It passes with an empty wallet.**
+- The signer's `readyz` answers `200`. It checks the wallet's funds and the chain. With an empty wallet it answers
+  `signer payment dependencies unavailable 503`.
+
+The service named `clearinghouse` here is Batteries; it keeps the upstream program's name.
+
+### 5. Give a tenant a grant, and a user an allocation
+
+```sh
+ENGINE=http://127.0.0.1:8080
+docker compose exec -T engine lpb bootstrap-admin > secrets/admin.json
+admin() { curl -s -H "Authorization: Bearer $(jq -r .token secrets/admin.json)" -H 'Content-Type: application/json' "$@"; }
+
+admin $ENGINE/v1/clearinghouse/tenants \
+  -d '{"name":"Acme","amount":{"amount":"5","currency":"USD"},"operation_ref":"onboard-acme"}' > secrets/acme.json
+TENANT=$(jq -r .tenant_id secrets/acme.json)
+
+admin $ENGINE/v1/clearinghouse/tenants/$TENANT/actors/alice/allocation \
+  -d '{"amount":{"amount":"1","currency":"USD"},"operation_ref":"allot-alice"}' | jq '{actor_id, status}'
+
+admin $ENGINE/v1/keys \
+  -d '{"kind":"actor","actor_id":"alice","tenant_id":"'$TENANT'","operation_ref":"key-alice"}' > secrets/alice.json
+```
+
+This costs nothing. Acme now has a grant of $5, and alice may spend $1 of it: her allocation is `active`.
+
+- **The tenant's id is its grant's id.** Use it as the `tenant_id` of each of the tenant's users.
+- `secrets/acme.json` holds the tenant's own admin key, shown once. With it Acme's admin can manage Acme's users and
+  nobody else's.
+- Each command has an `operation_ref`. If an answer is lost, send the command again with the same reference: the
+  budget is not given twice.
+
+### 6. Run a paid job
+
+First look at what is offered and at what price:
+
+```sh
+curl -s $ENGINE/v1/offerings | jq 'map({app, modes, usd: .rate_low.price_usd, per: .rate_low.unit, high: .rate_high.price_usd})'
+```
+
+If the list is empty, wait a minute and ask again: discovery reads the network every 30 seconds.
+
+**Read the price before you run a job.** Orchestrators set their own, and one may charge many times what another does
+for the same app. Choose an app whose `modes` include `single-shot`. This example is a chat model priced by the
+second; use an app from your own list:
+
+```sh
+alice() { curl -s -H "Authorization: Bearer $(jq -r .token secrets/alice.json)" -H 'Content-Type: application/json' "$@"; }
+alice -D headers.txt $ENGINE/v1/jobs -d '{
+  "app": "blueclaw/chat/qwen3.8-27b", "path": "/v1/chat/completions", "operation_ref": "first-job",
+  "payload": {"model": "qwen3.8-27b", "max_tokens": 16,
+              "messages": [{"role": "user", "content": "Say hello in three words."}]}}' | jq
+JOB=$(grep -i '^livepeer-job-id:' headers.txt | tr -d '\r' | cut -d' ' -f2)
+alice $ENGINE/v1/jobs/$JOB | jq '{state, attempts: [.attempts[] | {outcome, payment_sent}]}'
+```
+
+**This costs the price of one job.** `path` and `payload` are the app's own, as its runner documents them. An
+orchestrator is paid before the app reads the request, so a payload the app rejects is still charged.
+
+`state` is `succeeded` and `payment_sent` is `true`. A few seconds later, read the cost:
+
+```sh
+admin -X POST $ENGINE/v1/costs/sync | jq
+alice $ENGINE/v1/jobs/$JOB/cost | jq '{status, fees, billable}'
+alice $ENGINE/v1/allowance | jq '{granted, spent, available}'
+```
+
+`fees` is what the network charged for the job, and the same amount is in alice's `spent`. The engine also reads new
+charges by itself, so the first command is only for reading one at once. While the charge is on its way the status is
+`pending`.
+
+## Use a payment clearinghouse
+
+You run only the engine. The clearinghouse's operator gives you four values:
+
+| Value | Setting |
+| --- | --- |
+| The clearinghouse's address | `LPB_CLEARINGHOUSE_URL`: a scheme, a host and a port, with no path |
+| Its signer's address | `LPB_SIGNER_URL` |
+| Your tenant's id | `LPB_CLEARINGHOUSE_TENANT_ID` |
+| Your tenant's admin key, a secret | `LPB_CLEARINGHOUSE_TOKEN` |
+
+### 1. Give the engine its settings
+
+Start with [the installed package](install.md#1-install-and-check-the-package), in a new folder with its own database.
+Create the settings with your four values:
+
+```sh
+umask 077
+cat > engine.env <<'EOF'
+LPB_ROLE=work
+LPB_DATABASE_URL=sqlite+aiosqlite:///./livepeer-builder.db
+LPB_CLEARINGHOUSE_URL=<the clearinghouse's address>
+LPB_SIGNER_URL=<its signer's address>
+LPB_CLEARINGHOUSE_TENANT_ID=<your tenant's id>
+LPB_CLEARINGHOUSE_TOKEN=<your tenant's admin key>
+EOF
+echo "LPB_SECRET_KEY=$(lpb gen-secret-key)" >> engine.env
+set -a; . ./engine.env; set +a
+```
+
+- `LPB_ROLE=work` says that this engine runs jobs and that a clearinghouse holds the wallet.
+- `LPB_SECRET_KEY` encrypts the payment keys the clearinghouse hands over. **Keep a copy of it apart from the
+  database's backups.** The clearinghouse keeps no copy of those keys.
+- `LPB_DISCOVERY_URL` is not needed. The engine reads the clearinghouse's runner list. Set it to use another list.
+- Set no `LPB_BATTERIES_*` variable. The engine refuses to start with one in this role.
+
+### 2. Check the connection
+
+```sh
+lpb payments check | jq '{ok, probes: [.probes[] | {name, outcome}], tenant}'
+```
+
+It costs nothing. `ok` is `true`, and `tenant` shows your grant: its total, and what is still unallocated. The check
+does not tell you whether the clearinghouse's wallet is funded; its operator can.
+
+### 3. Give a user an allocation
+
+An engine in the `work` role has no HTTP route that allots. An application that embeds the engine calls
+`engine.payments.allot`. For a service, use the script this repository ships:
+
+```sh
+lpb migrate
+lpb bootstrap-admin > admin.json
+curl -fsSO https://raw.githubusercontent.com/NE-Build-Track/livepeer-builder-core/v0.4.3/deploy/enterprise/allot.py
+python allot.py alice 1 allot-alice        # user, amount in USD, a reference for this command
+```
+
+It costs nothing. It takes $1 from your grant and prints `"status": "active"` and `"key_kept_by": "secret_store"`: your
+engine holds the user's payment key.
+
+**Allot through your engine, never at the clearinghouse directly.** The clearinghouse hands the payment key to
+whoever allots, once. If that is not your engine, your engine cannot pay for that user.
+
+### 4. Start the engine and run a job
+
+Start it with `lpb serve`. In a second terminal, in the same folder, define what the job commands use and issue
+alice's key with your tenant's id:
+
+```sh
+umask 077
+ENGINE=http://127.0.0.1:8080
+TENANT=$(sed -n 's/^LPB_CLEARINGHOUSE_TENANT_ID=//p' engine.env)
+mkdir -p secrets && mv admin.json secrets/
+admin() { curl -s -H "Authorization: Bearer $(jq -r .token secrets/admin.json)" -H 'Content-Type: application/json' "$@"; }
+admin $ENGINE/v1/keys \
+  -d '{"kind":"actor","actor_id":"alice","tenant_id":"'$TENANT'","operation_ref":"key-alice"}' > secrets/alice.json
+```
+
+Then follow [Run a paid job](#6-run-a-paid-job), which is the same from here.
+
+[deploy/enterprise/](../../deploy/enterprise/README.md) is a Compose project for this engine.
+
+## Run a clearinghouse for others
+
+A clearinghouse is the engine in its `clearinghouse` role with Batteries, the signer and a funded wallet. It pays for
+other organizations' jobs and runs none itself.
+
+[deploy/clearinghouse/](../../deploy/clearinghouse/README.md) is a Compose project for it, and
+[the proof runbook](../../deploy/README.md#proof-runbook) takes it from an empty host to paid jobs by two tenants, with
+the result to expect at each step. Its [limits](../../deploy/README.md#limits) matter if anyone outside your host will
+use it: the project has no TLS, and payment keys cross its published addresses.
+
+Read the wallet report's **amounts**, not only its `signer.ready`. That field says the signer answers, and it is `true`
+with an empty wallet.
+
+## Keep it working
+
+- **Watch the deposit.** Nothing sends an alert when it runs low. With this stack, use `chain ticketbroker get`; a
+  clearinghouse's wallet report shows it.
+- **After Batteries restarts, recreate the signer.** The signer uses Batteries' network and stays on the old one:
+  `docker compose up -d --force-recreate --no-build signer`. Until then every payment fails, `signer_unavailable`.
+- **Back up three things apart from each other:** the engine's database, `LPB_SECRET_KEY`, and the wallet's key file
+  with its password.
+- **To give a user more,** top up the allocation. To give a tenant more, top up the grant
+  ([repeat-safe commands](../contracts/payments.md#repeat-safe-commands)).
+- **For more than one host,** or for users outside it, add TLS and your own secret storage. The Compose projects are
+  arrangements to copy from, not production deployments.
+
+## When a payment fails
+
+`GET /v1/jobs/{id}` has the reason in `failure`. Nothing was paid in any of these cases.
+
+| What you see | Cause, and what to do |
+| --- | --- |
+| 402, `not_provisioned` | The user has no allocation. Allot one. If you did, check that the key's `tenant_id` is the tenant's id |
+| 402, `allowance_exhausted` | The allocation is spent. Top it up |
+| `the signer refused payment (HTTP 400)` | The signer rejected this payment. The engine's log has the signer's words in the event `runner.signer_error`. `payer funds unavailable` means the wallet's deposit or reserve is empty |
+| `signer_unavailable` | The engine cannot reach the signer, or the signer cannot reach Batteries. If Batteries restarted, recreate the signer |
+| `not_authorized` | Batteries refused the user's payment key. The tenant or the allocation may be paused |
+| `lpb payments check`: `clearinghouse_grant` is `unexpected` | The tenant's id and the tenant's admin key belong to different tenants |
+| An allotment answers 409, `already has an allocation` | The clearinghouse knows this user, and your engine does not hold the payment key: the allotment was made elsewhere, or its answer was lost. The tenant's admin revokes the allocation at the clearinghouse; then allot again through your engine ([a key that never arrived](../contracts/payments.md#the-key-an-enterprises-engine-is-handed)) |
+| `lpb payments check` exits 2 | The settings contradict each other. The message names them; nothing was sent |
+
+Every reason, and what an application should do about it, is in [the failure table](../contracts/engine.md#failures).
+
+## How this guide was checked
+
+On 22 December 2026, on Linux, with release 0.4.3:
+
+- **Run as written, on a new and empty wallet:** both arrangements, through the allocation and up to the job, which
+  the signer refused for lack of funds. The funding transaction was simulated, not submitted.
+- **Not run from this page:** funding a new wallet, and a paid job. The same steps were paid for from an already
+  funded wallet, on the build that became 0.4.3
+  ([evidence](../references/evidence/2026-12-22-one-migration.md)).

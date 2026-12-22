@@ -1,10 +1,15 @@
 # Guides
 
-How to use the engine from an application. Contracts and design decisions live in
+How to install the engine, pay for jobs and build on it. Contracts and design decisions live in
 [contracts/](../contracts/index.md) and [design-docs/](../design-docs/index.md). Configuration and
 operations live in [RELIABILITY.md](../RELIABILITY.md).
 
-| Guide | Mode |
-| --- | --- |
-| [embedded-mode.md](embedded-mode.md) | Import `BuilderEngine` in your Python backend |
-| [rest-builder.md](rest-builder.md) | Call the REST service (`lpb serve`): run a job, keep its result, page your history |
+| You want to… | Read | For |
+| --- | --- | --- |
+| Decide between calling the engine over HTTP and embedding it, and whether to add MCP | [choosing-an-integration.md](choosing-an-integration.md) | Application developers |
+| Install the engine and check that it works | [install.md](install.md) | Whoever runs the engine |
+| Pay for jobs, with your own wallet or through a clearinghouse | [payments-setup.md](payments-setup.md) | Whoever runs the engine |
+| Run the engine inside your Python backend | [embedded-mode.md](embedded-mode.md) | Application developers |
+| Call the engine's REST service: run a job, keep its result, page your history | [rest-builder.md](rest-builder.md) | Application developers |
+
+`tests/structure/test_guides.py` compares the commands, settings, routes and versions these pages name with the code.

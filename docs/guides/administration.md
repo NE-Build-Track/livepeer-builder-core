@@ -52,6 +52,9 @@ ACME=$(jq -r .admin_key.token secrets/acme.json)
 The tenant has a grant of $5. `secrets/acme.json` holds its id and its first tenant admin key. **The key is shown once.**
 Send it to the tenant's administrator over a channel you trust, then delete your copy.
 
+If the answer was lost, the file is empty or holds an error:
+[get the tenant's id back, and make another key](payments-setup.md#5-give-a-tenant-a-grant-and-a-user-an-allocation).
+
 ### See every tenant, and what each has left
 
 ```sh

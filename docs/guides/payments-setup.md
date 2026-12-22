@@ -186,9 +186,26 @@ This costs nothing. Acme now has a grant of $5, and alice may spend $1 of it: he
 - **The tenant's id is its grant's id.** Use it as the `tenant_id` of each of the tenant's users.
 - `secrets/acme.json` holds the tenant's own admin key, shown once. With it Acme's admin can manage Acme's users and
   nobody else's.
-- Each command has an `operation_ref`. If an answer is lost, send the command again with the same reference: the
-  budget is not given twice. A key in a repeated answer is `"token": null`, because it is shown once.
-  [Replace a user's key](install.md#6-give-one-user-a-key), or issue the tenant another admin key.
+- Each command has an `operation_ref`. If an answer is lost, send the command again with the same reference: nothing is
+  created or paid out twice.
+
+**If an answer was lost,** its file is empty or holds an error, and `set -C` keeps the command from writing to it again.
+Look before you delete anything:
+
+```sh
+jq '{tenant_id, name}' secrets/acme.json    # an id means that the file is good: keep it
+```
+
+If there is no id, delete that one file, and send the onboarding command and the `TENANT=` line again, unchanged. The
+answer has the tenant's id. It cannot show the key a second time: `"token": null` means that Acme's admin key is lost,
+so issue another one:
+
+```sh
+admin $ENGINE/v1/clearinghouse/tenants/$TENANT/keys \
+  -d '{"kind":"tenant_admin","actor_id":"acme-admin-2","operation_ref":"key-acme-admin-2"}' > secrets/acme-admin.json
+```
+
+For `secrets/alice.json`, do as [the install guide](install.md#6-give-one-user-a-key) says for a lost answer.
 
 ### 6. Run a paid job
 

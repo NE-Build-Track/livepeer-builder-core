@@ -15,13 +15,11 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
-from sqlalchemy import Table, column, table, text
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.sql.expression import TableClause
 
 from livepeer_builder.contracts import Attempt, Job, SignedSession
-from livepeer_builder.store import events
 from livepeer_builder.testing import FixedClock, payment_session_of
 
 
@@ -104,25 +102,6 @@ async def database_url(
     yield worker_database
 
 
-# Columns a revision after 0014 added, which neither 0014 nor any revision before it has: 0015 records an
-# actor's credential custody (#186 review), 0016 an async job's claim (ISS-26), and 0027 that a job's cost is
-# open (ISS-49).
-ADDED_SINCE_0014 = {
-    "lpb_actors": {"credential_custody"},
-    "lpb_jobs": {"started_at", "claims", "claims_given_back", "cost_open"},
-}
-
-
-def as_before_0014(current: Table) -> TableClause:
-    """``current`` under the column names it had at every revision before 0014, where a tenant was an
-    application (#163), and without the columns added since: for a row a test writes while the database
-    is at one of those revisions."""
-    old = {"tenant_id": "application_id"}
-    added = ADDED_SINCE_0014.get(current.name, set())
-    kept = [c for c in current.columns if c.name not in added]
-    return table(current.name, *(column(old.get(c.name, c.name), c.type) for c in kept))
-
-
 def make_job(
     clock: FixedClock, *, actor: str = "alice", ref: str | None = None, state: str = "succeeded"
 ) -> Job:
@@ -164,18 +143,3 @@ def make_attempt(
         started_at=clock.now(),
         ended_at=clock.now(),
     )
-
-
-@contextlib.contextmanager
-def before_the_event_log() -> Iterator[None]:
-    """Write jobs through this release's store to a database that has no ``lpb_events`` yet (before 0024), as
-    the release that had that schema did: with no event."""
-
-    async def nothing(*_: object) -> None:
-        return None
-
-    written, events._append = events._append, nothing
-    try:
-        yield
-    finally:
-        events._append = written

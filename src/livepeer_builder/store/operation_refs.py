@@ -1,5 +1,5 @@
 """A job's operation_ref on one connection (D57): the job holding it, and the compare-and-set a retry
-takes it with. The reference is unique among jobs no retry superseded (migration 0009)."""
+takes it with. The reference is unique among jobs no retry superseded."""
 
 from typing import Any
 from uuid import UUID

@@ -15,6 +15,9 @@ copy from, not a service: see [Limits](#limits).
 The dev stack takes an optional identity provider: [dev-stack/keycloak/](dev-stack/keycloak/README.md)
 adds Keycloak and turns on the MCP endpoint with OAuth (ISS-30).
 
+Each project's engine keeps its records in a SQLite file on a volume. [postgres/](postgres/README.md) is an
+override that gives it PostgreSQL instead.
+
 ## Two names that are not the same
 
 - **The payment clearinghouse** is the hosted service an enterprise's engine pays with: an engine in
@@ -113,7 +116,7 @@ the clearinghouse admin's and each tenant admin's, reach no container at all.
 - One signer for the wallet, and only one signer may use a wallet at a time: stop any other stack that
   signs with the same key before this one starts.
 - Onboarding, grant top-ups and wallet funding are manual steps. Nothing here watches the wallet.
-- No availability promise, no backups, and SQLite on a named volume.
+- No availability promise, no backups, and the database (SQLite, or PostgreSQL with the override) on a named volume.
 - An engine server in its `work` role serves no route that allots, so the enterprise project allots with
   `enterprise/allot.py`, through the engine's embedded API (tech debt T41).
 
@@ -252,7 +255,7 @@ it, and `docker rm -f` removes it.
 
 Then the files `clearinghouse/` needs. If `clearinghouse/.env`, `clearinghouse/secrets/` and
 `clearinghouse/config/discovery.toml` are there from an earlier run, they still fit: keep them and skip
-this block. (`LPB_SECRET_KEY` in that `.env` is no longer read.)
+this block.
 
 ```sh
 (cd clearinghouse && python3 config/init-secrets.py)        # secrets/ and .env

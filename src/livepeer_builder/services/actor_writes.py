@@ -38,7 +38,7 @@ from livepeer_builder.contracts import (
     OperationRecord,
     SecretRef,
 )
-from livepeer_builder.errors import OperationConflict, ProviderError, ProviderUnavailable
+from livepeer_builder.errors import ProviderError, ProviderUnavailable
 from livepeer_builder.protocols import ActorCommandRepo, ActorRepo, Clock
 from livepeer_builder.utils import BODY_LIMIT
 
@@ -215,37 +215,17 @@ def _unfinished(held: OperationRecord | None) -> bool:
 
 def sends_nothing(held: OperationRecord | None, actor: ActorAllocation) -> bool:
     """Whether a repeat that finds ``held``, a top-up's record that has not finished, calls no provider:
-    the record notes no actor, and is never resumed (``resumes``), or notes one on another allocation than
-    ``actor`` holds now, and its resume answers with the noted actor. Such a repeat has no provider to
+    the record notes an actor on another allocation than ``actor`` holds now, and its resume answers with
+    the noted actor. Such a repeat has no provider to
     wait for: one that cannot be made ready would only refuse it first (#204 review). A record that is
     finished or is another command's is not one."""
     if held is None or not _unfinished(held):
         return False
-    return BEGAN_AS not in held.context or began_as(held).allocation_id != actor.allocation_id
-
-
-def resumes(held: OperationRecord) -> None:
-    """Refuse to resume a top-up whose record notes no actor: one a release before the note (#158) began
-    and did not finish. It does not say which allocation the top-up was for, and its first run may have
-    been applied. Begun again on the allocation the actor holds now, it could add the amount a second
-    time, under an idempotency key the provider never saw, or to an allocation allotted since. The ledger
-    asks before it takes the record over: nothing is sent or written, and the record stays ``started``.
-    The allocation's total cannot settle it: it does not say which top-up made it (review of #349)."""
-    if BEGAN_AS not in held.context:
-        raise OperationConflict(
-            held,
-            f"operation_ref {held.operation_ref!r} is a top-up an earlier release began and did not "
-            "finish. Its record does not say which allocation it was for, so it is not resumed: nothing "
-            "was sent now. The allocation's total does not show whether its amount was added. Top up "
-            "under a new operation_ref only once the payment provider's record of this top-up, or a "
-            "total reconciled against every change since, shows that it was not; until then it stays "
-            "unresolved (docs/contracts/payments.md, Allotment)",
-        )
+    return began_as(held).allocation_id != actor.allocation_id
 
 
 def began_as(record: OperationRecord) -> ActorAllocation:
-    """The actor a top-up began as, from its record: every run notes it as the record begins, and a
-    record without the note is never run (``resumes``)."""
+    """The actor a top-up began as, from its record: every run notes it as the record begins."""
     return _ACTOR.validate_json(record.context[BEGAN_AS])
 
 

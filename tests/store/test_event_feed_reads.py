@@ -12,7 +12,6 @@ from sqlalchemy import select, update
 from livepeer_builder.contracts import Job
 from livepeer_builder.store import SqlStore, backup, create_engine, restore
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.migrate import downgrade
 from livepeer_builder.store.rows import CHUNK
 from livepeer_builder.testing import FixedClock
 from tests.store.conftest import make_job
@@ -170,14 +169,3 @@ async def test_a_restore_renames_the_restored_log_and_leaves_the_backup_alone(
     async with (copy := create_engine(f"sqlite+aiosqlite:///{saved}")).connect() as conn:
         assert (await conn.execute(select(t.event_log.c.epoch))).scalar_one() == before.epoch
     await copy.dispose()
-
-
-async def test_a_backup_from_before_the_log_is_restored(tmp_path: Path) -> None:
-    old, url = tmp_path / "old.db", f"sqlite+aiosqlite:///{tmp_path / 'live.db'}"
-    store = await SqlStore.connect(f"sqlite+aiosqlite:///{old}")
-    await downgrade(store.engine, "0023")
-    await store.close()
-    await restore(url, old)
-    store = await SqlStore.connect(url)  # the upgrade gives the log its first epoch
-    assert (await store.events_after("default", None, 0, 10)).epoch
-    await store.close()

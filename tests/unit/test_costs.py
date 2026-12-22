@@ -119,24 +119,6 @@ def test_only_delivered_attempts_are_billable() -> None:
     assert (failed.billable.fee_eth, failed.billable.row_count) == (Decimal(0), 0)  # the user pays nothing
 
 
-def test_an_ambiguous_signed_session_is_uncertain() -> None:
-    job = job_with(("succeeded", (), True))
-    attempt = job.attempts[0].model_copy(
-        update={
-            "sessions": (
-                SignedSession(
-                    manifest_id="m-ok",
-                    payment_session_id=None,
-                    match="ambiguous",
-                ),
-            )
-        }
-    )
-    cost = classify(job.model_copy(update={"attempts": (attempt,)}), [])
-    assert [(item.cost_class, item.fees.fee_eth) for item in cost.attempts] == [("uncertain", Decimal(0))]
-    assert cost.billable.fee_eth == 0
-
-
 def test_a_session_whose_charge_is_to_come_stays_pending_beside_one_whose_cannot_be_told() -> None:
     job = job_with(("succeeded", (), True))
     attempt = job.attempts[0].model_copy(
@@ -466,12 +448,12 @@ async def test_a_job_that_ended_since_the_last_sync_counts_in_summary_and_recent
     assert [cost.job_id for cost in await engine.costs.recent(alice)] == [job.id]
 
 
-async def test_a_none_projection_an_older_release_stored_for_a_running_job_is_not_served(
+async def test_a_none_projection_stored_for_a_running_job_is_not_served(
     make_engine: EngineFactory, alice: ActorContext, store: SqlStore, clock: FixedClock
-) -> None:  # an upgraded database can hold #33's rows; a read must not trust them
+) -> None:  # a read does not trust it (#33)
     engine = await make_engine()
     job, _ = await running_job(store, clock, paid=True)
-    old = classify(job.model_copy(update={"state": "succeeded"}), ())  # what the old sync stored
+    old = classify(job.model_copy(update={"state": "succeeded"}), ())
     await store.save_projection(
         old.model_copy(update={"status": "none", "attempts": (), "updated_at": clock.now()}),
         evidence_version=0,

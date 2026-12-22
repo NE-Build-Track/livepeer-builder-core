@@ -7,11 +7,9 @@ from uuid import UUID
 
 from livepeer_builder.contracts.common import Contract
 
-# Why a payment is still open. ``operator``: it is from before the engine recorded ids, the signer confirmed
-# it, and nothing says which charge is its own: only ``lpb costs settle`` closes it. ``charge``: a charge is
-# known to be missing. ``wait``: one may still come, and the next read of usage that is late enough settles
-# it.
-OpenFor = Literal["operator", "charge", "wait"]
+# Why a payment is still open. ``charge``: a charge is known to be missing. ``wait``: one may still come, and
+# the next read of usage that is late enough settles it.
+OpenFor = Literal["charge", "wait"]
 AnswerKind = Literal["payment_session", "written_off"]
 
 
@@ -25,7 +23,7 @@ class OpenPayment(Contract):
     actor_id: str
     allocation_id: str | None
     manifest_id: str  # with the allocation, what to look for in the provider's usage
-    payment_session_id: str | None
+    payment_session_id: str
     ended_at: datetime | None  # the job's end
     answered: int | None
     unanswered: int | None
@@ -34,11 +32,8 @@ class OpenPayment(Contract):
 
 
 class OpenPayments(Contract):
-    revision: str | None  # the schema revision the database is at
+    revision: str  # the schema revision the database is at
     payments: tuple[OpenPayment, ...]
-    # Before the upgrade only: the payments whose job's cost the upgrade makes ``uncertain`` for good, because
-    # nothing says which charge is theirs. They need no answer, and get no bill.
-    becomes_uncertain: int = 0
 
 
 class PaymentAnswer(Contract):

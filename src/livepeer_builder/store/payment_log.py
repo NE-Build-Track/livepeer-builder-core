@@ -47,7 +47,6 @@ def _values(session: SignedSession) -> dict[str, Any]:
         "payment_state": session.payment_state,
         "answered": session.answered,
         "unanswered": session.unanswered,
-        "recorded": session.recorded,
         "settled": session.settled,
     }
 

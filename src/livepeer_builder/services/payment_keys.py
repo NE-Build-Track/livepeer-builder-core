@@ -92,11 +92,8 @@ class PaymentKeys:
         """Refuse to resume a run the other kind of command began (Mike, 23 November 2026). Finished by
         the other kind, a delivering run's key would be handed to nobody, and an admin run's would stay
         in the store while the delivering caller is answered with none. The ledger asks before it takes
-        the record over: nothing is sent or written, and the command that began the run still resumes it.
-
-        A record written before the kind was noted is the kind its stored secret's custody implies. One
-        that notes neither was begun by an admin command: there was no other kind then."""
-        began = custody_of(held.context, BEGUN_FOR if BEGUN_FOR in held.context else NEW_CUSTODY)
+        the record over: nothing is sent or written, and the command that began the run still resumes it."""
+        began = custody_of(held.context, BEGUN_FOR)
         if began != self.custody:
             first, this = command_of(held, began), command_of(held, self.custody)
             raise OperationConflict(
@@ -188,15 +185,13 @@ class PaymentKeys:
             await self._drop_replaced(run, None)
         return held
 
-    async def require_writable(
-        self, run: RunningOperation, sent_as: str, holder: ActorAllocation | None = None
-    ) -> None:
+    async def require_writable(self, run: RunningOperation, sent_as: str) -> None:
         """In the step that mints a key, just before the provider is called: a store that says it cannot
         keep the new key refuses the command (#112, C2). A store without the optional ``writable`` check
         is not asked, and neither is a delivering command's buffer, which keeps nothing. A run with
         nothing more to store is not refused (``_key_is_stored``): a repeat of a finished command never
         reaches this step, and a resume goes on to finish."""
-        if self._key_is_stored(run, sent_as, holder) or self._delivery is not None:
+        if self._key_is_stored(run, sent_as) or self._delivery is not None:
             return
         if isinstance(self._retiring, WritableSecretStore) and not await self._retiring.writable():
             # only a fresh run knows that nothing was sent: a resumed one follows an unknown outcome
@@ -212,23 +207,12 @@ class PaymentKeys:
             )
 
     @staticmethod
-    def _key_is_stored(run: RunningOperation, sent_as: str, holder: ActorAllocation | None) -> bool:
+    def _key_is_stored(run: RunningOperation, sent_as: str) -> bool:
         """Whether the key of the provider call about to be sent (``sent_as``, its idempotency key) is
-        stored already. A record that notes the call its secret came from (``new_secret_sent_as``) answers
-        by that note alone: a stored secret from another provider call excuses nothing, since a resume
-        after a revoke or a second allotment, or under another ``LPB_ENGINE_ID``, sends a new one, whose key
-        is not stored yet. Only a record without the note, written before it existed, is answered by the
-        actor (``holder``, in a rotation): when it holds the key and secret the record notes, the provider
-        call is still sent, replays that key, and leaves nothing to store."""
-        ref = run.context.get("new_secret_ref")
-        if ref is None:
-            return False
-        noted = run.context.get("new_secret_sent_as")
-        if noted is not None:
-            return noted == sent_as
-        if holder is None:
-            return False
-        return (holder.api_key_id, holder.secret_ref.ref) == (run.context.get("new_secret_key_id"), ref)
+        stored already. The record notes the call its secret came from (``new_secret_sent_as``): a stored
+        secret from another provider call excuses nothing, since a resume after a revoke or a second
+        allotment, or under another ``LPB_ENGINE_ID``, sends a new one, whose key is not stored yet."""
+        return run.context.get("new_secret_sent_as") == sent_as
 
     async def shared(
         self,
@@ -254,7 +238,7 @@ class PaymentKeys:
 
     async def refused(self, run: RunningOperation, actor: ActorAllocation) -> None:
         """Before a resumed allotment is refused in a way no resume gets past: its actor holds a key
-        that is not this command's, or was allotted from another grant. Every secret the record notes is
+        that is not this command's. Every secret the record notes is
         dropped first, the one it names for its key and a replaced copy still noted: the refusal frees
         the reference, or every later resume is refused here again, so nothing would drop them
         afterwards, and nothing points at them, as the actor was written by another command with a copy
@@ -306,8 +290,8 @@ class PaymentKeys:
         notes is dropped first, as in ``refused``: the ones it stored, and those of the key it began
         from and of an ended key it wrote over, which only a later step of the rotation would have
         dropped (#158). All are the revoked allocation's keys. The reference the actor holds now is
-        never dropped. A record written before the allocation was noted is not checked."""
-        began_on = run.context.get(BEGAN_ON, actor.allocation_id)
+        never dropped."""
+        began_on = run.context[BEGAN_ON]
         if began_on == actor.allocation_id:
             return actor
         await self._drop_noted(run, actor.secret_ref, ended=True)

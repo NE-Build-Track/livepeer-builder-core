@@ -1,0 +1,32 @@
+# PostgreSQL for the engine of any project here, in place of SQLite on a volume. Optional, and not part of
+# CI: an override of that project's compose.yaml, run from that project's folder,
+#   docker compose -f compose.yaml -f ../postgres/compose.yaml up -d
+# See README.md. Set LPB_POSTGRES_PASSWORD in that project's .env first.
+#
+# It is the engine's database only: Batteries keeps its own on paid-state. Nothing publishes it on the host.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lpb
+      POSTGRES_DB: lpb
+      POSTGRES_PASSWORD: ${LPB_POSTGRES_PASSWORD:?set LPB_POSTGRES_PASSWORD in .env, letters and digits only}
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    networks: [default]
+    healthcheck:
+      # Over TCP: the image's first start runs a temporary server that listens on its socket alone.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, lpb, -d, lpb]
+      interval: 2s
+      retries: 30
+
+  engine:
+    environment:
+      LPB_DATABASE_URL: postgresql+asyncpg://lpb:${LPB_POSTGRES_PASSWORD}@postgres:5432/lpb
+    networks:
+      default: {}  # beside the networks the project gives it
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

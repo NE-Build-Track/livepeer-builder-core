@@ -3,8 +3,7 @@
 - EncryptedDbSecretStore: Fernet-encrypted rows in the engine database, where payment keys are kept.
 - RoutingSecretStore: the engine's default, which is that store when ``LPB_SECRET_KEY`` is set.
 
-No secret is read from settings: the shared payment key was the only one, and it went with the
-``per_application`` mode (D82).
+No secret is read from settings: every actor has a payment key of its own (D82).
 """
 
 import secrets as _random

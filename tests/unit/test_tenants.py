@@ -20,14 +20,12 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import update
 
 from livepeer_builder import BuilderEngine, EngineSupply
-from livepeer_builder.contracts import ActorContext, AllotRequest, JobRequest, Money, TopUpRequest
+from livepeer_builder.contracts import ActorContext, JobRequest, Money, TopUpRequest
 from livepeer_builder.errors import AccessDenied, InvalidRequest, ProviderError
 from livepeer_builder.http import create_app
 from livepeer_builder.store import SqlStore
-from livepeer_builder.store import schema as t
 from livepeer_builder.testing import FakeAllocationManager, FixedClock, ScriptedTransport
 from tests.conftest import EngineFactory, allot
 from tests.unit.test_assembly import HeaderAuthenticator
@@ -573,50 +571,6 @@ async def test_the_embedded_api_confines_a_tenant_admin_as_the_routes_do(
     assert manager.calls == calls
     assert [actor.actor_id for actor in await engine.payments.list_actors(tenant_admin)] == []  # its own
     assert (await desk.grant(tenant_admin, "default")).tenant_id == "default"
-
-
-# -- records from before a tenant's id was its grant's id -----------------------------------------------
-
-
-async def test_an_allocation_allotted_from_another_grant_before_165_stays_on_that_grant(
-    make_engine: EngineFactory, admin: ActorContext, manager: FakeAllocationManager, store: SqlStore
-) -> None:
-    """A deployment from before #165: the tenant has a free name (``default``), and its actors were
-    allotted from a grant with another id. Nothing rewrites those records. The allocation is the
-    provider's, which keeps it on its own grant, so every command on it still works and none names a
-    grant. A new allocation is never allotted from a grant the record does not name: that is refused."""
-    manager.add_grant("grant_before", total=10)
-    engine = await make_engine()
-    five = Money(amount=Decimal(5), currency="USD")
-
-    def allot_alice(tenant_id: str, ref: str) -> AllotRequest:
-        return AllotRequest(tenant_id=tenant_id, actor_id="alice", amount=five, operation_ref=ref)
-
-    alice = await engine.payments.allot(admin, allot_alice("grant_before", "before"))
-    # the record as a release before #165 left it: the tenant's free name, and the grant beside it
-    async with store.engine.begin() as conn:
-        await conn.execute(update(t.actors).where(t.actors.c.actor_id == "alice").values(tenant_id="default"))
-    assert (await store.get_actor("default", "alice")) == alice.model_copy(update={"tenant_id": "default"})
-    topped = await engine.payments.top_up(
-        admin, "default", "alice", TopUpRequest(amount=five, operation_ref="t")
-    )
-    assert topped.grant_id == "grant_before"
-    assert manager.unallocated("grant_before") == Decimal(0)  # 5 and 5: from its own grant
-    assert manager.unallocated("default") == Decimal(1000)  # never from the grant its tenant's id names
-    assert (await engine.payments.set_status(admin, "default", "alice", "paused")).status == "paused"
-    assert (
-        await engine.payments.rotate_payment_key(admin, "default", "alice", "r")
-    ).grant_id == "grant_before"
-    assert (await engine.payments.revoke(admin, "default", "alice")).status == "revoked"
-    assert manager.unallocated("grant_before") == Decimal(10)  # returned to its own grant
-    calls = list(manager.calls)
-    with pytest.raises(InvalidRequest, match="never moved to another grant"):
-        await engine.payments.allot(admin, allot_alice("default", "again"))
-    assert manager.calls == calls and manager.unallocated("default") == Decimal(1000)
-    assert await store.get_operation("default", "operator", "again") is None  # refused, and free again
-    # the grant is still reached by its own id, as the tenant it is
-    await engine.payments.top_up_grant(admin, "grant_before", TopUpRequest(amount=five, operation_ref="g"))
-    assert manager.unallocated("grant_before") == Decimal(15)
 
 
 async def test_the_tenant_desk_refuses_in_process_what_a_body_would_not_parse(

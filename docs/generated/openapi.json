@@ -2808,7 +2808,7 @@
       },
       "SignedSession": {
         "additionalProperties": false,
-        "description": "One payment session of an attempt, stored before the signer is asked (D54).\n\n``manifest_id`` is the orchestrator's label from the 402 challenge. ``payment_session_id`` is the payment\nprovider's id of the session, from the signer's answer: every charge of the session carries it, and it is\nhow the job's charges are found (D88). ``match`` is ``matched`` once the id is known and ``unmatched``\nuntil then. ``ambiguous`` is only on payments from before migration 0027: more than one session or entry\nshared the manifest, which is how charges were found then.\n\n``payment_state`` is ``unknown`` until the signer answers: it may have charged. A validated\nreply makes it ``paid``, which is final, and a refusal ``unpaid``, which has no charge.\n\n``answered`` and ``unanswered`` count its signings (``PaymentReport``), once its paying is over. ``None``\nis unknown and never 0: the engine stopped during the call, or the transport did not say.",
+        "description": "One payment session of an attempt, stored before the signer is asked (D54).\n\n``manifest_id`` is the orchestrator's label from the 402 challenge. ``payment_session_id`` is the payment\nprovider's id of the session, from the signer's answer: every charge of the session carries it, and it is\nhow the job's charges are found (D88). ``match`` is ``matched`` once the id is known and ``unmatched``\nuntil then.\n\n``payment_state`` is ``unknown`` until the signer answers: it may have charged. A validated\nreply makes it ``paid``, which is final, and a refusal ``unpaid``, which has no charge.\n\n``answered`` and ``unanswered`` count its signings (``PaymentReport``), once its paying is over. ``None``\nis unknown and never 0: the engine stopped during the call, or the transport did not say.",
         "properties": {
           "answered": {
             "anyOf": [
@@ -2829,8 +2829,7 @@
             "default": "unmatched",
             "enum": [
               "unmatched",
-              "matched",
-              "ambiguous"
+              "matched"
             ],
             "title": "Match",
             "type": "string"
@@ -2855,11 +2854,6 @@
             ],
             "title": "Payment State",
             "type": "string"
-          },
-          "recorded": {
-            "default": true,
-            "title": "Recorded",
-            "type": "boolean"
           },
           "settled": {
             "anyOf": [

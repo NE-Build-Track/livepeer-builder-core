@@ -2,7 +2,9 @@
 they decide is in ``tests/store/test_payment_answers.py``."""
 
 import asyncio
+import contextlib
 import json
+import sqlite3
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
@@ -20,15 +22,18 @@ from tests.unit.test_usage_set_aside import item
 FOUND = item("u1", manifest_id="m", payment_session_id="found", allocation_id="alloc")
 
 
-async def one_old_payment(books: Books) -> None:
-    await books.job("old", named=None, match="unmatched", recorded=False, answered=None, unanswered=None)
+async def three_payments(books: Books) -> None:
+    """One the signer did not name, whose cost is uncertain, and two that wait for a charge."""
+    await books.job("unnamed", named=None, match="unmatched")
     books.clock.advance(1)
     await books.job("aside", answered=2)
     books.ledger.charge("u0", "m", "aside", "1", books.clock.now())
+    books.clock.advance(1)
+    await books.job("missing")
     await books.sync()
 
 
-def seeded(database: Path, steps: Callable[[Books], Coroutine[Any, Any, None]] = one_old_payment) -> None:
+def seeded(database: Path, steps: Callable[[Books], Coroutine[Any, Any, None]] = three_payments) -> None:
     async def work() -> None:
         store = await SqlStore.connect(f"sqlite+aiosqlite:///{database}")
         try:
@@ -37,6 +42,13 @@ def seeded(database: Path, steps: Callable[[Books], Coroutine[Any, Any, None]] =
             await store.close()
 
     asyncio.run(work())
+
+
+def unnamed_job(database: Path) -> str:
+    with contextlib.closing(sqlite3.connect(database)) as conn:
+        query = "SELECT job_id FROM lpb_payment_sessions WHERE payment_session_id IS NULL"
+        [(job,)] = conn.execute(query).fetchall()
+    return str(job)
 
 
 def lpb(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, Any, Any]:
@@ -67,10 +79,10 @@ def test_open_lists_the_payments_and_reads_only_the_database(
     database, recorder = batteries
     before = database.read_bytes()
     code, report, _ = lpb(capsys, "open")
-    assert code == 0 and report["revision"] == "0027"
+    assert code == 0 and report["revision"] == "0100"
     assert [(p["open_for"], p["manifest_id"], p["charges"]) for p in report["payments"]] == [
-        ("operator", "m", 0),
         ("charge", "m", 1),
+        ("charge", "m", 0),
     ]
     assert recorder.seen == [] and database.read_bytes() == before
 
@@ -78,9 +90,8 @@ def test_open_lists_the_payments_and_reads_only_the_database(
 def test_settle_gives_a_payment_its_id_after_reading_usage(
     batteries: tuple[Path, Recorder], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _, recorder = batteries
-    _, report, _ = lpb(capsys, "open")
-    job = report["payments"][0]["job_id"]
+    database, recorder = batteries
+    job = unnamed_job(database)
     code, done, _ = lpb(capsys, "settle", "--job", job, "--payment-session", "found", *WHO)
     assert code == 0 and done["usage_rows_read"] == 1
     [answer] = done["answers"]
@@ -88,20 +99,20 @@ def test_settle_gives_a_payment_its_id_after_reading_usage(
         "payment_session", "found", "mike",
     )  # fmt: skip
     assert recorder.methods == {"GET"}
-    _, report, _ = lpb(capsys, "open")
-    assert [p["open_for"] for p in report["payments"]] == ["charge"]
+    code, done, error = lpb(capsys, "settle", "--job", job, "--payment-session", "found", *WHO)
+    assert (code, done) == (2, {}) and "has its payment session already: found" in error["error"]
 
 
 def test_settle_writes_off_one_payment_or_an_allocation_s_in_a_time_range(
     batteries: tuple[Path, Recorder], capsys: pytest.CaptureFixture[str]
 ) -> None:
     _, report, _ = lpb(capsys, "open")
-    aside = report["payments"][1]["job_id"]
+    aside = report["payments"][0]["job_id"]
     code, done, _ = lpb(capsys, "settle", "--job", aside, "--write-off", *WHO)
     assert code == 0 and [a["answer"] for a in done["answers"]] == ["written_off"]
     ranged = ("--allocation", "alloc", "--from", "2026-01-01", "--to", "2027-01-01T00:00:00+00:00")
     code, done, _ = lpb(capsys, "settle", *ranged, "--write-off", *WHO)
-    assert code == 0 and len(done["answers"]) == 1  # the old payment: the other waits for nothing now
+    assert code == 0 and len(done["answers"]) == 1  # the other one: that one waits for nothing now
     assert lpb(capsys, "open")[1]["payments"] == []
 
 
@@ -119,30 +130,22 @@ def test_settle_writes_off_one_payment_or_an_allocation_s_in_a_time_range(
 def test_what_settle_refuses_exits_2_and_writes_nothing(
     batteries: tuple[Path, Recorder], capsys: pytest.CaptureFixture[str], args: tuple[str, ...], says: str
 ) -> None:
-    job = lpb(capsys, "open")[1]["payments"][0]["job_id"]
+    job = unnamed_job(batteries[0])
     code, done, error = lpb(capsys, "settle", *(job if arg == "JOB" else arg for arg in args), *WHO)
     assert (code, done) == (2, {}) and says in error["error"]
-    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["operator", "charge"]
+    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["charge", "charge"]
 
 
-def test_settle_refuses_settings_it_cannot_read_and_a_database_that_is_not_upgraded(
+def test_settle_refuses_settings_it_cannot_read_and_a_database_another_release_made(
     batteries: tuple[Path, Recorder], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     database, _ = batteries
     job = lpb(capsys, "open")[1]["payments"][0]["job_id"]
-
-    async def back() -> None:
-        from livepeer_builder.store.migrate import downgrade
-
-        store = await SqlStore.connect(f"sqlite+aiosqlite:///{database}", migrate=False)
-        await downgrade(store.engine, "0026")
-        await store.close()
-
-    asyncio.run(back())
-    code, _, error = lpb(capsys, "settle", "--job", job, "--write-off", *WHO)
-    assert code == 2 and "run `lpb migrate` first" in error["error"]
-    code, report, _ = lpb(capsys, "open")  # the report reads it all the same
-    assert code == 0 and report["revision"] == "0026" and len(report["payments"]) == 1
+    with contextlib.closing(sqlite3.connect(database)) as conn, conn:
+        conn.execute("UPDATE lpb_alembic_version SET version_num = '0027'")
+    for command in (("open",), ("settle", "--job", job, "--write-off", *WHO)):
+        code, _, error = lpb(capsys, *command)
+        assert code == 2 and "revision 0027, which this package (at 0100) does not know" in error["error"]
     monkeypatch.setenv("LPB_COST_SYNC_INTERVAL_S", "never")
     code, _, error = lpb(capsys, "settle", "--job", job, "--write-off", *WHO)
     assert (code, error["type"]) == (2, "InvalidSettings")
@@ -167,7 +170,7 @@ def test_an_engine_that_uses_a_clearinghouse_settles_against_its_usage_route(
     page = {"items": [row.model_dump(mode="json")], "set_aside": [], "next_cursor": ""}
     recorder.answers["/v1/clearinghouse/usage"] = (200, page)
     seeded(database)
-    job = lpb(capsys, "open")[1]["payments"][0]["job_id"]
+    job = unnamed_job(database)
     code, done, _ = lpb(capsys, "settle", "--job", job, "--payment-session", "found", *WHO)
     assert code == 0 and done["usage_rows_read"] == 1
     assert "/v1/clearinghouse/usage" in {target.split("?")[0] for target in recorder.targets}
@@ -187,7 +190,7 @@ def test_settle_refuses_settings_that_name_no_provider_to_read(
     code, done, error = lpb(capsys, "settle", "--job", job, "--write-off", *WHO)
     assert (code, done) == (2, {}) and "no payment provider to read usage from" in error["error"]
     assert len(recorder.targets) == asked
-    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["operator", "charge"]
+    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["charge", "charge"]
 
 
 @pytest.mark.parametrize("one", [("--seq", "1"), ("--attempt", "2")])
@@ -199,7 +202,7 @@ def test_an_allocation_s_write_off_refuses_what_names_one_payment(
     whole = ("--allocation", "alloc", "--from", "2000-01-01", "--to", "2100-01-01", "--write-off")
     code, done, error = lpb(capsys, "settle", *whole, *one, *WHO)
     assert (code, done) == (2, {}) and "names one payment of a job" in error["error"]
-    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["operator", "charge"]
+    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["charge", "charge"]
 
 
 @pytest.mark.parametrize(
@@ -215,4 +218,4 @@ def test_a_job_s_payment_refuses_a_time_range(
     for answer in (("--write-off",), ("--payment-session", "found")):
         code, done, error = lpb(capsys, "settle", "--job", job, *bound, *answer, *WHO)
         assert (code, done) == (2, {}) and "a time range goes with an allocation" in error["error"]
-    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["operator", "charge"]
+    assert [p["open_for"] for p in lpb(capsys, "open")[1]["payments"]] == ["charge", "charge"]

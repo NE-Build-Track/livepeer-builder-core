@@ -164,7 +164,6 @@ erDiagram
         string payment_state
         integer answered
         integer unanswered
-        boolean recorded
         string settled
     }
     lpb_purged_fees {
@@ -463,7 +462,6 @@ Indexes:
 | `payment_state` | VARCHAR(16) | no |  |
 | `answered` | INTEGER | yes |  |
 | `unanswered` | INTEGER | yes |  |
-| `recorded` | BOOLEAN | no |  |
 | `settled` | VARCHAR(16) | yes |  |
 
 Indexes:
@@ -491,7 +489,7 @@ Indexes:
 | --- | --- | --- | --- |
 | `id` | VARCHAR(200) | no | PK |
 | `payment_session_id` | VARCHAR(200) | yes |  |
-| `counted` | BOOLEAN | yes |  |
+| `counted` | BOOLEAN | no |  |
 
 Indexes:
 
@@ -562,4 +560,4 @@ Indexes:
 | `computed_fee_eth` | VARCHAR(64) | yes |  |
 | `computed_fee_usd` | VARCHAR(64) | yes |  |
 | `set_aside_at` | DATETIME | no |  |
-| `content` | VARCHAR(2000) | yes |  |
+| `content` | VARCHAR(2000) | no |  |

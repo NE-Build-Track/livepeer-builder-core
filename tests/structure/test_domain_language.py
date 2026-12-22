@@ -37,7 +37,6 @@ from tests.structure.test_route_params import parameters
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "livepeer_builder"
-MIGRATIONS = SRC / "store" / "migrations" / "versions"
 OPENAPI = ROOT / "docs" / "generated" / "openapi.json"
 
 # An old name, and what replaced it. Each is matched as written, anywhere in a line.
@@ -78,14 +77,6 @@ FIX = (
     "tests/structure/test_domain_language.py for the map). Do not keep the old name as an alias."
 )
 
-# Where an old name must stay, and why. Nothing else is exempt.
-KEPT = {
-    # A stored fingerprint is a hash of the command and its request as they were first written
-    # (tests/unit/test_hashed_forms.py). The ledger writes that text with the words it had then, so a
-    # repeat that spans the upgrade still matches its record.
-    SRC / "services" / "ledger.py": (r"application_id",),
-}
-
 # The contract documents and the deployment files a reader copies names from.
 DOCUMENTS = (
     *sorted((ROOT / "docs" / "contracts").glob("*.md")),
@@ -112,36 +103,20 @@ DOCUMENTS = (
 )
 
 
-def old_names(text: str, kept: tuple[str, ...] = ()) -> list[str]:
+def old_names(text: str) -> list[str]:
     found: list[str] = []
     for number, line in enumerate(text.splitlines(), start=1):
         for pattern, new in OLD_NAMES.items():
-            if pattern not in kept and (match := re.search(pattern, line)):
+            if match := re.search(pattern, line):
                 found.append(f"line {number}: {match.group(0)!r} is now {new}")
     return found
-
-
-def outside_upgrade_notes(markdown: str) -> str:
-    """The document without its sections headed "Upgrading ...": they say what a name was called. The
-    lines are blanked, not removed, so a line number still points into the file."""
-    kept: list[str] = []
-    depth = 0  # the level of the "Upgrading" heading being skipped; 0 outside one
-    for line in markdown.splitlines():
-        heading = re.match(r"(#+) +(.*)", line)
-        if heading and depth and len(heading.group(1)) <= depth:
-            depth = 0
-        if heading and not depth and heading.group(2).startswith("Upgrading"):
-            depth = len(heading.group(1))
-        kept.append("" if depth else line)
-    return "\n".join(kept)
 
 
 def test_the_package_uses_no_old_name() -> None:
     offenders = [
         f"{path.relative_to(ROOT)}, {found}"
         for path in sorted(SRC.rglob("*.py"))
-        if MIGRATIONS not in path.parents  # history, and the migration that renames
-        for found in old_names(path.read_text(), KEPT.get(path, ()))
+        for found in old_names(path.read_text())
     ]
     assert not offenders, f"{FIX}\n" + "\n".join(offenders)
 
@@ -151,7 +126,6 @@ def test_no_method_of_the_package_keeps_an_old_word() -> None:
     offenders = [
         f"{path.relative_to(ROOT)}: def {name} is now {OLD_METHODS[name]}"
         for path in sorted(SRC.rglob("*.py"))
-        if MIGRATIONS not in path.parents
         for name in declared.findall(path.read_text())
         if name in OLD_METHODS
     ]
@@ -266,10 +240,5 @@ def test_no_table_keeps_an_application_column() -> None:
 def test_the_contract_documents_use_no_old_name() -> None:
     offenders: list[str] = []
     for path in DOCUMENTS:
-        text = path.read_text()
-        if path.suffix == ".md":
-            text = outside_upgrade_notes(text)
-        offenders += [f"{path.relative_to(ROOT)}, {found}" for found in old_names(text)]
-    assert not offenders, (
-        f"{FIX} A section headed 'Upgrading ...' may say what a name was called.\n" + "\n".join(offenders)
-    )
+        offenders += [f"{path.relative_to(ROOT)}, {found}" for found in old_names(path.read_text())]
+    assert not offenders, f"{FIX}\n" + "\n".join(offenders)

@@ -73,9 +73,8 @@ def noted_secrets(run: RunningOperation, *, ended: bool = False) -> list[HeldSec
 
 
 def custody_of(context: dict[str, Any], name: str) -> CredentialCustody:
-    """A custody recorded in a ledger context. A record written before custody was recorded names none:
-    every secret then was the configured store's."""
-    value = context.get(name, "secret_store")
+    """A custody recorded in a ledger context: each reference is noted with its own."""
+    value = context[name]
     for custody in CREDENTIAL_CUSTODIES:
         if value == custody:
             return custody

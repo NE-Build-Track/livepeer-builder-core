@@ -1,9 +1,9 @@
-"""ISS-35: every kind of record the engine keeps, through every upgrade and through a backup and a restore.
+"""ISS-35: every kind of record the engine keeps, through a backup and a restore.
 
 The database is the one ``integrated.py`` has an engine make: actors with stored payment keys, access keys,
 jobs in every state and mode, sessions, costs, the cursor, the ledger of admin commands, the event log and
-what retention removed. Upgrades run on SQLite and PostgreSQL. ``lpb backup`` and ``lpb restore`` are SQLite's;
-PostgreSQL has its own tools (docs/RELIABILITY.md#backup-and-restore).
+what retention removed. It is made on SQLite and on PostgreSQL. ``lpb backup`` and ``lpb restore`` are
+SQLite's; PostgreSQL has its own tools (docs/RELIABILITY.md#backup-and-restore).
 """
 
 import asyncio
@@ -12,24 +12,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from alembic.script import ScriptDirectory
-from sqlalchemy import delete
 
 from livepeer_builder import generate_secret_key
 from livepeer_builder.contracts import Job, JobCost, JobRequest, UsagePage
 from livepeer_builder.errors import CursorExpired, EngineError
 from livepeer_builder.runtime.cost_verification import verify_books
-from livepeer_builder.store import SqlStore, backup, restore, upgrade, verify
-from livepeer_builder.store import schema as t
-from livepeer_builder.store.migrate import alembic_config, downgrade
+from livepeer_builder.store import SqlStore, backup, restore, verify
 from livepeer_builder.testing import ScriptedTransport
 from tests.store.books import ADMIN, Books
 from tests.store.integrated import APP, World, everything, fill
 from tests.store.test_async_restart import ALICE
-
-RENAMED = {"application_id": "tenant_id"}  # 0014
-# 0014 also rewrites these words; tests/store/test_domain_language_names.py shows how
-REWORDED = {("lpb_access_keys", "kind"), ("lpb_operations", "command"), ("lpb_operations", "result")}
 
 
 @pytest.fixture
@@ -60,56 +52,6 @@ async def test_the_database_has_every_kind_of_record(database_url: str, world: W
     assert values("lpb_cost_projections", "status") == {"none", "pending", "observed", "corrected"}
     assert {row["revoked_at"] is None for row in rows["lpb_access_keys"]} == {True, False}
     assert values("lpb_actors", "status") == {"active", "revoked"}
-    await store.close()
-
-
-def revisions() -> list[str]:
-    """Every released revision before the head, the newest first."""
-    found = ScriptDirectory.from_config(alembic_config()).walk_revisions()
-    return [script.revision for script in found][1:]
-
-
-async def test_every_record_survives_the_upgrade_from_each_older_revision(
-    database_url: str, world: World
-) -> None:
-    """The database is stepped back to each revision in turn, which leaves what that release could hold, and
-    upgraded from there. Every column the two have in common still says what it said, but for the sync cursor,
-    which 0025 clears, and the evidence of a job whose cost 0027 has worked out again."""
-    store = await filled(database_url, world)
-    for revision in revisions():
-        if revision < "0014":  # 0014 refuses to step back a key of a kind 0013 does not have
-            async with store.engine.begin() as conn:
-                await conn.execute(delete(t.access_keys).where(t.access_keys.c.kind == "tenant_admin"))
-        # the filled database has purge records, and 0027 refuses to step such a one back: here nothing
-        # works costs out at the older revision, which is only what the upgrade starts from
-        await downgrade(store.engine, revision, despite_purge=True)
-        before = await everything(store.engine)
-        await upgrade(store.engine)
-        after = await everything(store.engine)
-        for table, rows in before.items():
-            if not rows:
-                continue
-            if table == "lpb_purged_keys":  # 0027 keeps the payment sessions, by their ids
-                sessions = {row["payment_session_id"] for row in rows} - {None}
-                assert {row["id"] for row in after["lpb_purged_sessions"]} == sessions
-                continue
-            now = after[table]
-            if (
-                table == "lpb_cost_cursor" and revision < "0025"
-            ):  # cleared: the ledger is read again once (#298)
-                assert [row["resume_cursor"] for row in now] == [None]
-                rows = [row | {"resume_cursor": None} for row in rows]
-            assert len(now) == len(rows), (revision, table)
-            shared = [
-                (old, RENAMED.get(old, old))
-                for old in rows[0]
-                if RENAMED.get(old, old) in now[0]
-                and not (revision < "0014" and (table, old) in REWORDED)
-                and old != "evidence_version"
-            ]
-            was = sorted(repr([row[old] for old, _ in shared]) for row in rows)
-            assert was == sorted(repr([row[new] for _, new in shared]) for row in now), (revision, table)
-        assert len(await store.list_jobs("default", None, limit=100)) == len(before["lpb_jobs"])
     await store.close()
 
 

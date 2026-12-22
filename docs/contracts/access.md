@@ -77,7 +77,8 @@ class AccessPolicy(Protocol):
   the engine does not control ([engine.md](engine.md#persistent-sessions), P2). `Authorization`, `Cookie`
   and the API-key headers are never sent, so an authenticator that reads only those names none. One that
   leaves the names out has its credential sent to the app, and a wrapper around one passes its inner
-  one's names on.
+  one's names on. A session proxy you write yourself keeps the same rule with
+  `to_app(headers, credential_headers(engine.authenticator))` from `livepeer_builder.contracts.sessions`.
 - **A bearer longer than 16 KiB is refused first (#113, C22).** The chain answers `NotAuthenticated`
   (401) before any authenticator sees an `Authorization: Bearer` credential longer than 16,384
   characters, so it also protects the API-key path and a deployment's own authenticators. It is counted
@@ -145,21 +146,19 @@ Every route on a job or its cost answers the same way (D44, `services/ownership.
 (a tenant, actor or key id, `app`, a filter such as `actor_id`) is stored text: at most 200
 characters and no NUL, as every record keeps it. A longer one, or one holding a NUL, is a 422 when the
 request is parsed, after authentication (401) and before the permission check and any query, as a job id
-that is not a UUID already was. Such a lookup used to answer 404 (an empty 200 for a list filter or the
-catalog, 400 for a key's rotate or revoke), and a NUL was a 500 on PostgreSQL. `tests/structure/test_route_params.py` fails when a
+that is not a UUID is. `tests/structure/test_route_params.py` fails when a
 route declares a plain string path or query parameter. A JSON body that cannot be decoded is a 422 of
 its own, before authentication (see "The order" below).
 
 A time in a query string (`before` on `GET /v1/jobs`, `start` and `end` on `GET /v1/costs/summary`) is
 converted to UTC when the request is parsed. One that UTC cannot hold, because its offset puts it before
-year 1 or after year 9999 (`0001-01-01T00:00:00+14:00`), is a 422 at the same point; it was a 500. The
+year 1 or after year 9999 (`0001-01-01T00:00:00+14:00`), is a 422 at the same point. The
 same test fails when a route declares a plain `datetime` query parameter.
 
 **A query name a route does not declare is a 422 (#158).** Every route the engine registers refuses it,
 `/livez` and `/readyz` included, as every request body refuses a field it does not know (#163 review).
-Such a name used to be ignored: a key list that named its tenant under the name it had before #163
-answered a clearinghouse admin every tenant's keys, and an actor list with `?provisioned=false` the
-allotted actors too ([upgrade note](index.md#upgrading-to-query-names-that-are-refused-158)). The
+Ignored, a misspelled filter would answer more than was asked for: a clearinghouse admin's key list with
+its tenant's name mistyped would hold every tenant's keys. The
 names a route declares are read from the route itself, its handler's parameters and its dependencies',
 under the name each has in a query string (`app` on the catalog and the runner list); they are the query
 parameters of its operation in the [published schema](../generated/openapi.json).
@@ -183,14 +182,13 @@ parameters of its operation in the [published schema](../generated/openapi.json)
 - **A JSON body that cannot be decoded is outside that order.** FastAPI decodes a body sent as JSON
   before it asks for a credential or reads the query. So a request whose JSON is malformed is answered
   422 with one entry, `json_invalid` at `["body", <offset>]`, with any credential or with none: before
-  the 401, and without the unknown query names or anything else the request got wrong. This was so
-  before #158. A client that gets `json_invalid` mends its body and is then answered in the order
+  the 401, and without the unknown query names or anything else the request got wrong. A client that gets `json_invalid` mends its body and is then answered in the order
   above. A body sent as JSON that is not UTF-8 is answered the same way, before the credential, as a
-  400 problem, `invalid_request` (FastAPI's own `{"detail": ...}` before the review of #106). A body sent
+  400 problem, `invalid_request`. A body sent
   under another content type, such as `text/plain`, is not decoded at that point, and the credential is
   asked for first; its 422 repeats the body as text, each byte that is not UTF-8 as its escape (`\x80`).
 - **Not the engine's routes.** FastAPI's own schema and docs pages (`/openapi.json`, `/docs`, `/redoc`
-  and the docs' sign-in redirect page, which reads a query of its own) answer as before. So does a route
+  and the docs' sign-in redirect page, which reads a query of its own) are not held to it. Nor is a route
   an application adds to the app, with `extend` or on what `create_app` answers: one that reads its
   query freely still does ([extending-the-engine.md](../design-docs/extending-the-engine.md#service-mode)).
 - **On an app of an application's own.** A mount function (`mount_work_routes`, the clearinghouse's)
@@ -210,15 +208,14 @@ engine API keys on and off, with a name it does not declare.
 
 A summary with no `start` starts 30 days before its `end`. An `end` before `0001-01-31T00:00:00Z` has no
 such start, so with no `start` it is a 400 that names `end` (`InvalidRequest` in process), after the
-permission check; it was a 500 (#158). The same `end` with its own `start` is read as before.
+permission check (#158). The same `end` with its own `start` is accepted.
 
 **A 422 repeats the input it refused, as JSON every client reads.** Its body is FastAPI's: `detail` lists
 each refused field with its `loc`, `msg`, `type` and `input`. Two inputs cannot be repeated as they came.
 A lone surrogate is written as the escape it came in as (`"\ud800"`; #113, C26). A `NaN` or an infinity,
 which the engine's JSON reader takes as a number and JSON has no number for, is written as a string of its
 token: `"NaN"`, `"Infinity"` or `"-Infinity"` (#158). `POST /v1/jobs` with
-`{"app":"example/echo","timeout_s":NaN}` answers 422 with `"input":"NaN"`; it was a 500, because the 422
-could not be written. Every other 422 is byte for byte what FastAPI sends.
+`{"app":"example/echo","timeout_s":NaN}` answers 422 with `"input":"NaN"`. Every other 422 is byte for byte what FastAPI sends.
 
 | Route | Permission |
 | --- | --- |
@@ -239,14 +236,12 @@ could not be written. Every other 422 is byte for byte what FastAPI sends.
 | --- | --- |
 | No credential, or a bad one | 401 |
 | A kind that may not call the route (an actor on an admin route, an auditor on a write, a tenant admin on `admin.tenants`) | 403 |
-| A tenant credential at a path that names a tenant, another tenant's or its own (since 19 November 2026); a clearinghouse admin at a tenant's own routes, which name none | 403, before any store lookup or provider call |
-| A record that does not exist (no such actor, key or grant), or another tenant's named by its id at a tenant's own routes | 404 (400 for a key's rotate or revoke, as before) |
+| A tenant credential at a path that names a tenant, another tenant's or its own; a clearinghouse admin at a tenant's own routes, which name none | 403, before any store lookup or provider call |
+| A record that does not exist (no such actor, key or grant), or another tenant's named by its id at a tenant's own routes | 404 (400 for a key's rotate or revoke) |
 | No allocation, or an empty one, when a job needs it | 402 |
 
 `tests/unit/test_admin_route_sweep.py` and `tests/unit/test_tenant_from_credential.py` read the routes
-from the app, so a route added later that names a tenant is held to the third row. Until 19 November
-2026 the third row was "another tenant's id in the path", the policy's refusal; a tenant credential
-can no longer name a tenant in a path at all.
+from the app, so a route added later that names a tenant is held to the third row.
 
 `GET /v1/jobs/{id}/result` and `POST /v1/jobs/{id}/cancel` say what they say of a job (409 while it
 has not ended, 410 for a result the engine does not hold) only to a caller the two checks let
@@ -301,7 +296,7 @@ The tenant is resolved where the route authenticates (`http/clearinghouse.py`), 
 asked, and both forms call the same service with it.
 
 **One listener is the default.** Without `LPB_HTTP_PRIVATE_PORT` the engine serves one listener, on
-`LPB_HTTP_HOST` and `LPB_HTTP_PORT`, with every route, as before #167, and both forms of a tenant's routes,
+`LPB_HTTP_HOST` and `LPB_HTTP_PORT`, with every route, and both forms of a tenant's routes,
 each to its own kinds. Self-hosted payments runs this way, and its clearinghouse admin key does
 everything it did, at the paths that name a tenant.
 
@@ -371,7 +366,7 @@ in one process:
 
 An engine in its `clearinghouse` role requires the private listener (#169); in its other two roles it
 is a deployment's choice. In embedded mode there is no listener: the enterprise app builds the
-`ActorContext` and the policy applies as before.
+`ActorContext` and the policy applies in the same way.
 
 ## Modes
 
@@ -411,8 +406,8 @@ mode, with no code:
 
 **Startup refuses risky settings (D47):**
 - an `http` issuer or key URL without the development override;
-- an admin scope variable this release no longer has, when `jwt` is in `LPB_AUTH`
-  ([upgrade note](index.md#upgrading-to-admin-by-a-role-claim-iss-33));
+- `LPB_JWT_ADMIN_SCOPE` or `LPB_JWT_ADMIN_READ_SCOPE`, when `jwt` is in `LPB_AUTH`: no scope makes a token
+  an admin's, only [the role claim](#the-role-claim) does;
 - an empty `LPB_JWT_TOKEN_TYPES`;
 - `jwt` in `LPB_AUTH` with `LPB_ROLE=clearinghouse` (D85 point 2). Whoever runs the identity provider could
   otherwise make themselves an admin of every tenant and its funding. People sign in at their enterprise's
@@ -499,7 +494,7 @@ names it. It is a claim at the top level of the token, read by its exact name.
 
 It must be a claim of its own. The engine does not start when it is `scope` or `scp`, or the claim that
 `LPB_JWT_SCOPE_CLAIM`, `LPB_JWT_ACTOR_CLAIM`, `LPB_JWT_TENANT_CLAIM` or `LPB_JWT_NAME_CLAIM` names, and
-`JwtSettings` refuses the same. Otherwise a token whose one scope is `clearinghouse_admin` would be an admin's.
+`JwtSettings` refuses the same, and takes `role_claim` and the fields after it by keyword only. Otherwise a token whose one scope is `clearinghouse_admin` would be an admin's.
 
 | The token | The credential |
 | --- | --- |

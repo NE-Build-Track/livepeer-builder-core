@@ -11,7 +11,8 @@ def request_fingerprint(request: JobRequest) -> str:
     fields = request.model_dump(
         mode="json", include={"app", "path", "method", "payload", "capability", "model"}
     )
-    # Keep legacy JSON fingerprints byte-for-byte stable across upgrades.
+    # What is hashed is a stored format (``lpb_jobs.request_fingerprint``). Each of these is hashed only when
+    # it is set, and so is a field added later: the fingerprints stored before it stay as they are.
     if request.raw_body is not None:
         fields["raw_body_sha256"] = hashlib.sha256(request.raw_body).hexdigest()
         fields["raw_body_size"] = len(request.raw_body)

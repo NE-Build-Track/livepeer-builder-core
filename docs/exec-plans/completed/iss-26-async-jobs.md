@@ -141,7 +141,7 @@ request id is ISS-48's.
   answer bytes for that; (6) a queued job waits through what may pass, when nothing was attempted (no
   runner listed, no room, a credential that cannot be read), and fails `no_capacity` only at
   `LPB_ASYNC_QUEUE_TTL_S`, the wait never using the three claims. `JobRepo` changes for a supplied
-  store are in [the upgrade notes](../../contracts/index.md#upgrading-to-async-jobs), and what a
+  store are in [the upgrade notes](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/index.md#upgrading-to-async-jobs), and what a
   second engine still breaks is in T44. Source: Mike.
 - **25 November 2026, where those decisions are silent.** A job stopped on its third claim before its
   first attempt ends `interrupted` at stop as at the next start (Q2). A job given back, or whose claim

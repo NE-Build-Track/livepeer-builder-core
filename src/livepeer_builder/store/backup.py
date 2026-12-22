@@ -16,6 +16,7 @@ from uuid import uuid4
 from sqlalchemy.engine import make_url
 
 from livepeer_builder.errors import InvalidRequest, UnsupportedForBackend
+from livepeer_builder.store.migrate import head_revision, known
 from livepeer_builder.store.schema import VERSION_TABLE, event_log
 
 
@@ -47,7 +48,12 @@ async def restore(database_url: str, backup_file: Path) -> None:
     two leaves the live database as it was, and never the backup under the old epoch, whose readers would
     skip new events (review of #106)."""
     target = sqlite_path(database_url)
-    await asyncio.to_thread(verify, backup_file)
+    revision = await asyncio.to_thread(verify, backup_file)
+    if not known(revision):  # restored, no engine of this release would start on it
+        raise InvalidRequest(
+            f"{backup_file} is at schema revision {revision}, which this package (at {head_revision()}) does "
+            "not know: another release made it. Restore it with that release. The database was not changed"
+        )
     await asyncio.to_thread(_install, backup_file, target)
 
 
@@ -99,9 +105,4 @@ def _copy(source: Path, destination: Path) -> None:
 
 def _new_epoch(path: Path) -> None:
     with closing(sqlite3.connect(path)) as conn, conn:  # committed, then closed
-        try:
-            conn.execute(f"UPDATE {event_log.name} SET epoch = ?", (str(uuid4()),))  # noqa: S608 - constant
-        except sqlite3.OperationalError as exc:
-            if "no such table" not in str(exc):
-                raise
-            # a backup from before migration 0024, which gives the log its first epoch
+        conn.execute(f"UPDATE {event_log.name} SET epoch = ?", (str(uuid4()),))  # noqa: S608 - constant

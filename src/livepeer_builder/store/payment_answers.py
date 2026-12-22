@@ -17,12 +17,12 @@ than the attempt's.
 right place in the books.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, exists, insert, select, text, update
+from sqlalchemy import and_, exists, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from livepeer_builder.contracts.settlement import (
@@ -36,18 +36,14 @@ from livepeer_builder.errors import InvalidRequest, NotFound
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.charges import arrived, waiting
 from livepeer_builder.store.evidence import ENDED, bump_evidence, open_and_ended
-from livepeer_builder.store.migrate import current_revision, head_revision
-from livepeer_builder.store.purged import in_the_total
-from livepeer_builder.utils import utc
+from livepeer_builder.store.migrate import require_head
 
 Key = tuple[UUID, int, int]  # a payment: its job, the attempt's number, and its place in the attempt
 
 
 def _open_for(row: Any) -> OpenFor:
-    if row["payment_session_id"] is None:
-        return "operator"
     known = 1 if row["answered"] is None else row["answered"]
-    return "charge" if row["charges"] < known or not row["recorded"] else "wait"
+    return "charge" if row["charges"] < known else "wait"
 
 
 def _open() -> Any:
@@ -56,7 +52,7 @@ def _open() -> Any:
     return (
         select(
             entry.job_id, entry.attempt_number, entry.seq, entry.manifest_id, entry.payment_session_id,
-            entry.answered, entry.unanswered, entry.recorded, attempt.allocation_id, job.tenant_id,
+            entry.answered, entry.unanswered, attempt.allocation_id, job.tenant_id,
             job.actor_id, job.completed_at, arrived().label("charges"),
         )
         .select_from(t.payment_sessions.join(t.attempts, on_attempt).join(t.jobs, job.id == entry.job_id))
@@ -152,8 +148,7 @@ async def check(conn: AsyncConnection, key: Key, *, wants_id: bool) -> None:
     found = (
         await conn.execute(
             select(
-                entry.payment_state, entry.payment_session_id, entry.match_status, t.jobs.c.state,
-                attempt.allocation_id,
+                entry.payment_state, entry.payment_session_id, t.jobs.c.state, attempt.allocation_id,
             )
             .join(t.jobs, t.jobs.c.id == entry.job_id)
             .join(t.attempts, paid_by)
@@ -167,46 +162,20 @@ async def check(conn: AsyncConnection, key: Key, *, wants_id: bool) -> None:
     if found.payment_state == "unpaid":
         raise InvalidRequest("the signer refused this payment: there is no charge to settle")
     if wants_id:
-        _takes_an_id(found.payment_session_id, found.match_status, found.allocation_id)
+        _takes_an_id(found.payment_session_id, found.allocation_id)
 
 
-def _takes_an_id(has: str | None, match: str, allocation_id: str | None) -> None:
+def _takes_an_id(has: str | None, allocation_id: str | None) -> None:
     if allocation_id is None:
         # The charge would leave the unattributed usage of the allocation it was made to, and be in no
         # allocation's books: an attempt with none is in nobody's reconciliation. Nothing says which
         # allocation paid, so nothing can check that the charge is this payment's either.
         raise InvalidRequest(
             "this payment's attempt records no allocation, so no charge can be shown to be its own and it "
-            "would be counted in no allocation's books: it takes no payment session. Write it off"
+            "would be counted in no allocation's books: it takes no payment session"
         )
     if has is not None:
         raise InvalidRequest(f"this payment has its payment session already: {has}")
-    if match == "ambiguous":
-        # two payments had one id, or one manifest, and nothing said whose a charge was. That is not known
-        # any better now, and its cost is ``uncertain`` for good: an id would make it billable
-        raise InvalidRequest(
-            "this payment was ambiguous before the engine recorded ids, and its cost is uncertain for good: "
-            "it takes no payment session"
-        )
-
-
-async def purged_unnamed(conn: AsyncConnection) -> set[str]:
-    """The usage rows that were deleted before 0027, which kept no payment session of them. Until each has
-    one, nothing says whether a payment session lost a charge to retention."""
-    record = t.purged_usage.c
-    unnamed = select(record.id).where(record.payment_session_id.is_(None), record.counted.is_(None))
-    return set((await conn.execute(unnamed)).scalars())
-
-
-async def name_purged(conn: AsyncConnection, listed: Mapping[str, tuple[str | None, bool]]) -> None:
-    """Say of deleted usage rows what the provider lists: the payment session, and whether the row is a
-    charge that was applied, which is what went into the purged total. One that is known keeps what it has."""
-    record = t.purged_usage.c
-    for row_id in sorted(listed):  # one lock order
-        session, applied = listed[row_id]
-        mine = and_(record.id == row_id, record.payment_session_id.is_(None), record.counted.is_(None))
-        said = {"payment_session_id": session, "counted": applied}
-        await conn.execute(update(t.purged_usage).where(mine).values(said))
 
 
 async def give_id(
@@ -214,7 +183,7 @@ async def give_id(
 ) -> PaymentAnswer:
     """Say which payment session at the provider a payment is. Its charges are the job's from then on."""
     attempt, row = await _held(conn, key)
-    _takes_an_id(row["payment_session_id"], row["match_status"], attempt["allocation_id"])
+    _takes_an_id(row["payment_session_id"], attempt["allocation_id"])
     await _check_charge(conn, payment_session_id, attempt["allocation_id"])
     # ``payment_state`` is left as it is. One that is ``unknown`` lost its answer, and its job's cost is
     # ``uncertain`` whatever is found later: with ``paid``, a job that succeeded would be billed for it
@@ -235,15 +204,18 @@ async def _check_charge(conn: AsyncConnection, session: str, allocation_id: str)
     if (await conn.execute(purged)).first() is not None:
         raise InvalidRequest(f"payment session {session} was paid by a job that retention has deleted")
     # only a charge that went into the total: a quarantined row that was deleted was never counted
-    gone = select(t.purged_usage.c.id).where(t.purged_usage.c.payment_session_id == session, in_the_total())
+    gone = select(t.purged_usage.c.id).where(
+        t.purged_usage.c.payment_session_id == session, t.purged_usage.c.counted
+    )
     gone = gone.limit(1)
     if (await conn.execute(gone)).first() is not None:
         raise InvalidRequest(
             f"a charge of payment session {session} was deleted by retention and is in the purged total "
-            "already: it would be counted twice. Write the payment off"
+            "already: it would be counted twice. The payment keeps no payment session, and its cost "
+            "stays uncertain"
         )
-    # one deleted before 0027 and cached again
-    counted = exists().where(t.purged_usage.c.id == usage.id, in_the_total())
+    # one deleted and cached again is in the total whatever payment session it named when it was deleted
+    counted = exists().where(t.purged_usage.c.id == usage.id, t.purged_usage.c.counted)
     charges = select(usage.allocation_id, counted.label("counted")).where(
         usage.payment_session_id == session, usage.status == "applied"
     )
@@ -251,12 +223,14 @@ async def _check_charge(conn: AsyncConnection, session: str, allocation_id: str)
     if not found:
         raise InvalidRequest(
             f"the engine holds no charge of payment session {session}, after reading usage again: check the "
-            "id, or write the payment off if its charge is older than LPB_RETENTION_USAGE_DAYS"
+            "id. A charge older than LPB_RETENTION_USAGE_DAYS may have been deleted: then the payment keeps "
+            "no payment session, and its cost stays uncertain"
         )
     if any(row.counted for row in found):
         raise InvalidRequest(
             f"a charge of payment session {session} was deleted by retention and is in the purged total "
-            "already: it would be counted twice. Write the payment off"
+            "already: it would be counted twice. The payment keeps no payment session, and its cost "
+            "stays uncertain"
         )
     others = {row.allocation_id for row in found} - {allocation_id}
     if others:
@@ -282,99 +256,8 @@ async def write_off(
     return said
 
 
-# -- the report, also of a database that is not upgraded yet ----------------------------------------------
-
-OLDEST = "0014"  # the revision that named a tenant a tenant: nothing older is read here
-# Every payment that has no payment session and that the signer did not refuse, at a revision before 0027.
-_BEFORE = """
-SELECT s.job_id, s.attempt_number, s.seq, s.manifest_id, s.payment_state, s.match_status, a.allocation_id,
-       j.tenant_id, j.actor_id, j.completed_at
-FROM lpb_payment_sessions s
-JOIN lpb_attempts a ON a.job_id = s.job_id AND a.number = s.attempt_number
-JOIN lpb_jobs j ON j.id = s.job_id
-WHERE j.state IN ('succeeded', 'failed', 'uncertain') AND s.payment_state <> 'unpaid'
-  AND s.payment_session_id IS NULL
-ORDER BY j.completed_at, s.job_id, s.attempt_number, s.seq
-"""
-
-
-# Those whose payment session another payment has too. The upgrade takes it from each of them (``ambiguous``),
-# since nothing says whose it is.
-_SHARED = """
-SELECT count(*) FROM lpb_payment_sessions s JOIN lpb_jobs j ON j.id = s.job_id
-WHERE j.state IN ('succeeded', 'failed', 'uncertain') AND s.payment_state <> 'unpaid'
-  AND s.payment_session_id IN (
-    SELECT payment_session_id FROM lpb_payment_sessions WHERE payment_session_id IS NOT NULL
-    GROUP BY payment_session_id HAVING count(*) > 1)
-"""
-
-
-# Those that have a payment session of their own and no charge of it, on a job whose cost is not final. The
-# upgrade keeps the id, and such a payment waits for its first charge.
-_NAMED = """
-SELECT s.job_id, s.attempt_number, s.seq, s.manifest_id, s.payment_session_id, a.allocation_id,
-       j.tenant_id, j.actor_id, j.completed_at
-FROM lpb_payment_sessions s
-JOIN lpb_attempts a ON a.job_id = s.job_id AND a.number = s.attempt_number
-JOIN lpb_jobs j ON j.id = s.job_id
-WHERE j.state IN ('succeeded', 'failed', 'uncertain') AND s.payment_state <> 'unpaid'
-  AND s.payment_session_id IS NOT NULL
-  AND s.payment_session_id NOT IN (
-    SELECT payment_session_id FROM lpb_payment_sessions WHERE payment_session_id IS NOT NULL
-    GROUP BY payment_session_id HAVING count(*) > 1)
-  AND NOT EXISTS (
-    SELECT 1 FROM lpb_usage_rows u
-    WHERE u.payment_session_id = s.payment_session_id AND u.status = 'applied')
-  AND NOT EXISTS (
-    SELECT 1 FROM lpb_cost_projections p
-    WHERE p.job_id = s.job_id AND p.status <> 'pending' AND p.evidence_version = j.evidence_version)
-ORDER BY j.completed_at, s.job_id, s.attempt_number, s.seq
-"""
-
-
 async def report(engine: AsyncEngine) -> OpenPayments:
-    """What is open, read and nothing else. Of a database before 0027: what that migration will leave open."""
-    revision, head = await current_revision(engine), head_revision()
-    if revision is None or revision < OLDEST or revision > head:
-        raise InvalidRequest(
-            f"the database is at schema revision {revision or 'none'}: this release reads the open costs of "
-            f"one between {OLDEST} and {head}"
-        )
+    """What is open, read and nothing else."""
+    revision = await require_head(engine)
     async with engine.connect() as conn:
-        if revision == head:
-            return OpenPayments(revision=revision, payments=tuple(await open_payments(conn)))
-        rows = (await conn.execute(text(_BEFORE))).mappings().all()
-        shared = (await conn.execute(text(_SHARED))).scalar_one()
-        named = (await conn.execute(text(_NAMED))).mappings().all()
-    confirmed = [row for row in rows if row["payment_state"] == "paid" and row["match_status"] == "unmatched"]
-    found = [(row, None, "operator") for row in confirmed]
-    found += [(row, row["payment_session_id"], "charge") for row in named]
-    payments = [
-        OpenPayment(
-            job_id=UUID(row["job_id"]), attempt_number=row["attempt_number"], seq=row["seq"],
-            tenant_id=row["tenant_id"], actor_id=row["actor_id"], allocation_id=row["allocation_id"],
-            manifest_id=row["manifest_id"], payment_session_id=session, ended_at=_time(row["completed_at"]),
-            answered=None, unanswered=None, charges=0, open_for=open_for,
-        )
-        for row, session, open_for in found
-    ]  # fmt: skip
-    # the oldest first, as the report after the upgrade has them
-    payments.sort(key=lambda each: (str(each.ended_at), str(each.job_id), each.attempt_number, each.seq))
-    uncertain = len(rows) - len(confirmed) + shared
-    return OpenPayments(revision=revision, payments=tuple(payments), becomes_uncertain=uncertain)
-
-
-def _time(stored: object) -> datetime | None:
-    """SQLite gives a time back as it stored it, as text."""
-    if stored is None:
-        return None
-    return utc(stored if isinstance(stored, datetime) else datetime.fromisoformat(str(stored)))
-
-
-async def require_head(engine: AsyncEngine) -> None:
-    found, head = await current_revision(engine), head_revision()
-    if found != head:
-        raise InvalidRequest(
-            f"the database is at schema revision {found or 'none'} and this release settles costs at "
-            f"{head}: run `lpb migrate` first"
-        )
+        return OpenPayments(revision=revision, payments=tuple(await open_payments(conn)))

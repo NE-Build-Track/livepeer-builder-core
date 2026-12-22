@@ -54,12 +54,6 @@ def waits(session: SignedSession, charges: int) -> bool:
     there is an id. With no id there is nothing to wait for: the charge, if there is one, cannot be told."""
     if session.payment_state == "unpaid" or session.settled == "written_off":
         return False
-    if not session.recorded:  # from before the engine recorded ids and counts
-        if session.payment_session_id is None:
-            return (
-                session.payment_state == "paid" and session.match != "ambiguous"
-            )  # only an operator can tell
-        return charges == 0
     if session.payment_session_id is None:
         return False
     known = 1 if session.answered is None else session.answered
@@ -70,7 +64,7 @@ def waits(session: SignedSession, charges: int) -> bool:
 
 def _cannot_be_told(session: SignedSession) -> bool:
     """It may have a charge that nothing the engine recorded ties to the job: the signer's first answer was
-    lost or named no payment session, or the payment is from before the ids and its manifest was not its own.
+    lost, or named no payment session.
 
     A payment whose answer was lost (``unknown``) stays so when an operator gives it its id afterwards
     (``lpb costs settle``). The id puts its charges in the job's cost, and the books balance, but the engine
@@ -78,8 +72,7 @@ def _cannot_be_told(session: SignedSession) -> bool:
     change that either: it says that no further charge is waited for, and not that the signer answered."""
     if session.payment_state == "unknown":
         return True
-    named_or_settled = session.payment_session_id is not None or session.settled == "written_off"
-    return session.payment_state != "unpaid" and not named_or_settled
+    return session.payment_state != "unpaid" and session.payment_session_id is None
 
 
 def _attempt_cost(

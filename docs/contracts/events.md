@@ -41,7 +41,7 @@ users is its own record, and is never in an event.
   A late charge is found within the hour, and so is one that makes a `cost.corrected`. While it is `pending` there is no cost event, and
   `GET /v1/jobs/{job_id}/cost` can be ahead of the feed by one sync. The feed cannot restore evidence the
   payment provider never sent: such a cost stays `pending`.
-- **A job stored before the engine was upgraded** (migration 0024) gets no event for its past. So expect
+- **You may never see a job's start.** Retention deletes the oldest part of the log, so expect
   `job.finished` or `cost.corrected` for a job you never saw created.
 - **A queued job that starts** writes nothing: there is no `job.started`.
 

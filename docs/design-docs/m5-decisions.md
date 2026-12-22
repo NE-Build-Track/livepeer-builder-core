@@ -1,0 +1,9 @@
+# M5 decisions
+
+Accepted decisions for M5, independent installation and release
+([m4-decisions](m4-decisions.md) holds D64–D89). Each row was locked by Mike in a review of one question at a
+time. A row names the earlier decision it amends.
+
+| # | Decision | Why |
+| --- | --- | --- |
+| D90 | **The first migration is `0100`, and nothing in the engine knows an earlier release** (ISS-38) (Mike, 22 December 2026). Carries out D89 point 3, before the M5 release and in a change of its own. (1) The 27 revisions are one script, `0100`, which makes the whole schema; the next one is `0101`. (2) Every deployment of the engine, of ChatLPT and of the inference gateway starts on an empty database. A database whose revision the package does not know is refused, with a message that says so, and is left as it is. (3) The code that read, kept or repaired records of an earlier release is removed, with the two values that said a record was one: `recorded` on a payment session, and the `match` value `ambiguous`. A check that protects a new database stays. (4) The documents of today describe no earlier release. Decision records, completed plans and evidence stay as they were written; the upgrade notes are read at the tag `v0.4.2`. (5) Nothing else is renamed or removed. (6) It is released as `v0.4.3`, once ChatLPT and the inference gateway have passed on the same commit, and both are then pinned to it. The automated store tests and the live runs are made on new databases, SQLite and PostgreSQL alike | Nothing is in production, so no record of an earlier release has to be read. The upgrade support that D89 promises from the M5 release on is only as good as the first script it starts from: one script that every deployment runs, instead of 27 of which each has to stay true. The number leaves a gap after `0027`, so the revision in a log or a backup says which side of the line it is from |

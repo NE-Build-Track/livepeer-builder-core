@@ -5,9 +5,6 @@ A cached usage row that is applied is therefore always in exactly one place:
 
 1. its job's cost, while a kept job has its payment session (``charges.attributed``);
 2. the running total of its allocation (``lpb_purged_fees``), once a purge deleted the row (``counted``);
-   an allocation has a row there, at zero, from the first purge of a job it paid for: migration 0027 refuses
-   to step a database back that anything was purged from, and a job with no payment session leaves no other
-   mark;
 3. the fees of a purged job still cached: its session is in ``lpb_purged_sessions`` (``of_purged_job``);
 4. ``unattributed``, when it is in none of those.
 
@@ -86,35 +83,20 @@ def _counts(row: Row) -> bool:
     return row["status"] == "applied" and bool(row["allocation_id"])
 
 
-def in_the_total() -> ColumnElement[bool]:
-    """The deleted usage row's fee is in a purged total, or may be: of a row deleted before 0027 it is not
-    known until the provider's usage has said."""
-    return t.purged_usage.c.counted.is_not(False)
-
-
-async def jobs_deleted(conn: AsyncConnection, sessions: Sequence[Row], payers: Sequence[str] = ()) -> None:
+async def jobs_deleted(conn: AsyncConnection, sessions: Sequence[Row]) -> None:
     """A purge deleted jobs with these payment sessions, in this transaction. Their ids stay known as purged
-    jobs', so their charges are not counted as nobody's.
-
-    ``payers`` are the allocations that paid for those jobs. Each has a row in ``lpb_purged_fees`` from then
-    on, at zero if it has no purged fee yet. A job that paid and had no payment session id leaves nothing
-    else behind, and migration 0027 has to know that something was purged to refuse a downgrade."""
+    jobs', so their charges are not counted as nobody's."""
     ids = sorted({row["payment_session_id"] for row in sessions if row["payment_session_id"]})
     for chunk in chunks(ids):
         await conn.execute(insert_once(conn, t.purged_sessions).values([{"id": name} for name in chunk]))
-    for allocation_id in sorted(payers):
-        await conn.execute(insert_once(conn, t.purged_fees).values(_zero(allocation_id)))
-
-
-def _zero(allocation_id: str) -> dict[str, Any]:
-    return {"allocation_id": allocation_id, "fee_eth": "0", "fee_usd": "0", "row_count": 0}
 
 
 async def _add(conn: AsyncConnection, fees: Mapping[str, Sequence[Fees]]) -> None:
     """Add to each allocation's total, exactly, in Python. The row is locked while it is read and written."""
     table = t.purged_fees
     for allocation_id in sorted(fees):  # one lock order for every purge
-        await conn.execute(insert_once(conn, table).values(_zero(allocation_id)))
+        nothing = {"allocation_id": allocation_id, "fee_eth": "0", "fee_usd": "0", "row_count": 0}
+        await conn.execute(insert_once(conn, table).values(nothing))
         mine = table.c.allocation_id == allocation_id
         row = (await conn.execute(select(table).where(mine).with_for_update())).mappings().one()
         total = add_fees([total_of(row), *fees[allocation_id]])

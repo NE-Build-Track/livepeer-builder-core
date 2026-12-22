@@ -12,14 +12,13 @@ from decimal import Decimal
 from typing import Any, get_args
 
 import pytest
-from sqlalchemy import String, column, insert, inspect, select, table
+from sqlalchemy import String, select
 
 from livepeer_builder.contracts import SetAsideReason, SetAsideUsage, SyncCheckpoint, UsageRow
 from livepeer_builder.contracts.costs import USAGE_ROW_LIMITS as LIMITS
 from livepeer_builder.services.costs import CostSyncWorker
 from livepeer_builder.store import SqlStore, create_engine, purge, upgrade
 from livepeer_builder.store import schema as t
-from livepeer_builder.store.migrate import downgrade
 from livepeer_builder.testing import FakeUsageSource, FixedClock
 
 
@@ -130,21 +129,6 @@ async def test_any_content_is_kept_up_to_2000_characters(database_url: str) -> N
     await store.close()
 
 
-async def test_records_from_before_the_content_was_kept_say_so(database_url: str) -> None:
-    engine = create_engine(database_url)
-    await upgrade(engine, "0025")
-    old = {"id": "old", "reason": "missing_id", "set_aside_at": FixedClock().now()}
-    async with engine.begin() as conn:
-        before_0026 = table("lpb_usage_set_aside", *(column(n, t.usage_set_aside.c[n].type) for n in old))
-        await conn.execute(insert(before_0026).values(old))
-    await upgrade(engine)
-    store = SqlStore(engine)
-    assert await contents(store) == {"old": None}
-    await downgrade(engine, "0025")
-    assert await store.count_set_aside_usage() == 1
-    await store.close()
-
-
 async def test_a_row_another_sync_set_aside_since_this_one_looked_is_recorded_once(
     database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -210,10 +194,8 @@ async def test_the_first_two_syncs_of_a_store_at_once_both_end_and_store_each_ro
     await store.close()
 
 
-async def test_set_aside_rows_outlive_retention_and_the_table_downgrades(
-    database_url: str, clock: FixedClock
-) -> None:
-    """0012: the record of what cost sync left out is kept (no purge), and a downgrade drops the table."""
+async def test_set_aside_rows_outlive_retention(database_url: str, clock: FixedClock) -> None:
+    """The record of what cost sync left out is kept: no purge deletes it."""
     engine = create_engine(database_url)
     await upgrade(engine)
     store = SqlStore(engine)
@@ -221,12 +203,6 @@ async def test_set_aside_rows_outlive_retention_and_the_table_downgrades(
     clock.advance(timedelta(days=400).total_seconds())
     await purge(engine, clock.now(), jobs_days=1, usage_days=1)
     assert await store.count_set_aside_usage() == 1
-    await downgrade(engine, "0011")
-    async with engine.connect() as conn:
-        tables = await conn.run_sync(lambda sync: inspect(sync).get_table_names())
-    assert "lpb_usage_set_aside" not in tables and "lpb_usage_rows" in tables
-    await upgrade(engine)
-    assert await store.count_set_aside_usage() == 0
     await store.close()
 
 

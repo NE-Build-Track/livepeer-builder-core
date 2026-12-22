@@ -76,11 +76,6 @@ def problem(status: int, message: str = "said no", **extra: Any) -> Handler:
     return answers(status, body | extra, **{"content-type": "application/problem+json"})
 
 
-def earlier_problem(status: int, message: str = "said no", **extra: Any) -> Handler:
-    """An error answer as a clearinghouse of an earlier release writes it: ``error`` and, sometimes, ``code``."""
-    return answers(status, {"error": message, **extra})
-
-
 NEVER_REACHED = [
     httpx.ConnectError("connection refused"),
     httpx.ConnectTimeout("connect timed out"),
@@ -185,18 +180,16 @@ async def test_a_command_the_clearinghouse_is_still_running_is_an_unknown_outcom
         assert kind_of(refused) == REFUSED and definite_refusal(refused)
 
 
-@pytest.mark.parametrize("written", [problem, earlier_problem], ids=["this release", "an earlier release"])
-async def test_a_clearinghouse_of_either_release_is_read_for_its_words_and_its_code(written: Any) -> None:
-    """Enterprises' engines are upgraded before their clearinghouse (ISS-29), so this one reads a
-    clearinghouse's ``detail`` and an earlier one's ``error``, and the code beside either."""
-    refused = await failure_of(Clearinghouse(written(403, "resource belongs to another tenant")), "POST")
+async def test_a_clearinghouse_s_answer_is_read_for_its_words_and_its_code() -> None:
+    """Its ``detail``, and the ``code`` beside it."""
+    refused = await failure_of(Clearinghouse(problem(403, "resource belongs to another tenant")), "POST")
     assert isinstance(refused, ProviderError) and refused.message == "resource belongs to another tenant"
     running = await failure_of(
-        Clearinghouse(written(409, "still running", code="operation_in_progress")), "POST"
+        Clearinghouse(problem(409, "still running", code="operation_in_progress")), "POST"
     )
     assert kind_of(running) == CHECK and not definite_refusal(running)
     with pytest.raises(CursorMismatch):
-        await Clearinghouse(written(400, "invalid cursor", code="cursor_mismatch")).wire.read(
+        await Clearinghouse(problem(400, "invalid cursor", code="cursor_mismatch")).wire.read(
             "/v1/clearinghouse/x"
         )
 

@@ -58,7 +58,7 @@ through a backend or trusted access layer, and provider and admin credentials st
 | Mode | Who operates | The engine holds |
 | --- | --- | --- |
 | **A: self-operated** | The operator runs Batteries, the signer and a funded wallet | A management credential for its own Batteries |
-| **B: hosted payment operator** | A third party runs Batteries, the signer and a provider-funded wallet for many builders | Scoped credentials and reports; **the contract is still to be established** (deferred to M4, [payments.md#mode-b](../contracts/payments.md#mode-b)) |
+| **B: hosted payment operator** | A third party runs Batteries, the signer and a provider-funded wallet for many builders | Scoped credentials and reports; **the contract is still to be established** (deferred to M4, [payments.md#mode-b](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/payments.md#mode-b)) |
 
 The payment operator owns the funds, wallet operations, ledger and event ingestion in both modes.
 Provisioning an allowance is distinct from funding the wallet. Switching providers is not

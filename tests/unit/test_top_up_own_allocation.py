@@ -35,7 +35,7 @@ from livepeer_builder.contracts import (
 )
 from livepeer_builder.errors import NotFound, OperationConflict, ProviderUnavailable
 from livepeer_builder.services import ledger, payments
-from livepeer_builder.services.actor_writes import ActorWrites
+from livepeer_builder.services.actor_writes import ActorWrites, begins_as
 from livepeer_builder.store import SqlStore
 from livepeer_builder.testing import FakeAllocationManager, FixedClock
 from tests.conftest import EngineFactory
@@ -235,11 +235,11 @@ async def test_a_top_up_of_an_actor_whose_row_is_gone_answers_for_the_allocation
     assert await writes.topped_up(never_stored) == revoked(never_stored, clock.now())
 
 
-# -- a record with no note --------------------------------------------------------------------------------
+# -- a top-up that has not finished ------------------------------------------------------------------------
 
 
-def left_started(clock: FixedClock) -> OperationRecord:
-    """The record of a top-up as a release before #158 left it: begun, with nothing noted."""
+def left_started(clock: FixedClock, actor: ActorAllocation) -> OperationRecord:
+    """The record of a top-up that died after it began, with what it notes then."""
     return OperationRecord(
         tenant_id="default",
         actor_id="operator",
@@ -247,50 +247,17 @@ def left_started(clock: FixedClock) -> OperationRecord:
         command="top_up",
         fingerprint=FINGERPRINT,
         state="started",
+        context=begins_as(actor),
         started_at=clock.now(),
     )
-
-
-@pytest.mark.parametrize("allotted_since", [False, True], ids=["the same allocation", "allotted again"])
-async def test_a_top_up_whose_record_notes_no_actor_is_never_resumed(
-    desk: Desk,
-    store: SqlStore,
-    manager: FakeAllocationManager,
-    clock: FixedClock,
-    sent: list[tuple[str, str]],
-    monkeypatch: pytest.MonkeyPatch,
-    allotted_since: bool,
-) -> None:
-    """Such a record does not say which allocation its top-up began on, and its first run may have been
-    sent. A resume on the allocation the actor holds now could add the amount a second time, or to an
-    allocation the top-up was never for. So no repeat finishes it: nothing is sent, the provider is not
-    made ready, and the record stays as it was, ``started``, for whoever settles it at the provider."""
-    await desk.payments.allot(desk.admin, allot_request("0"))
-    left = left_started(clock)
-    await store.begin_operation(left)
-    held = await stored(desk)
-    if allotted_since:
-        held = await allotted_again(desk)
-    granted = {name: allocation.granted for name, allocation in manager.allocations.items()}
-    not_ready(monkeypatch)  # a provider call of any kind, to be made ready included, fails the test
-    for _ in range(2):  # the repeat once the record is stale, and the repeat of that
-        clock.advance(120)
-        with pytest.raises(OperationConflict, match="does not say which allocation") as refused:
-            await top_up(desk)
-        assert refused.value.operation == left
-        assert "total does not show whether its amount was added" in str(refused.value)
-        assert sent == []
-        assert await record(store) == left  # not taken over: its token and its start are the first run's
-        assert await stored(desk) == held
-        assert {name: allocation.granted for name, allocation in manager.allocations.items()} == granted
 
 
 async def test_a_top_up_under_a_new_reference_is_sent_beside_such_a_record(
     desk: Desk, store: SqlStore, clock: FixedClock, sent: list[tuple[str, str]]
 ) -> None:
     """The record holds its reference and nothing else: the actor is topped up under another one."""
-    await desk.payments.allot(desk.admin, allot_request("0"))
-    await store.begin_operation(left_started(clock))
+    alice = await desk.payments.allot(desk.admin, allot_request("0"))
+    await store.begin_operation(left_started(clock, alice))
     request = TopUpRequest(amount=usd("1"), operation_ref="fund-again")
     funded = await desk.payments.top_up(desk.admin, "default", "alice", request)
     assert funded == await stored(desk)
@@ -300,13 +267,12 @@ async def test_a_top_up_under_a_new_reference_is_sent_beside_such_a_record(
 async def test_a_record_of_another_request_under_the_reference_is_a_conflict_as_before(
     desk: Desk, store: SqlStore, clock: FixedClock, sent: list[tuple[str, str]]
 ) -> None:
-    """A record with no note that is another request's is refused for that, as any other is."""
-    await desk.payments.allot(desk.admin, allot_request("0"))
-    other = left_started(clock).model_copy(update={"fingerprint": "0" * 64})
+    alice = await desk.payments.allot(desk.admin, allot_request("0"))
+    other = left_started(clock, alice).model_copy(update={"fingerprint": "0" * 64})
     await store.begin_operation(other)
-    with pytest.raises(OperationConflict) as refused:
+    with pytest.raises(OperationConflict):
         await top_up(desk)
-    assert "does not say which allocation" not in str(refused.value) and sent == []
+    assert sent == []
     assert await record(store) == other
 
 

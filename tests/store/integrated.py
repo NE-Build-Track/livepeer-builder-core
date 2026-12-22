@@ -1,8 +1,9 @@
 """One database with a row in every table and a job in every state and mode, made by a running engine: what the
-migration and restore tests carry over. ``everything`` reads it all back, table by table.
+restore tests carry over, and what those of a second migration will. ``everything`` reads it all back, table by
+table.
 
 A table added later has no row here until this file gives it one, and ``test_integrated_database.py`` then
-fails and says so: a record no migration or restore test holds is one nobody would miss."""
+fails and says so: a record no such test holds is one nobody would miss."""
 
 import contextlib
 from dataclasses import dataclass, field

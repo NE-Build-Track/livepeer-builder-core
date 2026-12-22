@@ -352,12 +352,14 @@ def record_closes(monkeypatch: pytest.MonkeyPatch) -> list[SqlStore]:
     return closed
 
 
-async def database_at(path: Path, revision: str, stamp: str | None = None) -> str:
-    """A database file migrated to ``revision``; ``stamp`` then records a revision this package lacks."""
+async def database_at(path: Path, revision: str | None, stamp: str | None = None) -> str:
+    """A database file migrated to ``revision``, or with ``None`` one that is empty; ``stamp`` then records
+    a revision this package lacks."""
     url = f"sqlite+aiosqlite:///{path / 'engine.db'}"
     store = await SqlStore.connect(url, migrate=False)
     try:
-        await upgrade(store.engine, revision)
+        if revision is not None:
+            await upgrade(store.engine, revision)
         if stamp is not None:  # a newer release migrated it
             async with store.engine.begin() as conn:
                 await conn.execute(text("UPDATE lpb_alembic_version SET version_num = :v"), {"v": stamp})
@@ -374,11 +376,11 @@ def without_auto_migrate(url: str) -> EngineSettings:
 
 @pytest.mark.parametrize(
     ("revision", "stamp", "database"),
-    [("0010", None, "0010"), ("head", "9999", "9999")],
-    ids=["behind", "ahead"],
+    [(None, None, "none"), ("head", "9999", "9999"), ("head", "0027", "0027")],
+    ids=["empty", "a-newer-release's", "an-older-release's"],
 )
 async def test_without_auto_migrate_a_database_at_another_revision_stops_startup(
-    tmp_path: Path, revision: str, stamp: str | None, database: str
+    tmp_path: Path, revision: str | None, stamp: str | None, database: str
 ) -> None:
     """#112 C8: the engine would start ready, pay, then fail to record. It stops at start instead, and the
     message names both revisions and the command that fixes it."""
@@ -388,9 +390,9 @@ async def test_without_auto_migrate_a_database_at_another_revision_stops_startup
     message = str(refused.value)
     assert database in message and head_revision() in message
     assert str(tmp_path / "engine.db") in unquote(message)  # the database that was checked, by name
-    if revision == "head":  # ahead: this package cannot migrate it, so it does not say to
+    if stamp is not None:  # this package cannot migrate it, so it does not say to
         assert "another release" in message and "run `lpb migrate`" not in message
-    else:  # behind: migrate that database
+    else:  # migrate that database
         assert "run `lpb migrate`" in message and "LPB_DATABASE_URL" in message
     assert not engine.health().ready  # no discovery snapshot was taken
     with pytest.raises(RuntimeError, match="engine is stopped"):
@@ -457,7 +459,7 @@ async def test_without_auto_migrate_a_supplied_store_with_its_own_revisions_stil
 
 async def test_without_auto_migrate_a_decorated_sql_store_is_still_checked(tmp_path: Path) -> None:
     """A wrapper that keeps the SQL store's own housekeeping still runs on the packaged migrations."""
-    inner = await SqlStore.connect(await database_at(tmp_path, "0010"), migrate=False)
+    inner = await SqlStore.connect(await database_at(tmp_path, None), migrate=False)
     try:
         store = _OverSql(inner, inner.maintenance)
         engine = await BuilderEngine.create(
@@ -475,7 +477,7 @@ async def test_the_refusal_names_a_supplied_stores_own_database_not_the_configur
 ) -> None:
     """``lpb migrate`` migrates ``LPB_DATABASE_URL``. A supplied SQL store may be another database, so the
     message names the one that was checked (review of #129)."""
-    inner = await SqlStore.connect(await database_at(tmp_path, "0010"), migrate=False)
+    inner = await SqlStore.connect(await database_at(tmp_path, None), migrate=False)
     try:
         engine = await BuilderEngine.create(
             without_auto_migrate(MEMORY),

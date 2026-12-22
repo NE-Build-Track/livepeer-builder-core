@@ -42,7 +42,7 @@ from livepeer_builder.store.backup import sqlite_path
 from livepeer_builder.store.charges import attributed
 from livepeer_builder.store.cost_reads import consistent_reads
 from livepeer_builder.store.evidence import ENDED
-from livepeer_builder.store.migrate import current_revision, head_revision
+from livepeer_builder.store.migrate import require_head
 from livepeer_builder.store.rows import projection
 
 COPIED: tuple[Table, ...] = (  # a job before its rows
@@ -62,12 +62,7 @@ async def open_read_only(database_url: str) -> AsyncIterator[AsyncEngine]:
     else:
         engine = create_async_engine(database_url, execution_options={"postgresql_readonly": True})
     try:
-        found, needed = await current_revision(engine), head_revision()
-        if found != needed:
-            raise InvalidRequest(
-                f"the database is at schema revision {found or 'none'} and this release reads {needed}: "
-                "run the release it is at, or `lpb migrate` first"
-            )
+        await require_head(engine)
         yield engine
     finally:
         await engine.dispose()

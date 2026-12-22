@@ -25,8 +25,7 @@ row names them.
 that names a tenant is the clearinghouse admin's and refuses a tenant credential (D87 point 3). A
 credential whose tenant id a record cannot keep (over 200 characters, or with a NUL) is refused (403)
 on a tenant's own routes before the route runs, as a path that names one is a 422 (#195). Issuing a key
-on those routes refuses that credential before a key is stored. A key already stored with such an id
-(SQLite accepted the row before this check) is refused the same way when it is presented. A JWT's tenant
+on those routes refuses that credential before a key is stored. A JWT's tenant
 claim over 200 characters or with a NUL is refused (401), as its actor claim is. A supplied `Authenticator`
 may carry either.
 
@@ -41,7 +40,7 @@ optional member or field, a new code or enum value, all of which a client tolera
 (ISS-38) a breaking change needs a decision record and a re-pin of the consumers, and is listed under
 [breaking changes](#breaking-changes); after it, a changed resource gets a `/v2` path. CI checks it:
 `scripts/check_api_compat.py` fails on a break since the newest release that is not allowed under a heading
-that names that release ([the list](#upgrading-the-breaks-the-compatibility-check-allows-since-v030rc1)).
+that names that release ([the list](#upgrading-the-breaks-the-compatibility-check-allows-since-v042)).
 
 ## Health
 
@@ -166,49 +165,25 @@ only and spell it out rather than use this shorthand.
 
 ## Breaking changes
 
-Each breaking change to `/v1`, with its decision. The consumers re-pin with the release that makes it.
+Each breaking change to `/v1` since v0.4.2, with its decision. The consumers re-pin with the release that
+makes it. The ones before are in [v0.4.2's list](https://github.com/NE-Build-Track/livepeer-builder-core/blob/v0.4.2/docs/contracts/rest.md#breaking-changes).
 
 | Change | Decision | Where |
 | --- | --- | --- |
-| Persistent sessions (`POST /v1/sessions`): `idle_timeout_s` defaults to 30 s, not 300, and counts the caller's traffic only (paused while the engine's keepalive holds the session); the relayed WebSocket is `verbatim` by default, with no engine `start` and `end` frames (ask for `relay: "frames"` to keep them), and each ending closes it with its own code; a renewal or keepalive 404 nobody asked for ends a session `interrupted`, not `released` | D70 points 2, 8 and 9 as amended (ISS-27, Mike and John, 2 and 3 December 2026) | [persistent sessions](engine.md#persistent-sessions) |
-| `GET /v1/costs/summary` refuses a `start` or `end` with no offset (422 `validation_failed`); it read one as UTC. The published schema is unchanged (both are `date-time`), so the compatibility check does not report it | T25, D59 (ISS-29) | [work routes](#work-routes) |
-| Error answers are RFC 9457 problems: `error` is `detail`, the content type is `application/problem+json`, a 422 lists its fields under `errors`, and a failed job's `Retry-After` follows its `recovery` | D72 point 2 (ISS-29) | [upgrade notes](index.md#upgrading-to-rfc-9457-problems-iss-29) |
-| A query name a route does not declare is a 422 on every route | #158, #205 | [upgrade notes](index.md#upgrading-to-query-names-that-are-refused-158) |
-| Tenants at the clearinghouse; a tenant's routes take the tenant from the credential | D83, D87 (ISS-31, #165, #185) | [upgrade notes](index.md#upgrading-to-a-tenants-routes-that-name-no-tenant) |
-| The work routes and the clearinghouse routes are separate sets; the admin routes move under `/v1/clearinghouse` and `/v1/keys` | D84 (ISS-31, #164) | [upgrade notes](index.md#upgrading-to-the-work-routes-and-the-clearinghouse-routes) |
-| Routes, classes and settings in the domain language | D83 (ISS-31, #163) | [upgrade notes](index.md#upgrading-to-the-domain-language-names) |
+| A payment session in a job (`attempts[].sessions[]`) has no `recorded`, and its `match` is `unmatched` or `matched`, never `ambiguous`. Both said how a release before migration 0027 had stored a payment, and no database has such a record now | D90 (22 December 2026) | [costs by payment id](payments.md#correlation) |
 
-### Upgrading: the breaks the compatibility check allows since v0.3.0rc1
+### Upgrading: the breaks the compatibility check allows since v0.4.2
 
 `scripts/check_api_compat.py` compares the generated spec with the one at the newest `v*` release tag
 (by PEP 440, as the package is versioned: `v0.3.0rc1` comes before `v0.3.0`), in CI, and fails on a
 removed operation, a removed success answer, a removed field of a success answer at any depth
-(`events.application_id` is a field of each event in the page), or a new required request field or
+(`events.tenant_id` is a field of each event in the page), or a new required request field or
 parameter (D72 point 5). A break passes only when it is listed under the heading that names that tag,
 word for word as the script reports it, with the decision that made it: once a newer release is tagged,
-this list exempts nothing. The newest release is now `v0.4.0`, so the list below is a record: a break since
-`v0.4.0` needs a heading of its own that names that tag. These came with M4, after `v0.3.0rc1`:
+this list exempts nothing, and a break since that release needs a heading of its own.
 
-- `removed response field allocation_mode from GET /readyz 200`: D82 (#162): one allocation mode, per actor
-- `removed operation GET /v1/admin/actors`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`
-- `removed operation GET /v1/admin/applications/{application_id}/actors/{actor_id}/allocation`: D83 (#163): `application_id` is `tenant_id`
-- `removed operation GET /v1/admin/grants`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`
-- `removed operation GET /v1/admin/keys`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
-- `removed operation GET /v1/admin/keys/{key_id}`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
-- `removed operation GET /v1/admin/reconciliation`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
-- `removed response field events.application_id from GET /v1/events 200`: D83 (#163): `application_id` is `tenant_id`
-- `removed response field application_id from GET /v1/jobs 200`: D83 (#163): `application_id` is `tenant_id`
-- `removed response field application_id from GET /v1/jobs/{job_id} 200`: D83 (#163): `application_id` is `tenant_id`
-- `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation`: D83 (#163): `application_id` is `tenant_id`
-- `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation/fund`: D83 (#163): `application_id` is `tenant_id`
-- `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation/revoke`: D83 (#163): `application_id` is `tenant_id`
-- `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation/rotate-key`: D83 (#163): `application_id` is `tenant_id`
-- `removed operation POST /v1/admin/applications/{application_id}/actors/{actor_id}/allocation/status`: D83 (#163): `application_id` is `tenant_id`
-- `removed operation POST /v1/admin/costs/sync`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
-- `removed operation POST /v1/admin/grant/fund`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`
-- `removed operation POST /v1/admin/grants`: D83, D84 (#163, #164): the clearinghouse routes, under `/v1/clearinghouse`
-- `removed operation POST /v1/admin/keys`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
-- `removed operation POST /v1/admin/keys/{key_id}/revoke`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
-- `removed operation POST /v1/admin/keys/{key_id}/rotate`: D84 (#164): the engine's own admin routes, under `/v1/keys` and `/v1/costs`
-- `removed response field application_id from POST /v1/jobs/{job_id}/usage 200`: D83 (#163): `application_id` is `tenant_id`
-- `removed response field application_id from POST /v1/sessions 200`: D83 (#163): `application_id` is `tenant_id`
+- `removed response field attempts.sessions.recorded from GET /v1/jobs 200`: D90 (22 December 2026): it said that a payment was stored before migration 0027
+- `removed response field attempts.sessions.recorded from GET /v1/jobs/{job_id} 200`: D90 (22 December 2026): it said that a payment was stored before migration 0027
+- `removed response field attempts.sessions.recorded from POST /v1/jobs 202`: D90 (22 December 2026): it said that a payment was stored before migration 0027
+- `removed response field attempts.sessions.recorded from POST /v1/jobs/{job_id}/cancel 200`: D90 (22 December 2026): it said that a payment was stored before migration 0027
+- `removed response field attempts.sessions.recorded from POST /v1/jobs/{job_id}/usage 200`: D90 (22 December 2026): it said that a payment was stored before migration 0027

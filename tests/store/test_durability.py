@@ -1,4 +1,4 @@
-"""ISS-06 evidence: migrations over retained records, schema drift, restart, backup/restore, retention."""
+"""ISS-06 evidence: restart, backup/restore, retention. The migrations are in ``test_migrations.py``."""
 
 import asyncio
 import os
@@ -9,9 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from alembic.autogenerate import compare_metadata
-from alembic.migration import MigrationContext
-from sqlalchemy import insert, inspect, text
 
 from livepeer_builder import BuilderEngine, EngineSettings, EngineSupply
 from livepeer_builder.contracts import OperationRecord, SignedSession
@@ -20,140 +17,14 @@ from livepeer_builder.store import (
     SqlStore,
     backup,
     create_engine,
-    current_revision,
     head_revision,
     purge,
     restore,
     upgrade,
     verify,
 )
-from livepeer_builder.store import schema as t
-from livepeer_builder.store.migrate import downgrade
 from livepeer_builder.testing import FixedClock
-from tests.store.conftest import as_before_0014, make_attempt, make_job
-
-
-async def test_upgrade_preserves_records_written_at_each_revision(
-    database_url: str, clock: FixedClock
-) -> None:
-    engine = create_engine(database_url)
-    await upgrade(engine, "0001")
-    job = make_job(clock)
-    async with engine.begin() as conn:  # a record written by revision 0001's schema
-        await conn.execute(insert(as_before_0014(t.jobs)).values(
-            id=str(job.id), application_id="default", actor_id="alice", operation_ref="r", mode="immediate",
-            app="a/b", state="succeeded", created_at=clock.now(), completed_at=clock.now(),
-        ))  # fmt: skip
-    await upgrade(engine)
-    assert await current_revision(engine) == head_revision()
-    store = SqlStore(engine)
-    loaded = await store.get_job(job.id)
-    assert loaded is not None and loaded.operation_ref == "r"
-    await downgrade(engine, "0001")  # the job row survives; 0001 has no session log
-    async with engine.connect() as conn:
-        kept = await conn.execute(
-            text("SELECT operation_ref FROM lpb_jobs WHERE id = :id"), {"id": str(job.id)}
-        )
-    assert kept.scalar_one() == "r"
-    await upgrade(engine)
-    await engine.dispose()
-
-
-async def test_session_log_drops_auth_ids_and_projections_keep_attempts(
-    database_url: str, clock: FixedClock
-) -> None:
-    engine = create_engine(database_url)
-    await upgrade(engine, "0002")
-    job = make_job(clock)
-    now = clock.now()
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO lpb_jobs "
-                "(id, application_id, actor_id, mode, app, state, created_at, completed_at) "
-                "VALUES (:id, 'default', 'alice', 'immediate', 'a/b', 'succeeded', :now, :now)"
-            ),
-            {"id": str(job.id), "now": now},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO lpb_attempts "
-                "(job_id, number, payment_sent, outcome, started_at, ended_at) "
-                "VALUES (:id, 1, :paid, 'succeeded', :now, :now)"
-            ),
-            {"id": str(job.id), "paid": True, "now": now},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO lpb_attempt_auth_ids (auth_id, job_id, attempt_number) VALUES ('auth-1', :id, 1)"
-            ),
-            {"id": str(job.id)},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO lpb_cost_projections "
-                "(job_id, status, fee_eth, row_count, updated_at) "
-                "VALUES (:id, 'pending', '0', 0, :now)"
-            ),
-            {"id": str(job.id), "now": now},
-        )
-
-    await upgrade(engine, "0003")  # the session-log revision already on releases/m2
-
-    async with engine.connect() as conn:
-        tables = await conn.run_sync(lambda sync: set(inspect(sync).get_table_names()))
-        columns = await conn.run_sync(
-            lambda sync: {column["name"] for column in inspect(sync).get_columns("lpb_cost_projections")}
-        )
-    assert "lpb_attempt_auth_ids" not in tables
-    assert "attempts" not in columns
-
-    await upgrade(engine)
-
-    async with engine.connect() as conn:
-        stored = await conn.execute(
-            text("SELECT attempts FROM lpb_cost_projections WHERE job_id = :id"),
-            {"id": str(job.id)},
-        )
-    assert stored.scalar_one() in ("[]", [])
-    await engine.dispose()
-
-
-async def test_projection_attempts_survive_a_lab_0003_database(database_url: str) -> None:
-    engine = create_engine(database_url)
-    await upgrade(engine, "0003")
-    async with engine.begin() as conn:  # the lab's 0003 added the attempt list and kept auth ids
-        await conn.execute(
-            text("ALTER TABLE lpb_cost_projections ADD COLUMN attempts JSON NOT NULL DEFAULT '[]'")
-        )
-        await conn.execute(
-            text(
-                "CREATE TABLE lpb_attempt_auth_ids ("
-                "auth_id VARCHAR(200) NOT NULL, job_id VARCHAR(36) NOT NULL, attempt_number INTEGER NOT NULL, "
-                "PRIMARY KEY (auth_id, job_id, attempt_number), "
-                "FOREIGN KEY (job_id, attempt_number) REFERENCES lpb_attempts (job_id, number) ON DELETE CASCADE)"
-            )
-        )
-    await upgrade(engine)
-    assert await current_revision(engine) == head_revision()
-    async with engine.connect() as conn:
-        tables = await conn.run_sync(lambda sync: set(inspect(sync).get_table_names()))
-    assert "lpb_attempt_auth_ids" not in tables
-    await engine.dispose()
-
-
-async def test_migrations_match_the_schema(database_url: str) -> None:
-    engine = create_engine(database_url)
-    await upgrade(engine)
-    async with engine.connect() as conn:
-        diffs = await conn.run_sync(
-            lambda sync: compare_metadata(
-                MigrationContext.configure(sync, opts={"compare_type": True}), t.metadata
-            )
-        )
-    await engine.dispose()
-    relevant = [d for d in diffs if "lpb_alembic_version" not in str(d)]
-    assert relevant == [], f"schema.py and the migrations disagree; add a migration: {relevant}"
+from tests.store.conftest import make_attempt, make_job
 
 
 async def test_records_survive_restart_and_interrupted_jobs_resolve(
@@ -228,35 +99,6 @@ async def test_retention_keeps_uncertain_and_recent_jobs(database_url: str, cloc
 # -- payment intent before signing (D54) ----------------------------------------------------------------
 
 
-async def test_the_payment_intent_migration_keeps_every_old_session_paid(
-    database_url: str, clock: FixedClock
-) -> None:
-    """Rows written before 0006 are signatures the signer confirmed: they read as ``paid``."""
-    engine = create_engine(database_url)
-    await upgrade(engine, "0005")
-    job = make_job(clock)
-    store = SqlStore(engine)
-    async with engine.begin() as conn:  # a job written by revision 0005's schema
-        await conn.execute(insert(as_before_0014(t.jobs)).values(
-            id=str(job.id), application_id="default", actor_id="alice", mode="immediate", app="a/b",
-            capability="cap", state="succeeded", created_at=clock.now(), completed_at=clock.now(),
-        ))  # fmt: skip
-    await store.start_attempt(make_attempt(job.id, clock, manifest_ids=("old",)))
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO lpb_payment_sessions (job_id, attempt_number, seq, manifest_id, match_status) "
-                "VALUES (:id, 1, 0, 'old', 'unmatched')"
-            ),
-            {"id": str(job.id)},
-        )
-    await upgrade(engine)
-    loaded = await store.get_job(job.id)
-    assert loaded is not None and loaded.attempts[0].payment_sent
-    assert loaded.attempts[0].sessions[0].payment_state == "paid"
-    await store.close()
-
-
 async def test_a_crash_while_signing_leaves_the_cost_uncertain(database_url: str, clock: FixedClock) -> None:
     """What the database holds when the engine dies during ``get_payment``: the intent, written first.
     After a real restart the job is ``uncertain`` and so is its cost, never ``none`` (#61): with no id, no charge can be told
@@ -294,36 +136,6 @@ async def test_a_crash_while_signing_leaves_the_cost_uncertain(database_url: str
         await engine.stop()
 
 
-async def test_the_retry_migration_keeps_references_and_downgrades(
-    database_url: str, clock: FixedClock
-) -> None:
-    """0009 (D57): a reference written before it still holds; a downgrade gives a superseded job's up,
-    since the old index allows one job per reference."""
-    engine = create_engine(database_url)
-    await upgrade(engine, "0008")
-    old = make_job(clock, ref="order-1", state="failed")
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO lpb_jobs (id, application_id, actor_id, operation_ref, request_fingerprint, "
-                "mode, app, state, created_at) VALUES (:id, 'default', 'alice', 'order-1', 'fp', 'immediate', "
-                "'a/b', 'failed', :at)"
-            ),
-            {"id": str(old.id), "at": clock.now()},
-        )
-    await upgrade(engine)
-    store = SqlStore(engine)
-    found = await store.job_by_operation_ref("default", "alice", "order-1")
-    assert found is not None and found[0].id == old.id
-    retry = make_job(clock, ref="order-1", state="running")
-    await store.create_job(retry, "fp", retry_of=old.id)
-    await downgrade(engine, "0008")
-    async with engine.connect() as conn:
-        refs = dict((await conn.execute(text("SELECT id, operation_ref FROM lpb_jobs"))).all())
-    assert refs == {str(old.id): None, str(retry.id): "order-1"}
-    await store.close()
-
-
 async def test_a_purged_job_frees_its_reference(database_url: str, clock: FixedClock) -> None:
     """D57: a reference lives as long as its job. Once retention purges it, the reference dispatches
     again, and a retry whose failed job was purged meanwhile is written as a new job."""
@@ -343,11 +155,8 @@ async def test_a_purged_job_frees_its_reference(database_url: str, clock: FixedC
     assert [found[0].id for found in holders if found] == [again.id, retry.id]
 
 
-async def test_the_operation_ledger_outlives_retention_and_downgrades(
-    database_url: str, clock: FixedClock
-) -> None:
-    """0010 (D57, ISS-11): ledger rows are kept (no purge in M3), so a reference never applies twice; a
-    downgrade drops the table."""
+async def test_the_operation_ledger_outlives_retention(database_url: str, clock: FixedClock) -> None:
+    """D57, ISS-11: ledger rows are kept (no purge), so a reference never applies twice."""
     engine = create_engine(database_url)
     await upgrade(engine)
     store = SqlStore(engine)
@@ -359,10 +168,6 @@ async def test_the_operation_ledger_outlives_retention_and_downgrades(
     clock.advance(timedelta(days=400).total_seconds())
     await purge(engine, clock.now(), jobs_days=1, usage_days=1)
     assert await store.get_operation("default", "operator", "op-1") == record
-    await downgrade(engine, "0009")
-    async with engine.connect() as conn:
-        tables = await conn.run_sync(lambda sync: inspect(sync).get_table_names())
-    assert "lpb_operations" not in tables
     await store.close()
 
 

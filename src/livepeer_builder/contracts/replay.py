@@ -29,7 +29,7 @@ class SetAsideRecord(Contract):
     computed_fee_eth: Decimal | None
     computed_fee_usd: Decimal | None
     set_aside_at: datetime
-    content: str | None  # up to 2000 characters of the row as received; None before migration 0026
+    content: str  # up to 2000 characters of the row as received
 
 
 class CostVerification(Contract):

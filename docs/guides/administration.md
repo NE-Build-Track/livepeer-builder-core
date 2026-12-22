@@ -25,7 +25,7 @@ made by [a script or by your application](payments-setup.md#3-give-a-user-an-all
 
 ## Before you start
 
-The examples use these names. `secrets/admin.json` is the file that `lpb bootstrap-admin` wrote.
+The examples are for bash, and use these names. `secrets/admin.json` is the file that `lpb bootstrap-admin` wrote.
 
 ```sh
 umask 077; set -C                 # new files hold keys: only you can read them, and none is replaced

@@ -177,6 +177,66 @@ async def test_a_write_that_hangs_does_not_hold_a_caller_that_leaves(
     assert job.state == "uncertain"
 
 
+@pytest.mark.usefixtures("takes_2_5_s")
+async def test_a_write_confirmed_after_the_caller_gave_up_is_still_said_to_finish_once(
+    make_engine: EngineFactory,
+    alice: ActorContext,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Giving up ends the wait and not the write: the success is stored, and its line comes with it."""
+    engine = await make_engine(stream_finalize_timeout_s=0.05)
+    await allot(engine, alice)
+    store = engine.jobs._dispatcher._store
+    write, reached, go_on = store.finish_job, asyncio.Event(), asyncio.Event()
+
+    async def late(*args: Any, **kwargs: Any) -> Any:
+        ended = await write(*args, **kwargs)
+        if not reached.is_set():
+            reached.set()
+            await go_on.wait()
+        return ended
+
+    monkeypatch.setattr(store, "finish_job", late)
+    run = asyncio.create_task(engine.jobs.run(alice, JobRequest(app=APP)))
+    await reached.wait()
+    run.cancel()
+    await asyncio.wait({run}, timeout=2)
+    assert run.cancelled() and finished(caplog) == []
+    go_on.set()
+    await asyncio.sleep(0.02)
+
+    [job] = await engine.jobs.list_jobs(alice)
+    assert job.state == "succeeded" and finished(caplog) == [(str(job.id), "succeeded", 2.5)]
+
+
+@pytest.mark.usefixtures("takes_2_5_s")
+async def test_a_store_that_hangs_on_every_write_holds_neither_the_caller_nor_its_slot(
+    make_engine: EngineFactory,
+    alice: ActorContext,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The clean-up's own write has the same limit. The job stays ``running``: the next start ends it."""
+    engine = await make_engine(stream_finalize_timeout_s=0.05)
+    await allot(engine, alice)
+    reached = asyncio.Event()
+
+    async def hangs(*_: Any, **__: Any) -> Any:
+        reached.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(engine.jobs._dispatcher._store, "finish_job", hangs)
+    run = asyncio.create_task(engine.jobs.run(alice, JobRequest(app=APP)))
+    await reached.wait()
+    run.cancel()
+    await asyncio.wait({run}, timeout=2)
+
+    assert run.cancelled() and engine.admission.running == 0
+    assert "jobs.close_failed" in [getattr(record, "event", "") for record in caplog.records]
+    assert finished(caplog) == []
+
+
 async def test_a_clock_set_back_while_a_job_runs_gives_no_negative_time(
     make_engine: EngineFactory,
     alice: ActorContext,

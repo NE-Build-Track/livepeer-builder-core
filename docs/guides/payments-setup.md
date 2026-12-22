@@ -55,6 +55,8 @@ included. If the engine of the [install guide](install.md) is running, stop it f
 
 **Use a wallet that no other signer uses.** Two signers on one wallet cannot see each other's payments.
 
+**Run the commands in bash.** Another shell may refuse some of them, `read -s` for one. To be sure, start `bash` first.
+
 ### 1. Get the project and make its secrets
 
 ```sh
@@ -63,7 +65,7 @@ cd livepeer-builder-core/deploy/dev-stack
 umask 077                                   # every file made here is readable by you alone
 set -C                                      # and no step replaces a file that exists
 python3 config/init-secrets.py              # the credentials the services use with each other
-read -rsp 'Arbitrum One RPC address: ' RPC && printf %s "$RPC" > secrets/rpc-url && unset RPC
+read -rsp 'Arbitrum One RPC address: ' RPC && [ -n "$RPC" ] && printf %s "$RPC" > secrets/rpc-url; unset RPC
 ```
 
 **Keep `set -C` on, and set both lines again in each new terminal.** Some steps make a key or a password that exists
@@ -72,7 +74,7 @@ nowhere else. Run twice, such a step would replace it, and what it protected wou
 Then write the two settings files. Compose reads `.env`; the engine reads `engine.env`.
 
 ```sh
-printf 'IMAGE_REGISTRY=\nLIVEPEER_ONCHAIN_DISCOVERY_RPC_URL=%s\n' "$(cat secrets/rpc-url)" > .env
+[ -s secrets/rpc-url ] && printf 'IMAGE_REGISTRY=\nLIVEPEER_ONCHAIN_DISCOVERY_RPC_URL=%s\n' "$(cat secrets/rpc-url)" > .env
 {
   grep -v '=$' engine.env.example           # the example, without its three empty values
   echo "LPB_BATTERIES_TOKEN=$(cat secrets/engine-token)"
@@ -80,6 +82,9 @@ printf 'IMAGE_REGISTRY=\nLIVEPEER_ONCHAIN_DISCOVERY_RPC_URL=%s\n' "$(cat secrets
   echo "LPB_SECRET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')"
 } > engine.env
 ```
+
+If there is no `.env` afterwards, the RPC address was not saved. Run the `read` line again, and then this block. The shell
+refuses to replace `engine.env`, which is already good.
 
 `LPB_SECRET_KEY` encrypts the payment keys in the engine's database. **Keep a copy of it apart from the database's
 backups.** Without it the stored payment keys cannot be read.

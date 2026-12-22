@@ -1,0 +1,334 @@
+# Operate the engine
+
+This guide is for the person who keeps an engine running. It covers what to watch, how to stop and upgrade it, how to
+back it up and restore it, and what to do when something has gone wrong.
+
+It assumes an engine that is [installed](install.md) and, if it pays for jobs, [set up to pay](payments-setup.md).
+
+**How to run the commands.** Each one is written as `lpb …` and reads the engine's own settings:
+
+| Installation | Run it as |
+| --- | --- |
+| Python package | `lpb …`, in the engine's folder, after `set -a; . ./engine.env; set +a` |
+| Docker image | `docker exec livepeer-engine lpb …` |
+| Compose project | `docker compose exec -T engine lpb …`, in the project's folder |
+
+## Three rules
+
+1. **Run one engine process for each database.** A second one is not detected. When it starts, it ends or requeues the
+   jobs the first is running. A rolling deployment, which starts the new copy before it stops the old one, breaks this
+   rule.
+2. **Keep `LPB_SECRET_KEY` apart from the backups.** It opens the users' payment keys, which are in the database. A
+   backup without the key cannot pay; whoever has both can.
+3. **Never run a job again because its result is unclear.** A job in the state `uncertain` may have been paid for. The
+   engine does not repeat it, and neither should a script.
+
+## Watch it
+
+Ask `/readyz` every minute. It needs no credential, reads nothing from the network and spends nothing:
+
+```sh
+curl -s http://127.0.0.1:8080/readyz | jq
+```
+
+**`"ready": true` says only that the engine has started.** It stays `true` when the engine cannot read the network or
+its charges. Alert on these fields instead:
+
+| Alert when | It means | Do this |
+| --- | --- | --- |
+| No answer, or `ready` is `false` | The engine is down or still starting | Read the last lines of its log |
+| `discovery_fresh` is `false` for 5 minutes | The list of orchestrators is old. Jobs still go to the ones it knew last | [Discovery fails](#discovery-fails) |
+| `oldest_queued_s` keeps growing | Background jobs are waiting and none is being taken | [Background jobs do not start](#background-jobs-do-not-start) |
+| `costs_pending_too_long` is above 0 | A job ended over an hour ago and its charge is not known | [A cost stays pending](#a-cost-stays-pending) |
+| `payments_without_id` is above 0 | The signer did not name a payment, so its charge cannot be matched to its job | [A payment has no id](#a-payment-has-no-id) |
+| `cost_sync_error` is set for over an hour | The engine cannot read its charges. Jobs still run | [A cost stays pending](#a-cost-stays-pending) |
+| `cost_sync_set_aside` has grown | The payment service sent a charge the engine could not read. It is in no job's cost | Look for `costs.usage_set_aside` in the log. It has the charge and the reason |
+
+Three things that look like faults and are not:
+
+- **`cost_sync_at` is up to an hour old.** An idle engine reads its charges once an hour.
+- **`queued_jobs` is high** while `oldest_queued_s` stays low. The queue is long and moving.
+- **`payments_without_id` went back to 0.** It counts since the process started, so a restart clears it. The log keeps
+  each case.
+
+`/readyz` does not know the wallet. **Watch the deposit as well**, because no job runs without it: see
+[Keep it working](payments-setup.md#keep-it-working). The engine has no metrics endpoint for Prometheus; a monitor has
+to read the JSON.
+
+### Read the log
+
+The engine writes one JSON object a line to standard error. Each of the engine's own lines has an `event`. To see what
+went wrong:
+
+```sh
+docker compose logs --no-log-prefix engine | jq -cR 'fromjson? | select(.level != "info") | {ts, event, message}'
+```
+
+To follow one job, look for its id:
+
+```sh
+docker compose logs --no-log-prefix engine | jq -cR 'fromjson? | select(.job_id == "<job id>")'
+```
+
+These are worth an alert of their own:
+
+| `event` | What happened |
+| --- | --- |
+| `jobs.payment_without_id` | [A payment has no id](#a-payment-has-no-id) |
+| `runner.signer_error` | The signer refused a payment. `detail` has its words, for example `payer funds unavailable` for an empty wallet |
+| `signer.not_ready` | The signer did not answer |
+| `http.engine_error` | A request ended with a 500. `error` says why |
+| `jobs.async_end_failed` | The database refused the end of a background job. The engine tries again by itself |
+| `store.purge_failed` | Old records were not deleted. The next purge tries again |
+
+[Every event the engine writes](../RELIABILITY.md#log-events) is listed with its level. No line holds a key or a token.
+Lines can hold user ids and the addresses of services, so treat the log as private.
+
+## Stop and restart it
+
+Stop it with SIGTERM or Ctrl+C, and **give it 90 seconds** before anything kills it. It takes no new work, then waits
+for open streams (30 s), background jobs (30 s) and sessions (10 s) to end. Docker kills a container after 10 seconds
+unless you say otherwise:
+
+```sh
+docker compose stop --timeout 90 engine
+```
+
+The last line of the log is `engine.stopped`.
+
+After a crash or a kill, start it again. It settles by itself what it left behind:
+
+| A job that was | Becomes |
+| --- | --- |
+| Queued | Queued still, and it runs |
+| Running, with nothing sent | Queued again, up to three times |
+| Running, and perhaps paid | `uncertain` or `failed`. It is not run again |
+
+The event `jobs.recovered` counts them.
+
+## Back it up
+
+You need three things, kept apart from each other: the database, `LPB_SECRET_KEY`, and the wallet's key file with its
+password if you hold the wallet. **Batteries, the service that holds the budgets, has a database of its own.** Back up
+its volume too; the engine's backup does not contain it.
+
+**SQLite.** The engine can keep running:
+
+```sh
+lpb backup /data/engine-2026-12-22.db
+lpb verify /data/engine-2026-12-22.db
+```
+
+`verify` prints the file's revision. **Use a new name each time:** `backup` replaces a file that has the same name. Then
+copy the file to another machine. From a container, for example:
+
+```sh
+docker compose cp engine:/data/engine-2026-12-22.db .
+```
+
+**PostgreSQL.** `lpb backup` refuses it. Use PostgreSQL's own tool, which also works while the engine runs:
+
+```sh
+pg_dump -Fc -d <database> -f engine-2026-12-22.dump
+```
+
+A backup holds job records, and the requests and results of background jobs, unencrypted. Protect it as you protect
+those.
+
+## Restore it
+
+**Stop the engine first.** Restoring replaces every record since the backup.
+
+**SQLite:**
+
+```sh
+docker compose stop --timeout 90 engine
+docker compose run --rm --no-deps -T engine lpb restore /data/engine-2026-12-22.db --yes
+docker compose up -d --no-deps engine
+```
+
+With the Python package, stop `lpb serve`, run `lpb restore FILE --yes` and start it again.
+
+**PostgreSQL,** into an empty database:
+
+```sh
+pg_restore -d <database> engine-2026-12-22.dump
+lpb events new-epoch
+```
+
+`lpb events new-epoch` tells applications that read the events feed to read their data again. Without it they would
+miss events, because the restored engine uses the same event numbers a second time. `lpb restore` does it for you.
+
+**After either,** start the engine and check the costs:
+
+```sh
+lpb costs verify
+```
+
+It works every cost out again from the payment service's records and prints `"ok": true` when they agree. The payment
+service knows of charges made after the backup, whose jobs the restored database does not have. They appear in
+[reconciliation](administration.md#check-that-the-books-balance) as charges of no job.
+
+**What a restore cannot bring back:** jobs, keys and allocations made after the backup. A user allotted since then has
+a budget at Batteries and no payment key in the engine; [give them a new key](#the-secret-key-is-lost).
+
+## Upgrade it
+
+There is no downgrade. The way back is the backup you take first, so do not skip it.
+
+1. **Read the release's notes,** and the [breaking changes](../contracts/rest.md#breaking-changes).
+2. **Back up,** and check the file with `lpb verify`.
+3. **Stop the engine.** Two releases must not run on one database.
+4. **Install the new release:** `pip install "livepeer-builder[server]==<version>"`, or build the image from the new tag.
+5. **Migrate, then check:**
+
+   ```sh
+   lpb migrate
+   lpb revision
+   ```
+
+   `lpb revision` prints `"up_to_date": true` and exits 0. By default the engine also migrates when it starts;
+   `LPB_AUTO_MIGRATE=false` turns that off, and it then refuses to start on a database that is not up to date.
+6. **Start it,** and look at `version`, `ready` and `discovery_fresh` in `/readyz`.
+
+**To go back:** stop the engine, install the old release, restore the backup and start it. Jobs run since the backup are
+lost from the engine's records, though not from the payment service's.
+
+A database made by a release before 0.4.3 cannot be upgraded. The engine refuses it and leaves it unchanged. Start with
+an empty one.
+
+## Decide how long to keep records
+
+By default the engine keeps jobs, charges and events for ever, and a background job's result for 7 days.
+
+| Setting | Deletes | Default |
+| --- | --- | --- |
+| `LPB_RETENTION_RESULTS_DAYS` | The results of background jobs. The job's record stays | 7 |
+| `LPB_RETENTION_JOBS_DAYS` | Jobs that ended, with their attempts and costs. An `uncertain` job is never deleted | Never |
+| `LPB_RETENTION_USAGE_DAYS` | Charges that no remaining job needs | Never |
+| `LPB_RETENTION_EVENTS_DAYS` | Old events. A reader that had not reached them starts again | As long as jobs |
+
+The engine deletes every 6 hours. `lpb purge` does it now and prints what it deleted. **A deleted record comes back only
+from a backup**, so choose a time longer than your invoices can be disputed for.
+
+## When something goes wrong
+
+### Discovery fails
+
+`discovery_error` says which kind of failure it is, and the event `discovery.failed` has the details.
+
+| Code | Cause, and what to do |
+| --- | --- |
+| `unavailable` | The address does not answer, or answers with an error. Open `LPB_DISCOVERY_URL` with `curl` from the engine's host |
+| `invalid_answer` | It answers with something that is not a runner list. Check that the address ends in `/discovery` |
+
+The engine tries again every `LPB_DISCOVERY_INTERVAL_S` and needs no restart.
+
+### Background jobs do not start
+
+Look at `running_jobs` in `/readyz` first.
+
+- **It is as high as `LPB_ASYNC_WORKERS` or `LPB_MAX_CONCURRENT_JOBS`:** the engine is full. Wait, or raise the limit.
+- **It is low:** no orchestrator offers the job's app, or all of them are full. Look for the app in `/v1/offerings`.
+- **The log repeats `jobs.async_step_failed`:** the engine cannot reach its database.
+
+A job that waits longer than `LPB_ASYNC_QUEUE_TTL_S` (1 hour) fails with `no_capacity`. Nothing is paid for it.
+
+### A cost stays pending
+
+A job's charge normally arrives within minutes of its end. First read the charges again, then list what is still open.
+Both are safe beside a running engine:
+
+```sh
+curl -s -X POST http://127.0.0.1:8080/v1/costs/sync -H "Authorization: Bearer <admin key>"
+lpb costs open
+```
+
+If the first command fails, the payment service cannot be read: `costs.sync_failed` has the reason. Mend that, and the
+costs settle by themselves.
+
+If it works and a payment is still listed, `open_for` says what it waits for:
+
+- **`wait`:** nothing to do. The engine closes it at a later reading.
+- **`charge`:** a charge is known to be missing. Look for the payment in the payment service's usage. If it will never
+  come, write it off:
+
+```sh
+lpb costs settle --job <job id> --write-off --by "<your name>" --reason "<why no charge will come>"
+```
+
+**A write-off is a statement of fact, and it is kept with your name.** It makes the job's cost final with the charges
+that have arrived. Exit code 0 means it was written; 2 means it was refused, and the message says why. The command reads
+the payment service first, so a charge that has just arrived is used and not written off.
+
+[Settling what stays open](../contracts/payments.md#settling-what-stays-open) covers the rest: several attempts, and many
+payments at once.
+
+### A payment has no id
+
+The signer paid and did not say which payment it was. The job may have succeeded; its cost is `uncertain`, and the
+engine bills it to nobody. `jobs.payment_without_id` names the job.
+
+Find the payment in the payment service's usage by its time and allocation, then tell the engine:
+
+```sh
+lpb costs settle --job <job id> --payment-session <id> --by "<your name>" --reason "<where you found it>"
+```
+
+**If it happens again, stop taking paid work and look at the signer.** Every such payment is a cost nobody is billed for.
+Check that you run the signer image this release's Compose project builds.
+
+### A job is `uncertain`
+
+The engine paid, or may have, and does not know how the job ended: the answer was lost, or the engine stopped. **Do not
+run the job again before someone has looked at it.** Read its record and its cost:
+
+```sh
+curl -s http://127.0.0.1:8080/v1/jobs/<job id> -H "Authorization: Bearer <admin key>" | jq '{state, failure, attempts}'
+curl -s http://127.0.0.1:8080/v1/jobs/<job id>/cost -H "Authorization: Bearer <admin key>" | jq '{status, fees, billable}'
+```
+
+`fees` is what the network charged. The state stays `uncertain`: no command changes it. Whether to charge your customer,
+and whether to run the work again as a new job, is your application's decision.
+
+### The books do not balance
+
+Run `lpb costs verify`. It changes nothing. If it exits 0, the engine agrees with the payment service, and the
+difference is in charges that belong to no job:
+[Check that the books balance](administration.md#check-that-the-books-balance). If it exits 1, it prints what differs.
+
+### The secret key is lost
+
+`LPB_SECRET_KEY` cannot be recovered, and no command changes it. With a different key the engine starts, and each user's
+first paid job answers 500. The log says `a stored secret could not be decrypted with LPB_SECRET_KEY`. Nothing is paid.
+
+Set a new key with `lpb gen-secret-key`, restart the engine, and then give each user a new payment key. The budget stays
+as it was:
+
+```sh
+curl -s -X POST http://127.0.0.1:8080/v1/clearinghouse/tenants/<tenant id>/actors/<user>/allocation/rotate-payment-key \
+  -H "Authorization: Bearer <admin key>" -H 'Content-Type: application/json' \
+  -d '{"operation_ref":"new-key-<user>"}' | jq '{actor_id, status}'
+```
+
+The users' access keys are not affected. An engine that uses a clearinghouse has no such route: call
+`engine.payments.rotate_payment_key` from Python, as
+[`allot.py`](../../deploy/enterprise/allot.py) calls `allot`.
+
+### The last admin key is lost
+
+`lpb bootstrap-admin` refuses while an admin key exists, even one that nobody has any more, and no command removes it.
+**So make a second clearinghouse admin key now,** and keep it somewhere else:
+[Give another person an admin key](administration.md#give-another-person-an-admin-key). Whoever has the second key
+revokes the lost one.
+
+## How this guide was checked
+
+On 22 December 2026, on Linux, with a build of the code this page came with, SQLite and PostgreSQL 16:
+
+- **Run:** backup, verify and restore on SQLite; dump, restore and `new-epoch` on PostgreSQL; `lpb costs verify`,
+  `lpb costs open`, `lpb purge` and `lpb revision` on an engine with no jobs; a changed secret key, and the new payment
+  key that mends it.
+- **Not run from this page:** an upgrade between two database revisions, because only one exists; `lpb costs settle` on a
+  real payment; and the alerts, which were not made to fire. The engine's tests cover what `settle` writes and what a
+  restart does with each job.

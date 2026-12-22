@@ -334,8 +334,9 @@ with an empty wallet.
   `docker compose up -d --force-recreate --no-build signer`. Until then every payment fails, `signer_unavailable`.
 - **Back up three things apart from each other:** the engine's database, `LPB_SECRET_KEY`, and the wallet's key file
   with its password.
-- **To give a user more,** top up the allocation. To give a tenant more, top up the grant
-  ([repeat-safe commands](../contracts/payments.md#repeat-safe-commands)).
+- **To give a user or a tenant more,** and to pause or remove one, read
+  [Manage tenants, budgets and keys](administration.md).
+- **To watch the engine, back it up and upgrade it,** read [Operate the engine](operations.md).
 - **For more than one host,** or for users outside it, add TLS and your own secret storage. The Compose projects are
   arrangements to copy from, not production deployments.
 

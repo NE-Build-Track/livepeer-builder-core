@@ -146,7 +146,7 @@ curl -s -X POST $ENGINE/v1/keys/$KEY/rotate -H "Authorization: Bearer $ADMIN" -H
 ```
 
 If your users already sign in through an identity provider, they need no engine key. The engine can accept that
-provider's tokens ([access.md](../contracts/access.md#jwt-bearer)).
+provider's tokens: [Let people sign in with your identity provider](enterprise-sign-in.md).
 
 ## Install the Docker image
 
@@ -174,9 +174,11 @@ passes the file's lines as they are written, so do not quote the values.
 | Run **one engine process for each database** | A second one is not detected, and its start ends or requeues the jobs the first is running. Do not start several workers or replicas ([engine.md](../contracts/engine.md#deployment-performance-and-recovery-assumptions)) |
 | Put a proxy with TLS in front of it, and publish only the proxy | The engine serves plain HTTP, and every request carries a key |
 | Keep the admin routes away from the public address | By default one listener serves everything. `LPB_HTTP_PRIVATE_PORT` moves the clearinghouse admin's routes to a second, private one ([access.md](../contracts/access.md#listeners)) |
-| Back up the database, and keep `LPB_SECRET_KEY` somewhere else | You need both to restore payments. The key is part of [payment setup](payments-setup.md) ([backup and restore](../RELIABILITY.md#backup-and-restore)) |
+| Back up the database, and keep `LPB_SECRET_KEY` somewhere else | You need both to restore payments. The key is part of [payment setup](payments-setup.md) ([back it up](operations.md#back-it-up)) |
 | Watch `/readyz` | It reports discovery, cost sync and the job queue. `/livez` says only that the process answers |
 | Decide between SQLite and PostgreSQL now | Nothing copies records from one to the other. For PostgreSQL set `LPB_DATABASE_URL=postgresql+asyncpg://…` |
+
+To run it from day to day, read [Operate the engine](operations.md).
 
 ## When something goes wrong
 

@@ -2,8 +2,11 @@
 
 A reader follows these pages without the code beside them, so a renamed setting or a removed route would
 stop them with nothing to look at. What a command prints is not checked here: each guide says how it was run.
+The other way round, RELIABILITY.md is where they send the reader for all of them, so it leaves none out.
 """
 
+import argparse
+import ast
 import json
 import re
 import shlex
@@ -18,10 +21,13 @@ from livepeer_builder.cli import _parser
 from livepeer_builder.config import ENV_PREFIX
 
 ROOT = Path(__file__).resolve().parents[2]
+RELIABILITY = ROOT / "docs" / "RELIABILITY.md"
 GUIDES = sorted(path for path in (ROOT / "docs" / "guides").glob("*.md") if path.name != "index.md")
 SHELL = re.compile(r"^```sh\n(.*?)^```", re.MULTILINE | re.DOTALL)
 BASH = shutil.which("bash") or "/bin/bash"
 PLACEHOLDER = re.compile(r"<[^<>\n]+>")  # what the reader replaces, such as <ETH>
+FILLED = "00000000-0000-0000-0000-000000000000"  # in a placeholder's place: a job's id has to be a UUID
+LEVELS = {"exception": "error"}  # the method's name is the level's, but for this one
 COMMAND = re.compile(r"(?:^|[(`]|\bengine |:\S+ )lpb ([a-z][^|>`)#;&\n]*)", re.MULTILINE)
 SETTING = re.compile(rf"\b{ENV_PREFIX}[A-Z0-9_]*[A-Z0-9]\b(?!_?\*)")
 ROUTE = re.compile(r"/v1/[\w/{}$-]+|(?<![\w.])/(?:readyz|livez)\b")
@@ -65,7 +71,7 @@ def _accepts(words: list[str]) -> bool:
 def test_every_command_is_one_lpb_has(page: Path) -> None:
     """A shell block's command parses whole. A sentence may name a command without its arguments."""
     text = page.read_text()
-    run = [shlex.split(line) for line in COMMAND.findall(_shell(page))]
+    run = [shlex.split(line) for line in COMMAND.findall(PLACEHOLDER.sub(FILLED, _shell(page)))]
     named = [[*line.strip().split(), "--help"] for line in COMMAND.findall(SHELL.sub("", text))]
     assert [words for words in run + named if not _accepts(words)] == [], page.name
 
@@ -79,7 +85,8 @@ def test_every_setting_is_one_the_engine_reads(page: Path) -> None:
 @pytest.mark.parametrize("page", GUIDES, ids=lambda page: page.name)
 def test_every_route_is_served(page: Path) -> None:
     served = [*_served(), ["livez"]]
-    routes = {route.rstrip("/") for route in ROUTE.findall(page.read_text())}
+    text = PLACEHOLDER.sub("$X", page.read_text())
+    routes = {route.rstrip("/") for route in ROUTE.findall(text)}
     # The app's own path in a job, not a route of the engine's.
     routes -= {"/v1/chat/completions", "/v1/embeddings"}
     assert {route for route in routes if not _is_served(route, served)} == set(), page.name
@@ -118,3 +125,52 @@ def test_the_signer_image_is_the_one_the_stack_builds() -> None:
         r"livepeer-builder-dev/[\w-]+:\w+", _shell(ROOT / "docs/guides/payments-setup.md")
     ):
         assert image in compose, image
+
+
+def _rows(heading: str) -> list[list[str]]:
+    """The cells of each table row in one section of RELIABILITY.md, up to the next heading."""
+    section = re.split(r"^#{2,3} ", RELIABILITY.read_text().split(f"{heading}\n", 1)[1], flags=re.M)[0]
+    return [
+        [cell.strip() for cell in line.split("|")[1:-1]] for line in section.splitlines() if line[:1] == "|"
+    ]
+
+
+def _logged() -> dict[str, str]:
+    """Each event the source writes, with its level: ``extra={"event": ...}``, and a key change's ``_audit``."""
+    events: dict[str, str] = {}
+    for path in sorted((ROOT / "src").rglob("*.py")):
+        for call in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(call, ast.Call):
+                continue
+            name = ast.unparse(call.func).rpartition(".")[2]
+            if name == "_audit":
+                events[ast.literal_eval(call.args[0])] = "info"
+            for extra in (word.value for word in call.keywords if word.arg == "extra"):
+                for key, value in (
+                    zip(extra.keys, extra.values, strict=True) if isinstance(extra, ast.Dict) else ()
+                ):
+                    if key and ast.unparse(key) == "'event'" and isinstance(value, ast.Constant):
+                        events[str(value.value)] = LEVELS.get(name, name)
+    return events
+
+
+def test_every_log_event_is_listed_with_its_level() -> None:
+    """An operator who meets an event in the log looks it up there, and writes alerts from its level."""
+    listed = {row[0].strip("`"): row[1] for row in _rows("### Log events")[2:]}
+    assert listed == _logged()
+
+
+def test_every_setting_is_listed() -> None:
+    listed = set(SETTING.findall(" ".join(row[0] for row in _rows("## Configuration"))))
+    assert {ENV_PREFIX + name.upper() for name in EngineSettings.model_fields} - listed == set()
+
+
+def test_every_command_is_listed() -> None:
+    def leaves(parser: argparse.ArgumentParser, name: str) -> list[str]:
+        nested = [action for action in parser._actions if isinstance(action, argparse._SubParsersAction)]
+        below = [leaves(sub, f"{name} {word}") for action in nested for word, sub in action.choices.items()]
+        return [leaf for found in below for leaf in found] or [name]
+
+    listed = " ".join(row[0] for row in _rows("## Operations"))
+    unlisted = {name for name in leaves(_parser(), "lpb") if f"`{name}" not in listed}
+    assert unlisted == {"lpb gen-docs"}  # for this repository's developers, who have AGENTS.md

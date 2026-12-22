@@ -8,7 +8,7 @@ If your backend is one Python process, you may not need HTTP at all: read
 
 **You need** the engine's address, and a key for one user who has a budget. Whoever runs the engine makes both
 ([Manage tenants, budgets and keys](administration.md)). If your users sign in through your identity provider, send
-their token in the place of the key.
+their token in the place of the key. The commands are for bash.
 
 ```sh
 ENGINE=http://127.0.0.1:8080

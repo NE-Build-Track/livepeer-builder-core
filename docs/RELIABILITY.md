@@ -36,7 +36,7 @@ holds a payment key (D82).
 | `LPB_MCP`, `LPB_MCP_PATH`, `LPB_MCP_ALLOWED_ORIGINS`, `LPB_MCP_MAX_RESULT_BYTES` | `false`, `/mcp`, none, `1048576` | The MCP endpoint (ISS-30, the `[mcp]` extra): on, where it is served beside the work routes, the `Origin`s it takes (any other is 403), and the largest result returned inline ([mcp.md](contracts/mcp.md)) |
 | `LPB_COST_PENDING_ALERT_S` | `3600` | How long after its job ended a cost may stay `pending` before health counts it and reconciliation lists it (ISS-28, Q4). Its usage has not arrived or not matched: look at the usage feed. The job and its cost class do not change |
 | `LPB_RATE_MAX_AGE_S` | `600` | An orchestrator-stamped rate older than this makes its offering `stale` ([engine.md](contracts/engine.md#rates-iss-10)). Catalog policy (D62 (3)). The default is two of livepeer/node `livepeer-discovery`'s default 5-minute refreshes |
-| `LPB_STREAM_FINALIZE_TIMEOUT_S` | `10` | The most a stream's closing writes may take; the slot is released regardless (D34) |
+| `LPB_STREAM_FINALIZE_TIMEOUT_S` | `10` | The most a stream's closing writes may take; the slot is released regardless (D34). Also the most that the clean-up of a cancelled run may take. When its writes hang too, the job stays `running` and the next start ends it |
 | `LPB_STREAM_DRAIN_TIMEOUT_S` | `30` | On stop, how long open streams may finish before they are abandoned (D36) |
 | `LPB_MAX_SESSIONS`, `LPB_MAX_SESSIONS_PER_ACTOR` | `16`, `2` | Persistent sessions open at once, in all and per actor (ISS-27): a session past either is `NoCapacity` (503), before payment |
 | `LPB_SESSION_MAX_DURATION_S`, `LPB_SESSION_MAX_IDLE_S` | `86400`, `3600` | The most a session may ask for as `max_duration_s` and `idle_timeout_s`; more is 400 |
@@ -187,6 +187,7 @@ Logs are JSON lines; every line has an `event` field (for example `jobs.recovere
 | `event` | Level | Meaning |
 | --- | --- | --- |
 | `engine.started` | info | With `role`, `version`, `api_keys`, `own_authenticators` and `tenant_desk` (`on` or `off`): what this engine runs |
+| `jobs.finished` | info | A running job ended: its `job_id`, its `state`, and the `seconds` since it began to run. An async job's time in the queue is not counted, and a session's job runs for as long as the session. A job that never ran has no such line (cancelled, expired in the queue, or submitted with no allocation), and `jobs.recovered` counts the jobs a restart ended |
 | `jobs.async_requeued` | info | A claimed job went back in the queue, with its `reason`: nothing was sent for it |
 | `jobs.async_drained` | info | The engine is stopping and its async jobs are done; `cancelled` counts those it did not wait for |
 | `jobs.queue_expired` | warning | `count` queued jobs waited longer than `LPB_ASYNC_QUEUE_TTL_S` and failed |

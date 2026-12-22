@@ -106,6 +106,35 @@ async def test_a_hung_store_is_given_up_on_after_the_finalize_timeout(
     assert engine.admission.running == 0 and transport.streams[0].closed
 
 
+async def test_the_last_write_of_a_stream_gets_no_time_of_its_own(
+    make_engine: EngineFactory,
+    admin: ActorContext,
+    alice: ActorContext,
+    transport: ScriptedStreamTransport,
+    store: SqlStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One limit covers every closing write: 0.8 s go to the attempt's, and the job's then hangs."""
+    engine = await allotted(make_engine, admin, stream_finalize_timeout_s=1)
+    transport.opens = [StreamScript(events=[b"a"])]
+    stream = await engine.jobs.streaming.stream(alice, JobRequest(app=APP))
+
+    async def slow(*args, **kwargs):  # type: ignore[no-untyped-def]
+        await asyncio.sleep(0.8)
+
+    async def hangs(*args, **kwargs):  # type: ignore[no-untyped-def]
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(store, "finish_attempt", slow)
+    monkeypatch.setattr(store, "finish_job", hangs)
+    began = asyncio.get_running_loop().time()
+    await asyncio.wait_for(read_all(stream), timeout=5)
+    assert (
+        asyncio.get_running_loop().time() - began < 1.5
+    )  # 1.8 when the last write waits a second of its own
+    assert engine.admission.running == 0
+
+
 # -- D36: who owns an open stream -------------------------------------------------------------------
 
 

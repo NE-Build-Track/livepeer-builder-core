@@ -108,9 +108,19 @@ The event `jobs.recovered` counts them.
 
 ## Back it up
 
-You need three things, kept apart from each other: the database, `LPB_SECRET_KEY`, and the wallet's key file with its
-password if you hold the wallet. **Batteries, the service that holds the budgets, has a database of its own.** Back up
-its volume too; the engine's backup does not contain it.
+Keep a copy of each of these on another machine:
+
+| What | Where it is |
+| --- | --- |
+| The engine's database | Where `LPB_DATABASE_URL` says |
+| `LPB_SECRET_KEY` | In the engine's settings |
+| If you run Batteries, the budgets and what was spent of them | On the Docker volume `paid-state`. [The engine's backup does not contain them](#the-budgets-if-you-run-batteries) |
+| If you hold the wallet, its key file and password | In the Compose project's `secrets/`, with the credentials its services use with each other |
+
+**Keep the two databases apart from the two keys.** In a Compose project the keys are in `engine.env` and `secrets/`. Keep
+`.env` with them: a new machine needs all three.
+
+### The engine's database
 
 **SQLite.** The engine can keep running. **Use a new name each time:** `backup` replaces a file that has the same name.
 `verify` prints the file's revision.
@@ -128,10 +138,11 @@ In a container the file has to be on the volume, `/data`. Copy it out from there
 docker compose exec -T engine lpb backup /data/engine-2026-12-22.db
 docker compose exec -T engine lpb verify /data/engine-2026-12-22.db
 docker compose cp engine:/data/engine-2026-12-22.db .
+chmod 600 engine-2026-12-22.db              # Docker made it readable by every user of this machine
 ```
 
 With the Docker image alone, use `docker exec livepeer-engine lpb …` and
-`docker cp livepeer-engine:/data/engine-2026-12-22.db .`.
+`docker cp livepeer-engine:/data/engine-2026-12-22.db .`, and the same `chmod`.
 
 Then copy the file to another machine. A backup that is only on the engine's volume is lost with it.
 
@@ -144,6 +155,25 @@ pg_dump -Fc -d <database> -f engine-2026-12-22.dump
 A backup holds job records, and the requests and results of background jobs, unencrypted. Protect it as you protect
 those.
 
+### The budgets, if you run Batteries
+
+Batteries has no backup command. Stop it and copy its whole volume. The signer keeps the charges it has yet to report
+there, so stop the signer too. **Paid jobs fail until both run again.**
+
+**Back up the engine first, and then Batteries.** The engine remembers how far it has read Batteries' list of charges. Put
+back beside an older Batteries, it can miss new charges.
+
+```sh
+umask 077; set -C                           # the copy is readable by you alone, and replaces no other
+docker compose stop signer clearinghouse
+docker compose run --rm --no-deps -T --entrypoint tar clearinghouse -C /data -czf - . > paid-state-2026-12-22.tgz
+docker compose up -d --force-recreate --no-build signer      # starts Batteries as well
+tar -tzf paid-state-2026-12-22.tgz                           # lists clearinghouse.db and signer-events.sqlite
+```
+
+Keep the two files of one day together. In the project [deploy/clearinghouse/](../../deploy/clearinghouse/README.md),
+write `batteries` for `clearinghouse`.
+
 ## Restore it
 
 Restoring replaces every record since the backup.
@@ -153,6 +183,9 @@ Restoring replaces every record since the backup.
 > ([#364](https://github.com/NE-Build-Track/livepeer-builder-core/issues/364)). Give up the old queue before the first
 > start: the first start has `LPB_ASYNC_QUEUE_TTL_S=1`, **in every kind of installation**. A job that has waited longer
 > than a second then fails, and nothing is paid for it.
+
+**If you run Batteries, and its volume `paid-state` is still there, leave it as it is.** It is newer than any copy. If it
+is lost too, [restore the budgets](#restore-the-budgets) before you start.
 
 ### 1. Stop the engine, and restore the backup
 
@@ -235,6 +268,9 @@ file. List the names of the settings the old container has, before you remove it
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' livepeer-engine | cut -d= -f1 | grep ^LPB_
 ```
 
+`LPB_HTTP_HOST`, `LPB_HTTP_PORT` and `LPB_DATABASE_URL` are always in the list, because the image sets them. You need the
+last one only if you gave the engine another database than the image's `sqlite+aiosqlite:////data/livepeer-builder.db`.
+
 Then make the new one with all of them, and `LPB_ASYNC_QUEUE_TTL_S=1`. If you gave the old one a settings file:
 
 ```sh
@@ -295,6 +331,27 @@ It works every cost out again from the payment service's records and prints `"ok
 service knows of charges made after the backup, whose jobs the restored database does not have. They appear in
 [reconciliation](administration.md#check-that-the-books-balance) as charges of no job.
 
+### Restore the budgets
+
+Do this only if the volume `paid-state` is lost, and before you restore the engine. Use the copy that was made together
+with the engine's backup.
+
+On a new machine, first get the project of the same release, put `engine.env`, `.env` and `secrets/` back into its folder,
+and build it with `docker compose build`. Then, in that folder:
+
+```sh
+docker compose stop signer clearinghouse
+gzip -t paid-state-2026-12-22.tgz && docker compose run --rm --no-deps -T --entrypoint sh clearinghouse -c \
+  '[ -z "$(ls -A /data)" ] || { echo "the volume is not empty"; exit 1; }; tar -C /data -xzpf - && echo copied' \
+  < paid-state-2026-12-22.tgz
+docker compose up -d --force-recreate --no-build signer
+```
+
+**Go on only if it prints `copied`.** It refuses a volume that holds something, and a copy that is cut short.
+
+**Batteries has now forgotten what was spent after the copy was made.** Each user can spend that much again, beyond their
+budget. The wallet's real deposit is in `chain ticketbroker get` ([Fund the wallet](payments-setup.md#3-fund-the-wallet)).
+
 ### What a restore cannot bring back
 
 - **Jobs that were made after the backup.** Their charges stay at the payment service. The engine has also forgotten each
@@ -332,21 +389,53 @@ There is no downgrade. The way back is the backup you take first, so do not skip
 1. **Read the release's notes,** and the [breaking changes](../contracts/rest.md#breaking-changes).
 2. **Back up,** and check the file with `lpb verify`.
 3. **Stop the engine.** Two releases must not run on one database.
-4. **Install the new release:** `pip install "livepeer-builder[server]==<version>"`, or build the image from the new tag.
-5. **Migrate, then check:**
+4. **Install the new release, and migrate the database,** as below. `lpb revision` prints `"up_to_date": true` and exits 0.
+5. **Start it,** and look at `version`, `ready` and `discovery_fresh` in `/readyz`.
 
-   ```sh
-   lpb migrate
-   lpb revision
-   ```
+By default the engine also migrates when it starts. `LPB_AUTO_MIGRATE=false` turns that off, and it then refuses to start
+on a database that is not up to date.
 
-   `lpb revision` prints `"up_to_date": true` and exits 0. By default the engine also migrates when it starts;
-   `LPB_AUTO_MIGRATE=false` turns that off, and it then refuses to start on a database that is not up to date.
-6. **Start it,** and look at `version`, `ready` and `discovery_fresh` in `/readyz`.
+**Python package,** in the engine's folder, with its settings loaded:
 
-**To go back:** stop the engine, install the old release, and follow [Restore it](#restore-it) with that release, its first
-start without the old queue included. Jobs run since the backup are lost from the engine's records, though not from the
-payment service's.
+```sh
+pip install "livepeer-builder[server]==<version>"
+lpb migrate
+lpb revision
+```
+
+**Compose project,** in the project's folder. `exec` works only in a running engine, so these use `run`:
+
+```sh
+git fetch --depth 1 origin tag v<version>
+git checkout v<version>
+docker compose build engine
+docker compose run --rm --no-deps -T engine lpb migrate
+docker compose run --rm --no-deps -T engine lpb revision
+docker compose up -d --no-deps engine
+```
+
+This leaves Batteries and the signer as they are. If the release's notes say that one of them is new,
+[back up the budgets](#the-budgets-if-you-run-batteries) first, and then run `docker compose up -d --build` and
+`docker compose up -d --force-recreate --no-build signer`.
+
+**Docker image,** in the folder you built it from:
+
+```sh
+git fetch --depth 1 origin tag v<version>
+git checkout v<version>
+docker build -f deploy/dev-stack/engine/Dockerfile -t livepeer-builder-engine:<version> .
+docker run --rm -v livepeer-engine-data:/data livepeer-builder-engine:<version> lpb migrate
+docker run --rm -v livepeer-engine-data:/data livepeer-builder-engine:<version> lpb revision
+```
+
+If you set `LPB_DATABASE_URL`, both `docker run` commands need it, as [in a restore](#docker-image). Then make a new
+container from the new image: a container keeps the image and the settings it was made with, so `docker start` would run
+the old release again. Step 2 of [Restore it](#2-start-it-once-without-the-old-queue) shows how to list the old one's
+settings and make the new one. Leave out `LPB_ASYNC_QUEUE_TTL_S=1`.
+
+**To go back:** stop the engine, install the old release in the same way but without `lpb migrate`, and follow
+[Restore it](#restore-it) with that release, its first start without the old queue included. Jobs run since the backup are
+lost from the engine's records, though not from the payment service's. Leave Batteries as it is.
 
 A database made by a release before 0.4.3 cannot be upgraded. The engine refuses it and leaves it unchanged. Start with
 an empty one.
@@ -486,8 +575,12 @@ On 22 December 2026, on Linux, with a build of the code this page came with, SQL
   after the backup, given again with the same amount, with another, and after it was ended at Batteries first.
 - **Run in a test of the engine, with a scripted app:** a job that ran after the backup ran a second time after the
   restore. With `LPB_ASYNC_QUEUE_TTL_S=1` it did not.
-- **Not run from this page:** the container commands that copy a backup to the volume and restore it, and those that make the Docker
-  image's container again; a paid job with a budget that was given again; a budget made after the backup at a payment
-  clearinghouse, which the engine's tests cover; an upgrade between two database revisions, because only one exists;
+- **Run on 23 December 2026, in containers:** the backup and the restore, in a Compose project and with the Docker image,
+  on a volume that was there and on a new one; a backup cut short, which was refused; the backup and the restore of the
+  budgets, on a copy of a project with 32 charges, after which every budget and charge was the same; and an upgrade from
+  0.4.3 to a build of the code for 0.5.0, before its release, in a Compose project and with the Docker image.
+- **Not run from this page:** a paid job after the budgets were restored; the budgets' steps in `deploy/clearinghouse/`; a paid job with a budget that was given again; a
+  budget made after the backup at a payment clearinghouse, which the engine's tests cover; an upgrade of the Python
+  package; an upgrade between two database revisions, because only one exists;
   `lpb costs settle` on a real payment; and the alerts, which were not made to fire. The engine's tests cover what
   `settle` writes and what a restart does with each job.

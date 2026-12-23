@@ -387,8 +387,8 @@ with an empty wallet.
   clearinghouse's wallet report shows it.
 - **After Batteries restarts, recreate the signer.** The signer uses Batteries' network and stays on the old one:
   `docker compose up -d --force-recreate --no-build signer`. Until then every payment fails, `signer_unavailable`.
-- **Back up three things apart from each other:** the engine's database, `LPB_SECRET_KEY`, and the wallet's key file
-  with its password.
+- **Back up four things:** the engine's database, `LPB_SECRET_KEY`, Batteries' volume, which holds the budgets, and the
+  wallet's key file with its password. [Back it up](operations.md#back-it-up) has the commands.
 - **To give a user or a tenant more,** and to pause or remove one, read
   [Manage tenants, budgets and keys](administration.md).
 - **To watch the engine, back it up and upgrade it,** read [Operate the engine](operations.md).

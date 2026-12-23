@@ -139,7 +139,7 @@ The full list, with the reason for each item and what would close it, is
 
 ## How far it has been proven
 
-Two applications run on it, and both have run paid jobs on the network with release 0.4.3:
+Two applications run on it, and both have run paid jobs on the network with version 0.4.3:
 [ChatLPT](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app), a chat product, and
 [Inference Gateway](https://github.com/NE-Build-Track/inference-gateway), an API compatible with OpenAI's and
 Anthropic's. Both embed the engine. What was tested, with which result, is recorded in

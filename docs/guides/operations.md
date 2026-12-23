@@ -112,19 +112,28 @@ You need three things, kept apart from each other: the database, `LPB_SECRET_KEY
 password if you hold the wallet. **Batteries, the service that holds the budgets, has a database of its own.** Back up
 its volume too; the engine's backup does not contain it.
 
-**SQLite.** The engine can keep running:
+**SQLite.** The engine can keep running. **Use a new name each time:** `backup` replaces a file that has the same name.
+`verify` prints the file's revision.
+
+With the Python package, in the engine's folder:
 
 ```sh
-lpb backup /data/engine-2026-12-22.db
-lpb verify /data/engine-2026-12-22.db
+lpb backup ./engine-2026-12-22.db
+lpb verify ./engine-2026-12-22.db
 ```
 
-`verify` prints the file's revision. **Use a new name each time:** `backup` replaces a file that has the same name. Then
-copy the file to another machine. From a container, for example:
+In a container the file has to be on the volume, `/data`. Copy it out from there:
 
 ```sh
+docker compose exec -T engine lpb backup /data/engine-2026-12-22.db
+docker compose exec -T engine lpb verify /data/engine-2026-12-22.db
 docker compose cp engine:/data/engine-2026-12-22.db .
 ```
+
+With the Docker image alone, use `docker exec livepeer-engine lpb …` and
+`docker cp livepeer-engine:/data/engine-2026-12-22.db .`.
+
+Then copy the file to another machine. A backup that is only on the engine's volume is lost with it.
 
 **PostgreSQL.** `lpb backup` refuses it. Use PostgreSQL's own tool, which also works while the engine runs:
 
@@ -137,33 +146,65 @@ those.
 
 ## Restore it
 
-**Stop the engine first.** Restoring replaces every record since the backup.
+Restoring replaces every record since the backup.
 
 > **Warning: a restore can make the engine pay for a job twice.** A background job that waited in the queue when you made
 > the backup may have run since. The restored engine does not know that, and runs it again when it starts
 > ([#364](https://github.com/NE-Build-Track/livepeer-builder-core/issues/364)). Give up the old queue before the first
-> start, as below.
+> start: the first start has `LPB_ASYNC_QUEUE_TTL_S=1`, **in every kind of installation**. A job that has waited longer
+> than a second then fails, and nothing is paid for it.
 
-Add this line to `engine.env`. For the first start only, a job that has waited longer than a second fails, and nothing is
-paid for it:
+### 1. Stop the engine, and restore the backup
 
-```sh
-echo LPB_ASYNC_QUEUE_TTL_S=1 >> engine.env
-```
+Follow the part for your installation. Each begins in the folder that holds the backup, `engine-2026-12-22.db`, copied
+back from the other machine, and leaves the engine stopped. For PostgreSQL, stop the engine as your part says, and then
+restore [as below](#postgresql).
 
-Then restore the backup.
+#### Compose project
 
-**SQLite:**
+In the project's folder:
 
 ```sh
 docker compose stop --timeout 90 engine
-docker compose run --rm --no-deps -T engine lpb restore /data/engine-2026-12-22.db --yes
-docker compose up -d --no-deps engine
+docker compose run --rm --no-deps -T engine sh -c \
+  'f=$(mktemp /data/restore-XXXXXX) && cat > "$f" && lpb restore "$f" --yes; s=$?; rm -f "$f"; exit $s' \
+  < engine-2026-12-22.db
 ```
 
-With the Python package, stop `lpb serve`, run `lpb restore FILE --yes` and start it again.
+The second command copies the backup to a new file on the volume, restores that file and deletes it. It never uses a
+backup that is already on the volume, which may be another one. **Go on only if it prints `restored_from`.** If the copy
+is empty or cut short, `lpb restore` refuses it and leaves the database as it was: run the command again.
 
-**PostgreSQL,** into an empty database:
+#### Docker image
+
+```sh
+docker stop -t 90 livepeer-engine
+docker run --rm -i -v livepeer-engine-data:/data livepeer-builder-engine:0.5.0 sh -c \
+  'f=$(mktemp /data/restore-XXXXXX) && cat > "$f" && lpb restore "$f" --yes; s=$?; rm -f "$f"; exit $s' \
+  < engine-2026-12-22.db
+```
+
+The second command does what it does [in a Compose project](#compose-project), and the same holds: go on only if it prints
+`restored_from`. It needs `-i`, or the copy is empty.
+
+**If you set `LPB_DATABASE_URL` for the engine, the second command needs it too.** Add `--env-file <your settings file>`,
+or `-e LPB_DATABASE_URL=<your database URL>`, after `docker run --rm -i`. This is a new container, and it does not have
+the old one's settings. Without the address it restores into the image's own file, `/data/livepeer-builder.db`, and
+prints `restored_from` all the same. The engine then starts on the database you meant to replace.
+
+#### Python package
+
+Stop `lpb serve` with Ctrl+C. Then, in the engine's folder, with its settings loaded:
+
+```sh
+lpb restore ./engine-2026-12-22.db --yes
+```
+
+It writes to the database that `LPB_DATABASE_URL` names.
+
+#### PostgreSQL
+
+Into an empty database:
 
 ```sh
 pg_restore -d <database> engine-2026-12-22.dump
@@ -172,25 +213,79 @@ lpb events new-epoch
 
 `lpb events new-epoch` tells applications that read the events feed to read their data again. Without it they would
 miss events, because the restored engine uses the same event numbers a second time. `lpb restore` does it for you.
+The engine is stopped, so in a Compose project run it as `docker compose run --rm --no-deps -T engine lpb …`. With
+the Docker image, run it as `docker run --rm -e LPB_DATABASE_URL=<your database URL> livepeer-builder-engine:0.5.0 lpb …`,
+or with `--env-file` and your settings file in place of `-e` if you keep the URL in one.
 
-**After either,** start the engine, and wait until its queue is empty:
+### 2. Start it once without the old queue
+
+**Compose project:**
+
+```sh
+echo LPB_ASYNC_QUEUE_TTL_S=1 >> engine.env
+docker compose up -d --no-deps engine
+```
+
+**Docker image.** A container keeps the settings it was made with, so make a new one. The records are on the volume, but
+**the settings are not: a setting you leave out is gone**. Without `LPB_SECRET_KEY` the engine starts and says
+`"ready": true`, and cannot open the users' payment keys. Without `LPB_DATABASE_URL` it leaves PostgreSQL for an SQLite
+file. List the names of the settings the old container has, before you remove it:
+
+```sh
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' livepeer-engine | cut -d= -f1 | grep ^LPB_
+```
+
+Then make the new one with all of them, and `LPB_ASYNC_QUEUE_TTL_S=1`. If you gave the old one a settings file:
+
+```sh
+docker rm livepeer-engine
+docker run -d --name livepeer-engine -p 127.0.0.1:8080:8080 -v livepeer-engine-data:/data \
+  --env-file <your settings file> -e LPB_ASYNC_QUEUE_TTL_S=1 livepeer-builder-engine:0.5.0
+```
+
+If you gave it only the discovery address, as [the install guide](install.md#install-the-docker-image) does at first:
+
+```sh
+docker rm livepeer-engine
+docker run -d --name livepeer-engine -p 127.0.0.1:8080:8080 -v livepeer-engine-data:/data \
+  -e LPB_DISCOVERY_URL=<your discovery address> -e LPB_ASYNC_QUEUE_TTL_S=1 livepeer-builder-engine:0.5.0
+```
+
+**Python package.** The setting is for this one command, and is written nowhere:
+
+```sh
+LPB_ASYNC_QUEUE_TTL_S=1 lpb serve
+```
+
+If a service manager starts the engine, add the line to the settings file it reads.
+
+### 3. Wait for the queue, then start it as usual
+
+Wait until the queue is empty:
 
 ```sh
 curl -s http://127.0.0.1:8080/readyz | jq .queued_jobs      # 0
 ```
 
-The log has `jobs.queue_expired` with the number of jobs it gave up, if there were any. **Then take the line out of
-`engine.env` and start the engine again.** While it is there, new background jobs fail as well unless they start at once:
+The log has `jobs.queue_expired` with the number of jobs it gave up, if there were any. **Then start the engine
+again without the setting.** While it is there, new background jobs fail as well unless they start at once.
 
-```sh
-sed -i '/^LPB_ASYNC_QUEUE_TTL_S=1$/d' engine.env
-docker compose up -d --no-deps engine
-```
+- **Compose project:**
+
+  ```sh
+  sed -i '/^LPB_ASYNC_QUEUE_TTL_S=1$/d' engine.env
+  docker compose up -d --no-deps engine
+  ```
+
+- **Docker image:** `docker stop -t 90 livepeer-engine`, then the same `docker rm` and `docker run` as in step 2,
+  settings file included, without `-e LPB_ASYNC_QUEUE_TTL_S=1`.
+- **Python package:** stop it with Ctrl+C, and start it with `lpb serve`. If a service manager starts the engine, take the
+  line out of the settings file again, and restart the service.
 
 Each job it gave up is `failed`, with the reason `queue_expired`. Before its owner sends it again, they should check
 their own records for its result: it may be one that ran.
 
-Now check the costs:
+### 4. Check the costs
 
 ```sh
 lpb costs verify
@@ -249,8 +344,9 @@ There is no downgrade. The way back is the backup you take first, so do not skip
    `LPB_AUTO_MIGRATE=false` turns that off, and it then refuses to start on a database that is not up to date.
 6. **Start it,** and look at `version`, `ready` and `discovery_fresh` in `/readyz`.
 
-**To go back:** stop the engine, install the old release, restore the backup and start it. Jobs run since the backup are
-lost from the engine's records, though not from the payment service's.
+**To go back:** stop the engine, install the old release, and follow [Restore it](#restore-it) with that release, its first
+start without the old queue included. Jobs run since the backup are lost from the engine's records, though not from the
+payment service's.
 
 A database made by a release before 0.4.3 cannot be upgraded. The engine refuses it and leaves it unchanged. Start with
 an empty one.
@@ -390,7 +486,8 @@ On 22 December 2026, on Linux, with a build of the code this page came with, SQL
   after the backup, given again with the same amount, with another, and after it was ended at Batteries first.
 - **Run in a test of the engine, with a scripted app:** a job that ran after the backup ran a second time after the
   restore. With `LPB_ASYNC_QUEUE_TTL_S=1` it did not.
-- **Not run from this page:** a paid job with a budget that was given again; a budget made after the backup at a payment
+- **Not run from this page:** the container commands that copy a backup to the volume and restore it, and those that make the Docker
+  image's container again; a paid job with a budget that was given again; a budget made after the backup at a payment
   clearinghouse, which the engine's tests cover; an upgrade between two database revisions, because only one exists;
   `lpb costs settle` on a real payment; and the alerts, which were not made to fire. The engine's tests cover what
   `settle` writes and what a restart does with each job.

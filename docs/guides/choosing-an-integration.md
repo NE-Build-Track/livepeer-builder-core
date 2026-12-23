@@ -99,7 +99,7 @@ The engine finds an orchestrator, pays it, runs the job and reports what the net
 
 ## See it in two applications
 
-Both embed the engine, both are open source, and both ran paid jobs on release 0.4.3.
+Both embed the engine, both are open source, and both ran paid jobs on version 0.4.3.
 
 | Application | What it shows |
 | --- | --- |

@@ -9,9 +9,9 @@ name: livepeer-builder-dev
 
 services:
   clearinghouse:
-    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/clearinghouse:3ce0471
+    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/clearinghouse:c2a5aaa
     build:
-      context: https://github.com/livepeer/clearinghouse-batteries.git#3ce0471c638571129558f1a4a645a395c32093d2
+      context: https://github.com/livepeer/clearinghouse-batteries.git#c2a5aaabb9d4b13ca8b26fd3eccd9b397d218d56
       dockerfile: examples/compose/Dockerfile
     command: [serve, --config-file, /etc/clearinghouse.toml]
     volumes:
@@ -24,9 +24,9 @@ services:
       retries: 12
 
   signer:
-    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/node:7fafb26
+    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/node:9edd18d
     build:
-      context: https://github.com/livepeer/node.git#7fafb26d98e8d767645896ca5b585e8b33e89ee7
+      context: https://github.com/livepeer/node.git#9edd18d2bb54f79f9f1eb3fd7701e02150653094
       dockerfile: docker/Dockerfile
     user: "0:0"  # dev only: lets the container read bind-mounted secrets regardless of host uid
     network_mode: service:clearinghouse  # Kafka and the webhook listen on this namespace's loopback
@@ -44,9 +44,9 @@ services:
   # registrations (onchain-discovery, below), two discovery services and open-pool's own. Same image as the
   # signer.
   discovery:
-    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/node:7fafb26
+    image: ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-dev/node:9edd18d
     build:
-      context: https://github.com/livepeer/node.git#7fafb26d98e8d767645896ca5b585e8b33e89ee7
+      context: https://github.com/livepeer/node.git#9edd18d2bb54f79f9f1eb3fd7701e02150653094
       dockerfile: docker/Dockerfile
     entrypoint: ["/usr/local/bin/livepeer-discovery"]
     command: [--config, /etc/livepeer/discovery.toml]

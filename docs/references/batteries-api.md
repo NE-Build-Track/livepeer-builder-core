@@ -1,6 +1,6 @@
 # Batteries API (as used by the engine)
 
-Baseline `3ce0471`, v0.0.3 and three commits that change no `internal/` file (`internal/app/management.go` is unchanged since `ca09e47`).
+Baseline `c2a5aaab`, the v0.0.4 release. The range from the previous pin (`3ce0471`) changes no route: `internal/app/management.go` is unchanged since `ca09e47`, and the only `internal/` change is a nil-payload guard in `internal/store/ingest.go`.
 Authoritative source: the Batteries `README.md` and `internal/app/management.go`.
 
 - **Auth:** `Livepeer-Clearinghouse-Token: <management secret>`. A permission covers **every**

@@ -10,9 +10,9 @@ discovery and the engine:
 
 | Service | What it is |
 | --- | --- |
-| `clearinghouse` | Clearinghouse Batteries `3ce0471` (v0.0.3 and three commits: Go 1.27.4 and a klauspost/compress fix): authorization webhook, management API, embedded Kafka, accounting |
-| `signer` | livepeer/node `7fafb26` remote signer (v1.0.13). It only signs payments |
-| `discovery` | livepeer/node `7fafb26` `livepeer-discovery` (v1.0.13), on `127.0.0.1:8939`. It polls four sources (`config/discovery.toml`): `onchain-discovery` below, `ai.eliteencoder.net:8936`'s discovery (ai1, ai2, hky, xodeapp), `controlcenter-api.livepeer.live`'s aggregate of orchestrators whose own `/discovery` does not answer, and `orch-eu-central.open-pool.com`'s own `/discovery`, which none of the others listed on 19 December 2026. When two sources list one runner, the newer `observed_at` wins. Its `GET /discovery` is all the engine reads ([contract](../../docs/contracts/discovery.md)) |
+| `clearinghouse` | Clearinghouse Batteries `c2a5aaa` (v0.0.4): authorization webhook, management API, embedded Kafka, accounting |
+| `signer` | livepeer/node `9edd18d` remote signer (v1.0.14). It only signs payments |
+| `discovery` | livepeer/node `9edd18d` `livepeer-discovery` (v1.0.14), on `127.0.0.1:8939`. It polls four sources (`config/discovery.toml`): `onchain-discovery` below, `ai.eliteencoder.net:8936`'s discovery (ai1, ai2, hky, xodeapp), `controlcenter-api.livepeer.live`'s aggregate of orchestrators whose own `/discovery` does not answer, and `orch-eu-central.open-pool.com`'s own `/discovery`, which none of the others listed on 19 December 2026. When two sources list one runner, the newer `observed_at` wins. Its `GET /discovery` is all the engine reads ([contract](../../docs/contracts/discovery.md)) |
 | `onchain-discovery` | [livepeer-onchain-discovery](https://github.com/NE-Build-Track/livepeer-onchain-discovery): the active orchestrators registered in the AI Service Registry on Arbitrum, in node's discovery format. It shares `discovery`'s network namespace and listens on its loopback (`127.0.0.1:8941`), so only `discovery` reaches it |
 | `engine` | This repository, built from the checkout and served with `lpb serve` on `127.0.0.1:8080`. It reads runners from discovery (`LPB_DISCOVERY_URL`) |
 

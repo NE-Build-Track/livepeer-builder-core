@@ -339,14 +339,17 @@ def register_session_tools(
             return tool_error(exc)
 
         async def asked(actor: ActorContext) -> CallToolResult:
-            with openings.used(actor, session):
-                work = asyncio.ensure_future(ask(actor, session, request, call.timeout_s))
-                try:
-                    output, blocks, _ = await with_liveness(ctx, work)
-                    return with_content(output, blocks)
-                except BaseException:
-                    _give_up(work, detached)
-                    raise
+            async def use() -> tuple[AppAnswer, list[ContentBlock], bool]:
+                with openings.used(actor, session):  # in the task, which sees a refusal its caller may not
+                    return await ask(actor, session, request, call.timeout_s)
+
+            work = asyncio.ensure_future(use())
+            try:
+                output, blocks, _ = await with_liveness(ctx, work)
+                return with_content(output, blocks)
+            except BaseException:
+                _give_up(work, detached)
+                raise
 
         return await as_actor(ctx, asked)
 

@@ -528,6 +528,34 @@ async def test_a_refused_use_does_not_keep_a_session_nobody_was_told_of(make_eng
         assert held.stops == 1
 
 
+async def test_a_use_refused_as_its_client_leaves_does_not_keep_the_session(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The call is cancelled after the refusal and before it has read it."""
+    held, refused = Slow(), asyncio.Event()
+
+    async def cancelled_first(_: object, work: asyncio.Future[Any]) -> None:
+        await asyncio.wait({work})
+        refused.set()
+        raise asyncio.CancelledError
+
+    async with serving_sessions(make_engine, held) as (stack, token):
+        reader = await key(stack.engine, "alice", ["jobs.read"])
+        ask = {"app": APP, "first_call": SUBMIT, "keepalive_path": "/status"}
+        first = asyncio.create_task(_call(stack, token, "open_session", ask))
+        await asyncio.wait_for(held.reached.wait(), 5)
+        session_id = content(await _call(stack, reader, "list_sessions", {}))["sessions"][0]["id"]
+        call = {"session_id": session_id, "method": "GET", "path": "/status"}
+        with monkeypatch.context() as patched:
+            patched.setattr(session_tools, "with_liveness", cancelled_first)
+            use = asyncio.create_task(_call(stack, reader, "call_session", call))
+            await asyncio.wait_for(refused.wait(), 5)
+        use.cancel()
+        first.cancel()
+        await until_closed(stack)
+        assert held.stops == 1 and sent(held) == []
+
+
 @pytest.mark.parametrize("reader_first", [True, False])
 async def test_a_session_is_closed_as_its_opener_and_not_as_whoever_joined_first(
     make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch, reader_first: bool

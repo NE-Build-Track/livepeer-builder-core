@@ -235,7 +235,7 @@ the ones that need someone is in [the operations guide](guides/operations.md#whe
 | `keys.revoked` | info | A key was revoked |
 | `discovery.failed` | warning | A refresh of the runner list failed: the `code` that `/readyz` shows, and the `error` |
 | `discovery.inventory_skipped` | warning | The runner list held records the engine cannot use. `entries` and `runners` count them |
-| `jobs.finished` | info | A running job ended: its `job_id`, its `state`, and the `seconds` since it began to run. An async job's time in the queue is not counted, and a session's job runs for as long as the session. A job that never ran has no such line (cancelled, expired in the queue, or submitted with no allocation), and `jobs.recovered` counts the jobs a restart ended |
+| `jobs.finished` | info | A running job ended: its `job_id`, its `state`, and the `seconds` since it began to run. An async job's time in the queue is not counted, and a session's job runs for as long as the session. An async job that never started has no such line: it was cancelled in the queue, it expired there, or it was refused at submit because its user had no allocation. `jobs.recovered` counts the jobs a restart ended |
 | `jobs.finish_missed` | warning | A job had already ended when its run came to write the end. Its record is unchanged |
 | `jobs.recovered` | warning | At start: `count` jobs that an earlier process left running were ended, and `requeued` went back in the queue |
 | `jobs.close_failed` | error | The end of a job could not be written. The next start resolves it |

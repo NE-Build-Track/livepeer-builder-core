@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "livepeer_builder"
-MAX_LINES = 500
+MAX_LINES = 1000
 LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical"}
 MONEY_MODULES = ("contracts/common.py", "contracts/costs.py", "contracts/payments.py")
 

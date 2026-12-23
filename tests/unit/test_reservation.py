@@ -11,21 +11,28 @@ and posts to the stop address once, as the SDK's ``stop_runner_session`` does; i
 """
 
 import asyncio
+import contextlib
 import json
 import logging
+import socket
 from collections.abc import AsyncIterator
+from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from livepeer_gateway import remote_signer
 
 from livepeer_builder import EngineSupply
+from livepeer_builder.adapters import reservation
 from livepeer_builder.adapters.reply_body import ReplyBody
 from livepeer_builder.adapters.reservation import SdkReservation, _reserved, _Unusable
 from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
+from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import ActorContext, Runner, SessionRequest
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import ReservationTransport
+from livepeer_builder.runtime.payment_defaults import SelfHosted
 from livepeer_builder.testing import MemorySecretStore
 from tests.conftest import EngineFactory, allot
 from tests.unit.livepeer_net import Net, Reply, signed, start
@@ -292,6 +299,143 @@ def test_a_trusted_suffix_does_not_widen_an_unrelated_runner() -> None:
             runner,
             ("livepeer.vip",),
         )
+
+
+class Answered:
+    """A paid request the runner answered 200 with ``body``: ``reserve`` reads it as any other. Real hosts
+    under a zone cannot be called from a test, and an ``https`` one least of all."""
+
+    status = 200
+
+    def __init__(self, **body: str) -> None:
+        self.content, self._body = self, json.dumps({"session_id": "s-1"} | body).encode()
+
+    def client_session(self, timeout: object) -> contextlib.nullcontext[None]:
+        return contextlib.nullcontext()
+
+    async def answer(self, session: object) -> tuple["Answered", None]:
+        return self, None
+
+    async def iter_any(self) -> AsyncIterator[bytes]:
+        yield self._body
+
+    def release(self) -> None: ...
+
+
+@pytest.fixture
+def stopped(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The control addresses the engine sent a stop to."""
+    sent: list[str] = []
+
+    async def post_stop(control_url: str) -> None:
+        sent.append(control_url)
+
+    monkeypatch.setattr(reservation, "post_stop", post_stop)
+    return sent
+
+
+API = "https://api.node.livepeer.vip"
+APP = "https://proxy-1.node.livepeer.vip"
+CONTROL = f"{API}/session/s-1/control"
+
+
+async def reserved(
+    runner: Runner, app_url: str, control_url: str, trusted: tuple[str, ...] = ("livepeer.vip",)
+) -> SdkReservation:
+    paid: Any = Answered(app_url=app_url, control_url=control_url)
+    return await reservation.reserve(paid, runner, PaymentEvents(), 5.0, trusted)
+
+
+async def test_a_vip_runner_is_reserved_only_with_its_zone_trusted(stopped: list[str]) -> None:
+    """VIP's own shape (control-center ``tunnel/ingress.go``): the runner and its control address are on
+    the node's ``api`` host, and each app has a host of its own beside it (#366)."""
+    held = await reserved(_livepeer_runner(), APP, CONTROL)
+    assert (held.session_id, held.control_url, stopped) == ("s-1", CONTROL, [])
+    with pytest.raises(RunnerCallError, match="names app_url on another origin"):
+        await reserved(_livepeer_runner(), APP, CONTROL, trusted=())
+    assert stopped == [CONTROL]  # on the runner's own origin: what it reserved is stopped
+
+
+def _outside_runner() -> Runner:
+    """Paired with an orchestrator in the zone, as a discovery source may (``is_kept``)."""
+    return Runner(
+        url="https://runner.example.org/apps/r-1/session",
+        app="other/app",
+        mode="persistent",
+        orchestrator_url="https://orch.livepeer.vip",
+    )
+
+
+async def test_an_orchestrator_in_a_trusted_zone_does_not_widen_an_outside_runner(
+    stopped: list[str],
+) -> None:
+    """The runner answers, so only its own address earns the zone; the orchestrator's exact origin stays
+    allowed."""
+    outside = _outside_runner()
+    own = "https://runner.example.org/session/s-1/app"
+    sibling = "https://sibling.livepeer.vip/session/s-1"
+    for app_url, control_url in ((own, sibling), (sibling, sibling)):
+        with pytest.raises(RunnerCallError, match="another origin"):
+            await reserved(outside, app_url, control_url)
+    assert stopped == []
+    exact = "https://orch.livepeer.vip/session/s-1/control"
+    assert (await reserved(outside, own, exact)).control_url == exact
+
+
+@pytest.mark.parametrize("field", ["app_url", "control_url"])
+async def test_an_https_runner_cannot_name_a_cleartext_address_in_its_zone(
+    stopped: list[str], field: str
+) -> None:
+    cleartext = "http://proxy-1.node.livepeer.vip/session/s-1"
+    addresses = {"app_url": APP, "control_url": CONTROL} | {field: cleartext}
+    with pytest.raises(RunnerCallError, match=f"names {field} on another origin"):
+        await reserved(_livepeer_runner(), **addresses)
+    assert stopped == ([CONTROL] if field == "app_url" else [])  # never the cleartext address
+
+
+@pytest.mark.parametrize(
+    ("runner", "control_url"),
+    [
+        (_outside_runner(), "https://sibling.livepeer.vip/session/s-1"),
+        (_livepeer_runner(), "http://proxy-1.node.livepeer.vip/session/s-1"),
+    ],
+)
+async def test_an_unusable_answer_sends_no_stop_to_an_address_it_may_not_name(
+    stopped: list[str], runner: Runner, control_url: str
+) -> None:
+    with pytest.raises(RunnerCallError, match="missing app_url"):
+        await reserved(runner, "", control_url)
+    assert stopped == []
+
+
+@pytest.mark.parametrize("trusted", ["livepeer.vip", ""])
+async def test_the_setting_reaches_the_reserve(
+    net: Net, monkeypatch: pytest.MonkeyPatch, trusted: str
+) -> None:
+    """From ``LPB_SESSION_TRUSTED_ORIGIN_SUFFIXES`` through the engine's own transport to a real reserve:
+    every host of the zone resolves to the test's server."""
+    lookup = socket.getaddrinfo
+
+    def resolve(host: Any, *args: Any, **kwargs: Any) -> Any:
+        return lookup("127.0.0.1" if str(host).endswith(".livepeer.vip") else host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    settings = EngineSettings.from_env({"LPB_SESSION_TRUSTED_ORIGIN_SUFFIXES": trusted})
+    transport = SelfHosted(settings, lambda part, close: None).transport()
+    assert isinstance(transport, SdkRunnerTransport)
+    port = urlsplit(net.url).port
+    api, proxy = (f"http://{name}.node.livepeer.vip:{port}" for name in ("api", "proxy-1"))
+    runner = net.persistent(price="0").model_copy(
+        update={"url": f"{api}/app/session", "orchestrator_url": api}
+    )
+    net.paid = False
+    net.replies = [net.reserved("s-1", app_url=proxy, control_url=f"{api}/session/s-1/control")]
+    if trusted:
+        await (await transport.reserve(runner, None)).stop()
+    else:
+        with pytest.raises(RunnerCallError, match="names app_url on another origin"):
+            await transport.reserve(runner, None)
+    assert net.log.count("stop s-1") == 1
 
 
 async def test_a_refusal_after_signing_is_the_paid_calls_own(net: Net) -> None:

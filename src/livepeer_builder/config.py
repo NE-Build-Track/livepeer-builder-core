@@ -106,10 +106,10 @@ class EngineSettings(Contract):
     session_max_duration_s: int = Field(default=86_400, ge=1)
     session_max_idle_s: int = Field(default=3600, ge=1)
     session_drain_timeout_s: float = Field(default=10.0, ge=0)
-    # A persistent runner's app/control addresses may name a host under one of these DNS zones even when
-    # it is not the runner's own origin (#366). A suffix is matched at label boundaries, so any depth of
-    # subdomains of a listed zone is allowed while evilivepeer.vip and livepeer.vip.evil.example are not.
-    # Empty: only the runner's own origin is allowed, as before.
+    # A persistent runner whose own URL is under one of these DNS zones may name app/control addresses on
+    # another host of it (#366), over https when the runner itself is. A suffix is matched at label
+    # boundaries, so any depth of subdomains of a listed zone is allowed while evilivepeer.vip and
+    # livepeer.vip.evil.example are not. Empty: the exact origins of the runner and its orchestrator only.
     session_trusted_origin_suffixes: tuple[str, ...] = ()
 
     # async jobs (D69, ISS-26; docs/contracts/engine.md#async-jobs)

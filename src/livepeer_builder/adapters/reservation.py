@@ -29,7 +29,8 @@ The SDK's ``reserve_session`` runs its own discovery and pays inside its cursor,
 D52 and D55, or D43. The engine reserves through its own paid call (``PaidRequest``): a ``POST`` to the
 runner's reserve route (its discovery URL), paid as any job is, and answered with the session's
 ``session_id``, ``app_url`` and ``control_url``. The answer is read as the SDK reads it, and both
-addresses must be on the runner's own origin or its orchestrator's, as a challenge's payment address must.
+addresses must be on the runner's own origin or its orchestrator's, as a challenge's payment address must,
+or, when the operator trusts the runner's DNS zone, on another host of that zone (#366, ``_reserved``).
 The payment loop the paid call starts keeps running for the reservation, and its result says how the
 session ended: a renewal 404 is ``released``, any other 4xx but 408 and 429 ``funding_stopped`` (Q8).
 
@@ -339,8 +340,10 @@ def _reserved(
 ) -> tuple[str, str, str]:
     """The three addresses, read as ``reserve_session`` reads them, each on an origin the engine calls.
 
-    ``trusted_suffixes`` (ISS #366) widens the allowed origins for a runner whose own origin is already
-    under one of them: its ``app_url``/``control_url`` may then name any host under the same DNS zone.
+    ``trusted_suffixes`` (ISS #366) widens the allowed origins for a runner whose own URL is already under
+    one of them: its ``app_url``/``control_url`` may then name any host under the same DNS zone. The
+    orchestrator's address earns no zone, since a discovery source may pair it with any runner. An
+    ``https`` runner may name only ``https`` addresses there: the caller's traffic is not sent in clear.
     A suffix is matched at a label boundary, so ``a.b.livepeer.vip`` is under ``livepeer.vip`` while
     ``evilivepeer.vip`` and ``livepeer.vip.evil.example`` are not."""
     if body.size_bytes is not None and body.size_bytes > RESERVE_LIMIT:  # read_reply kept none of it
@@ -350,36 +353,27 @@ def _reserved(
     except (ValueError, RecursionError):
         data = None
     found = {name: _text(data.get(name)) if isinstance(data, dict) else "" for name in _FIELDS}
-    runner_origins = (
-        origin(runner.url),
-        origin(runner.orchestrator_url) if runner.orchestrator_url else None,
-    )
-    allowed: set[str] = {o for o in runner_origins if o is not None}
-    # The exception applies only when the runner's own origin is already under a trusted zone (#366).
-    zones = tuple(suffix for suffix in trusted_suffixes if _under_any(allowed, suffix))
-    control = found["control_url"] if _callable_origin(found["control_url"], allowed, zones) else ""
+    own = origin(runner.url) or ""
+    allowed = {own, origin(runner.orchestrator_url or "")}
+    zones = tuple(suffix for suffix in trusted_suffixes if under_zone(own, suffix))
+
+    def may_call(address: str) -> bool:
+        named = origin(address)
+        if named is None:
+            return False
+        if named in allowed:
+            return True
+        in_clear = own.startswith("https:") and not named.startswith("https:")
+        return not in_clear and any(under_zone(named, zone) for zone in zones)
+
+    control = found["control_url"] if may_call(found["control_url"]) else ""
     for name in _FIELDS:
         if not found[name]:
             raise _Unusable(f"runner session response missing {name}", control)
     for name in ("app_url", "control_url"):
-        if not _callable_origin(found[name], allowed, zones):
+        if not may_call(found[name]):
             raise _Unusable(f"runner session response names {name} on another origin", control)
     return found["session_id"], found["app_url"], found["control_url"]
-
-
-def _callable_origin(address: str, allowed: set[str], zones: tuple[str, ...]) -> bool:
-    """Whether the engine may call ``address``: on an allowed origin, or under a trusted zone when its
-    own runner is one too (#366)."""
-    own = origin(address)
-    if own is None:
-        return False
-    if own in allowed:
-        return True
-    return any(under_zone(own, zone) for zone in zones)
-
-
-def _under_any(origins: set[str], suffix: str) -> bool:
-    return any(under_zone(own, suffix) for own in origins)
 
 
 def _text(value: object) -> str:

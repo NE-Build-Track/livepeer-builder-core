@@ -279,7 +279,8 @@ again without the setting.** While it is there, new background jobs fail as well
 
 - **Docker image:** `docker stop -t 90 livepeer-engine`, then the same `docker rm` and `docker run` as in step 2,
   settings file included, without `-e LPB_ASYNC_QUEUE_TTL_S=1`.
-- **Python package:** stop it with Ctrl+C, and start it with `lpb serve`.
+- **Python package:** stop it with Ctrl+C, and start it with `lpb serve`. If a service manager starts the engine, take the
+  line out of the settings file again, and restart the service.
 
 Each job it gave up is `failed`, with the reason `queue_expired`. Before its owner sends it again, they should check
 their own records for its result: it may be one that ran.

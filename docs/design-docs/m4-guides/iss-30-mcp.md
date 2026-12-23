@@ -5,6 +5,9 @@
 > section says which part it replaces. The answers are decision D73 in
 > [m4-decisions.md](../m4-decisions.md).
 >
+> **Amended on 22 December 2026** by John: MCP has session tools. See [Amended on 22 December
+> 2026](#amended-on-22-december-2026).
+>
 > **Amended on 18 November 2026** by the payment clearinghouse (D82 to D86). See [Amended on 18
 > November 2026](#amended-on-18-november-2026).
 
@@ -119,7 +122,8 @@ is then by construction; tests prove it.
   fetched again until ISS-26 stores results (Q3).
 - **Progress** during `run_job` is liveness only (`running`, attempt n) when the client sent a
   `progressToken`; never runner bytes. There is no streaming tool and no session tool: a streamed runner
-  is run buffered (`jobs.run`), and sockets (ISS-27) stay on REST. This is the tracker's "progress is not
+  is run buffered (`jobs.run`), and sockets (ISS-27) stay on REST (session
+  tools were added on [22 December 2026](#amended-on-22-december-2026)). This is the tracker's "progress is not
   inference streaming".
 - **Errors:** engine errors become tool results with `isError: true` and a body `{error, status, code, job?,
   milestone?}` with the **same status and code as REST**. Move the error→status mapping out of
@@ -231,7 +235,8 @@ the source of the measured facts.
 - **Q1, the tool set:** the table above, plus `whoami` (ISS-29) and `cancel_job` for queued jobs (ISS-26).
   `list_offerings` returns short rows by default and takes a search or capability filter, and a second
   call describes one offering in full: the spike measured the full catalog at 96 offerings and 55 KB. No
-  `report_usage`, no admin tools, no session or event tools.
+  `report_usage`, no admin tools, no session or event tools. (The session tools were added on [22 December
+  2026](#amended-on-22-december-2026).)
 - **Q2, audiences:** `LPB_JWT_AUDIENCE` becomes a list. Proposed for the pull request, not separately
   decided: the MCP endpoint accepts only the MCP audience (`LPB_MCP_RESOURCE`) and REST accepts only the
   others.
@@ -287,6 +292,25 @@ here and one mounting rule.
 - **Admin from a token claim.** The claim's values are the kinds of D83: `clearinghouse_admin`,
   `tenant_admin` and `auditor`.
 - **`not_provisioned`** on `run_job` is unchanged: status 402, with the recovery value `admin`.
+
+## Amended on 22 December 2026
+
+John amended Q1 and D73 point 1, and Mike agreed on 23 December ([review of
+#365](https://github.com/NE-Build-Track/livepeer-builder-core/pull/365#pullrequestreview-6471139067)):
+MCP has session tools. An app that only persistent runners serve cannot be run as a job, so an MCP client
+could not use it at all.
+
+- **The tools:** `open_session`, `call_session`, `get_session`, `list_sessions` and `close_session`, over
+  `engine.sessions`, the service REST's session routes call ([mcp.md](../../contracts/mcp.md#sessions)).
+  `list_sessions` is there so that a client that lost an id can find the session and close it.
+- **`first_call` on the open.** A session not used within 10 seconds of its open ends (D70 point 9), and a
+  model may take longer than that between two tool calls. The rule stays; the open can carry the first
+  request.
+- **A shorter default and ceiling for `max_duration_s`:** 600 seconds, where REST's default is 3600, and at
+  most 3600, where REST's only limit is `LPB_SESSION_MAX_DURATION_S`. While a keepalive holds a session no
+  idle limit runs (D70 point 9), so this is what ends one its client forgot.
+- **`run_job`** no longer offers `mode: "session"`, which only answered 400.
+- **Unchanged:** no admin, event, streaming or socket tool, and Q3's rule for a result over the cap.
 
 ## Delivery slices
 

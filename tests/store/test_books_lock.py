@@ -29,7 +29,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from sqlalchemy import select, text, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from livepeer_builder.errors import InvalidRequest, NotFound
@@ -49,8 +49,18 @@ FIRST = pytest.mark.parametrize("purge_first", [True, False], ids=["purge first"
 
 @pytest.fixture
 async def books(database_url: str, clock: FixedClock) -> AsyncIterator[Books]:
+    """On SQLite an operation waits a minute for the lock here, not the engine's 5 s: a CI machine that stalls
+    while the first operation is held would otherwise fail the second with ``database is locked``."""
     async with open_books(database_url, clock) as opened:
+        if database_url.startswith("sqlite"):
+            event.listen(opened.store.engine.sync_engine, "checkout", _wait_a_minute)
         yield opened
+
+
+def _wait_a_minute(connection: Any, *_: Any) -> None:
+    cursor = connection.cursor()
+    cursor.execute("PRAGMA busy_timeout=60000")
+    cursor.close()
 
 
 async def _no_lock(_: AsyncConnection) -> None:

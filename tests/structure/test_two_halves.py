@@ -184,6 +184,7 @@ NOT_PAYMENTS = {
     "SessionRepo",  # sessions and the reference to their stop address (ISS-27); no key, no allocation
     "SessionAddresses",  # a session's stop address, kept apart from payment keys (ISS-27, D84)
     "ProxiedReply",  # a session app's answer, streamed back through the proxy (ISS-27)
+    "SessionReply",  # the same, as the session service hands it on (ISS-30)
     "AppSocket",  # a WebSocket to a session's app, relayed by the proxy (ISS-27)
     "SessionSocket",  # that socket as the session manager hands it out, with the session's ending
     "Clock",

@@ -7,7 +7,7 @@ the contract is fixed but the implementation is scheduled later; calling it answ
 | --- | --- | --- |
 | [engine.md](engine.md): discovery, jobs, attempts, results, usage, failures, idempotency | ISS-02, ISS-26, ISS-27 | Immediate, streamed and async jobs, and persistent sessions, implemented and served (streaming is optional: `jobs.streaming`) |
 | [rest.md](rest.md): every REST operation, its facade call, permission and answers; versioning | ISS-29 | Implemented; kept equal to the served routes by a structure test |
-| [access.md](access.md): actor context, authenticators, policy, credentials | ISS-03 | API key, JWT bearer (D45) and policy implemented; trusted backend defined, moved to M5 (D76) |
+| [access.md](access.md): actor context, authenticators, policy, credentials | ISS-03 | API key, JWT bearer (D45) and policy implemented; trusted backend designed, not built and not in M5 (D91, [#362](https://github.com/NE-Build-Track/livepeer-builder-core/issues/362)) |
 | [payments.md](payments.md): allocations, allotment, units, cost classification | ISS-04, ISS-31, ISS-49 | Implemented: self-hosted payments, the payment clearinghouse (ISS-31, D82 to D87) and costs by payment id (ISS-49, D88) |
 | [events.md](events.md): versioned event feed | ISS-02, ISS-46 | Implemented (D75) |
 | [persistence.md](persistence.md): store, migrations, retention, backup | ISS-06 | Implemented |

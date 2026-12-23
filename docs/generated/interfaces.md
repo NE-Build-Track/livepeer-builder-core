@@ -201,6 +201,11 @@ classDiagram
         +async aclose() None
         +chunks() AsyncIterator
     }
+    class SessionReply {
+        <<interface>>
+        +async aclose() None
+        +chunks() AsyncIterator
+    }
     class AppSocket {
         <<interface>>
         +close_code int?
@@ -266,7 +271,7 @@ classDiagram
         <<interface>>
         +async close(actor, session_id) Session
         +async connect(actor, session_id, request) SessionSocket
-        +async forward(actor, session_id, request) ProxiedReply
+        +async forward(actor, session_id, request) SessionReply
         +async get(actor, session_id) Session
         +async list_sessions(actor, limit, cursor) Session[]
         +async open(actor, request) Session
@@ -299,6 +304,7 @@ classDiagram
     class SqlStore
     class StoreEventFeed
     class StoredSessionAddresses
+    class StreamingReply
     class SystemClock
     Authenticator <|.. ApiKeyAuthenticator
     Authenticator <|.. AuthenticatorChain
@@ -341,6 +347,7 @@ classDiagram
     ReservationTransport <|.. SdkRunnerTransport
     Reservation <|.. SdkReservation
     ProxiedReply <|.. SdkProxiedReply
+    SessionReply <|.. StreamingReply
     AppSocket <|.. SdkAppSocket
     SessionSocket <|.. RelayedSocket
     CostSnapshot <|.. SqlCostSnapshot
@@ -399,6 +406,7 @@ classDiagram
 | `ReservationTransport` | `SdkRunnerTransport` | `livepeer_builder.adapters.sdk` |
 | `Reservation` | `SdkReservation` | `livepeer_builder.adapters.reservation` |
 | `ProxiedReply` | `SdkProxiedReply` | `livepeer_builder.adapters.reservation` |
+| `SessionReply` | `StreamingReply` | `livepeer_builder.services.session_live` |
 | `AppSocket` | `SdkAppSocket` | `livepeer_builder.adapters.reservation` |
 | `SessionSocket` | `RelayedSocket` | `livepeer_builder.services.session_live` |
 | `CostSnapshot` | `SqlCostSnapshot` | `livepeer_builder.store.cost_reads` |

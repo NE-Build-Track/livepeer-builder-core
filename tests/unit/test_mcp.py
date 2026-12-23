@@ -17,10 +17,12 @@ import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, ImageContent, TextContent
+from pydantic import TypeAdapter
 
 from livepeer_builder.config import EngineSettings
-from livepeer_builder.contracts import ActorContext, PriceInfo, Runner, RunnerReply
+from livepeer_builder.contracts import ActorContext, JobRequest, PriceInfo, Runner, RunnerReply
 from livepeer_builder.http import create_app
 from livepeer_builder.http.mcp import mount_mcp
 from livepeer_builder.mcp_server import actor_of, create_mcp_server
@@ -41,6 +43,11 @@ TOOLS = {
     "get_job_cost",
     "get_cost_summary",
     "get_allowance",
+    "open_session",
+    "call_session",
+    "get_session",
+    "list_sessions",
+    "close_session",
 }
 OPERATOR = ActorContext(actor_id="operator", credential_kind="clearinghouse_admin")
 
@@ -68,20 +75,21 @@ async def lifespan(app: Any) -> AsyncIterator[None]:
 
 
 class Stack:
-    def __init__(self, engine: BuilderEngine, rest: httpx.AsyncClient, connect: Connect) -> None:
-        self.engine, self.rest, self.connect = engine, rest, connect
+    def __init__(self, engine: BuilderEngine, rest: httpx.AsyncClient, connect: Connect, app: Any) -> None:
+        self.engine, self.rest, self.connect, self.app = engine, rest, connect, app
 
 
 @asynccontextmanager
 async def serving(
-    engine: BuilderEngine, tools: Callable[[MCPServer[Any]], None] | None = None
+    engine: BuilderEngine, tools: Callable[[MCPServer[Any]], None] | None = None, **settings: Any
 ) -> AsyncIterator[Stack]:
-    """REST and MCP over one engine, in this task. ``tools`` adds an embedder's tools on the same sign-in."""
+    """REST and MCP over one engine, in this task. ``tools`` adds an embedder's tools on the same sign-in,
+    and ``settings`` are the endpoint's own."""
     app = create_app(engine, manage_lifecycle=False)
     mount_mcp(
         app,
         engine,
-        EngineSettings(mcp=True, mcp_allowed_origins=("http://allowed.example",)),
+        EngineSettings(mcp=True, mcp_allowed_origins=("http://allowed.example",), **settings),
         tools=tools,
     )
     asgi = httpx2.ASGITransport(app=app)
@@ -99,7 +107,7 @@ async def serving(
         lifespan(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as rest,
     ):
-        yield Stack(engine, rest, connect)
+        yield Stack(engine, rest, connect, app)
 
 
 @pytest.fixture
@@ -110,8 +118,9 @@ async def stack(make_engine: EngineFactory) -> AsyncIterator[Stack]:
 
 async def key(engine: BuilderEngine, actor_id: str, permissions: list[str] | None = None) -> str:
     assert engine.keys is not None
+    ref = "-".join(["key", actor_id, *(permissions or ())])
     issued = await engine.keys.issue(
-        OPERATOR, kind="actor", actor_id=actor_id, permissions=permissions, operation_ref=f"key-{actor_id}"
+        OPERATOR, kind="actor", actor_id=actor_id, permissions=permissions, operation_ref=ref
     )
     return issued.token
 
@@ -229,7 +238,9 @@ async def test_tools_list_is_the_m4_table_with_schemas(stack: Stack) -> None:
     run_job = next(tool for tool in tools if tool.name == "run_job")
     assert run_job.input_schema["required"] == ["app"]
     assert run_job.output_schema is not None and "job" in run_job.output_schema["properties"]
-    writes = {"run_job", "cancel_job"}
+    # a session is opened with open_session: a mode that only answers 400 is not offered
+    assert run_job.input_schema["properties"]["mode"]["enum"] == ["immediate", "async"]
+    writes = {"run_job", "cancel_job", "open_session", "call_session", "close_session"}
     assert all(
         tool.annotations and tool.annotations.read_only_hint for tool in tools if tool.name not in writes
     )
@@ -554,6 +565,106 @@ async def test_get_job_result_reads_an_async_jobs_stored_result(
 async def _call(stack: Stack, token: str, tool: str, arguments: dict[str, Any]) -> CallToolResult:
     async with stack.connect(token) as client:
         return await client.call_tool(tool, arguments)
+
+
+def _host_tool_with_a_number(server: MCPServer[Any]) -> None:
+    @server.tool()
+    async def host_tool(count: int, note: str = "") -> str:
+        """A host's own tool, with an argument it needs."""
+        return note * count
+
+
+async def test_no_tool_quotes_an_argument_it_refuses(make_engine: EngineFactory) -> None:
+    """The SDK checks arguments before a tool runs, and its own refusal quotes them back to the model: the
+    value it refused, or all that was sent when one is missing. The server answers in its place."""
+    async with serving(await make_engine(), tools=_host_tool_with_a_number) as stack:
+        token = await key(stack.engine, "alice")
+        async with stack.connect(token) as client:
+            schemas = {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
+            assert {"run_job", "list_jobs", "call_session", "host_tool"} <= set(schemas)
+            for tool, schema in schemas.items():
+                required = set(schema.get("required", ()))
+                calls: list[dict[str, Any]] = [{name: ["secret"]} for name in schema["properties"]]
+                for sent in ([{"unknown": "secret"}] if required else []) + calls:
+                    refused = await client.call_tool(tool, sent)
+                    assert refused.is_error and "secret" not in refused.model_dump_json(), (tool, sent)
+                    assert (body(refused)["code"], body(refused)["status"]) == ("invalid_arguments", 422)
+                    assert required - set(sent) <= set(body(refused)["fields"]), (tool, sent)
+            limit = body(await client.call_tool("list_jobs", {"limit": "secret"}))
+            assert limit["fields"] == ["limit"] and "valid integer" in limit["messages"][0]
+            ran = await client.call_tool("host_tool", {"count": 2, "note": "a"})
+            assert ran.structured_content == {"result": "aa"}
+
+
+def _host_tools_that_fail(server: MCPServer[Any]) -> None:
+    @server.tool()
+    async def breaks() -> str:
+        """Breaks on data of its own, which is no argument of the caller's."""
+        return str(TypeAdapter(int).validate_python("secret"))
+
+    @server.tool()
+    async def refuses() -> str:
+        """Refuses in its own words."""
+        raise ToolError("closed on Sundays")
+
+
+async def test_a_host_tools_own_failure_is_not_a_refused_argument(make_engine: EngineFactory) -> None:
+    async with serving(await make_engine(), tools=_host_tools_that_fail) as stack:
+        token = await key(stack.engine, "alice")
+        broke = await _call(stack, token, "breaks", {})
+        refused = await _call(stack, token, "refuses", {})
+    assert broke.is_error and refused.is_error
+    words = [part.text for part in (*broke.content, *refused.content) if isinstance(part, TextContent)]
+    assert words == ["Error executing tool breaks", "Error executing tool refuses: closed on Sundays"]
+
+
+async def test_a_job_reference_that_reads_as_json_runs_one_job(
+    stack: Stack, transport: ScriptedTransport
+) -> None:
+    sent: list[bytes | None] = []
+
+    def runs(_: Runner, request: JobRequest, __: str | None) -> RunnerReply:
+        sent.append(request.raw_body)
+        return ScriptedTransport.ok()
+
+    await provision(stack.engine, "alice")
+    token = await key(stack.engine, "alice")
+    transport.steps = [runs, runs]
+    ask = {"app": "example/echo", "operation_ref": "null", "raw_body_base64": "null", "content_type": "a/b"}
+    ran = await _call(stack, token, "run_job", ask)
+    assert ran.structured_content is not None
+    assert ran.structured_content["job"]["operation_ref"] == "null"
+    again = body(await _call(stack, token, "run_job", ask))
+    assert (again["status"], again["code"]) == (409, "operation_exists")
+    assert sent == [base64.b64decode("null")]  # one paid call, with the body the text stands for
+
+
+async def test_optional_text_is_text_or_null_in_every_tool(stack: Stack) -> None:
+    """The SDK reads an argument as JSON unless its type is exactly text (``calls.OptionalText``)."""
+    server = create_mcp_server(stack.engine)
+    checked = set()
+    async with stack.connect(await key(stack.engine, "alice")) as client:
+        for tool in (await client.list_tools()).tools:
+            served = server._tool_manager.get_tool(tool.name)
+            assert served is not None
+            for name, shape in tool.input_schema["properties"].items():
+                kinds = {kind.get("type") for kind in shape.get("anyOf", [])}
+                if {"string", "null"} <= kinds:
+                    for text in ("null", "[1]"):
+                        assert served.fn_metadata.pre_parse_json({name: text}) == {name: text}
+                    checked.add((tool.name, name))
+    assert {("run_job", "operation_ref"), ("open_session", "operation_ref")} <= checked
+    assert ("list_jobs", "before") in checked
+
+
+async def test_a_date_that_reads_as_no_value_is_refused(stack: Stack) -> None:
+    """A cost window or a page the caller bounded must not come back unbounded."""
+    token = await key(stack.engine, "alice")
+    for tool, field in (("list_jobs", "before"), ("get_cost_summary", "start"), ("get_cost_summary", "end")):
+        refused = body(await _call(stack, token, tool, {field: "null"}))
+        assert (refused["code"], refused["fields"]) == ("invalid_arguments", [field])
+        for value in (None, "2026-12-22T00:00:00Z"):
+            assert not (await _call(stack, token, tool, {field: value})).is_error
 
 
 async def test_another_actors_job_is_404_not_403(stack: Stack, transport: ScriptedTransport) -> None:

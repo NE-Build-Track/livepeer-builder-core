@@ -57,7 +57,7 @@ from livepeer_builder.services.events import StoreEventFeed
 from livepeer_builder.services.payments import PaymentsService
 from livepeer_builder.services.policy import DefaultPolicy
 from livepeer_builder.services.reserved import ReservedEventFeed, ReservedSessions
-from livepeer_builder.services.session_live import RelayedSocket
+from livepeer_builder.services.session_live import RelayedSocket, StreamingReply
 from livepeer_builder.services.sessions import SessionService
 from livepeer_builder.store import SqlStore
 from livepeer_builder.store.cost_reads import SqlCostSnapshot
@@ -100,6 +100,7 @@ DEFAULTS: dict[str, tuple[type, ...]] = {
     "ReservationTransport": (SdkRunnerTransport,),
     "Reservation": (SdkReservation,),
     "ProxiedReply": (SdkProxiedReply,),
+    "SessionReply": (StreamingReply,),
     "AppSocket": (SdkAppSocket,),
     "SessionSocket": (RelayedSocket,),
     "CostSnapshot": (SqlCostSnapshot,),

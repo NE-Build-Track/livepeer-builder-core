@@ -13,15 +13,21 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types import CallToolResult, InputRequiredResult
+from pydantic import ValidationError
 
 from livepeer_builder.api import WorkApi
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.mcp_server.auth import Accepts, ASGIApp, McpGate
+from livepeer_builder.mcp_server.calls import Detached
 from livepeer_builder.mcp_server.metadata import metadata_url
-from livepeer_builder.mcp_server.tools import Detached, register_tools
+from livepeer_builder.mcp_server.results import invalid_arguments
+from livepeer_builder.mcp_server.session_tools import register_session_tools
+from livepeer_builder.mcp_server.tools import register_tools
 
 McpTools = Callable[[MCPServer[Any]], None]
 """Adds an embedder's tools to the server after the engine's own. A tool reads the signed-in actor with
@@ -29,8 +35,14 @@ McpTools = Callable[[MCPServer[Any]], None]
 
 
 class _Server(MCPServer[Any]):
-    """Refuses a tool under a name the server already has. The SDK keeps the first and only logs, so a
-    host tool named like an engine tool would never run, and its callers would reach the engine's."""
+    """The SDK's server, but for two of its answers.
+
+    It refuses a tool under a name the server already has. The SDK keeps the first and only logs, so a
+    host tool named like an engine tool would never run, and its callers would reach the engine's.
+
+    It answers a call whose arguments do not fit the tool's schema as the tools answer one the contracts
+    refuse: by field, never by value. The SDK's words quote the value, or every argument when one is
+    missing (SDK 2.3)."""
 
     def __init__(self, **options: Any) -> None:
         super().__init__(**options)
@@ -47,13 +59,34 @@ class _Server(MCPServer[Any]):
         super().remove_tool(name)
         self._names.discard(name)
 
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        try:
+            return await super().call_tool(name, arguments, context)
+        except UnexpectedToolError:  # the tool itself broke, whatever broke it
+            raise
+        except ToolError as refused:
+            if isinstance(refused.__cause__, ValidationError):
+                return invalid_arguments(refused.__cause__)
+            raise
+
 
 INSTRUCTIONS = """\
 Livepeer Builder engine: run AI jobs on the Livepeer network, paid from your allocation (no wallet).
 
 A typical journey: list_offerings to see what the network runs, get_rates for one app's prices,
 get_allowance for what you can spend, run_job to run it, then get_job and get_job_cost (cost is
-pending until the payment provider reports it). Errors carry the same status and code as the REST API.
+pending until the payment provider reports it).
+
+An app whose modes list only persistent is used through a session: open_session reserves a runner and pays
+for it, call_session sends requests to the app, close_session ends it. A session is paid for while it is
+open, so close it as soon as you have what you need. Send its first request with open_session (first_call):
+a session not used within 10 seconds of its open ends. The network drops one about 30 seconds after its
+last request unless it has a keepalive_path. If you lose a session's id, list_sessions finds it; its cost
+is get_job_cost with the same id.
+
+Errors carry the same status and code as the REST API.
 """
 
 
@@ -61,8 +94,8 @@ pending until the payment provider reports it). Errors carry the same status and
 class McpEndpoint:
     """The authenticated ASGI endpoint, and the context manager that must run inside the host app's
     lifespan (the SDK's session manager; a mounted sub-app's lifespan never runs on its own). Leaving
-    ``run()`` ends the tool calls still running and the jobs they were waiting for, so leave it before
-    the engine stops."""
+    ``run()`` ends the tool calls still running and what cancelled ones left (``calls.Detached``), so leave
+    it before the engine stops."""
 
     asgi: ASGIApp
     run: Callable[[], AbstractAsyncContextManager[None]]
@@ -76,10 +109,11 @@ def create_mcp_server(
     tools: McpTools | None = None,
 ) -> MCPServer[Any]:
     """The tools over ``engine``, without a transport (for an in-memory client in tests, or stdio).
-    ``detached`` is where ``run_job`` keeps a job whose tool call was cancelled; whoever runs the server
-    ends those jobs before the engine stops, as ``create_mcp_endpoint`` does. ``tools`` adds an embedder's
-    own tools on the same server, after the engine's; a name already taken is refused. This server has no
-    gate: its tools have a signed-in actor only behind ``create_mcp_endpoint``."""
+    ``detached`` is where a cancelled tool call keeps what it left running (``run_job``'s job, or the close
+    of a session nobody was told of); whoever runs the server ends that before the engine stops, as
+    ``create_mcp_endpoint`` does. ``tools`` adds an embedder's own tools on the same server, after the
+    engine's; a name already taken is refused. This server has no gate: its tools have a signed-in actor
+    only behind ``create_mcp_endpoint``."""
     if inspect.iscoroutinefunction(tools):  # its coroutine would never run, and no tool would be added
         raise TypeError("tools= is called once and returns nothing: it cannot be async")
     server: MCPServer[Any] = _Server(
@@ -89,7 +123,10 @@ def create_mcp_server(
         instructions=INSTRUCTIONS,
         subscriptions=False,
     )
-    register_tools(server, engine, settings or EngineSettings(), set() if detached is None else detached)
+    settings = settings or EngineSettings()
+    detached = set() if detached is None else detached
+    register_tools(server, engine, settings, detached)
+    register_session_tools(server, engine, settings, detached)
     if tools is not None:
         tools(server)
     return server
@@ -123,7 +160,8 @@ def create_mcp_endpoint(
 
 @asynccontextmanager
 async def _running(manager: StreamableHTTPSessionManager, detached: Detached) -> AsyncIterator[None]:
-    """The session manager, and on the way out the jobs its tool calls left running.
+    """The session manager, and on the way out what its tool calls left running: jobs, and the close of a
+    session nobody was told of (cut short here, the engine's own stop closes it).
 
     The SDK runs each tool call in the manager's own task group, not in the request's task: ending a
     request does not end its tool call, and leaving ``manager.run()`` cancels them all. A cancelled
@@ -135,8 +173,7 @@ async def _running(manager: StreamableHTTPSessionManager, detached: Detached) ->
         async with manager.run():
             yield
     finally:
-        left = [job for job in detached if not job.done()]
-        for job in left:
-            job.cancel()
-        if left:
+        while left := [work for work in detached if not work.done()]:  # one's end may start a close
+            for work in left:
+                work.cancel()
             await asyncio.wait(left)

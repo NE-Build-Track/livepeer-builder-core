@@ -13,7 +13,9 @@ This document is for reviewing the shapes. Other documents cover the rest:
 
 **Notation.** `<<interface>>` is a `typing.Protocol`. Implementations match it structurally and never
 inherit from it, so `..|>` means "satisfies", checked by mypy and `tests/structure/test_conformance.py`.
-`-->` means "holds", `..>` means "calls", `X?` is optional and `X[]` a sequence.
+`-->` means "holds", `..>` means "calls", `X?` is optional and `X[]` a sequence. A box that ends in `_py` is a
+module of `http/`. `tests/structure/test_diagrams.py` fails when a class or module drawn here no longer matches the
+code; the sequence diagrams have no such check.
 
 ## The two kinds of interface
 
@@ -101,6 +103,7 @@ classDiagram
         +keys KeysApi?
         +runner_list RunnerListApi?
         +authenticator Authenticator
+        +async whoami(actor) Me
         +health() EngineHealth
         +async start() None
         +async stop() None
@@ -129,6 +132,7 @@ classDiagram
         <<interface>>
         +job Job
         +status_code int
+        +headers (str, str)[]
         +content_type str
         +finished bool
         +async for chunk in it
@@ -149,7 +153,7 @@ classDiagram
     }
     class CostsAdminApi {
         <<interface>>
-        +async recent(actor, limit) JobCost[]
+        +async recent(actor, limit, cursor) JobCost[]
         +async reconcile(admin, tenant_id, actor_id, allocation_id) Reconciliation
         +async sync_now(admin) SyncReport
     }
@@ -185,8 +189,22 @@ classDiagram
         <<interface>>
         +async issue(admin, kind, actor_id, tenant_id, permissions, label, operation_ref) IssuedKey
         +async list_keys(admin, tenant_id) AccessKey[]
+        +async get(admin, key_id, tenant_id) AccessKey
+        +async rotate(admin, key_id, label, operation_ref, tenant_id) IssuedKey
         +async revoke(admin, key_id, tenant_id) None
         +async bootstrap_admin(label) IssuedKey
+    }
+    class TenantUsageApi {
+        <<interface>>
+        +async page(reader, tenant_id, cursor, limit) UsagePage
+    }
+    class WalletApi {
+        <<interface>>
+        +async report(admin) WalletReport
+    }
+    class RunnerListApi {
+        <<interface>>
+        +document(reader) bytes?
     }
     class BuilderEngine
     class FakeEngine
@@ -203,14 +221,22 @@ classDiagram
     WorkApi --> CostsAdminApi
     ClearinghouseApi --> PaymentsAdminApi
     ClearinghouseApi --> KeysApi
+    ClearinghouseApi --> RunnerListApi
     PaymentsAdminApi --> TenantsApi
+    PaymentsAdminApi --> TenantUsageApi
+    PaymentsAdminApi --> WalletApi
     BuilderEngine ..|> EngineApi
     FakeEngine ..|> ActorApi
 ```
 
+`EngineCostsApi` is `CostsApi` and `CostsAdminApi` together, and `PaymentsApi` is `AllowanceApi` and
+`PaymentsAdminApi`.
+
 Behind the facade, each member is one concrete service: `jobs` is `JobService` (with `Streaming` and
-`JobStream`), `discovery` is `DiscoveryService`, `payments` is `PaymentsService` (with `TenantDesk`),
-`costs` is `CostService`, `keys` is `KeyService`, and `authenticator` is `AuthenticatorChain`.
+`JobStream`), `sessions` is `SessionService`, `events` is `StoreEventFeed`, `discovery` is `DiscoveryService`,
+`payments` is `PaymentsService` (with `TenantDesk`, `TenantUsage` and `Wallet`), `costs` is `CostService`,
+`keys` is `KeyService`, `runner_list` is `RunnerList`, and `authenticator` is `AuthenticatorChain` inside a
+`SightingRecorder`, which notes the people an identity provider signs in (D48).
 
 ## What the engine needs: the ports
 
@@ -236,14 +262,24 @@ classDiagram
         <<interface>>
         +async insert_access_key(key, token_hash, operation) bool
         +async access_key_by_hash(token_hash) AccessKey?
+        +async get_access_key(key_id) AccessKey?
+        +async rotate_access_key(old_key_id, new_key, new_token_hash, revoked_at, operation) bool
         +async revoke_access_key(key_id, revoked_at) bool
         +async list_access_keys(tenant_id) AccessKey[]
         +async count_active_admin_keys() int
+        +async get_operation(tenant_id, actor_id, operation_ref) OperationRecord?
     }
     class AuthenticatorChain {
         -authenticators Authenticator[]
         first ActorContext wins
         NotAuthenticated stops the chain
+    }
+    class SightingRecorder {
+        records who an identity provider signed in
+    }
+    class JwtBearerAuthenticator {
+        LPB_AUTH=jwt, tokens of one issuer
+        -keys JwksCache
     }
     class ApiKeyAuthenticator {
         Bearer lpk_ only
@@ -251,21 +287,28 @@ classDiagram
         -realm str
     }
     class DefaultPolicy {
-        clearinghouse_admin kind passes
-        else permission and ownership
+        clearinghouse_admin: any tenant
+        tenant_admin: its own tenant
+        auditor: reads in its own tenant
+        others: permission, then ownership
     }
     class KeyService {
         +async issue(admin, ...) IssuedKey
         +async list_keys(admin, tenant_id) AccessKey[]
-        +async revoke(admin, key_id) None
+        +async get(admin, key_id, tenant_id) AccessKey
+        +async rotate(admin, key_id, ...) IssuedKey
+        +async revoke(admin, key_id, tenant_id) None
         +async bootstrap_admin(label) IssuedKey
     }
     class EnterpriseAuthenticator {
         yours, tried before API keys
     }
     Authenticator <|.. AuthenticatorChain
+    Authenticator <|.. SightingRecorder
+    Authenticator <|.. JwtBearerAuthenticator
     Authenticator <|.. ApiKeyAuthenticator
     Authenticator <|.. EnterpriseAuthenticator
+    SightingRecorder --> AuthenticatorChain : wraps
     AuthenticatorChain o-- Authenticator : in order
     ApiKeyAuthenticator --> KeyRepo
     KeyService --> KeyRepo
@@ -300,9 +343,11 @@ classDiagram
     class RunnerStream {
         <<interface>>
         +status_code int
+        +headers (str, str)[]
         +content_type str
         +payments PaymentReport[]
         +payment_sent bool
+        +released bool
         +async for chunk in it
         +async aclose() None
     }
@@ -321,9 +366,13 @@ classDiagram
         -store JobRepo
         -admission AdmissionLimiter
         +streaming Streaming?
+        +worker AsyncJobWorker
         +async run(actor, request) JobResult
         +async recover_interrupted() int
         +async close_streams() None
+    }
+    class Dispatcher {
+        the paid call, one for every way a job runs
     }
     class Streaming {
         +async stream(actor, request) JobStream
@@ -346,9 +395,11 @@ classDiagram
     StreamingRunnerTransport <|.. SdkRunnerTransport
     RunnerStream <|.. SdkRunnerStream
     DiscoveryService --> DiscoverySource
-    JobService --> DiscoveryService
-    JobService --> SelectionPolicy
-    JobService --> RunnerTransport
+    JobService --> Dispatcher
+    JobService --> RunnerTransport : streams through it
+    Dispatcher --> DiscoveryService : through JobRunners
+    Dispatcher --> SelectionPolicy : through JobRunners
+    Dispatcher --> RunnerTransport
     JobService --> Streaming : only if the transport has open
     Streaming ..> JobStream : returns
     JobStream --> RunnerStream
@@ -403,7 +454,10 @@ classDiagram
         -manager AllocationManager?
         -secrets SecretStore
         -store ActorRepo
+        -allowances AllowanceReader?
         +tenants TenantDesk?
+        +usage TenantUsage?
+        +wallet Wallet?
     }
     class TenantDesk {
         -manager AllocationManager
@@ -429,6 +483,13 @@ classDiagram
     class BatteriesUsageSource {
         GET /v1/usage
     }
+    class ClearinghouseAllocations {
+        LPB_ROLE=work, allots at the clearinghouse
+    }
+    class ClearinghouseAllowances
+    class ClearinghouseUsage {
+        GET /v1/clearinghouse/usage
+    }
     class RoutingSecretStore
     class EncryptedDbSecretStore {
         Fernet, lpb_secrets
@@ -439,17 +500,24 @@ classDiagram
     PaymentsService --> AllocationManager
     PaymentsService --> SecretStore
     PaymentsService --> TenantDesk
+    PaymentsService --> AllowanceReader : one supplied, or its own records
     TenantDesk --> AllocationManager
     CostService --> CostSyncWorker
-    CostService --> AllowanceReader
+    CostService --> AllowanceReader : the PaymentsService
     CostSyncWorker --> UsageSource
     JobService --> Dispatcher
     Dispatcher --> CredentialResolver : through JobRunners
     AllocationManager <|.. BatteriesClient
+    AllocationManager <|.. ClearinghouseAllocations
+    AllowanceReader <|.. ClearinghouseAllowances
     UsageSource <|.. BatteriesUsageSource
+    UsageSource <|.. ClearinghouseUsage
     SecretStore <|.. RoutingSecretStore
     RoutingSecretStore o-- EncryptedDbSecretStore
 ```
+
+An engine in its `work` role gets the three `Clearinghouse…` adapters and nothing of Batteries
+(`runtime/payment_defaults.py`); in the other two roles it is the reverse. No service knows which it has.
 
 `CredentialResolver` and `AllowanceReader` are seams between services: `PaymentsService` implements
 them, and the job service's `Dispatcher` (`services/dispatch.py`, which holds discovery, the transport,
@@ -469,6 +537,7 @@ classDiagram
     class ActorRepo {
         <<interface>>
         get_actor, save_actor, list_actors
+        save_sighting, get_sighting, list_sightings
     }
     class KeyRepo {
         <<interface>>
@@ -478,6 +547,19 @@ classDiagram
         <<interface>>
         create_job, start_attempt, record_payment_evidence
         finish_attempt, finish_job, jobs_in_state, ...
+    }
+    class OperationRepo {
+        <<interface>>
+        begin_operation, resume_operation, remember_operation
+        complete_operation, abandon_operation, get_operation
+    }
+    class SessionRepo {
+        <<interface>>
+        create_session, save_session, live_sessions, ...
+    }
+    class EventRepo {
+        <<interface>>
+        events_after, purge_events, new_epoch
     }
     class CostRepo {
         <<interface>>
@@ -511,13 +593,19 @@ classDiagram
     EngineStore --> StoreMaintenance
     CostRepo ..> CostSnapshot : cost_snapshot()
     EngineStore <|.. SqlStore
+    SessionRepo <|.. SqlStore
+    EventRepo <|.. SqlStore
     CostSnapshot <|.. SqlCostSnapshot
     StoreMaintenance <|.. SqlMaintenance
 ```
 
-Who holds which repository: `JobService` a `JobRepo`; `PaymentsService` an `ActorRepo`; `KeyService`
-and `ApiKeyAuthenticator` a `KeyRepo`; `CostService` a `CostStore` (`JobRepo` and `CostRepo`);
-`EncryptedDbSecretStore` a `SecretRepo`. The full method lists are in
+`SessionRepo` and `EventRepo` are outside `EngineStore`: a store of your own can leave them out, and that engine
+then has no sessions or no event feed.
+
+Who holds which repository: `JobService`, `Dispatcher` and `AsyncJobWorker` a `JobRepo`; `SessionService` a
+`JobRepo` and a `SessionRepo`; `StoreEventFeed` an `EventRepo`; `PaymentsService` an `ActorRepo`;
+`OperationLedger` an `OperationRepo`; `KeyService` and `ApiKeyAuthenticator` a `KeyRepo`; `CostService` a
+`CostStore` (`JobRepo` and `CostRepo`); `EncryptedDbSecretStore` a `SecretRepo`. The full method lists are in
 [generated/interfaces.md](../generated/interfaces.md#persistence-sub-interfaces).
 
 ## Composition: supply, decorate, assemble
@@ -530,7 +618,7 @@ classDiagram
     direction LR
     class EngineSupply {
         every field UNSET by default
-        None means off
+        None turns an optional part off
         +store, clock, policy, authenticators
         +api_keys, transport, selection
         +allocation_manager, grants_manager, usage_source
@@ -548,7 +636,8 @@ classDiagram
     class EngineServices {
         store, clock, policy, authenticator
         discovery, jobs, payments, costs, keys
-        admission, events, sessions
+        runner_list, admission, events, sessions
+        own_authenticators
     }
     class BuilderEngine {
         +async create(settings, supply, decorate)$ BuilderEngine
@@ -563,7 +652,7 @@ classDiagram
     EngineSupply ..> EngineParts : default_parts fills the rest
     Decorate ..> EngineParts : wraps
     EngineParts ..> EngineServices : assemble, no I/O
-    BuilderEngine --> EngineServices : holds
+    BuilderEngine ..> EngineServices : takes each service
     BuilderEngine --> EngineSettings
 ```
 
@@ -581,20 +670,26 @@ sequenceDiagram
     BE->>B: build(settings, supply, decorate)
     B->>DP: default_parts(settings, stack, supply)
     Note over DP: builds only what was not supplied, in dependency order
-    DP->>Stack: own(SqlStore), own(BatteriesClient), own(BatteriesUsageSource)
-    DP-->>B: EngineParts (HttpDiscoverySource from LPB_DISCOVERY_URL)
+    DP->>Stack: own each thing it opens: SqlStore, the JWT bearer (LPB_AUTH=jwt),<br/>the Batteries clients or the clearinghouse's (LPB_ROLE=work), HttpDiscoverySource
+    DP-->>B: EngineParts
     opt decorate given
         B->>D: decorate(parts)
         D-->>B: EngineParts (e.g. replace(parts, policy=Audited(parts.policy)))
     end
+    B->>B: an engine that runs jobs can store payment keys, or ValueError (LPB_SECRET_KEY)
     B->>A: assemble(settings, parts)
     A-->>B: EngineServices (ApiKeyAuthenticator appended after your authenticators)
     B-->>BE: services, resources
     BE-->>App: BuilderEngine
     App->>BE: start()
-    BE->>BE: jobs.recover_interrupted(), sessions.recover(), worker.count_queue()
-    BE->>BE: discovery.refresh()
-    BE->>BE: tasks lpb-discovery, lpb-cost-sync, lpb-retention, lpb-async-jobs
+    BE->>BE: refuse without LPB_DISCOVERY_URL, or on a schema that is not this release's
+    opt it runs jobs (LPB_ROLE is not clearinghouse)
+        BE->>BE: jobs.recover_interrupted(), sessions.recover(), worker.count_queue()
+    end
+    BE->>BE: discovery.refresh(), then the task lpb-discovery
+    opt it runs jobs
+        BE->>BE: tasks lpb-cost-sync, lpb-retention, lpb-async-jobs
+    end
     App->>BE: stop()
     BE->>BE: worker.close(), jobs.close_streams() (drain, then abandon), sessions.drain(), worker.drain()
     BE->>BE: cancel the tasks
@@ -624,30 +719,38 @@ sequenceDiagram
     participant Rec as SignedSessionRecorder
     Caller->>J: run(actor, JobRequest)
     J->>P: check(actor, JOBS_RUN)
-    J->>R: job_by_operation_ref(...) (OperationExists or OperationConflict if used)
+    J->>R: job_by_operation_ref(...) (OperationExists, OperationInProgress or OperationConflict if used)
     J->>Adm: admit(app) (NoCapacity before anything is written)
     J->>R: create_job(job, fingerprint)
     J->>D: candidates(app) (none: job failed no_offering)
     J->>C: credential(actor) (NotProvisioned: job failed not_provisioned)
+    Note over J: to pay, and every runner advertises no room: job failed no_capacity
     J->>S: order(candidates, request), cut to max_attempts
-    loop each runner, while nothing is paid
+    loop each runner, until one answers or the job ends
         J->>R: start_attempt(in_flight)
         J->>T: call(runner, request, credential.token, on_signed=Rec)
-        opt the signer signs a session
-            T->>Rec: on_signed(payment)
+        opt the runner asks for payment
+            T->>Rec: remember(payment), before the signer is asked
+            Rec->>R: record_payment_evidence(attempt)
+            Note over T: the signer signs
+            T->>Rec: on_signed(payment), before the paid request goes out
             Rec->>R: record_payment_evidence(attempt) (shielded)
         end
         alt reply
             T-->>J: RunnerReply(payments, payment_sent)
             J->>R: finish_attempt(succeeded), finish_job(succeeded)
             J-->>Caller: JobResult
-        else RunnerCallError, unpaid and refused or unreachable
+        else RunnerCallError, attempt_verdict is failover
             J->>R: finish_attempt(outcome)
-            Note over J: fail over to the next runner
-        else RunnerCallError, paid, or not a failover outcome
+            Note over J: the next runner, on another orchestrator once this one was paid,<br/>within LPB_MAX_PAID_ATTEMPTS
+        else RunnerCallError, any other verdict
             J->>R: finish_attempt, finish_job(uncertain or failed)
             J-->>Caller: JobFailed(job)
         end
+    end
+    opt no runner is left to try
+        J->>R: finish_job(failed)
+        J-->>Caller: JobFailed(job)
     end
 ```
 
@@ -659,7 +762,8 @@ and then hands the open `RunnerStream` to a `JobStream` ([the streamed request](
 The engine reads runners through one port, `DiscoverySource`. `default_parts` installs
 `HttpDiscoverySource` (`NoDiscoveryAddress` without `LPB_DISCOVERY_URL`, which `start()` refuses), which `GET`s `LPB_DISCOVERY_URL`, reads the fields the engine stores and skips a
 record it cannot use ([contract](../contracts/discovery.md); D63 (3): no vendored schema). `DiscoveryService` keeps the last good snapshot,
-builds offerings, and hands candidates to selection. An enterprise filter wraps that source through
+builds offerings, and answers the `Dispatcher`'s question, who can run this app; the `Dispatcher` then asks
+`SelectionPolicy` for the order. An enterprise filter wraps that source through
 `decorate`. Tests use `FakeDiscoveryService`, which serves a node-format document to the same reader.
 
 ```mermaid
@@ -686,8 +790,10 @@ classDiagram
         testing only
         serves a node-format document
     }
+    class Dispatcher
     DiscoveryService --> HttpDiscoverySource
-    HttpDiscoverySource ..> SelectionPolicy : runners, then order
+    Dispatcher ..> DiscoveryService : candidates
+    Dispatcher ..> SelectionPolicy : then order
     Decorate ..> HttpDiscoverySource : wraps
     FakeDiscoveryService ..> HttpDiscoverySource : in-memory GET
 ```
@@ -723,7 +829,7 @@ classDiagram
         <<module>>
         +async serve(settings, supply, decorate, extend) None
         +async build_app(settings, supply, decorate, extend) FastAPI
-        -_app(engine, extend) FastAPI
+        -_app(engine, settings, extend, listener, ...) FastAPI
     }
     class Extend {
         <<type alias>>
@@ -731,9 +837,17 @@ classDiagram
     }
     class app_py {
         <<module>>
-        +create_app(engine, manage_lifecycle) FastAPI
-        +shared_app(engine, manage_lifecycle) FastAPI
+        +create_app(engine, manage_lifecycle, max_request_bytes, listener) FastAPI
+        +shared_app(engine, manage_lifecycle, max_request_bytes) FastAPI
         -_install_error_handlers(app, engine) None
+    }
+    class listeners_py {
+        <<module>>
+        +mount_listener_routes(app, engine, name, deliver_allocation_keys) None
+    }
+    class mcp_py {
+        <<module>>
+        +mount_mcp(app, engine, settings, tools) None
     }
     class work_py {
         <<module>>
@@ -746,7 +860,8 @@ classDiagram
     class auth_py {
         <<module>>
         +actor_dependency(engine) Dependency
-        -_authenticated(engine, request) ActorContext
+        +async socket_actor(engine, websocket) ActorContext
+        -async _authenticated(engine, request, method) ActorContext
     }
     class streaming_py {
         <<module>>
@@ -775,21 +890,23 @@ classDiagram
     }
     class BuilderEngine
     class HTTPBearer {
-        declares the lpk_ scheme in OpenAPI only
+        declares the lpk_ or JWT scheme in OpenAPI only
     }
     server_py ..> BuilderEngine : create
     server_py ..> app_py : create_app
+    server_py ..> mcp_py : mount_mcp, with LPB_MCP
     server_py ..> Extend : calls extend(app, engine)
     app_py ..> FastAPI : builds
-    app_py ..> work_py : mounts
-    app_py ..> clearinghouse_py : mounts
+    app_py ..> listeners_py : mount_listener_routes
+    listeners_py ..> work_py : by role
+    listeners_py ..> clearinghouse_py : by role and listener, group by group
     work_py ..> WorkApi : one call per route
     clearinghouse_py ..> ClearinghouseApi : one call per route
     WorkApi <|-- EngineApi
     ClearinghouseApi <|-- EngineApi
     work_py ..> auth_py
     clearinghouse_py ..> auth_py
-    auth_py ..> HTTPBearer : when engine.keys is set
+    auth_py ..> HTTPBearer : with keys on, or a chain that asks for Bearer
     work_py ..> RequestBodies
     clearinghouse_py ..> RequestBodies
     work_py ..> streaming_py : streamed jobs
@@ -846,7 +963,7 @@ anything.
 
 ```mermaid
 classDiagram
-    direction TB
+    direction LR
     class EngineError
     class NotAuthenticated {
         401 + WWW-Authenticate from the chain
@@ -860,35 +977,68 @@ classDiagram
     class InvalidRequest {
         400
     }
+    class InvalidCursor {
+        400 invalid_cursor
+    }
+    class CursorMismatch {
+        400 cursor_mismatch
+    }
+    class CursorExpired {
+        410 cursor_expired
+        + floor, resume_after, epoch
+    }
     class NotProvisioned {
         402
     }
     class AlreadyAllotted {
-        409 + actor
-        code already_allotted
+        409 already_allotted + actor
     }
     class OperationExists {
-        409 + Livepeer-Job-Id + job
-        code operation_exists
+        409 operation_exists
+        + job and Livepeer-Job-Id, or operation
     }
     class OperationInProgress {
-        409 + Livepeer-Job-Id + job
-        code operation_in_progress
-        Retry-After 1
+        409 operation_in_progress
+        + Retry-After
     }
     class OperationConflict {
-        409 + Livepeer-Job-Id
-        code operation_conflict
+        409 operation_conflict
+        + Livepeer-Job-Id, or operation
+    }
+    class JobNotFinished {
+        409 job_not_finished
+        + job, Retry-After
+    }
+    class JobNotQueued {
+        409 job_not_queued + job
+    }
+    class ResultExpired {
+        410 result_expired + job
     }
     class NoCapacity {
         503 + Retry-After
     }
+    class SessionAppUnavailable {
+        502 session_app_unavailable
+    }
     class ProviderUnavailable {
-        503
+        503 + Retry-After 5
+        nothing was sent
+    }
+    class IdentityUnavailable {
+        503 identity_unavailable
+        + Retry-After 5
+    }
+    class ProviderOutcomeUnknown {
+        503 provider_outcome_unknown
+        it may have been applied
     }
     class ProviderError {
         provider 400, 404, 409, 422 pass through
         else 502
+    }
+    class SecretReferenceNotKept {
+        500 secret_reference_not_kept
     }
     class NotImplementedInMilestone {
         501 + milestone + ticket
@@ -896,27 +1046,43 @@ classDiagram
     class JobFailed {
         status by failure.kind
         + Livepeer-Job-Id + job
-        + Retry-After when worth retrying
+        + Retry-After when recovery is retry
     }
     EngineError <|-- NotAuthenticated
     EngineError <|-- AccessDenied
     EngineError <|-- NotFound
     EngineError <|-- InvalidRequest
+    InvalidRequest <|-- InvalidCursor
+    EngineError <|-- CursorMismatch
+    EngineError <|-- CursorExpired
     EngineError <|-- NotProvisioned
     EngineError <|-- AlreadyAllotted
     EngineError <|-- OperationExists
     OperationExists <|-- OperationInProgress
     EngineError <|-- OperationConflict
+    EngineError <|-- JobNotFinished
+    EngineError <|-- JobNotQueued
+    EngineError <|-- ResultExpired
     EngineError <|-- NoCapacity
+    EngineError <|-- SessionAppUnavailable
     EngineError <|-- ProviderUnavailable
+    ProviderUnavailable <|-- IdentityUnavailable
+    ProviderUnavailable <|-- ProviderOutcomeUnknown
     EngineError <|-- ProviderError
+    EngineError <|-- SecretReferenceNotKept
     EngineError <|-- NotImplementedInMilestone
     EngineError <|-- JobFailed
 ```
 
-| `JobFailed` kind | Status | `Retry-After` |
+Two more never answer a request: `RunnerCallError`, which the job service turns into a `JobFailed`, and
+`UnsupportedForBackend`, which only `lpb backup` raises.
+
+A failed job answers with `Retry-After` only when its `recovery` is `retry`: nothing was paid, and no runner took
+the work, so the same request may be sent again.
+
+| `JobFailed` kind | Status | `Retry-After`, when `recovery` is `retry` |
 | --- | --- | --- |
-| `no_offering` | 404 | |
+| `no_offering` | 404 | 5 |
 | `not_provisioned` | 402 | |
 | `no_capacity`, `refused`, `unreachable` | 503 | 5 |
 | `payment`, reason `not_authorized` | 403 | |
@@ -945,10 +1111,14 @@ sequenceDiagram
     participant LS as lifespan
     Op->>CLI: lpb serve
     CLI->>Srv: serve(EngineSettings.from_env())
+    Srv->>Srv: refuse without LPB_DISCOVERY_URL, before the store is opened
     Srv->>Srv: configure_logging(json_lines)
     Srv->>BE: create(settings, supply, decorate)
     Srv->>App: create_app(engine)
     App-->>Srv: FastAPI (routes, error handlers, lifespan)
+    opt LPB_MCP, and the listener serves the work routes
+        Srv->>Srv: mount_mcp(app, engine, settings)
+    end
     opt extend given
         Srv->>Srv: extend(app, engine)
     end
@@ -976,12 +1146,12 @@ sequenceDiagram
     actor C as Client
     participant F as FastAPI
     participant Dep as actor_dependency
-    participant Ch as engine.authenticator (AuthenticatorChain)
+    participant Ch as engine.authenticator (SightingRecorder, AuthenticatorChain)
     participant R as route run_job
     participant J as engine.jobs (JobService)
     participant EH as error handlers
     C->>F: POST /v1/jobs (Bearer lpk_..., JobRequest JSON)
-    F->>F: validate body as JobRequest (422 if invalid)
+    F->>F: parse the body (422 if it is not JSON)
     F->>Dep: resolve Actor
     Dep->>Ch: authenticate(AuthRequest(method, path, headers, client_address))
     alt no authenticator recognizes it
@@ -990,14 +1160,17 @@ sequenceDiagram
         EH-->>C: 401 + WWW-Authenticate (challenge from the chain)
     else recognized
         Ch-->>Dep: ActorContext
-        Dep-->>R: actor
+        Dep->>Dep: listener.check(actor) → 403 if this listener does not take the credential
+        Dep-->>F: actor
+        F->>F: validate the body as JobRequest (422 if invalid)
+        F->>R: run_job(actor, body)
         R->>J: run(actor, body)
         alt result
             J-->>R: JobResult
             R-->>C: runner status, content type and body + Livepeer-Job-Id
         else JobFailed, NoCapacity, OperationExists, AccessDenied, ...
             J-->>EH: raises
-            EH-->>C: mapped status + JSON error (+ job, Livepeer-Job-Id, Retry-After)
+            EH-->>C: its status + application/problem+json (+ job, Livepeer-Job-Id, Retry-After)
         end
     end
 ```

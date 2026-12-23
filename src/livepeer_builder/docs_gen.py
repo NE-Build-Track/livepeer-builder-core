@@ -1,6 +1,7 @@
 """Generators for docs/generated. CI runs ``lpb gen-docs --check`` so committed docs never drift."""
 
 import json
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 
 from livepeer_builder.config import EngineSettings
@@ -101,11 +102,11 @@ def render_db_schema() -> str:
         "Migrations live in `src/livepeer_builder/store/migrations/versions/`.",
         "",
     ]
-    lines += [*render_er_diagram(), ""]
+    lines += [*render_core_diagram(), "", *render_er_diagram(), ""]
     for table in sorted(metadata.tables.values(), key=lambda t: t.name):
         lines += [f"## `{table.name}`", "", "| Column | Type | Null | Key |", "| --- | --- | --- | --- |"]
         for column in table.columns:
-            key = "PK" if column.primary_key else ("FK" if column.foreign_keys else "")
+            key = _key(column)
             if column.unique:
                 key = (key + " unique").strip()
             null = "yes" if column.nullable else "no"
@@ -120,39 +121,92 @@ def render_db_schema() -> str:
     return "\n".join(lines)
 
 
-# Relationships the schema expresses by convention rather than foreign keys (joined in queries).
+# Relationships the schema expresses by convention rather than foreign keys (joined in queries), dashed in
+# the diagrams. Neither side needs the other: an unpaid engine's jobs have no actor row, and a charge can
+# carry a payment no job recorded. One payment can carry several charges, one for each signing.
 _LOGICAL_LINKS = (
-    ('lpb_actors ||--o{ lpb_jobs : "owns (tenant_id, actor_id)"'),
-    ('lpb_actors ||--o| lpb_secrets : "secret_ref"'),
-    ('lpb_payment_sessions }o--o| lpb_usage_rows : "payment_session_id"'),
-    ('lpb_actors ||--o{ lpb_usage_rows : "allocation_id"'),
+    ("lpb_actors", "|o..o{", "lpb_jobs", "owns (tenant_id, actor_id)"),
+    ("lpb_actors", "|o..o|", "lpb_secrets", "secret_ref"),
+    ("lpb_sessions", "|o..o|", "lpb_secrets", "control_secret_ref"),
+    ("lpb_payment_sessions", "|o..o{", "lpb_usage_rows", "payment_session_id"),
+    ("lpb_actors", "|o..o{", "lpb_usage_rows", "allocation_id"),
 )
 
+# The tables and columns that carry a job from its actor to its cost.
+_CORE = {
+    "lpb_actors": ("tenant_id", "actor_id", "allocation_id", "secret_ref", "status"),
+    "lpb_secrets": ("ref", "ciphertext"),
+    "lpb_jobs": ("id", "tenant_id", "actor_id", "app", "mode", "state", "operation_ref"),
+    "lpb_attempts": ("job_id", "number", "orchestrator_url", "payment_sent", "outcome"),
+    "lpb_payment_sessions": ("job_id", "attempt_number", "seq", "payment_session_id", "answered"),
+    "lpb_usage_rows": ("id", "payment_session_id", "allocation_id", "computed_fee_usd"),
+    "lpb_cost_projections": ("job_id", "status", "fee_usd"),
+}
 
-def render_er_diagram() -> list[str]:
-    """A Mermaid ER diagram of every lpb_ table: foreign keys plus the documented logical joins."""
-    lines = ["## Entity-relationship diagram", "", "```mermaid", "erDiagram"]
-    for table in sorted(metadata.tables.values(), key=lambda t: t.name):
-        lines.append(f"    {table.name} {{")
-        for column in table.columns:
+
+def _key(column: Any) -> str:
+    return ", ".join(["PK"] * column.primary_key + ["FK"] * bool(column.foreign_keys))
+
+
+def _er_tables(columns: Mapping[str, Sequence[str]]) -> list[str]:
+    lines = []
+    for name, shown in columns.items():
+        lines.append(f"    {name} {{")
+        for column in (metadata.tables[name].c[each] for each in shown):
             kind = type(column.type).__name__.lower().replace("utcdatetime", "datetime")
-            key = "PK" if column.primary_key else ("FK" if column.foreign_keys else "")
-            lines.append(f"        {kind} {column.name}{(' ' + key) if key else ''}")
+            lines.append(f"        {kind} {column.name} {_key(column)}".rstrip())
         lines.append("    }")
+    return lines
+
+
+def _er_links(names: Collection[str]) -> list[str]:
+    """The foreign keys and the logical joins between the tables ``names``."""
     links = set()
-    for table in metadata.tables.values():
+    for table in (metadata.tables[name] for name in names):
         for constraint in table.foreign_key_constraints:
             parent = constraint.referred_table.name
             columns = {c.name for c in constraint.columns}
             pk = {c.name for c in table.primary_key.columns}
             cardinality = "||--o|" if columns == pk else "||--o{"  # FK that is the whole PK: at most one
-            links.add(f'    {parent} {cardinality} {table.name} : "{", ".join(sorted(columns))}"')
-    lines += sorted(links)
-    lines += [f"    {link}" for link in _LOGICAL_LINKS]
-    lines += [
+            if parent in names:
+                links.add(f'    {parent} {cardinality} {table.name} : "{", ".join(sorted(columns))}"')
+    logical = [link for link in _LOGICAL_LINKS if link[0] in names and link[2] in names]
+    return sorted(links) + [f'    {one} {how} {other} : "{by}"' for one, how, other, by in logical]
+
+
+def render_core_diagram() -> list[str]:
+    """The data model in brief: the few tables that carry a job from its actor to its cost."""
+    return [
+        "## The data model in brief",
+        "",
+        "From an actor to what a job cost, with the columns that connect them. A job can try several",
+        "runners, a try can open several payments, and a payment can be charged several times. Each charge",
+        "names its payment (`payment_session_id`), so a job's cost is a sum of recorded facts, never a guess",
+        "from times or amounts ([cost classification](../contracts/payments.md#cost-classification)).",
+        "",
+        "```mermaid",
+        "erDiagram",
+        *_er_tables(_CORE),
+        *_er_links(_CORE),
         "```",
         "",
-        "Solid lines are foreign keys. `lpb_actors` and `lpb_usage_rows` links are logical joins used by",
-        "the cost service (a charge belongs to the payment session whose id it carries).",
+        "Solid lines are foreign keys. Dashed lines are joins the code makes, which the database does not",
+        "enforce: charges come from the payment provider, and can arrive before or without their job.",
     ]
+
+
+def render_er_diagram() -> list[str]:
+    """A Mermaid ER diagram of every lpb_ table: foreign keys plus the documented logical joins."""
+    names = sorted(metadata.tables)
+    lines = [
+        "## Entity-relationship diagram",
+        "",
+        "Every table, with every column.",
+        "",
+        "```mermaid",
+        "erDiagram",
+    ]
+    lines += _er_tables({name: metadata.tables[name].c.keys() for name in names})
+    lines += _er_links(names)
+    lines += ["```", "", "Solid lines are foreign keys, and dashed lines are joins the code makes."]
     return lines

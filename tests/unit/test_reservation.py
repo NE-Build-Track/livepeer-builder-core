@@ -11,18 +11,23 @@ and posts to the stop address once, as the SDK's ``stop_runner_session`` does; i
 """
 
 import asyncio
+import contextlib
 import json
 import logging
+import socket
 from collections.abc import AsyncIterator
+from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from livepeer_gateway import remote_signer
 
 from livepeer_builder import EngineSupply
+from livepeer_builder.adapters import reservation
 from livepeer_builder.adapters.reservation import SdkReservation
 from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
-from livepeer_builder.contracts import ActorContext, SessionRequest
+from livepeer_builder.contracts import ActorContext, Runner, SessionRequest
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import ReservationTransport
 from livepeer_builder.testing import MemorySecretStore
@@ -205,12 +210,131 @@ async def test_an_answer_without_its_three_addresses_is_a_paid_failure(net: Net,
 
 
 @pytest.mark.parametrize("field", ["app_url", "control_url"])
-async def test_an_address_on_another_origin_is_refused_and_never_called(net: Net, field: str) -> None:
-    net.replies = [net.reserved("s-1", **{field: "https://elsewhere.example/session/s-1/x"})]
-    with pytest.raises(RunnerCallError) as failed:
+@pytest.mark.parametrize(
+    "address", ["ftp://elsewhere.example/s-1", "elsewhere.example/s-1", "http://h:0/s-1"]
+)
+async def test_an_address_the_engine_cannot_call_is_a_paid_failure(
+    net: Net, field: str, address: str
+) -> None:
+    net.replies = [net.reserved("s-1", **{field: address})]
+    with pytest.raises(
+        RunnerCallError, match=f"names {field} at an address the engine may not call"
+    ) as failed:
         await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
-    assert failed.value.payment_sent and "origin" in str(failed.value)
+    assert failed.value.payment_sent
     assert net.log.count("stop s-1") == (1 if field == "app_url" else 0)
+
+
+# --- a host of its own for each session (#366) --------------------------------------------------------
+
+
+class Answered:
+    """A paid request the runner answered 200 with ``body``: ``reserve`` reads it as any other. Real hosts
+    of a domain cannot be called from a test, and an ``https`` one least of all."""
+
+    status = 200
+
+    def __init__(self, **body: str) -> None:
+        self.content, self._body = self, json.dumps({"session_id": "s-1"} | body).encode()
+
+    def client_session(self, timeout: object) -> contextlib.nullcontext[None]:
+        return contextlib.nullcontext()
+
+    async def answer(self, session: object) -> tuple["Answered", None]:
+        return self, None
+
+    async def iter_any(self) -> AsyncIterator[bytes]:
+        yield self._body
+
+    def release(self) -> None: ...
+
+
+@pytest.fixture
+def stopped(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The control addresses the engine sent a stop to."""
+    sent: list[str] = []
+
+    async def post_stop(control_url: str) -> None:
+        sent.append(control_url)
+
+    monkeypatch.setattr(reservation, "post_stop", post_stop)
+    return sent
+
+
+API = "https://api.node.livepeer.vip"
+APP = "https://session-1.node.livepeer.vip"
+CONTROL = f"{API}/session/s-1/control"
+VIP = Runner(url=f"{API}/apps/r-1/session", app="daydream/music", mode="persistent", orchestrator_url=API)
+
+
+async def reserved(runner: Runner, app_url: str, control_url: str) -> SdkReservation:
+    paid: Any = Answered(app_url=app_url, control_url=control_url)
+    return await reservation.reserve(paid, runner, PaymentEvents(), 5.0)
+
+
+@pytest.mark.parametrize(
+    ("app_url", "control_url"),
+    [
+        (APP, CONTROL),  # what livepeer.vip answers
+        (APP, f"{APP}/control"),
+        ("https://proxy.elsewhere.example/s-1", "https://control.elsewhere.example/s-1"),
+    ],
+)
+async def test_a_session_may_be_on_any_host(stopped: list[str], app_url: str, control_url: str) -> None:
+    held = await reserved(VIP, app_url, control_url)
+    assert (held.app_url, held.control_url, stopped) == (app_url, control_url, [])
+
+
+@pytest.mark.parametrize("field", ["app_url", "control_url"])
+async def test_an_https_runner_cannot_name_a_cleartext_address(stopped: list[str], field: str) -> None:
+    addresses = {"app_url": APP, "control_url": CONTROL} | {field: APP.replace("https", "http")}
+    with pytest.raises(RunnerCallError, match=f"names {field} at an address the engine may not call"):
+        await reserved(VIP, **addresses)
+    assert stopped == ([CONTROL] if field == "app_url" else [])  # never the cleartext address
+
+
+async def test_an_https_runners_own_orchestrator_may_be_in_clear(stopped: list[str]) -> None:
+    """A discovery source may pair the two (``is_kept``): that exact origin is allowed, and no other."""
+    runner = VIP.model_copy(update={"orchestrator_url": "http://orchestrator:8935"})
+    control = "http://orchestrator:8935/session/s-1/control"
+    assert (await reserved(runner, APP, control)).control_url == control
+    with pytest.raises(RunnerCallError, match="names control_url"):
+        await reserved(runner, APP, control.replace("8935", "8936"))
+    assert stopped == []
+
+
+@pytest.mark.parametrize(
+    ("control_url", "stops"),
+    [("https://control.elsewhere.example/s-1", 1), (APP.replace("https", "http"), 0)],
+)
+async def test_an_unusable_answer_is_stopped_where_the_engine_may_call(
+    stopped: list[str], control_url: str, stops: int
+) -> None:
+    with pytest.raises(RunnerCallError, match="missing app_url"):
+        await reserved(VIP, "", control_url)
+    assert stopped == [control_url] * stops
+
+
+async def test_a_reserve_over_the_network_takes_another_host(
+    net: Net, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the engine's transport as it is built, with nothing to set: each name resolves to the test's
+    server."""
+    lookup = socket.getaddrinfo
+
+    def resolve(host: Any, *args: Any, **kwargs: Any) -> Any:
+        return lookup("127.0.0.1" if str(host).endswith(".example") else host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    port = urlsplit(net.url).port
+    api, proxy = f"http://api.runner.example:{port}", f"http://session-1.elsewhere.example:{port}"
+    runner = net.persistent(price="0").model_copy(
+        update={"url": f"{api}/app/session", "orchestrator_url": api}
+    )
+    net.paid = False
+    net.replies = [net.reserved("s-1", app_url=proxy, control_url=f"{proxy}/session/s-1/control")]
+    await (await SdkRunnerTransport(None).reserve(runner, None)).stop()
+    assert net.log.count("stop s-1") == 1
 
 
 async def test_a_refusal_after_signing_is_the_paid_calls_own(net: Net) -> None:

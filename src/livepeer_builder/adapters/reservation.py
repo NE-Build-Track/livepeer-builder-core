@@ -28,8 +28,9 @@
 The SDK's ``reserve_session`` runs its own discovery and pays inside its cursor, so it cannot keep D54,
 D52 and D55, or D43. The engine reserves through its own paid call (``PaidRequest``): a ``POST`` to the
 runner's reserve route (its discovery URL), paid as any job is, and answered with the session's
-``session_id``, ``app_url`` and ``control_url``. The answer is read as the SDK reads it, and both
-addresses must be on the runner's own origin or its orchestrator's, as a challenge's payment address must.
+``session_id``, ``app_url`` and ``control_url``. The answer is read as the SDK reads it. The
+two addresses may be on any host, unlike a challenge's payment address: an orchestrator may give each session
+a host of its own (#366, ``_reserved``).
 The payment loop the paid call starts keeps running for the reservation, and its result says how the
 session ended: a renewal 404 is ``released``, any other 4xx but 408 and 429 ``funding_stopped`` (Q8).
 
@@ -57,6 +58,7 @@ from livepeer_builder.adapters.reply_body import ReplyBody, read_reply
 from livepeer_builder.adapters.runner_address import as_built, origin, runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, stop_funding
 from livepeer_builder.adapters.session_keepalive import KEEPALIVE_INTERVAL_S, keep_alive, keepalive_path
+from livepeer_builder.adapters.signer_failures import runner_network_kind
 from livepeer_builder.contracts import CallTimings, PaymentReport, ProxiedRequest, Runner
 from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import InvalidRequest, RunnerCallError, SessionAppUnavailable
@@ -139,7 +141,8 @@ class SdkReservation:
 
     async def forward(self, request: ProxiedRequest) -> "SdkProxiedReply":
         """``request`` to the app. No connection, or one that broke before the answer began, is
-        ``SessionAppUnavailable``; the app's own answer, whatever its status, is the reply."""
+        ``SessionAppUnavailable``; the app's own answer, whatever its status, is the reply. Once connected,
+        the app may have acted on the request, whatever became of its answer."""
         if self._stopped:
             raise SessionAppUnavailable("the session has ended")
         address = self._app_address(request)
@@ -156,8 +159,11 @@ class SdkReservation:
             )
         except (aiohttp.ClientError, OSError) as error:  # TimeoutError is an OSError
             # the error's text names the address (P2): the caller is told what happened, not where
+            connected = runner_network_kind(error) != "not_connected"
+            what = "took the request and gave no answer" if connected else "could not be reached"
             raise SessionAppUnavailable(
-                f"the session's app could not be reached ({type(error).__name__})"
+                f"the session's app {what} ({type(error).__name__})",
+                may_have_acted=connected and request.method != "GET",
             ) from None
         return SdkProxiedReply(response, lambda: self._stopped)
 
@@ -296,7 +302,7 @@ async def reserve(
     paid: PaidRequest, runner: Runner, events: PaymentEvents, timeout_s: float
 ) -> SdkReservation:
     """The paid reserve. A refusal is the paid call's own error (a 503 after signing fails over, D52). An
-    answer without the three addresses, or with one on another origin, is a paid failure: what it
+    answer without the three addresses, or with one the engine may not call, is a paid failure: what it
     reserved is stopped, when its stop address may be called."""
     keepalive = keepalive_path(runner.metadata)  # before the paid call: nothing after it may fail unstopped
     async with paid.client_session(aiohttp.ClientTimeout(total=timeout_s)) as session:
@@ -328,7 +334,12 @@ class _Unusable(Exception):
 
 
 def _reserved(body: ReplyBody, runner: Runner) -> tuple[str, str, str]:
-    """The three addresses, read as ``reserve_session`` reads them, each on an origin the engine calls."""
+    """The three addresses, read as ``reserve_session`` reads them, each one the engine may call.
+
+    An orchestrator may give each session a host of its own (#366), so ``app_url`` and ``control_url`` may
+    name any host: the runner that was paid says where its session is. Neither is sent a payment or a
+    credential of the engine's. An ``https`` runner may name only ``https`` addresses, but for its
+    orchestrator's own origin: the caller's traffic is not sent in clear."""
     if body.size_bytes is not None and body.size_bytes > RESERVE_LIMIT:  # read_reply kept none of it
         raise _Unusable(f"runner session response is larger than {RESERVE_LIMIT} bytes", "")
     try:
@@ -336,15 +347,24 @@ def _reserved(body: ReplyBody, runner: Runner) -> tuple[str, str, str]:
     except (ValueError, RecursionError):
         data = None
     found = {name: _text(data.get(name)) if isinstance(data, dict) else "" for name in _FIELDS}
-    allowed = {origin(runner.url), origin(runner.orchestrator_url) if runner.orchestrator_url else None}
-    allowed.discard(None)
-    control = found["control_url"] if origin(found["control_url"]) in allowed else ""
+    in_tls = (origin(runner.url) or "").startswith("https:")
+    orchestrator = origin(runner.orchestrator_url or "")
+
+    def may_call(address: str) -> bool:
+        named = origin(address)
+        if named is None:  # not an http or https address
+            return False
+        return named.startswith("https:") or not in_tls or named == orchestrator
+
+    control = found["control_url"] if may_call(found["control_url"]) else ""
     for name in _FIELDS:
         if not found[name]:
             raise _Unusable(f"runner session response missing {name}", control)
     for name in ("app_url", "control_url"):
-        if origin(found[name]) not in allowed:
-            raise _Unusable(f"runner session response names {name} on another origin", control)
+        if not may_call(found[name]):
+            raise _Unusable(
+                f"runner session response names {name} at an address the engine may not call", control
+            )
     return found["session_id"], found["app_url"], found["control_url"]
 
 

@@ -202,17 +202,11 @@ class SdkRunnerTransport:
     ``ended`` gets the final counts of signings when the call's paying is over (ISS-49).
     """
 
-    def __init__(
-        self,
-        signer_url: str | None,
-        max_payment_challenge_retries: int = 3,
-        session_trusted_origin_suffixes: tuple[str, ...] = (),
-    ) -> None:
+    def __init__(self, signer_url: str | None, max_payment_challenge_retries: int = 3) -> None:
         if signer_url is not None:
             require_state()
         self._signer_url = signer_url
         self._retries = max_payment_challenge_retries
-        self._session_trusted_suffixes = session_trusted_origin_suffixes
 
     @property
     def pays(self) -> bool:
@@ -267,7 +261,7 @@ class SdkRunnerTransport:
         reserve route, its URL, with an empty JSON object as the runner call sends for no payload."""
         events = PaymentEvents(on_signed)
         paid = self._request(runner, JobRequest(app=runner.app, timeout_s=timeout_s), credential, events)
-        return await reserve(paid, runner, events, timeout_s, self._session_trusted_suffixes)
+        return await reserve(paid, runner, events, timeout_s)
 
     async def stop_reserved(self, control_url: str) -> None:
         """``ReservationTransport.stop_reserved``: the stop a reservation sends, from a stored address."""

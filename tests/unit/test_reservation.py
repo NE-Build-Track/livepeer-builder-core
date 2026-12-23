@@ -24,15 +24,13 @@ from livepeer_gateway import remote_signer
 
 from livepeer_builder import EngineSupply
 from livepeer_builder.adapters import reservation
-from livepeer_builder.adapters.reply_body import ReplyBody
-from livepeer_builder.adapters.reservation import SdkReservation, _reserved, _Unusable
+from livepeer_builder.adapters.reservation import SdkReservation
+from livepeer_builder.adapters.runner_address import root_domain
 from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
-from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import ActorContext, Runner, SessionRequest
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import ReservationTransport
-from livepeer_builder.runtime.payment_defaults import SelfHosted
 from livepeer_builder.testing import MemorySecretStore
 from tests.conftest import EngineFactory, allot
 from tests.unit.livepeer_net import Net, Reply, signed, start
@@ -221,89 +219,12 @@ async def test_an_address_on_another_origin_is_refused_and_never_called(net: Net
     assert net.log.count("stop s-1") == (1 if field == "app_url" else 0)
 
 
-# --- the trusted-origin-suffix exception (ISS #366) ---------------------------------------------------
-
-
-def _reserved_for(app_url: str, control_url: str, runner: Runner) -> tuple[str, str, str]:
-    return _reserved(
-        ReplyBody(json.dumps({"session_id": "s-1", "app_url": app_url, "control_url": control_url}).encode()),
-        runner,
-        ("livepeer.vip",),
-    )
-
-
-def _livepeer_runner() -> Runner:
-    return Runner(
-        url="https://api.node.livepeer.vip/apps/r-1/session",
-        app="daydream/music",
-        mode="persistent",
-        orchestrator_url="https://api.node.livepeer.vip",
-    )
-
-
-def test_an_address_under_a_trusted_zone_is_accepted() -> None:
-    """The runner's own origin is under ``livepeer.vip``, so its app/control may name any host under the
-    same zone, at any depth (ISS #366)."""
-    session_id, app_url, control_url = _reserved_for(
-        "https://r-1.livepeer.vip/session/s-1/app",
-        "https://r-1.livepeer.vip/session/s-1/control",
-        _livepeer_runner(),
-    )
-    assert (session_id, app_url, control_url) == (
-        "s-1",
-        "https://r-1.livepeer.vip/session/s-1/app",
-        "https://r-1.livepeer.vip/session/s-1/control",
-    )
-
-
-def test_a_deeply_nested_subdomain_of_a_trusted_zone_is_accepted() -> None:
-    _session_id, app_url, _control_url = _reserved_for(
-        "https://a.b.c.livepeer.vip/session/s-1/app",
-        "https://a.b.c.livepeer.vip/session/s-1/control",
-        _livepeer_runner(),
-    )
-    assert app_url == "https://a.b.c.livepeer.vip/session/s-1/app"
-
-
-@pytest.mark.parametrize(
-    "host",
-    ["https://evilivepeer.vip/session/s-1/app", "https://livepeer.vip.evil.example/session/s-1/app"],
-)
-def test_a_host_that_merely_looks_like_a_trusted_zone_is_refused(host: str) -> None:
-    """The suffix is matched at label boundaries: ``evilivepeer.vip`` is not under ``livepeer.vip``, and
-    ``livepeer.vip.evil.example`` is under ``evil.example``."""
-    with pytest.raises(_Unusable, match="another origin"):
-        _reserved_for(host, "https://r-1.livepeer.vip/session/s-1/control", _livepeer_runner())
-
-
-def test_a_trusted_suffix_does_not_widen_an_unrelated_runner() -> None:
-    """The exception applies only when the runner's own origin is already under a trusted zone: an
-    unrelated runner still cannot steer the engine to another host, even with the suffix set."""
-    runner = Runner(
-        url="https://api.example.com/apps/r-1/session",
-        app="other/app",
-        mode="persistent",
-        orchestrator_url="https://api.example.com",
-    )
-    with pytest.raises(_Unusable, match="another origin"):
-        _reserved(
-            ReplyBody(
-                json.dumps(
-                    {
-                        "session_id": "s-1",
-                        "app_url": "https://r-1.livepeer.vip/session/s-1/app",
-                        "control_url": "https://r-1.livepeer.vip/session/s-1/control",
-                    }
-                ).encode()
-            ),
-            runner,
-            ("livepeer.vip",),
-        )
+# --- a host of its own for each session, under the runner's root domain (#366) ------------------------
 
 
 class Answered:
     """A paid request the runner answered 200 with ``body``: ``reserve`` reads it as any other. Real hosts
-    under a zone cannot be called from a test, and an ``https`` one least of all."""
+    of a domain cannot be called from a test, and an ``https`` one least of all."""
 
     status = 200
 
@@ -337,68 +258,70 @@ def stopped(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 API = "https://api.node.livepeer.vip"
 APP = "https://proxy-1.node.livepeer.vip"
 CONTROL = f"{API}/session/s-1/control"
+VIP = Runner(url=f"{API}/apps/r-1/session", app="daydream/music", mode="persistent", orchestrator_url=API)
+OUTSIDE = Runner(  # paired with an orchestrator of another domain, as a discovery source may (``is_kept``)
+    url="https://runner.example.org/apps/r-1/session",
+    app="other/app",
+    mode="persistent",
+    orchestrator_url="https://orch.livepeer.vip",
+)
 
 
-async def reserved(
-    runner: Runner, app_url: str, control_url: str, trusted: tuple[str, ...] = ("livepeer.vip",)
-) -> SdkReservation:
+async def reserved(runner: Runner, app_url: str, control_url: str) -> SdkReservation:
     paid: Any = Answered(app_url=app_url, control_url=control_url)
-    return await reservation.reserve(paid, runner, PaymentEvents(), 5.0, trusted)
+    return await reservation.reserve(paid, runner, PaymentEvents(), 5.0)
 
 
-async def test_a_vip_runner_is_reserved_only_with_its_zone_trusted(stopped: list[str]) -> None:
-    """VIP's own shape (control-center ``tunnel/ingress.go``): the runner and its control address are on
-    the node's ``api`` host, and each app has a host of its own beside it (#366)."""
-    held = await reserved(_livepeer_runner(), APP, CONTROL)
-    assert (held.session_id, held.control_url, stopped) == ("s-1", CONTROL, [])
+@pytest.mark.parametrize(
+    ("app_url", "control_url"),
+    [
+        (APP, CONTROL),  # VIP's own shape (control-center ``tunnel/ingress.go``)
+        ("https://a.b.c.livepeer.vip/s-1", "https://livepeer.vip/s-1"),
+    ],
+)
+async def test_a_session_may_have_any_host_of_its_runners_root_domain(
+    stopped: list[str], app_url: str, control_url: str
+) -> None:
+    held = await reserved(VIP, app_url, control_url)
+    assert (held.session_id, held.control_url, stopped) == ("s-1", control_url, [])
+
+
+@pytest.mark.parametrize(
+    "app_url",
+    ["https://evilivepeer.vip/s-1", "https://livepeer.vip.evil.example/s-1", "https://other.vip/s-1"],
+)
+async def test_a_host_of_another_root_domain_is_refused(stopped: list[str], app_url: str) -> None:
     with pytest.raises(RunnerCallError, match="names app_url on another origin"):
-        await reserved(_livepeer_runner(), APP, CONTROL, trusted=())
+        await reserved(VIP, app_url, CONTROL)
     assert stopped == [CONTROL]  # on the runner's own origin: what it reserved is stopped
 
 
-def _outside_runner() -> Runner:
-    """Paired with an orchestrator in the zone, as a discovery source may (``is_kept``)."""
-    return Runner(
-        url="https://runner.example.org/apps/r-1/session",
-        app="other/app",
-        mode="persistent",
-        orchestrator_url="https://orch.livepeer.vip",
-    )
-
-
-async def test_an_orchestrator_in_a_trusted_zone_does_not_widen_an_outside_runner(
-    stopped: list[str],
-) -> None:
-    """The runner answers, so only its own address earns the zone; the orchestrator's exact origin stays
+async def test_an_orchestrators_root_domain_does_not_widen_an_outside_runner(stopped: list[str]) -> None:
+    """The runner answers, so only its own address counts; the orchestrator's exact origin stays
     allowed."""
-    outside = _outside_runner()
     own = "https://runner.example.org/session/s-1/app"
     sibling = "https://sibling.livepeer.vip/session/s-1"
     for app_url, control_url in ((own, sibling), (sibling, sibling)):
         with pytest.raises(RunnerCallError, match="another origin"):
-            await reserved(outside, app_url, control_url)
+            await reserved(OUTSIDE, app_url, control_url)
     assert stopped == []
     exact = "https://orch.livepeer.vip/session/s-1/control"
-    assert (await reserved(outside, own, exact)).control_url == exact
+    assert (await reserved(OUTSIDE, own, exact)).control_url == exact
 
 
 @pytest.mark.parametrize("field", ["app_url", "control_url"])
-async def test_an_https_runner_cannot_name_a_cleartext_address_in_its_zone(
+async def test_an_https_runner_cannot_name_a_cleartext_address_in_its_domain(
     stopped: list[str], field: str
 ) -> None:
-    cleartext = "http://proxy-1.node.livepeer.vip/session/s-1"
-    addresses = {"app_url": APP, "control_url": CONTROL} | {field: cleartext}
+    addresses = {"app_url": APP, "control_url": CONTROL} | {field: APP.replace("https", "http")}
     with pytest.raises(RunnerCallError, match=f"names {field} on another origin"):
-        await reserved(_livepeer_runner(), **addresses)
+        await reserved(VIP, **addresses)
     assert stopped == ([CONTROL] if field == "app_url" else [])  # never the cleartext address
 
 
 @pytest.mark.parametrize(
     ("runner", "control_url"),
-    [
-        (_outside_runner(), "https://sibling.livepeer.vip/session/s-1"),
-        (_livepeer_runner(), "http://proxy-1.node.livepeer.vip/session/s-1"),
-    ],
+    [(OUTSIDE, "https://sibling.livepeer.vip/session/s-1"), (VIP, APP.replace("https", "http"))],
 )
 async def test_an_unusable_answer_sends_no_stop_to_an_address_it_may_not_name(
     stopped: list[str], runner: Runner, control_url: str
@@ -408,34 +331,46 @@ async def test_an_unusable_answer_sends_no_stop_to_an_address_it_may_not_name(
     assert stopped == []
 
 
-@pytest.mark.parametrize("trusted", ["livepeer.vip", ""])
-async def test_the_setting_reaches_the_reserve(
-    net: Net, monkeypatch: pytest.MonkeyPatch, trusted: str
+async def test_a_reserve_over_the_network_takes_a_sibling_host(
+    net: Net, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """From ``LPB_SESSION_TRUSTED_ORIGIN_SUFFIXES`` through the engine's own transport to a real reserve:
-    every host of the zone resolves to the test's server."""
+    """Through the engine's transport as it is built, with nothing to set: every host of the domain
+    resolves to the test's server."""
     lookup = socket.getaddrinfo
 
     def resolve(host: Any, *args: Any, **kwargs: Any) -> Any:
         return lookup("127.0.0.1" if str(host).endswith(".livepeer.vip") else host, *args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", resolve)
-    settings = EngineSettings.from_env({"LPB_SESSION_TRUSTED_ORIGIN_SUFFIXES": trusted})
-    transport = SelfHosted(settings, lambda part, close: None).transport()
-    assert isinstance(transport, SdkRunnerTransport)
     port = urlsplit(net.url).port
     api, proxy = (f"http://{name}.node.livepeer.vip:{port}" for name in ("api", "proxy-1"))
     runner = net.persistent(price="0").model_copy(
         update={"url": f"{api}/app/session", "orchestrator_url": api}
     )
     net.paid = False
-    net.replies = [net.reserved("s-1", app_url=proxy, control_url=f"{api}/session/s-1/control")]
-    if trusted:
-        await (await transport.reserve(runner, None)).stop()
-    else:
-        with pytest.raises(RunnerCallError, match="names app_url on another origin"):
-            await transport.reserve(runner, None)
+    net.replies = [net.reserved("s-1", app_url=proxy, control_url=f"{proxy}/session/s-1/control")]
+    await (await SdkRunnerTransport(None).reserve(runner, None)).stop()
     assert net.log.count("stop s-1") == 1
+
+
+@pytest.mark.parametrize(
+    ("url", "root"),
+    [
+        ("https://api.node.livepeer.vip:8443/x", "livepeer.vip"),
+        ("https://LIVEPEER.vip", "livepeer.vip"),
+        ("https://a.example.co.uk", "example.co.uk"),
+        ("https://co.uk", None),  # a registry: nobody owns it
+        ("https://x.up.railway.app", "railway.app"),  # the platform owns what it hands out
+        ("http://a.b\u00fccher.example", "xn--bcher-kva.example"),  # as it is dialed
+        ("http://127.0.0.1:8080", None),
+        ("http://127.1", None),
+        ("http://[2001:db8::1]:8080", None),
+        ("http://runner:8080", None),
+        ("ftp://a.livepeer.vip", None),
+    ],
+)
+def test_the_root_domain_of_an_address(url: str, root: str | None) -> None:
+    assert root_domain(url) == root
 
 
 async def test_a_refusal_after_signing_is_the_paid_calls_own(net: Net) -> None:

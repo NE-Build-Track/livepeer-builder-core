@@ -77,6 +77,7 @@ CONFINED: dict[str, tuple[str, ...]] = {
     # contracts/discovery.py's, so the reader and the discovery service ask one function (#158). A runner
     # call's address is handed to aiohttp as built, so yarl cannot re-normalize it (#113, C3).
     "yarl": ("contracts/discovery.py", "adapters/runner_address.py"),
+    "publicsuffixlist": ("adapters/runner_address.py",),
     # sdk.py fetches /discovery itself so price_usd stays a Decimal (livepeer-python-gateway#88).
     # adapters/clearinghouse_wire.py is the one module that calls a payment clearinghouse's routes (#168).
     "httpx": (

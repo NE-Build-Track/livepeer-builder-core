@@ -30,7 +30,7 @@ D52 and D55, or D43. The engine reserves through its own paid call (``PaidReques
 runner's reserve route (its discovery URL), paid as any job is, and answered with the session's
 ``session_id``, ``app_url`` and ``control_url``. The answer is read as the SDK reads it, and both
 addresses must be on the runner's own origin or its orchestrator's, as a challenge's payment address must,
-or, when the operator trusts the runner's DNS zone, on another host of that zone (#366, ``_reserved``).
+or on another host of the runner's root domain, whose owner answers for it (#366, ``_reserved``).
 The payment loop the paid call starts keeps running for the reservation, and its result says how the
 session ended: a renewal 404 is ``released``, any other 4xx but 408 and 429 ``funding_stopped`` (Q8).
 
@@ -55,14 +55,13 @@ import aiohttp
 
 from livepeer_builder.adapters.payment_events import PaymentEvents, translated
 from livepeer_builder.adapters.reply_body import ReplyBody, read_reply
-from livepeer_builder.adapters.runner_address import as_built, origin, runner_address
+from livepeer_builder.adapters.runner_address import as_built, origin, root_domain, runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, stop_funding
 from livepeer_builder.adapters.session_keepalive import KEEPALIVE_INTERVAL_S, keep_alive, keepalive_path
 from livepeer_builder.contracts import CallTimings, PaymentReport, ProxiedRequest, Runner
 from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import InvalidRequest, RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd
-from livepeer_builder.utils import under_zone
 
 _LOG = logging.getLogger(__name__)
 RESERVE_LIMIT = 64 * 1024  # a reserve answer is three addresses; more is not one
@@ -295,11 +294,7 @@ class SdkProxiedReply:
 
 
 async def reserve(
-    paid: PaidRequest,
-    runner: Runner,
-    events: PaymentEvents,
-    timeout_s: float,
-    trusted_suffixes: tuple[str, ...] = (),
+    paid: PaidRequest, runner: Runner, events: PaymentEvents, timeout_s: float
 ) -> SdkReservation:
     """The paid reserve. A refusal is the paid call's own error (a 503 after signing fails over, D52). An
     answer without the three addresses, or with one on another origin, is a paid failure: what it
@@ -317,7 +312,7 @@ async def reserve(
             finally:
                 response.release()
     try:
-        session_id, app_url, control_url = _reserved(body, runner, trusted_suffixes)
+        session_id, app_url, control_url = _reserved(body, runner)
     except _Unusable as unusable:
         await stop_funding(funding)
         events.ended()
@@ -333,19 +328,13 @@ class _Unusable(Exception):
         self.control_url = control_url  # one the engine may call, to stop what it reserved, or ""
 
 
-def _reserved(
-    body: ReplyBody,
-    runner: Runner,
-    trusted_suffixes: tuple[str, ...] = (),
-) -> tuple[str, str, str]:
+def _reserved(body: ReplyBody, runner: Runner) -> tuple[str, str, str]:
     """The three addresses, read as ``reserve_session`` reads them, each on an origin the engine calls.
 
-    ``trusted_suffixes`` (ISS #366) widens the allowed origins for a runner whose own URL is already under
-    one of them: its ``app_url``/``control_url`` may then name any host under the same DNS zone. The
-    orchestrator's address earns no zone, since a discovery source may pair it with any runner. An
-    ``https`` runner may name only ``https`` addresses there: the caller's traffic is not sent in clear.
-    A suffix is matched at a label boundary, so ``a.b.livepeer.vip`` is under ``livepeer.vip`` while
-    ``evilivepeer.vip`` and ``livepeer.vip.evil.example`` are not."""
+    An orchestrator may give each session a host of its own beside the runner's (#366), so ``app_url`` and
+    ``control_url`` may name any host of the runner's root domain. The orchestrator's address allows only
+    its exact origin, since a discovery source may pair it with any runner. An ``https`` runner may name
+    only ``https`` addresses there: the caller's traffic is not sent in clear."""
     if body.size_bytes is not None and body.size_bytes > RESERVE_LIMIT:  # read_reply kept none of it
         raise _Unusable(f"runner session response is larger than {RESERVE_LIMIT} bytes", "")
     try:
@@ -355,7 +344,7 @@ def _reserved(
     found = {name: _text(data.get(name)) if isinstance(data, dict) else "" for name in _FIELDS}
     own = origin(runner.url) or ""
     allowed = {own, origin(runner.orchestrator_url or "")}
-    zones = tuple(suffix for suffix in trusted_suffixes if under_zone(own, suffix))
+    root = root_domain(runner.url)
 
     def may_call(address: str) -> bool:
         named = origin(address)
@@ -364,7 +353,7 @@ def _reserved(
         if named in allowed:
             return True
         in_clear = own.startswith("https:") and not named.startswith("https:")
-        return not in_clear and any(under_zone(named, zone) for zone in zones)
+        return not in_clear and root is not None and root_domain(address) == root
 
     control = found["control_url"] if may_call(found["control_url"]) else ""
     for name in _FIELDS:

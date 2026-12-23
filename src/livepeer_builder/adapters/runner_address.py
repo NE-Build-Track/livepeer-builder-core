@@ -15,10 +15,12 @@ second check, for a runner handed to the transport some other way: a URL that ca
 ``RunnerCallError``, like any other.
 """
 
+import functools
 import re
 from urllib.parse import quote, urlsplit
 
 import yarl
+from publicsuffixlist import PublicSuffixList
 
 from livepeer_builder.errors import RunnerCallError
 
@@ -108,3 +110,23 @@ def origin(url: str) -> str | None:
     if scheme not in ("http", "https") or not host or not 1 <= port <= 65535:
         return None
     return f"{scheme}://{host.lower()}:{port}"
+
+
+def root_domain(url: str) -> str | None:
+    """The domain one owner registered that ``url``'s host is under: ``livepeer.vip`` for any host below
+    it, and ``example.co.uk``, since nobody owns ``co.uk``. A hosting platform is the owner of the hosts it
+    hands out. ``None`` for an IP address, a name without a dot, and a URL that has no ``origin``."""
+    named = origin(url)
+    if named is None:
+        return None
+    host = named.partition("://")[2].rpartition(":")[0]
+    if host.removesuffix(".").rpartition(".")[2][:1].isdigit():  # an IPv4 address: no TLD starts so
+        return None
+    return _registry_suffixes().privatesuffix(host)
+
+
+@functools.cache
+def _registry_suffixes() -> PublicSuffixList:
+    """The Public Suffix List as the package carries it: nothing is fetched. Its private part, where the
+    hosting platforms list themselves, is left out."""
+    return PublicSuffixList(only_icann=True)

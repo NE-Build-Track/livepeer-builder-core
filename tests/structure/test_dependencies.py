@@ -24,6 +24,7 @@ DISTRIBUTIONS = {
     "livepeer_gateway": "livepeer-gateway",
     "mcp": "mcp",
     "mcp_types": "mcp-types",
+    "publicsuffixlist": "publicsuffixlist",
     "pydantic": "pydantic",
     "sqlalchemy": "sqlalchemy",
     "starlette": "starlette",

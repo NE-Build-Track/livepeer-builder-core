@@ -7,7 +7,6 @@ import json
 from collections.abc import Coroutine
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 _SHIELDED: set["asyncio.Task[Any]"] = set()  # strong references, so a shielded task is never collected
 
@@ -108,12 +107,3 @@ class CursorTrail:
         if self._steps == self._span:
             self._mark, self._steps, self._span = cursor, 0, self._span * 2
         return False
-
-
-def under_zone(host: str, suffix: str) -> bool:
-    """Whether ``host`` is ``suffix`` or a subdomain of it, matched at label boundaries: any depth of
-    subdomains of ``livepeer.vip`` is under it, while ``evilivepeer.vip`` and ``livepeer.vip.evil.example``
-    are not. ``host`` may be an origin (``scheme://host``); only its host is compared."""
-    parts = urlsplit(host)
-    host = (parts.hostname or "").lower()
-    return host == suffix or host.endswith("." + suffix)

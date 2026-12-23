@@ -421,18 +421,6 @@ RULE_REFUSALS: dict[str, list[Refused]] = {
             value_error("jwt_token_types", "jwt_token_types needs at least one token type, such as at+jwt"),
         ),
     ],
-    "_each_origin_suffix_is_a_zone": [
-        Refused(
-            "a trusted origin suffix that is not a DNS zone",
-            {"session_trusted_origin_suffixes": f"*.livepeer.vip,{CREDENTIAL}"},
-            value_error(
-                "session_trusted_origin_suffixes",
-                "LPB_SESSION_TRUSTED_ORIGIN_SUFFIXES holds DNS zones only, such as livepeer.vip: letters, "
-                "digits and hyphens, ending in a two-letter TLD, with no scheme, port, path, userinfo or "
-                "wildcard",
-            ),
-        ),
-    ],
     "_stale_outlasts_batteries_calls": [
         Refused(
             "a stale window shorter than four Batteries calls",

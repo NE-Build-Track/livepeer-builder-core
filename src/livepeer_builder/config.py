@@ -2,7 +2,6 @@
 
 import base64
 import os
-import re
 from collections.abc import Mapping
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -59,14 +58,7 @@ def _runner_list_by_default(values: dict[str, Any]) -> dict[str, Any]:
     return {**values, "discovery_url": address.strip().rstrip("/") + CLEARINGHOUSE_RUNNER_LIST}
 
 
-COMMA_SEPARATED = (
-    "auth",
-    "jwt_algorithms",
-    "jwt_token_types",
-    "jwt_audience",
-    "mcp_allowed_origins",
-    "session_trusted_origin_suffixes",
-)
+COMMA_SEPARATED = ("auth", "jwt_algorithms", "jwt_token_types", "jwt_audience", "mcp_allowed_origins")
 
 
 class EngineSettings(Contract):
@@ -106,11 +98,6 @@ class EngineSettings(Contract):
     session_max_duration_s: int = Field(default=86_400, ge=1)
     session_max_idle_s: int = Field(default=3600, ge=1)
     session_drain_timeout_s: float = Field(default=10.0, ge=0)
-    # A persistent runner whose own URL is under one of these DNS zones may name app/control addresses on
-    # another host of it (#366), over https when the runner itself is. A suffix is matched at label
-    # boundaries, so any depth of subdomains of a listed zone is allowed while evilivepeer.vip and
-    # livepeer.vip.evil.example are not. Empty: the exact origins of the runner and its orchestrator only.
-    session_trusted_origin_suffixes: tuple[str, ...] = ()
 
     # async jobs (D69, ISS-26; docs/contracts/engine.md#async-jobs)
     async_workers: int = Field(default=4, ge=1)  # queued jobs dispatched at once, inside the limits above
@@ -272,22 +259,6 @@ class EngineSettings(Contract):
                 "as http://discovery:8939/discovery"
             )
         return value
-
-    @field_validator("session_trusted_origin_suffixes")
-    @classmethod
-    def _each_origin_suffix_is_a_zone(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        """Each suffix is a DNS zone the engine trusts a session's addresses under (#366): labels of
-        letters, digits and hyphens, ending in a two-letter TLD, and no scheme, port, path or userinfo.
-        A refusal keeps its own words and echoes no value (a setting may be a secret)."""
-        zone = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$")
-        for suffix in value:
-            if zone.fullmatch(suffix.strip().lower().removesuffix(".")) is None:
-                raise ValueError(
-                    "LPB_SESSION_TRUSTED_ORIGIN_SUFFIXES holds DNS zones only, such as livepeer.vip: "
-                    "letters, digits and hyphens, ending in a two-letter TLD, with no scheme, port, "
-                    "path, userinfo or wildcard"
-                )
-        return tuple(suffix.strip().lower().removesuffix(".") for suffix in value)
 
     @field_validator("auth")
     @classmethod

@@ -66,11 +66,7 @@ class _OwnSigning:
     def transport(self) -> RunnerTransport:
         from livepeer_builder.adapters.sdk import SdkRunnerTransport
 
-        return SdkRunnerTransport(
-            self._settings.signer_url,
-            self._settings.max_payment_challenge_retries,
-            self._settings.session_trusted_origin_suffixes,
-        )
+        return SdkRunnerTransport(self._settings.signer_url, self._settings.max_payment_challenge_retries)
 
 
 class SelfHosted(_OwnSigning):

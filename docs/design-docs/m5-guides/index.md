@@ -15,9 +15,8 @@ section that says what changes for it.
 [#59](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/59). Where a guide and the merged work differ, the
 merged work holds.
 
-**No M5 guide needs an upstream change.** Publishing to PyPI is blocked while the SDK is a git
-dependency (T1); a GitHub release wheel works without it, and the remaining SDK imports could be vendored
-if PyPI matters.
+**No M5 guide needs an upstream change.** The SDK is on PyPI since 11 December (T1, closed), and so is this
+package.
 
 ## Review agenda
 
@@ -42,7 +41,8 @@ days), so the reviewer, the payment handoff and the sign-off procedure should be
 - **PR #32 merges `releases/m3` into `releases/final`**, still a draft with an empty body. ISS-38.
 - **Clearinghouse Batteries has no licence** (at `ca09e47` and its main), nor does the prototype the engine
   started from (D4): do not publish a Batteries image; record the reuse answer (H5). ISS-38.
-- **The README's install steps fail** (`pip install livepeer-builder` is not on PyPI). ISS-37.
+- ~~**The README's install steps fail** (`pip install livepeer-builder` is not on PyPI).~~ Solved: the package is on
+  PyPI. ISS-37.
 - **Three consumers pin three engine commits** (console `d3df806`, ChatLPT `2134e29`, inference-gateway
   `0d0b532`). ISS-37, ISS-38.
 - **No final-acceptance procedure exists:** M2 has no acceptance decision record, and sign-off is listed as

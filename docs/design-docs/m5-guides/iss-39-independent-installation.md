@@ -127,6 +127,9 @@ next rc ─> independent run (ISS-39) ─> code fix? new rc, re-run affected ste
         ─> final tag v0.5.0 ─> decision record ─> sign-off (H6) ─> status update
 ```
 
+The candidates (`rc`) in this order are the proposal. Whether there are any before `v0.5.0` is open
+([ISS-38](iss-38-release.md#amended-on-23-december-2026)). The reviewer needs a published package either way.
+
 The M5 window holds about seven working days around the holidays, so the reviewer, the payment handoff
 and the sign-off process must be agreed **during M4**.
 

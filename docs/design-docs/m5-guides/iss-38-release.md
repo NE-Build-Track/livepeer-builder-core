@@ -238,11 +238,14 @@ ISS-31 was replaced on 18 November (D82 to D86 in [m4-decisions.md](../m4-decisi
 ## Amended on 23 December 2026
 
 - **Q1 is locked:** the final release is `v0.5.0` ([D92](../m5-decisions.md)). The other questions are open.
-- **The package is on PyPI,** so the parts above that say nothing is published no longer hold. A tag that starts
-  with `v` builds the package and publishes it, and nobody is asked first (`.github/workflows/release.yml`). Whether a
-  release needs an approval and a passing CI is one of the questions still open.
-- **A final tag cannot share a commit with a release candidate's tag:** the build then takes the candidate's version,
-  and the check of the version against the tag fails.
+- **The package is on PyPI,** so the parts above that say nothing is published no longer hold.
+- **Section 3 is still a proposal.** Today's `.github/workflows/release.yml` has none of its gates. A tag that starts with
+  `v` builds the package, compares its version with the tag, and uploads it when the repository's variable
+  `PYPI_PUBLISH_ENABLED` is `true`, as it was for `v0.4.3`. The `pypi` environment asks nobody first, and the workflow
+  does not wait for CI. Whether a release needs an approval and a passing CI is open.
+- **A final tag must not share a commit with a release candidate's tag.** `actions/checkout` fetches the pushed tag as a
+  lightweight one, and `git describe` prefers an annotated tag. So the build takes the candidate's version, and the
+  comparison with the tag fails.
 
 ## Open questions to lock
 

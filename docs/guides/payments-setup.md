@@ -266,8 +266,10 @@ JOB=$(grep -i '^livepeer-job-id:' headers.txt | tr -d '\r' | cut -d' ' -f2)
 alice $ENGINE/v1/jobs/$JOB | jq '{state, attempts: [.attempts[] | {outcome, payment_sent}]}'
 ```
 
-**This costs the price of one job.** `path` and `payload` are the app's own, as its runner documents them. An
-orchestrator is paid before the app reads the request, so a payload the app rejects is still charged.
+**This costs the price of one job,** or of two if the first orchestrator takes the payment and then refuses the work.
+[How to estimate the cost](for-agents.md#rules) has the steps.
+`path` and `payload` are the app's own, as its runner documents them. An orchestrator is paid before the app reads the
+request, so a payload the app rejects is still charged.
 
 `state` is `succeeded` and `payment_sent` is `true`. A few seconds later, read the cost:
 

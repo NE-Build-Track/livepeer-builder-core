@@ -18,6 +18,10 @@ wholesale **network** cost and classifies every charge, so you can reconcile wha
 
 ## Start here
 
+To find out whether the engine fits your need, read [the overview](docs/guides/overview.md): what it does, what it costs
+and where its limits are. An AI agent that helps someone with it starts at
+[the page for agents](docs/guides/for-agents.md). Otherwise:
+
 1. [Choose an integration](docs/guides/choosing-an-integration.md): a service, or embedded in your Python backend.
 2. [Install the engine](docs/guides/install.md).
 3. [Set up payments](docs/guides/payments-setup.md): your own wallet, or a payment clearinghouse.

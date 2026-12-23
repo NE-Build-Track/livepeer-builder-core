@@ -1288,7 +1288,7 @@ requires-dist = [
     { name = "livepeer-gateway", specifier = ">=1.1.0,<1.2" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = "==2.3.0" },
     { name = "mcp-types", marker = "extra == 'mcp'", specifier = "==2.3.0" },
-    { name = "publicsuffixlist", specifier = ">=1.0.0.20240620" },
+    { name = "publicsuffixlist", specifier = ">=1.0.2.20250814" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.13" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.30" },

@@ -19,7 +19,7 @@ dependencies = [
     "aiosqlite>=0.20",
     "cryptography>=42",
     "aiohttp>=3.10", # adapters/sdk.py, and ConnectionTimeoutError (3.10) in adapters/signer_failures.py; the SDK allows 3.9
-    "publicsuffixlist>=1.0.0.20240620", # the root domain of a runner's host (#366); its data is in the package
+    "publicsuffixlist>=1.0.2.20250814", # the root domain of a runner's host (#366); its data is in the package, with up.railway.app from this release
     "yarl>=1.9", # aiohttp's URL parser; adapters/discovery_inventory.py keeps a URL only as aiohttp reads it
     # livepeer-gateway 1.1.0 (11 December) is the first PyPI release that carries what the engine
     # needs: Enforce TLS (#76), streamable runner bodies (#80), on_payment_session reporting

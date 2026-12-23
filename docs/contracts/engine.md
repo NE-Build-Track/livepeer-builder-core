@@ -532,7 +532,7 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `not_provisioned` | 402 | The actor has no allocation |
 | `already_allotted` | 409 | An allotment for an actor that has an allocation |
 | `no_capacity` | 503 + `Retry-After` | The engine's own admission limits are full |
-| `session_app_unavailable` | 502 | (`SessionAppUnavailable` in process) A session's app could not be reached through its proxy; the session stays open, so sending again may work. `category` `execution`, `recovery` `retry` ([persistent sessions](#persistent-sessions)) |
+| `session_app_unavailable` | 502 | (`SessionAppUnavailable` in process) A session's app could not be reached through its proxy; the session stays open, so sending again may work. `category` `execution`, `recovery` `retry`, or `check` when the request was sent and the app may have acted on it (`may_have_acted`): any method but `GET`, when the app was connected to and gave no answer, or, over MCP, no whole one ([persistent sessions](#persistent-sessions)) |
 | `cursor_mismatch` | 400 | A usage cursor the provider refuses for this tenant. `category` `validation`, `recovery` `fix_request`: read the feed again |
 | `identity_unavailable` | 503 + `Retry-After` | The identity provider's signing keys cannot be read. Nothing was sent. `category` `access`, `recovery` `retry`. Not a payment failure |
 | `provider_unavailable` | 503 + `Retry-After` | The payment provider could not be reached. Nothing was sent: `category` `payment`, `recovery` `retry` |
@@ -1171,9 +1171,9 @@ any the app sent, so a browser takes the app's content type as given and never s
 #106). An answer the app breaks off ends without its closing chunk, so the caller
 sees a cut transfer and not a short complete body, as with a job stream. The engine answers for itself
 only before the app does: 404 for a session that is not the caller's own (an admin's credential included:
-[access.md](access.md)) or not open, 400 for a path that is
+[access.md](access.md)), not open, or ended before the app answered, 400 for a path that is
 not normal or a target that cannot be sent as written, 502 `session_app_unavailable` for an app it cannot
-connect to (the session stays open). Traffic restarts the idle timer, and no idle ending comes
+connect to, or that drops the connection before it answers (the session stays open). Traffic restarts the idle timer, and no idle ending comes
 while an answer streams: the timer counts from the end of the last one. When the session ends, an answer
 still streaming ends there.
 

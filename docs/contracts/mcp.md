@@ -9,7 +9,8 @@ What they ask for and this does not have yet is listed under [Not yet](#not-yet)
 
 The engine's actor journey as MCP tools: a second transport beside REST, in the same process, over the
 work half of the facade (`WorkApi`) and the same authenticator chain. Every tool makes one facade call with
-the `ActorContext` the chain produced, so the services' `AccessPolicy` decides exactly as it does for REST.
+the `ActorContext` the chain produced (`open_session` makes a second when it is given `first_call`), so the
+services' `AccessPolicy` decides exactly as it does for REST.
 The two catalog tools, `list_offerings` and `describe_offering`, read the public catalog with no actor, as
 `GET /v1/offerings` does: they need only a credential the gate takes.
 The actor's tenant is the one its credential names, as for REST: no tool takes a tenant.
@@ -132,26 +133,112 @@ on both, as its issuer granted. Other credentials (`lpk_` keys, an enterprise's 
 | `get_job_cost(job_id)` | `costs.for_job` | `JobCost` |
 | `get_cost_summary(start?, end?)` | `costs.summary` (the engine's clock fills an open window: the last 30 days) | `CostSummary` |
 | `get_allowance()` | `payments.allowance` | `Allowance` |
+| `open_session(app, first_call?, keepalive_path?, max_duration_s, operation_ref?)` | `sessions.open`, then `sessions.forward` for `first_call` | `{session, replayed, first_answer, first_error, note}`: the `Session` of `POST /v1/sessions`, and the app's answer to `first_call` as `call_session` gives it |
+| `call_session(session_id, method, path, query, payload, raw_body_base64, content_type, timeout_s)` | `sessions.forward` | `{session_id, status_code, content_type, size_bytes, data, note}` plus the answer as content. `status_code` is the app's own |
+| `get_session(session_id)` | `sessions.get` | `Session` |
+| `list_sessions(limit, cursor)` | `sessions.list_sessions` | `{sessions: [Session], next_cursor}`, newest first |
+| `close_session(session_id)` | `sessions.close` | `Session`, as it ended |
 
-`run_job` is the only tool that pays: it runs one paid job on the network from the caller's allocation.
-`cancel_job` is the only other write: it cancels an async job while it is still queued, so nothing is
+Two tools pay, from the caller's allocation: `run_job` runs one paid job on the network, and `open_session`
+reserves a persistent runner, which is paid for until the session ends. `call_session` and `close_session`
+use and end that session, and `cancel_job` cancels an async job while it is still queued, so nothing is
 dispatched or paid. Every other tool reads. No tool queues an async job; that is done over REST
 ([engine.md](engine.md#async-jobs)), and the job is then read and cancelled here.
 
 Each answer is also a JSON text block for clients that read only text. `run_job` adds the runner's bytes by
-content type: JSON and `text/*` as text, `image/*` as image, `audio/*` as audio, anything else as an embedded
-blob (`livepeer-job://<id>/result`). Over `LPB_MCP_MAX_RESULT_BYTES` the bytes are left out and a note says
-where they are: an immediate job's are gone, and a stored result is read over REST. There is no admin tool,
-no streaming tool and no session tool.
+content type: JSON and `text/*` as text, `image/*` as image, `audio/*` as audio, anything else as an
+embedded blob (`livepeer-job://<id>/result`). JSON that cannot be written back as JSON (half a surrogate
+pair, or nested too deep) is left out of `data`, and a note says so: the text block has it as it came. Over
+`LPB_MCP_MAX_RESULT_BYTES` the bytes are left out and a note says where they are: an immediate job's are
+gone, and a stored result is read over REST. There is no admin tool, no streaming tool and no tool for a
+session's WebSocket.
 
-**Progress is not inference streaming.** When the client sends a `progressToken`, `run_job` sends
-`running, Ns` every 5 seconds; no runner bytes ever ride a progress notice. A streamed runner is run
-buffered. If the client cancels, the job still runs to its own end and is recorded, as with a dropped REST
-request; read it with `get_job`.
+### Sessions
+
+An app whose `modes` list only `persistent` is no job: `run_job` answers it `no_offering`, unpaid, and names
+`open_session`. The session tools are D73 as amended on 22 December 2026. They call the service behind
+REST's session routes, so the permissions (`jobs.run` to open, use and close, `jobs.read` to read), the
+ownership rules, the limits (`LPB_MAX_SESSIONS`, `LPB_MAX_SESSIONS_PER_ACTOR`) and the endings are the ones
+in [engine.md](engine.md#persistent-sessions). A session's id is also its job's: `get_job` and
+`get_job_cost` take it.
+
+An app that takes work and is then polled is used like this:
+
+```text
+open_session   {"app": "storyboard/fal-flux-schnell", "keepalive_path": "/status",
+                "first_call": {"method": "POST", "path": "/generate",
+                               "payload": {"model_id": "fal-ai/flux/schnell", "prompt": "a cat"}}}
+call_session   {"session_id": "...", "method": "GET", "path": "/status"}      until it is completed
+call_session   {"session_id": "...", "method": "GET", "path": "/result"}
+close_session  {"session_id": "..."}
+```
+
+**What keeps it open between two calls.** Nothing in the MCP adapter does; the engine's rules hold.
+
+- A session not used within 10 seconds of its open ends `idle`. `first_call` is sent as soon as the session
+  is open, so that this does not depend on how fast the client makes its next call.
+- With no keepalive, livepeer/node releases the session about 30 seconds after its last request, and the
+  engine's own idle limit is 30 seconds too. With `keepalive_path` (or a path the runner declares) the
+  engine asks that path every 10 seconds, so the session stays open while the client thinks.
+- An app may have a lease of its own beside the network's. The engine does not renew it: the keepalive is a
+  `GET`. The Fal app, for one, renews its lease with `POST /heartbeat`, which the client sends with
+  `call_session`.
+
+- WebRTC media goes straight between the client and the runner, so the engine and the node see no traffic,
+  where an open WebSocket through the proxy would hold the session. A stream needs a keepalive, the
+  caller's or the runner's, or it ends about 30 seconds after the last request. With one it runs until
+  `max_duration_s`, which cuts it off in mid-stream: 600 seconds unless the caller asks for more.
+
+**What ends one that was left.** Without a keepalive, the idle limit. With one, `max_duration_s`. The
+keepalive is the caller's `keepalive_path` or, when the caller gives none, the one the runner declares, so
+a session opened without a `keepalive_path` may also last until `max_duration_s`. Over MCP that is 600
+seconds by default and at most 3600 (REST's default is 3600, and its limit `LPB_SESSION_MAX_DURATION_S`),
+or `LPB_SESSION_MAX_DURATION_S` when that is lower. A higher value is refused as `invalid_arguments`, before
+anything is reserved or paid; the tool's listed schema shows the limit.
+
+A session whose id was told to nobody is closed at once: its `open_session` was cancelled or broke, or the
+client had gone before the answer was sent, `first_call` or not. A client that leaves while the runner is
+being reserved does not cut the reserve short, since only the network's answer says where to stop the
+runner: the session is closed as soon as it opens, and `first_call` is not sent. It stays open when another
+call has its id: a repeat of the `operation_ref` that was answered meanwhile, or a `call_session` that used
+it. A `call_session` refused for want of a permission does not count. An answer counts as sent when the HTTP
+server took it and had not reported the client gone; what the network loses after that the engine cannot
+see. An id read over REST or with `list_sessions` alone does not count. `list_sessions` finds a session
+whose id was lost.
+
+**The first request.** It is checked before anything is reserved or paid. Once the session is open the tool
+answers with it whatever became of `first_call`: `first_answer` is the app's answer, or `first_error` is the
+problem `call_session` would have answered. The session is then still open and paid for, unless it ended
+during `first_call`: its `state` is then `closed`, and `ending` says why. A repeated `operation_ref` answers
+the session it opened, with `replayed: true`, and does not send `first_call` again; `first_call` is not part
+of what the repeat is compared by. The call that opened the session may have sent its own, so the client
+finds out whether the app has it before it sends it again. The `note` says so, and what the session's state
+allows: one that has ended is not opened again, and a new `operation_ref` opens another, which is paid for.
+
+**An answer.** `call_session` reads the app's answer to its end, within `timeout_s` (60 by default). One
+that is not finished by then, an endless event stream included, is `session_app_unavailable`: the app may
+have acted on the request, and the session stays open. Its `recovery` is then `check` and not `retry`,
+except for a `GET`: look at the app's state before you send it again. The same holds for an app that takes
+the request and drops the connection, for an answer it breaks off, and for `first_error`. An app that was
+never reached is `retry`. When the session ends while the app answers, the answer is what had arrived, and
+the `note` says so; when it ends before the app answers, `call_session` is `not_found`. The app is asked for an answer that is not compressed (`Accept-Encoding:
+identity`); one that comes compressed is an embedded blob, with its encoding in the `note`. An answer over
+`LPB_MCP_MAX_RESULT_BYTES` comes back without bytes and with `size_bytes: null`, as it is not read further.
+The engine keeps no session answer, so the note names the REST request that reads it whole, `GET
+/v1/sessions/{session_id}/app/{path}`, to send before the session is closed, and with a
+credential the REST API accepts, which an MCP sign-in may not be. For another method the note says that it
+sends the request to the app a second time.
+
+**Progress is not inference streaming.** When the client sends a `progressToken`, `run_job`, `open_session`
+and `call_session` send `running, Ns` every 5 seconds; no runner bytes ever ride a progress notice. A
+streamed runner is run buffered. If the client cancels a `run_job`, the job still runs to its own end and is
+recorded, as with a dropped REST request; read it with `get_job`. A cancelled `call_session` stops waiting
+for the app, and its session stays open.
 
 **When the engine stops**, the endpoint ends first: the tool calls still running are cancelled, and so are
 the jobs they were waiting for, each of which writes its end before the engine closes its store. A paid job
-cut off that way is `uncertain`, as a REST request still running at a forced exit of `serve()` is.
+cut off that way is `uncertain`, as a REST request still running at a forced exit of `serve()` is. Every
+open session ends `engine_stopped`, as it does for REST.
 
 ## Errors
 
@@ -164,13 +251,15 @@ adapters cannot drift: the codes are REST's ([rest.md](rest.md), [engine.md](eng
 | --- | --- | --- |
 | A job that failed: no allocation (`not_provisioned`), a signer refusal, a runner error; and `get_job_result` of a job cancelled while queued | as REST, by its `kind` and `reason` | `job_failed`, with the job, its `kind`, `reason`, `category` and `recovery` |
 | Missing permission | 403 | `access_denied` |
-| Another actor's job, or none | 404 | `not_found` |
+| Another actor's job or session, or none; `call_session` on a session that is not open | 404 | `not_found` |
 | Repeated `operation_ref` | 409 | `operation_exists` / `operation_in_progress` / `operation_conflict` |
 | `mode: "async"`, and any request `jobs.run` refuses | 400 | `invalid_request` |
+| `open_session` past a limit on open sessions | 503 | `no_capacity` |
+| A session's app that could not be reached, broke off its answer or did not finish it within `timeout_s`; the session stays open. `recovery` is `check` when the app may have acted on the request | 502 | `session_app_unavailable` |
 | Result of a job that has not ended | 409 | `job_not_finished` (with the job) |
 | `cancel_job` of a job a worker took, or that ended other than cancelled (a cancelled one is answered again, as a `Job`) | 409 | `job_not_queued` (with the job) |
 | Result the engine does not hold: expired, or an immediate job's | 410 | `result_expired` (with the job) |
-| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. `app` and `job_id` are plain text in the tools' schema and checked by the tool, so the SDK never refuses one first in words that would quote it |
+| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. The same answer for an argument of the wrong type, out of bounds or left out, in every tool on the server, a host's own too: the SDK's own refusal would quote what was sent. An optional text or date argument of the engine's tools is left out or JSON null for no value; the text `null` is text, as over REST |
 
 ## Not yet
 

@@ -166,7 +166,12 @@ class AlreadyAllotted(EngineError):
 class SessionAppUnavailable(EngineError):
     """A session's app could not be reached through its proxy (502, ``session_app_unavailable``; ISS-27):
     no connection, or the connection broke before its answer began. The session stays open: send again,
-    or close it."""
+    or close it. ``may_have_acted``: the request reached the app and may have done its work, so sending
+    it again could do it twice; its problem's ``recovery`` is then ``check`` and not ``retry``."""
+
+    def __init__(self, message: str, *, may_have_acted: bool = False) -> None:
+        super().__init__(message)
+        self.may_have_acted = may_have_acted
 
 
 class ProviderUnavailable(EngineError):

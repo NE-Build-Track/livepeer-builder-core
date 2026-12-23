@@ -747,3 +747,35 @@ sequenceDiagram
         end
     end
 ```
+
+An app only persistent runners serve is used through a session ([section 10](#10-persistent-session)). The gate and
+the errors are the same, and it also tells `open_session` whether its answer was sent.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor M as MCP client (an AI assistant)
+    participant T as the session tools (mcp_server/session_tools.py)
+    participant S as engine.sessions (SessionService)
+    M->>T: open_session(app, first_call)
+    T->>S: open(actor, SessionRequest), paid until the session ends
+    S-->>T: Session
+    opt first_call, and no repeat of an operation_ref
+        T->>S: forward(first_call)
+        S-->>T: the app's answer
+    end
+    alt the answer was sent
+        T-->>M: the session, with first_answer or first_error
+    else the client has gone, and no other call told the session's id
+        T->>S: close(session)
+    end
+    loop until the client has what it needs
+        M->>T: call_session(session_id, method, path)
+        T->>S: forward(request)
+        S-->>T: the app's answer
+        T-->>M: the answer as text, image, audio or a blob
+    end
+    M->>T: close_session(session_id)
+    T->>S: close(session)
+    T-->>M: Session, as it ended
+```

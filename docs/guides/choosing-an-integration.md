@@ -18,7 +18,7 @@ records ([integration modes](../../ARCHITECTURE.md#integration-modes)).
 
 Every combination works, and neither decision limits the other.
 
-**MCP is not a third choice.** It is an addition that lets an AI client run jobs as tools. See
+**MCP is not a third choice.** It is an addition that lets an AI client run jobs and use persistent apps as tools. See
 [When to add MCP](#when-to-add-mcp).
 
 ## Compare the two
@@ -71,7 +71,8 @@ tables, whose names begin with `lpb_`, go in the database you name.
 
 ## When to add MCP
 
-Add MCP when the user is an AI client, such as a coding assistant, and should run jobs and read their costs as tools.
+Add MCP when the user is an AI client, such as a coding assistant, and should run jobs, use persistent
+apps through sessions, and read their costs as tools.
 Your own application does not need it: the REST routes and the Python calls do more.
 
 - **In a service,** set `LPB_MCP=true` and install the `mcp` extra. MCP is then at `/mcp`, beside the REST routes, with
@@ -79,7 +80,8 @@ Your own application does not need it: the REST routes and the Python calls do m
 - **In an application that embeds the engine,** mount the endpoint on your own web application, with `mount_mcp`.
 - **Users can sign in through your identity provider.** [Keycloak](../../deploy/dev-stack/keycloak/README.md) is the
   worked example.
-- **A tool call can spend money.** The user's allocation is the limit, and it is
+- **A tool call can spend money.** `run_job` pays for one job, and `open_session` pays for a runner until the session
+  ends. The user's allocation is the limit, and it is
   [not an exact one](payments-setup.md#five-terms). Give an AI client's user a small one.
 
 An engine that only runs a clearinghouse serves no MCP, because it runs no jobs. The tools and settings are in

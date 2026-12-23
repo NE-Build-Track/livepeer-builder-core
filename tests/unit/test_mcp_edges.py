@@ -21,7 +21,7 @@ from mcp_types import AudioContent, EmbeddedResource, ProgressNotification, Text
 from livepeer_builder import EngineSettings, cli
 from livepeer_builder.contracts import Job, JobResult
 from livepeer_builder.errors import NotAuthenticated, RunnerCallError
-from livepeer_builder.mcp_server import tools
+from livepeer_builder.mcp_server import calls, tools
 from livepeer_builder.mcp_server.auth import McpGate, actor_of
 from livepeer_builder.mcp_server.results import job_result, tool_error
 from livepeer_builder.testing import FakeEngine, ScriptedTransport
@@ -91,6 +91,11 @@ async def test_an_app_or_a_job_id_the_contract_refuses_is_named_never_echoed(sta
         ("get_job_result", {"job_id": "secret-f\u0000"}, "job_id"),
         ("get_job_cost", {"job_id": "12345678-secret-g"}, "job_id"),
         ("list_jobs", {"cursor": "secret-h\u0000"}, "cursor"),
+        ("open_session", {"app": "secret-k\u0000"}, "app"),
+        ("get_session", {"session_id": "secret-l"}, "session_id"),
+        ("close_session", {"session_id": "secret-m"}, "session_id"),
+        ("call_session", {"session_id": "secret-n", "method": "GET", "path": "/x"}, "session_id"),
+        ("list_sessions", {"cursor": "secret-o\u0000"}, "cursor"),
     ]
     for tool, arguments, field in cases:
         refused = await _call(stack, token, tool, arguments)
@@ -139,7 +144,7 @@ class Progress:
 
 
 async def test_a_long_run_job_reports_that_it_is_still_running(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(tools, "PROGRESS_INTERVAL_S", 0.01)
+    monkeypatch.setattr(calls, "PROGRESS_INTERVAL_S", 0.01)
     finish, ctx = asyncio.Event(), Progress()
 
     async def job() -> str:
@@ -157,7 +162,7 @@ async def test_progress_goes_only_to_a_caller_that_asked_and_never_carries_the_r
     transport: ScriptedTransport,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(tools, "PROGRESS_INTERVAL_S", 0.01)
+    monkeypatch.setattr(calls, "PROGRESS_INTERVAL_S", 0.01)
     token = await key(stack.engine, "alice")
     await provision(stack.engine, "alice")
     answer = b'{"runner": "secret-bytes"}'
@@ -215,7 +220,7 @@ async def test_progress_goes_only_to_a_caller_that_asked_and_never_carries_the_r
 
 
 async def test_a_cancelled_call_leaves_its_job_running_until_it_ends(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(tools, "PROGRESS_INTERVAL_S", 0.01)
+    monkeypatch.setattr(calls, "PROGRESS_INTERVAL_S", 0.01)
     finish, detached = asyncio.Event(), set[asyncio.Future[object]]()
 
     async def job() -> str:

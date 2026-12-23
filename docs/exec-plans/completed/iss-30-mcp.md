@@ -72,6 +72,12 @@ From ISS-30, as amended on 13 and 18 November 2026.
 
 ## Decision log
 
+- **22 December 2026, session tools.** John amended D73: `open_session`, `call_session`, `get_session`,
+  `list_sessions` and `close_session`, in `mcp_server/session_tools.py`, over the session service REST uses.
+  The open can carry the app's first request, since a session not used within 10 seconds of its open ends,
+  and `max_duration_s` defaults to 600. Not run live yet. Source:
+  [the guide](../../design-docs/m4-guides/iss-30-mcp.md#amended-on-22-december-2026).
+
 - **9 December 2026, the issuer on the dev stack.** Claude Code sends a token request over http only to
   `localhost`, `127.0.0.1` or `::1`, so the overlay's issuer is `http://localhost:8190/realms/livepeer`
   and `LPB_JWT_JWKS_URL` points at the `keycloak.localhost` alias. The tool scopes are optional, because

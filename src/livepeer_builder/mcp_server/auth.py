@@ -10,7 +10,8 @@ header, JWTs, a trusted backend, an enterprise's own header or mTLS reader. The 
 (``TokenVerifier``) is not used: it sees only a bearer string.
 
 The actor rides on the ASGI scope under ``ACTOR_SCOPE_KEY``; the tools read it from the request the SDK
-hands them, so nothing is looked up globally.
+hands them, so nothing is looked up globally. Beside it rides the request's ``Delivery``, which knows
+whether an answer was sent.
 """
 
 import json
@@ -20,6 +21,7 @@ from typing import Any
 from livepeer_builder.api import WorkApi
 from livepeer_builder.contracts import ActorContext, AuthRequest
 from livepeer_builder.errors import EngineError, NotAuthenticated
+from livepeer_builder.mcp_server.delivery import DELIVERY_SCOPE_KEY, Delivery
 from livepeer_builder.problems import describe
 
 Scope = MutableMapping[str, Any]
@@ -72,7 +74,11 @@ class McpGate:
             await _send_json(send, 405, body, {"Allow": "POST, DELETE"})
             return
         scope[ACTOR_SCOPE_KEY] = actor
-        await self._app(scope, receive, send)
+        delivery = scope[DELIVERY_SCOPE_KEY] = Delivery(receive, send)
+        try:
+            await self._app(scope, delivery.receive, delivery.send)
+        finally:
+            delivery.close()
 
     async def _authenticate(self, scope: Scope, headers: dict[str, str]) -> ActorContext:
         client = scope.get("client")
@@ -100,6 +106,13 @@ class McpGate:
             if self._resource_metadata is not None:  # RFC 9728 5.1: where the client learns its issuer
                 headers["WWW-Authenticate"] = f'{challenge}, resource_metadata="{self._resource_metadata}"'
         await _send_json(send, problem.status, {**problem.body, "code": problem.code}, headers)
+
+
+def delivery_of(scope: Scope) -> Delivery:
+    """What became of this request's answer: ``McpGate`` set it with the actor."""
+    delivery = scope[DELIVERY_SCOPE_KEY]
+    assert isinstance(delivery, Delivery)
+    return delivery
 
 
 def actor_of(scope: Scope) -> ActorContext:

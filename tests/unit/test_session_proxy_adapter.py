@@ -10,6 +10,7 @@ name it; a stopped reservation forwards nothing, and a reply streaming when it s
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from typing import Any
 
 import aiohttp
 import pytest
@@ -125,7 +126,7 @@ async def app_url() -> AsyncIterator[tuple[str, asyncio.Event]]:
     app.router.add_get("/app/socket", socket)
 
     app.router.add_route("*", "/app/seen{tail:.*}", seen)
-    app.router.add_put("/app/drops", drops_first)
+    app.router.add_route("*", "/app/drops", drops_first)
     app.router.add_get("/calls", calls)
     app.router.add_get("/app/hops", hops)
     app.router.add_get("/app/breaks", breaks_off)
@@ -306,6 +307,23 @@ async def test_a_request_goes_out_once_when_its_connection_drops(app_url: tuple[
         await proxy.forward(ProxiedRequest(method="PUT", path="/drops", body=b"x"))
     calls: dict[str, int] = await calls_of(app_url[0])
     assert calls.get("/app/drops") == 1
+
+
+@pytest.mark.parametrize(
+    ("method", "reached", "may_have_acted"),
+    [("POST", True, True), ("DELETE", True, True), ("GET", True, False), ("POST", False, False)],
+)
+async def test_an_app_that_took_the_request_and_dropped_it_may_have_acted_on_it(
+    app_url: tuple[str, asyncio.Event], method: Any, reached: bool, may_have_acted: bool
+) -> None:
+    """Only an app that was never connected to did nothing for certain: sending again is then safe."""
+    proxy = reservation(app_url[0] if reached else "http://127.0.0.1:1/app")
+    with pytest.raises(SessionAppUnavailable) as lost:
+        await proxy.forward(ProxiedRequest(method=method, path="/drops"))
+    assert lost.value.may_have_acted is may_have_acted
+    assert ("could not be reached" in str(lost.value)) is not reached
+    assert (await calls_of(app_url[0])).get("/app/drops", 0) == int(reached)
+    await proxy.stop()
 
 
 async def test_a_body_without_a_type_gets_none_added(app_url: tuple[str, asyncio.Event]) -> None:

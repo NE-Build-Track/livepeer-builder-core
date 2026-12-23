@@ -45,6 +45,7 @@ class ScriptedProxiedReply:
         self.status_code, self.headers = script.status_code, from_app(script.headers)
         self._script, self._stopped = script, stopped
         self.closed = False
+        self.cut_off = False
 
     async def chunks(self) -> AsyncIterator[bytes]:
         for part in self._script.parts:
@@ -58,6 +59,7 @@ class ScriptedProxiedReply:
             finally:
                 for waiting in ends:
                     waiting.cancel()
+            self.cut_off = not self._script.held.is_set()
 
     async def aclose(self) -> None:  # NOSONAR - async by protocol (ProxiedReply)
         self.closed = True

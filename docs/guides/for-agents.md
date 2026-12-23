@@ -14,7 +14,7 @@ They come first because the engine spends real money, and because some of what i
    | Action | What it spends |
    | --- | --- |
    | `POST /v1/jobs`, and the MCP tool `run_job` | One job, and sometimes a second try: work out the estimate below |
-   | `POST /v1/sessions` | A price by time, until the session is closed |
+   | `POST /v1/sessions`, and the MCP tool `open_session` | A price by time, until the session is closed |
    | `livepeer-chain … --submit` | ETH from the wallet, and gas |
 
    Say what you will run, on which app, at what estimated cost and how many times, and wait for a yes. A yes for one job is not a

@@ -64,6 +64,7 @@ from livepeer_builder.protocols.sessions import ProxiedReply as ProxiedReply
 from livepeer_builder.protocols.sessions import Reservation as Reservation
 from livepeer_builder.protocols.sessions import ReservationTransport as ReservationTransport
 from livepeer_builder.protocols.sessions import SessionAddresses as SessionAddresses
+from livepeer_builder.protocols.sessions import SessionReply as SessionReply
 from livepeer_builder.protocols.sessions import SessionSocket as SessionSocket
 
 # -- time -------------------------------------------------------------------------------------------
@@ -421,9 +422,10 @@ class SessionManager(Protocol):
         """Newest first; ``cursor`` continues after a page's last session (ISS-29)."""
         ...
 
-    async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> "ProxiedReply":
+    async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> "SessionReply":
         """One request to an open session's app, its answer streamed back. The traffic restarts the idle
-        timer, and a session that is not open is ``NotFound``, as it is to anybody but its own actor."""
+        timer, and a session that is not open, or that ends before its app answers, is ``NotFound``, as it
+        is to anybody but its own actor."""
         ...
 
     async def connect(

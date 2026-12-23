@@ -94,7 +94,11 @@ def warn_if_held(live: LiveSession, now: float) -> None:
 class StreamingReply:
     """A proxied answer whose end, however it comes, tells the session its request is done."""
 
-    def __init__(self, reply: ProxiedReply, done: Callable[[], None]) -> None:
+    def __init__(
+        self, reply: ProxiedReply, done: Callable[[], None], ending: Callable[[], SessionEnding | None]
+    ) -> None:
+        self.cut_off = False
+        self._ending = ending
         self.status_code = reply.status_code
         self.headers = reply.headers
         self._reply = reply
@@ -104,6 +108,7 @@ class StreamingReply:
         try:
             async for chunk in self._reply.chunks():
                 yield chunk
+            self.cut_off = self._ending() is not None  # set before the stop that ends an answer early
         finally:
             self._finish()
 

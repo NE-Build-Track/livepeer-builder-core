@@ -166,6 +166,11 @@ async def test_the_proxy_answers_for_itself_only_before_the_app_does(served: Ser
     served.held[0].replies.append(SessionAppUnavailable("the session's app could not be reached (OSError)"))
     down = await served.client.get(f"{app}/x", headers=served.alice)
     assert (down.status_code, down.json()["code"]) == (502, "session_app_unavailable")
+    assert down.json()["recovery"] == "retry"
+    dropped = SessionAppUnavailable("the session's app gave no answer", may_have_acted=True)
+    served.held[0].replies.append(dropped)
+    lost = await served.client.post(f"{app}/x", headers=served.alice)
+    assert (lost.status_code, lost.json()["recovery"]) == (502, "check")  # it may have done its work
     await served.client.post(f"/v1/sessions/{session['id']}/close", headers=served.alice)
     gone = await served.client.get(f"{app}/x", headers=served.alice)
     assert (gone.status_code, gone.json()["code"]) == (404, "not_found")

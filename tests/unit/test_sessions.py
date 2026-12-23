@@ -38,6 +38,7 @@ from livepeer_builder.errors import (
     OperationConflict,
     OperationInProgress,
     RunnerCallError,
+    SessionAppUnavailable,
 )
 from livepeer_builder.runtime import BuilderEngine
 from livepeer_builder.runtime.session_parts import StoredSessionAddresses
@@ -795,6 +796,25 @@ async def test_no_idle_ending_while_an_answer_streams(
     assert (await asyncio.wait_for(watcher, 2)).ending == "idle"
     with pytest.raises(NotFound):  # and its proxy is gone with it
         await engine.sessions.forward(ALICE, session.id, ProxiedRequest(method="GET", path="/"))
+
+
+async def test_a_session_that_ends_before_its_app_answers_is_not_found(make_engine: EngineFactory) -> None:
+    """The connection closes with the session: not an app to send to again, as an open session's is."""
+
+    class Unanswering(ScriptedReservation):
+        async def forward(self, request: ProxiedRequest) -> Any:
+            await self._stopped.wait()
+            raise SessionAppUnavailable("the session's app gave no answer", may_have_acted=True)
+
+    engine, _ = await session_engine(make_engine, [Unanswering()])
+    session = await engine.sessions.open(ALICE, SessionRequest(app=APP))
+    asked = asyncio.create_task(
+        engine.sessions.forward(ALICE, session.id, ProxiedRequest(method="POST", path="/generate"))
+    )
+    await settled()
+    assert (await engine.sessions.close(ALICE, session.id)).state == "closed"
+    with pytest.raises(NotFound, match="ended before its app answered; the app may have done the work"):
+        await asyncio.wait_for(asked, 2)
 
 
 async def test_the_keepalive_path_is_the_callers_then_the_runners_then_none(

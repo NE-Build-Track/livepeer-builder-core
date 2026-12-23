@@ -424,7 +424,8 @@ class SessionManager(Protocol):
 
     async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> "SessionReply":
         """One request to an open session's app, its answer streamed back. The traffic restarts the idle
-        timer, and a session that is not open is ``NotFound``, as it is to anybody but its own actor."""
+        timer, and a session that is not open, or that ends before its app answers, is ``NotFound``, as it
+        is to anybody but its own actor."""
         ...
 
     async def connect(

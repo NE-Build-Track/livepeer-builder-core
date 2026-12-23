@@ -193,6 +193,42 @@ async def test_a_failed_first_call_still_answers_with_the_open_session(make_engi
         assert held.stops == 1
 
 
+class Unanswering(ScriptedReservation):
+    """Its app works on a request until the session ends, and the connection closes with it."""
+
+    async def forward(self, request: ProxiedRequest) -> Any:
+        self.forwarded.append(request)
+        await self._stopped.wait()
+        raise SessionAppUnavailable("the session's app gave no answer", may_have_acted=True)
+
+
+@pytest.mark.parametrize("answering", [True, False])
+@pytest.mark.parametrize(("end", "ending"), [("release", "interrupted"), ("stop_funding", "funding_stopped")])
+async def test_a_session_that_ends_during_its_first_call_is_answered_as_it_ended(
+    make_engine: EngineFactory, answering: bool, end: str, ending: str
+) -> None:
+    """It was answered as it opened, ``open``, whether or not the app had begun its answer."""
+    half = ScriptedReply(headers=JSON, parts=(b'{"state": "',), held=asyncio.Event())
+    held = ScriptedReservation(replies=[half]) if answering else Unanswering()
+    async with serving_sessions(make_engine, held) as (stack, token):
+        opening = asyncio.create_task(
+            _call(stack, token, "open_session", {"app": APP, "first_call": SUBMIT, "operation_ref": "cat"})
+        )
+        async with asyncio.timeout(5):
+            while not held.forwarded:  # noqa: ASYNC110  # nothing tells it
+                await asyncio.sleep(0.01)
+            getattr(held, end)()
+            opened = content(await opening)
+        assert (opened["session"]["state"], opened["session"]["ending"]) == ("closed", ending)
+        assert await states(stack) == [("closed", ending)]
+        if answering:
+            assert "the session ended" in opened["first_answer"]["note"]
+        else:
+            assert (opened["first_error"]["status"], opened["first_error"]["code"]) == (404, "not_found")
+            assert "may have done the work" in opened["first_error"]["detail"]
+        assert held.stops == 1
+
+
 async def test_a_repeated_open_answers_its_session_and_sends_nothing(make_engine: EngineFactory) -> None:
     held = ScriptedReservation()
     async with serving_sessions(make_engine, held) as (stack, token):
@@ -569,18 +605,21 @@ async def test_a_request_the_app_may_have_acted_on_is_checked_and_not_sent_again
         return ScriptedReply(parts=(b"a", SessionAppUnavailable("the session's app broke off its answer")))
 
     unreached = SessionAppUnavailable("the session's app could not be reached")
-    held = ScriptedReservation(replies=[endless(), endless(), endless(), broken(), broken(), unreached])
+    dropped = SessionAppUnavailable("the session's app gave no answer", may_have_acted=True)
+    held = ScriptedReservation(
+        replies=[endless(), endless(), endless(), broken(), broken(), dropped, unreached]
+    )
     async with serving_sessions(make_engine, held) as (stack, token):
         first = SUBMIT | {"timeout_s": 0.05}
         opened = content(await _call(stack, token, "open_session", {"app": APP, "first_call": first}))
         assert opened["first_error"]["recovery"] == "check"
         advice = []
-        for method in ("POST", "GET", "POST", "GET", "POST"):
+        for method in ("POST", "GET", "POST", "GET", "POST", "POST"):
             call = {"session_id": opened["session"]["id"], "method": method, "path": "/x", "timeout_s": 0.05}
             failed = await _call(stack, token, "call_session", call)
             assert failed.is_error and body(failed)["code"] == "session_app_unavailable"
             advice.append(body(failed)["recovery"])
-        assert advice == ["check", "retry", "check", "retry", "retry"]  # the last one never reached the app
+        assert advice == ["check", "retry", "check", "retry", "check", "retry"]  # the last never reached it
 
 
 async def test_a_repeat_after_the_session_ended_says_that_a_new_reference_is_needed(

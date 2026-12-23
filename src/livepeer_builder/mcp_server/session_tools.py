@@ -9,8 +9,9 @@ REST's, since a model that stops half way closes nothing, and with a keepalive i
 ``open_session`` can send the app's first request itself (``first_call``), the one tool with two facade
 calls: the engine ends a session not used within 10 s of its open, and a model may take longer than that
 to make its next call. Once a session is open the tool always answers with it, also when that first request
-failed. A session whose id was told to nobody is closed: the call was cancelled or broke, or its client had
-gone before the answer was sent, and no other call told the id either (``mcp_server/delivery.py``).
+failed, and as it ended when it ended meanwhile. A session whose id was told to nobody is closed: the call
+was cancelled or broke, or its client had gone before the answer was sent, and no other call told the id
+either (``mcp_server/delivery.py``).
 
 ``call_session`` reads the app's whole answer, up to ``LPB_MCP_MAX_RESULT_BYTES`` and within ``timeout_s``:
 the proxy has no limit of its own on either, and an answer left open would hold the session.
@@ -39,7 +40,7 @@ from livepeer_builder.contracts import (
 from livepeer_builder.contracts.jobs import HttpMethod
 from livepeer_builder.contracts.paging import SESSIONS, job_cursor
 from livepeer_builder.contracts.sessions import proxy_path
-from livepeer_builder.errors import EngineError, SessionAppUnavailable
+from livepeer_builder.errors import EngineError, NotFound, SessionAppUnavailable
 from livepeer_builder.mcp_server.auth import delivery_of
 from livepeer_builder.mcp_server.calls import (
     READ,
@@ -157,9 +158,10 @@ def register_session_tools(
 
     async def ask(
         actor: ActorContext, session_id: UUID, request: ProxiedRequest, timeout_s: float
-    ) -> tuple[AppAnswer, list[ContentBlock]]:
-        """One request to the app and its answer, read to the end, the cap or the timeout. A request that
-        was sent and got no whole answer may have done its work: only a ``GET`` is safe to send again."""
+    ) -> tuple[AppAnswer, list[ContentBlock], bool]:
+        """One request to the app and its answer, read to the end, the cap or the timeout, and whether the
+        session ended under it. A request that was sent and got no whole answer may have done its work: only
+        a ``GET`` is safe to send again."""
         acts = request.method != "GET"
         try:
             async with asyncio.timeout(timeout_s):
@@ -178,14 +180,20 @@ def register_session_tools(
             ) from None
         headers = dict(reply.headers)
         if content is not None:
-            return app_answer(session_id, reply.status_code, headers, content, cut_off=reply.cut_off)
-        return AppAnswer(
-            session_id=session_id,
-            status_code=reply.status_code,
-            content_type=headers.get("content-type", DEFAULT_CONTENT_TYPE),
-            size_bytes=None,
-            note=_over_the_cap(session_id, request, max_bytes),
-        ), []
+            cut_off = reply.cut_off
+            shown_as = app_answer(session_id, reply.status_code, headers, content, cut_off=cut_off)
+            return *shown_as, cut_off
+        return (
+            AppAnswer(
+                session_id=session_id,
+                status_code=reply.status_code,
+                content_type=headers.get("content-type", DEFAULT_CONTENT_TYPE),
+                size_bytes=None,
+                note=_over_the_cap(session_id, request, max_bytes),
+            ),
+            [],
+            False,
+        )
 
     @server.tool(
         title="Open a session",
@@ -226,9 +234,9 @@ def register_session_tools(
         close_session when you are done. Pass first_call: a session not used within 10 s of its open ends.
         Without a keepalive_path (yours or the runner's) it ends about 30 s after your last call; with one,
         only close_session, the network or max_duration_s (an hour at most) ends it. An app may also have a
-        lease of its own to renew with call_session, which the keepalive may not do. When first_call fails
-        the session is still open: first_error says why. A repeated operation_ref does not send first_call
-        again."""
+        lease of its own to renew with call_session, which the keepalive may not do. When first_call fails,
+        first_error says why, and the session is still open unless its state says that it ended. A repeated
+        operation_ref does not send first_call again."""
         try:
             request = SessionRequest(
                 app=app,
@@ -254,9 +262,12 @@ def register_session_tools(
             blocks: list[ContentBlock] = []
             if first is not None:
                 try:
-                    output.first_answer, blocks = await ask(actor, session.id, *first)
+                    output.first_answer, blocks, ended = await ask(actor, session.id, *first)
                 except EngineError as exc:
                     output.first_error = problem_of(exc)
+                    ended = isinstance(exc, NotFound)
+                if ended:  # closing it again answers it as it ended, once that is written
+                    output.session = await engine.sessions.close(actor, session.id)
             return session.id, with_content(output, blocks)
 
         async def told(actor: ActorContext) -> CallToolResult:
@@ -315,7 +326,8 @@ def register_session_tools(
             openings.used(actor, session)
             work = asyncio.ensure_future(ask(actor, session, request, call.timeout_s))
             try:
-                return with_content(*await with_liveness(ctx, work))
+                output, blocks, _ = await with_liveness(ctx, work)
+                return with_content(output, blocks)
             except BaseException:
                 _give_up(work, detached)
                 raise

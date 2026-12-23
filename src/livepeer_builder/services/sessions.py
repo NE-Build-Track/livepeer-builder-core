@@ -48,6 +48,7 @@ from livepeer_builder.errors import (
     OperationConflict,
     OperationExists,
     OperationInProgress,
+    SessionAppUnavailable,
 )
 from livepeer_builder.protocols import (
     AccessPolicy,
@@ -199,7 +200,13 @@ class SessionService:
         an answer streams, and starts again when the last one ends. For the session's own actor only, as
         ``connect`` is: an admin gets the ``NotFound`` of a session that is not theirs."""
         async with self._busy(actor, session_id) as live:
-            reply = await live.reservation.forward(request)
+            try:
+                reply = await live.reservation.forward(request)
+            except SessionAppUnavailable:
+                if live.ended_as is None:
+                    raise
+                ended = f"session {session_id} ended before its app answered; the app may have done the work"
+                raise NotFound(ended) from None
         return StreamingReply(reply, functools.partial(self._quiet, live), lambda: live.ended_as)
 
     async def connect(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> SessionSocket:

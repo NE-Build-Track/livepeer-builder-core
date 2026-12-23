@@ -57,6 +57,7 @@ from livepeer_builder.adapters.reply_body import ReplyBody, read_reply
 from livepeer_builder.adapters.runner_address import as_built, origin, runner_address
 from livepeer_builder.adapters.runner_call import PaidRequest, stop_funding
 from livepeer_builder.adapters.session_keepalive import KEEPALIVE_INTERVAL_S, keep_alive, keepalive_path
+from livepeer_builder.adapters.signer_failures import runner_network_kind
 from livepeer_builder.contracts import CallTimings, PaymentReport, ProxiedRequest, Runner
 from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import InvalidRequest, RunnerCallError, SessionAppUnavailable
@@ -139,7 +140,8 @@ class SdkReservation:
 
     async def forward(self, request: ProxiedRequest) -> "SdkProxiedReply":
         """``request`` to the app. No connection, or one that broke before the answer began, is
-        ``SessionAppUnavailable``; the app's own answer, whatever its status, is the reply."""
+        ``SessionAppUnavailable``; the app's own answer, whatever its status, is the reply. Once connected,
+        the app may have acted on the request, whatever became of its answer."""
         if self._stopped:
             raise SessionAppUnavailable("the session has ended")
         address = self._app_address(request)
@@ -156,8 +158,11 @@ class SdkReservation:
             )
         except (aiohttp.ClientError, OSError) as error:  # TimeoutError is an OSError
             # the error's text names the address (P2): the caller is told what happened, not where
+            connected = runner_network_kind(error) != "not_connected"
+            what = "took the request and gave no answer" if connected else "could not be reached"
             raise SessionAppUnavailable(
-                f"the session's app could not be reached ({type(error).__name__})"
+                f"the session's app {what} ({type(error).__name__})",
+                may_have_acted=connected and request.method != "GET",
             ) from None
         return SdkProxiedReply(response, lambda: self._stopped)
 

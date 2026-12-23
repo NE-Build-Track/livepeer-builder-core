@@ -200,7 +200,8 @@ after that the engine cannot see. An id read over REST or with `list_sessions` a
 
 **The first request.** It is checked before anything is reserved or paid. Once the session is open the tool
 answers with it whatever became of `first_call`: `first_answer` is the app's answer, or `first_error` is the
-problem `call_session` would have answered, and the session is still open and paid for. A repeated
+problem `call_session` would have answered. The session is then still open and paid for, unless it ended
+during `first_call`: its `state` is then `closed`, and `ending` says why. A repeated
 `operation_ref` answers the session it opened, with `replayed: true`, and does not send `first_call` again;
 `first_call` is not part of what the repeat is compared by. The `note` says what the session's state allows:
 one that has ended is not opened again, and a new `operation_ref` opens another, which is paid for.
@@ -208,9 +209,10 @@ one that has ended is not opened again, and a new `operation_ref` opens another,
 **An answer.** `call_session` reads the app's answer to its end, within `timeout_s` (60 by default). One
 that is not finished by then, an endless event stream included, is `session_app_unavailable`: the app may
 have acted on the request, and the session stays open. Its `recovery` is then `check` and not `retry`,
-except for a `GET`: look at the app's state before you send it again. The same holds for an answer the app
-breaks off, and for `first_error`. When the session ends while the app answers, the answer is what had
-arrived, and the `note` says so. The app is asked for an answer that is not compressed (`Accept-Encoding:
+except for a `GET`: look at the app's state before you send it again. The same holds for an app that takes
+the request and drops the connection, for an answer it breaks off, and for `first_error`. An app that was
+never reached is `retry`. When the session ends while the app answers, the answer is what had arrived, and
+the `note` says so; when it ends before the app answers, `call_session` is `not_found`. The app is asked for an answer that is not compressed (`Accept-Encoding:
 identity`); one that comes compressed is an embedded blob, with its encoding in the `note`. An answer over
 `LPB_MCP_MAX_RESULT_BYTES` comes back without bytes and with `size_bytes: null`, as it is not read further.
 The engine keeps no session answer, so the note names the REST request that reads it whole, `GET

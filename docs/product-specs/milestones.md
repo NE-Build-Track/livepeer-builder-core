@@ -11,8 +11,8 @@ issues and gate evidence are accepted. Nothing closes without Mike's review.
 | M1: Define and approve the architecture | September planning evidence; architecture and executive summary approved | Done (30 Sep) |
 | M2: Foundation and integration contracts | Source baseline, shared/access/payment contracts, importable core, SQLite evidence, and development build checks are reviewable | Done (19 Oct; target 16 Oct). Carried-forward items: [m2-traceability](m2-traceability.md#carried-forward-to-m3) |
 | M3: Complete builder journey | One minimum-app journey demonstrates all seven outcomes, with funded execution and correlated network-cost evidence | Done (9 Nov; target 20 Nov). [Tickets](#m3-tickets-and-where-each-is-met); carried-forward items: [below](#carried-forward-to-m4) |
-| **M4: Reuse and reliability** | **Remaining execution modes, REST/MCP and embedded/service coverage, enterprise auth replacement, both payment configurations, failure/recovery evidence** | **Open** |
-| M5: Independent installation and release | Final artifacts, documentation, clean-environment reproduction, acceptance evidence | — |
+| M4: Reuse and reliability | Remaining execution modes, REST/MCP and embedded/service coverage, enterprise auth replacement, both payment configurations, failure/recovery evidence | Done (20 Dec). [Tickets](#m4-and-m5-tickets) |
+| **M5: Independent installation and release** | **Final artifacts, documentation, clean-environment reproduction, acceptance evidence** | **Open** (target 31 Dec). Its final release is `v0.5.0` ([D92](../design-docs/m5-decisions.md)) |
 
 ## M2 acceptance criteria (verbatim) and where each is met
 
@@ -72,9 +72,15 @@ The release is the merge of `releases/m3` into `releases/final`
 | Metered payment renewals and refreshes follow redirects (accepted risk, 10 November) | T27 | Revisit on an SDK release that refuses them |
 | Every other open shortcut and known gap | [tech-debt-tracker.md](../exec-plans/tech-debt-tracker.md) | Per row |
 
-## Later tickets this repository already prepares for
+## M4 and M5 tickets
 
-| Ticket | Milestone | Prepared here |
+M4 closed on 20 December 2026. Its 13 delivery tickets were closed between 26 November and 19 December, and
+`releases/m4` was merged into `main` on 21 December
+([#106](https://github.com/NE-Build-Track/livepeer-builder-core/pull/106)). ISS-47 and ISS-48, the runner
+contract and its use in the engine, are not part of M4 (Mike, 19 December), and they come after M5 (Mike, 23 December).
+M5's work lands on `releases/m5`.
+
+| Ticket | Milestone | State |
 | --- | --- | --- |
 | ISS-26 Async jobs and durable recovery handles | M4 | **Built**, merged on 25 November 2026 and closed: `jobs.submit`, a worker, stored results, the cancel of a queued job ([engine.md](../contracts/engine.md#async-jobs)) |
 | ISS-27 Persistent application endpoints | M4 | **Built**, merged on 8 December 2026, with live evidence on 9 December on `releases/m4`, through ChatLPT and the REST routes: paid sessions on a persistent runner, the HTTP, SSE and WebSocket proxy (SSE events by unit test only), the keepalive, and their recovery ([engine.md](../contracts/engine.md#persistent-sessions), [the evidence](../references/evidence/2026-12-09-iss-27-live-sessions.md)) |
@@ -82,13 +88,16 @@ The release is the merge of `releases/m3` into `releases/final`
 | ISS-29 REST across all execution modes | M4 | **Built**, merged on 8 December 2026: RFC 9457 problems with a stable code, the REST contract and its coverage test, the REST side of the facade contract, paging and `GET /v1/me`, the async and session routes, and the compatibility check in CI; the cost summary's window needs an offset since 9 December (T25). The events feed is ISS-46's ([rest.md](../contracts/rest.md)) |
 | ISS-30 The same journey through MCP | M4 | **Built.** The MCP endpoint, its tools and the protected-resource metadata are on `releases/m4`. Claude Code ran an `lpk_` session and an OAuth session through the dev stack's Keycloak on 9 December 2026, each drawing `text-to-image` and reading its cost ([evidence](../references/evidence/2026-12-09-iss-30-mcp-claude-code.md)). The Keycloak overlay ([#265](https://github.com/NE-Build-Track/livepeer-builder-core/pull/265)) is merged into `releases/m4` |
 | ISS-31 Both payment configurations | M4 | **Built**, merged on 24 November 2026 and closed, with paid proofs on 26 November: self-hosted payments, and a payment clearinghouse in place of Mode B (D82) ([payments.md](../contracts/payments.md#who-answers-what), [the evidence](../references/evidence/2026-11-26-payment-clearinghouse-proofs.md)) |
-| ISS-32 Embedding, service consumption, enterprise extensions | M4 | Protocols and both integration modes |
-| ISS-33 Replace the reference app's access flow | M4 | `Authenticator` / `AccessPolicy` protocols; JWT bearer implemented (D45, #49), with admin by a role claim (D77). The reference app is ChatLPT ([plan](../exec-plans/completed/iss-33-access-flow.md)) |
+| ISS-32 Embedding, service consumption, enterprise extensions | M4 | **Closed** on 16 December 2026: protocols and both integration modes ([the plan](../exec-plans/completed/iss-32-embedding-and-extensions.md)) |
+| ISS-33 Replace the reference app's access flow | M4 | **Closed** on 16 December 2026. `Authenticator` / `AccessPolicy` protocols; JWT bearer implemented (D45, #49), with admin by a role claim (D77). The reference app is ChatLPT ([plan](../exec-plans/completed/iss-33-access-flow.md)) |
 | ISS-34 Reference-app coverage | M4 | **Closed** by 19 December 2026. Store and cost tests are the foundation here; the coverage is the reference app's ([guide](../design-docs/m4-guides/iss-34-reference-app-coverage.md)) |
 | ISS-35 Isolation, recovery and accounting replay | M4 | **Closed** by 19 December 2026. Built: `lpb costs verify`, books that balance after a purge, and the checks in [m4-traceability.md](m4-traceability.md). The four observed runs passed on the release, `v0.4.0` ([19 December](../references/evidence/2026-12-19-iss-35-recovery.md)) |
 | ISS-36 Funded acceptance matrix | M4 | **Done** (19 December 2026): all seven rows passed on `v0.4.0`, a dry run and then the final run, $0.121868 against the $3 cap ([the evidence](../references/evidence/2026-12-19-m4-matrix.md), [the exec plan](../exec-plans/completed/iss-36-funded-matrix.md)). Row D runs on `media/ffmpeg-live` (Mike, 19 December) |
+| ISS-46 The versioned events feed | M4 | **Closed** on 16 December 2026 ([events.md](../contracts/events.md), [the plan](../exec-plans/completed/iss-46-events-feed.md)) |
 | ISS-49 Match every charge to its job by the payment's own id | M4 | **Closed** by 19 December 2026: merged into `releases/m4` (#315 to #318) and released in `v0.4.0`. A charge belongs to the attempt that holds its payment session's id; `lpb costs open` and `lpb costs settle` (D88, [payments.md](../contracts/payments.md#correlation), [the plan](../exec-plans/completed/iss-49-cost-by-payment-id.md)) |
-| ISS-37–39 Docs, release artifacts, independent installation | M5 | `docs/`, CI dev builds, `lpb smoke` |
+| ISS-37 Installation, extension and operating documentation | M5 | **Open.** The [guides](../guides/index.md) are merged into `releases/m5` (D93) |
+| ISS-38 Release artifacts and release procedures | M5 | **Open.** `v0.4.3` has one first migration (D90). `v0.5.0` is not released yet |
+| ISS-39 Independent installation and final acceptance | M5 | **Open.** It needs a published release to install |
 
 ## Upstream interfaces (H1–H6)
 

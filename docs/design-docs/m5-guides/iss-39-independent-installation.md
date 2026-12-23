@@ -124,8 +124,11 @@ ISS-37 docs at candidate ────────┼─> ISS-38 rc tag ─> fres
                                  └─> reviewer chosen and payment handoff agreed (in M4)
 next rc ─> independent run (ISS-39) ─> code fix? new rc, re-run affected steps
                                     └─> doc-only fix? errata in the bundle (Q5)
-        ─> final tag v1.0.0 ─> decision record ─> sign-off (H6) ─> status update
+        ─> final tag v0.5.0 ─> decision record ─> sign-off (H6) ─> status update
 ```
+
+The candidates (`rc`) in this order are the old proposal. `v0.5.0` is published once every pull request is reviewed and
+merged ([D92](../m5-decisions.md)), and the reviewer installs that.
 
 The M5 window holds about seven working days around the holidays, so the reviewer, the payment handoff
 and the sign-off process must be agreed **during M4**.

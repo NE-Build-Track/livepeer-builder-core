@@ -102,8 +102,8 @@ Actions are pinned by SHA. This is a comparison only; builder-core copies nothin
 
 ### 1. Versions
 
-- PEP 440 versions from annotated `v*` tags, through hatch-vcs as today. Proposed tags (Q1): `v0.2.0` at
-  M3 close, `v0.3.0` at M4 close, `v1.0.0rc1`, `rc2` and so on in M5, then **`v1.0.0`**.
+- PEP 440 versions from annotated `v*` tags, through hatch-vcs as today. M3 closed on `v0.2.0` and M4 on
+  `v0.4.0`. M5's final release is **`v0.5.0`** (Q1, D92).
 - **A release version has no local segment.** A version containing `+g` or `.d` is refused by the release
   check. This rules out an untagged commit and a dirty tree.
 - **Images get the version from the wheel, not from `.git`.** The release image installs the built wheel,
@@ -144,7 +144,7 @@ The workflow is manual (`workflow_dispatch`, input: tag). Each gate must pass be
 | 7. Human | Mike reviews the draft, then publishes it or leaves it as a draft. Visibility, transfer and operation are separate decisions |
 
 The branch flow finishes M3 through PR #32 as drafted (`releases/m3` → `releases/final` → `main`, then tag
-`v0.2.0`). M5 cuts `releases/v1.0` from `main`. This repository does not deploy.
+`v0.2.0`). M5's branch is `releases/m5`. This repository does not deploy.
 
 ### 4. Consumers converge on the release
 
@@ -174,13 +174,13 @@ release** (`v0.2.0` or an `rc` tag) kept as a draft, which is the end-to-end tes
 **Seams.** The version string and the wheel's file list are values; there are no doubles. The workflow
 is tested by reading its YAML (as `test_dev_stack.py` reads the dev-stack config) and, finally, by the rehearsal.
 
-**Starter test:** `release_version("0.1.1.dev147+gd3df806")` is refused, and `release_version("1.0.0rc1")`
+**Starter test:** `release_version("0.1.1.dev147+gd3df806")` is refused, and `release_version("0.5.0rc1")`
 is accepted.
 
 ```text
 release_check (unit)
 [ ] a version with a local segment (+g…, .d…) is not a release version
-[ ] a dev version is not a release version; 1.0.0 and 1.0.0rc1 are
+[ ] a dev version is not a release version; 0.5.0 and 0.5.0rc1 are
 [ ] the built version must equal the tag without its "v"
 [ ] the named wheel must ship every migration revision up to head
 [ ] SHA256SUMS mismatch fails
@@ -234,9 +234,25 @@ ISS-31 was replaced on 18 November (D82 to D86 in [m4-decisions.md](../m4-decisi
   allocation mode.
 - **Names.** The examples and the release notes use the domain language of D83.
 
+## Amended on 23 December 2026
+
+- **Q1 is locked:** the final release is `v0.5.0` ([D92](../m5-decisions.md)). The other questions are open.
+- **The package is on PyPI,** so the parts above that say nothing is published no longer hold.
+- **Section 3 is still a proposal.** Today's `.github/workflows/release.yml` has none of its gates. A tag that starts with
+  `v` builds the package, compares its version with the tag, and uploads it when the repository's variable
+  `PYPI_PUBLISH_ENABLED` is `true`, as it was for `v0.4.3`. The `pypi` environment asks nobody first, and the workflow
+  does not wait for CI.
+- **John publishes `v0.5.0`** once every pull request is reviewed and merged (Mike, 23 December 2026). So the review and a
+  passing CI come before the tag, and not in the workflow.
+- **A final tag must not share a commit with a release candidate's tag.** `actions/checkout` first fetches every tag as it
+  is, and then the pushed tag a second time, as `+<commit>:refs/tags/<tag>`. That makes the pushed tag a lightweight one
+  ([the run of `v0.4.3`](https://github.com/NE-Build-Track/livepeer-builder-core/actions/runs/51112199097) shows both).
+  `git describe` prefers an annotated tag, so the build takes the candidate's version, and the comparison with the tag
+  fails.
+
 ## Open questions to lock
 
-- **Q1.** Final version `v1.0.0` (recommended: M5 is the delivery), or stay at `v0.x`?
+- **Q1.** Locked: `v0.5.0` (D92).
 - **Q2.** Draft GitHub release plus a private GHCR image (recommended), or CI artifacts only?
 - **Q3.** Settled 9 November: this repository does not deploy, so a release merge deploys nothing.
 - **Q4.** SBOM and scan tools, and the license allowlist (proposed: MIT, BSD, Apache-2.0, PSF, ISC,

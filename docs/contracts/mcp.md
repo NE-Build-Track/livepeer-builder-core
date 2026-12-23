@@ -201,17 +201,19 @@ client had gone before the answer was sent, `first_call` or not. A client that l
 being reserved does not cut the reserve short, since only the network's answer says where to stop the
 runner: the session is closed as soon as it opens, and `first_call` is not sent. It stays open when another
 call has its id: a repeat of the `operation_ref` that was answered meanwhile, or a `call_session` that used
-it. An answer counts as sent when the HTTP server took it and had not reported the client gone; what the
-network loses after that the engine cannot see. An id read over REST or with `list_sessions` alone does not
-count. `list_sessions` finds a session whose id was lost.
+it. A `call_session` refused for want of a permission does not count. An answer counts as sent when the HTTP
+server took it and had not reported the client gone; what the network loses after that the engine cannot
+see. An id read over REST or with `list_sessions` alone does not count. `list_sessions` finds a session
+whose id was lost.
 
 **The first request.** It is checked before anything is reserved or paid. Once the session is open the tool
 answers with it whatever became of `first_call`: `first_answer` is the app's answer, or `first_error` is the
 problem `call_session` would have answered. The session is then still open and paid for, unless it ended
-during `first_call`: its `state` is then `closed`, and `ending` says why. A repeated
-`operation_ref` answers the session it opened, with `replayed: true`, and does not send `first_call` again;
-`first_call` is not part of what the repeat is compared by. The `note` says what the session's state allows:
-one that has ended is not opened again, and a new `operation_ref` opens another, which is paid for.
+during `first_call`: its `state` is then `closed`, and `ending` says why. A repeated `operation_ref` answers
+the session it opened, with `replayed: true`, and does not send `first_call` again; `first_call` is not part
+of what the repeat is compared by. The call that opened the session may have sent its own, so the client
+finds out whether the app has it before it sends it again. The `note` says so, and what the session's state
+allows: one that has ended is not opened again, and a new `operation_ref` opens another, which is paid for.
 
 **An answer.** `call_session` reads the app's answer to its end, within `timeout_s` (60 by default). One
 that is not finished by then, an endless event stream included, is `session_app_unavailable`: the app may

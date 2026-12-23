@@ -31,7 +31,7 @@ from sse_starlette.sse import AppStatus
 from livepeer_builder.contracts import ProxiedRequest, Session
 from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
 from livepeer_builder.mcp_server import calls, session_tools
-from livepeer_builder.mcp_server.delivery import Delivery
+from livepeer_builder.mcp_server.delivery import Delivery, Openings
 from livepeer_builder.testing import ScriptedReply, ScriptedReservation, ScriptedReservations
 from tests.conftest import EngineFactory
 from tests.unit.test_job_deadline import LoopTime, loop_time  # noqa: F401  # a fixture
@@ -240,7 +240,7 @@ async def test_a_repeated_open_answers_its_session_and_sends_nothing(make_engine
             False,
             True,
         )
-        assert again["first_answer"] is None and "not sent" in again["note"]
+        assert again["first_answer"] is None and "may have sent its own" in again["note"]
         assert sent(held) == [("POST", "/generate")]
         changed = await _call(stack, token, "open_session", ask | {"keepalive_path": "/ping"})
         assert (body(changed)["status"], body(changed)["code"]) == (409, "operation_conflict")
@@ -498,6 +498,52 @@ async def test_a_session_another_call_has_the_id_of_is_not_closed_when_the_first
         assert held.stops == 0
 
 
+async def test_a_refused_use_does_not_keep_a_session_nobody_was_told_of(make_engine: EngineFactory) -> None:
+    """A key that only reads lists the id, but may neither use the session nor close it."""
+    held = Slow()
+    async with serving_sessions(make_engine, held) as (stack, token):
+        reader = await key(stack.engine, "alice", ["jobs.read"])
+        ask = {"app": APP, "first_call": SUBMIT, "keepalive_path": "/status"}
+        first = asyncio.create_task(_call(stack, token, "open_session", ask))
+        await asyncio.wait_for(held.reached.wait(), 5)
+        session_id = content(await _call(stack, reader, "list_sessions", {}))["sessions"][0]["id"]
+        call = {"session_id": session_id, "method": "GET", "path": "/status"}
+        assert body(await _call(stack, reader, "call_session", call))["status"] == 403
+        assert await states(stack) == [("open", None)]  # the first call still waits for the app
+        first.cancel()
+        await until_closed(stack)
+        assert held.stops == 1
+
+
+async def test_a_session_is_not_closed_under_a_call_that_uses_it(make_engine: EngineFactory) -> None:
+    held, using = Slow(), {"method": "POST", "path": SUBMIT["path"]}
+    async with serving_sessions(make_engine, held) as (stack, token):
+        first = asyncio.create_task(_call(stack, token, "open_session", {"app": APP, "first_call": SUBMIT}))
+        await asyncio.wait_for(held.reached.wait(), 5)
+        held.reached.clear()
+        session_id = content(await _call(stack, token, "list_sessions", {}))["sessions"][0]["id"]
+        use = asyncio.create_task(_call(stack, token, "call_session", {"session_id": session_id, **using}))
+        await asyncio.wait_for(held.reached.wait(), 5)  # the app has it, and has not answered
+        first.cancel()
+        await asyncio.sleep(0.05)
+        held.finish.set()
+        assert content(await use)["status_code"] == 200
+        assert await states(stack) == [("open", None)] and held.stops == 0
+
+
+def test_being_told_of_a_session_does_not_keep_the_one_that_replaced_it() -> None:
+    """A repeat is answered with a session that then reaches no runner, so another call under the same
+    reference opens a new one: who has the first one's id cannot close the second."""
+    closed: list[UUID] = []
+    openings = Openings(lambda _, session_id: closed.append(session_id))
+    replaced, replacement = uuid4(), uuid4()
+    repeat, again = openings.join(ALICE, "cat"), openings.join(ALICE, "cat")
+    again.opened = replacement
+    openings.leave(repeat, replaced)
+    openings.leave(again, None)
+    assert closed == [replacement]
+
+
 class Reserving:
     """The network answers a reserve it was paid for only at ``finish``."""
 
@@ -713,15 +759,19 @@ async def test_a_repeat_after_the_session_ended_says_that_a_new_reference_is_nee
         assert (again["replayed"], again["session"]["state"]) == (True, "closed")
         assert "has ended (closed)" in again["note"] and "new operation_ref" in again["note"]
         assert "paid for" in again["note"] and "call_session" not in again["note"]
+        assert "may have sent its own" in again["note"]  # the app may have done the work already
 
 
-async def test_a_repeat_while_the_session_opens_says_to_wait(make_engine: EngineFactory) -> None:
+def test_a_repeat_while_the_session_opens_says_to_wait() -> None:
     now = datetime.now(UTC)
-    session = Session(
+    opening = Session(
         id=uuid4(), job_id=uuid4(), tenant_id="default", actor_id="alice", app=APP, state="opening",
         proxy_path="/x", created_at=now, opened_at=None, closed_at=None,
     )  # fmt: skip
-    assert "Use get_session until it is open" in session_tools._of_a_repeat(session, True)
+    note = session_tools._of_a_repeat(opening, True)
+    assert "Use get_session until it is open" in note and "may have sent its own" in note
+    failed = opening.model_copy(update={"state": "failed", "ending": "open_failed"})
+    assert "may have" not in session_tools._of_a_repeat(failed, True)  # no app was reached
 
 
 @pytest.mark.parametrize(

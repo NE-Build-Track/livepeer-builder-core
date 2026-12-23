@@ -6,16 +6,18 @@ and ``open_session``, whose session is paid for until somebody closes it, asks i
 names the session was sent.
 
 The id may reach a client through another call too: a repeat of an ``operation_ref`` answers the session
-while the first call still waits for the app. ``Openings`` counts the calls under one reference, and closes
-the session when the last of them ended and none told its id.
+while the first call still waits for the app, or ``call_session`` uses it. ``Openings`` counts these calls,
+and closes the session when the last of them ended and nobody has its id.
 """
 
-from collections.abc import Awaitable, Callable, MutableMapping
-from dataclasses import dataclass
+import contextlib
+from collections.abc import Awaitable, Callable, Iterator, MutableMapping
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
 from livepeer_builder.contracts import ActorContext
+from livepeer_builder.errors import AccessDenied
 
 Message = MutableMapping[str, Any]
 DELIVERY_SCOPE_KEY = "livepeer_builder.delivery"
@@ -61,13 +63,14 @@ class Delivery:
 
 @dataclass(eq=False)
 class Opening:
-    """The ``open_session`` calls in progress under one ``operation_ref``."""
+    """The calls in progress under one ``operation_ref``, and those that use the session it opened."""
 
     actor: ActorContext
     operation_ref: str | None
     calls: int = 0
     opened: UUID | None = None  # the session one of them opened; a repeat's was opened before
-    told: bool = False  # somebody has its id
+    told: set[UUID] = field(default_factory=set)  # the sessions somebody has the id of: a repeat may be
+    # answered with one that then reaches no runner, and another call opens its replacement
 
 
 class Openings:
@@ -90,22 +93,36 @@ class Openings:
         opening.calls += 1
         return opening
 
-    def leave(self, opening: Opening, told: bool) -> None:
-        """One call ended. ``told``: its answer, which names the session, was sent."""
-        opening.told = opening.told or told
+    def leave(self, opening: Opening, told: UUID | None) -> None:
+        """One call ended. ``told``: the session its client has the id of, if any."""
+        if told is not None:
+            opening.told.add(told)
         opening.calls -= 1
         if opening.calls:
             return
         self._current.remove(opening)
-        if opening.opened is not None and not opening.told:
+        if opening.opened is not None and opening.opened not in opening.told:
             self._abandon(opening.actor, opening.opened)
 
-    def used(self, actor: ActorContext, session_id: UUID) -> None:
-        """The actor uses the session, so it has the id (``list_sessions`` shows it): it is not closed
-        under that use."""
-        for opening in self._current:
-            if opening.opened == session_id and _is_same(opening.actor, actor):
-                opening.told = True
+    @contextlib.contextmanager
+    def used(self, actor: ActorContext, session_id: UUID) -> Iterator[None]:
+        """Around the actor's use of a session: it is not closed under that use, nor after it, since the
+        actor has the id (``list_sessions`` shows it). A use the policy refuses keeps nothing open: that
+        credential may not close the session either."""
+        same = (each for each in self._current if each.opened == session_id and _is_same(each.actor, actor))
+        opening = next(same, None)
+        if opening is None:  # nobody is opening it now: there is nothing to keep it from
+            yield
+            return
+        opening.calls += 1
+        told: UUID | None = session_id
+        try:
+            yield
+        except AccessDenied:
+            told = None
+            raise
+        finally:
+            self.leave(opening, told)
 
 
 def _is_same(one: ActorContext, other: ActorContext) -> bool:

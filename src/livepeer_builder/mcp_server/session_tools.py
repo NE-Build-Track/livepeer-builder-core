@@ -18,7 +18,6 @@ the proxy has no limit of its own on either, and an answer left open would hold 
 """
 
 import asyncio
-import functools
 import json
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
@@ -293,10 +292,12 @@ def register_session_tools(
                 # stop the runner. It is ended with the endpoint, as whatever is in ``detached`` is.
                 work.cancel()
                 both = asyncio.gather(reserving, work, return_exceptions=True)
-                both.add_done_callback(lambda _: openings.leave(opening, False))
+                both.add_done_callback(lambda _: openings.leave(opening, None))
                 detach(both, detached)
                 raise
-            delivery.when_sent(str(session_id), functools.partial(openings.leave, opening))
+            delivery.when_sent(
+                str(session_id), lambda sent: openings.leave(opening, session_id if sent else None)
+            )
             return result
 
         return await as_actor(ctx, told)
@@ -338,14 +339,14 @@ def register_session_tools(
             return tool_error(exc)
 
         async def asked(actor: ActorContext) -> CallToolResult:
-            openings.used(actor, session)
-            work = asyncio.ensure_future(ask(actor, session, request, call.timeout_s))
-            try:
-                output, blocks, _ = await with_liveness(ctx, work)
-                return with_content(output, blocks)
-            except BaseException:
-                _give_up(work, detached)
-                raise
+            with openings.used(actor, session):
+                work = asyncio.ensure_future(ask(actor, session, request, call.timeout_s))
+                try:
+                    output, blocks, _ = await with_liveness(ctx, work)
+                    return with_content(output, blocks)
+                except BaseException:
+                    _give_up(work, detached)
+                    raise
 
         return await as_actor(ctx, asked)
 
@@ -401,14 +402,22 @@ def _give_up(work: asyncio.Future[Any], detached: Detached) -> None:
 
 
 def _of_a_repeat(session: Session, first_call: bool) -> str:
-    """What a repeated ``operation_ref`` can do with the session it named, by the session's state."""
-    unsent = "first_call was not sent: " if first_call else ""
+    """What a repeated ``operation_ref`` can do with the session it named, by the session's state. The call
+    that opened it may have sent the same ``first_call``, which must not be done twice."""
+    unsent = ""
+    if first_call and session.state == "failed":  # it reached no app
+        unsent = "first_call was not sent. "
+    elif first_call:
+        unsent = (
+            "This repeat did not send first_call, but the call that opened the session may have sent its "
+            "own: find out whether the app has it before you send it again. "
+        )
     if session.state == "open":
-        return f"{unsent}this session was opened before. Use call_session"
+        return f"{unsent}This session was opened before. Use call_session"
     if session.state == "opening":
-        return f"{unsent}another call is still opening this session. Use get_session until it is open"
+        return f"{unsent}Another call is still opening this session. Use get_session until it is open"
     return (
-        f"{unsent}this session has ended ({session.ending}), and this operation_ref only ever answers it. "
+        f"{unsent}This session has ended ({session.ending}), and this operation_ref only ever answers it. "
         "A new operation_ref opens another session, which is paid for"
     )
 

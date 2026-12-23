@@ -118,8 +118,9 @@ async def stack(make_engine: EngineFactory) -> AsyncIterator[Stack]:
 
 async def key(engine: BuilderEngine, actor_id: str, permissions: list[str] | None = None) -> str:
     assert engine.keys is not None
+    ref = "-".join(["key", actor_id, *(permissions or ())])
     issued = await engine.keys.issue(
-        OPERATOR, kind="actor", actor_id=actor_id, permissions=permissions, operation_ref=f"key-{actor_id}"
+        OPERATOR, kind="actor", actor_id=actor_id, permissions=permissions, operation_ref=ref
     )
     return issued.token
 

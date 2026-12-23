@@ -19,10 +19,11 @@ import pytest
 from livepeer_gateway import remote_signer
 
 from livepeer_builder import EngineSupply
-from livepeer_builder.adapters.reservation import SdkReservation
+from livepeer_builder.adapters.reply_body import ReplyBody
+from livepeer_builder.adapters.reservation import SdkReservation, _reserved, _Unusable
 from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
-from livepeer_builder.contracts import ActorContext, SessionRequest
+from livepeer_builder.contracts import ActorContext, Runner, SessionRequest
 from livepeer_builder.errors import JobFailed, RunnerCallError
 from livepeer_builder.protocols import ReservationTransport
 from livepeer_builder.testing import MemorySecretStore
@@ -211,6 +212,86 @@ async def test_an_address_on_another_origin_is_refused_and_never_called(net: Net
         await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
     assert failed.value.payment_sent and "origin" in str(failed.value)
     assert net.log.count("stop s-1") == (1 if field == "app_url" else 0)
+
+
+# --- the trusted-origin-suffix exception (ISS #366) ---------------------------------------------------
+
+
+def _reserved_for(app_url: str, control_url: str, runner: Runner) -> tuple[str, str, str]:
+    return _reserved(
+        ReplyBody(json.dumps({"session_id": "s-1", "app_url": app_url, "control_url": control_url}).encode()),
+        runner,
+        ("livepeer.vip",),
+    )
+
+
+def _livepeer_runner() -> Runner:
+    return Runner(
+        url="https://api.node.livepeer.vip/apps/r-1/session",
+        app="daydream/music",
+        mode="persistent",
+        orchestrator_url="https://api.node.livepeer.vip",
+    )
+
+
+def test_an_address_under_a_trusted_zone_is_accepted() -> None:
+    """The runner's own origin is under ``livepeer.vip``, so its app/control may name any host under the
+    same zone, at any depth (ISS #366)."""
+    session_id, app_url, control_url = _reserved_for(
+        "https://r-1.livepeer.vip/session/s-1/app",
+        "https://r-1.livepeer.vip/session/s-1/control",
+        _livepeer_runner(),
+    )
+    assert (session_id, app_url, control_url) == (
+        "s-1",
+        "https://r-1.livepeer.vip/session/s-1/app",
+        "https://r-1.livepeer.vip/session/s-1/control",
+    )
+
+
+def test_a_deeply_nested_subdomain_of_a_trusted_zone_is_accepted() -> None:
+    _session_id, app_url, _control_url = _reserved_for(
+        "https://a.b.c.livepeer.vip/session/s-1/app",
+        "https://a.b.c.livepeer.vip/session/s-1/control",
+        _livepeer_runner(),
+    )
+    assert app_url == "https://a.b.c.livepeer.vip/session/s-1/app"
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["https://evilivepeer.vip/session/s-1/app", "https://livepeer.vip.evil.example/session/s-1/app"],
+)
+def test_a_host_that_merely_looks_like_a_trusted_zone_is_refused(host: str) -> None:
+    """The suffix is matched at label boundaries: ``evilivepeer.vip`` is not under ``livepeer.vip``, and
+    ``livepeer.vip.evil.example`` is under ``evil.example``."""
+    with pytest.raises(_Unusable, match="another origin"):
+        _reserved_for(host, "https://r-1.livepeer.vip/session/s-1/control", _livepeer_runner())
+
+
+def test_a_trusted_suffix_does_not_widen_an_unrelated_runner() -> None:
+    """The exception applies only when the runner's own origin is already under a trusted zone: an
+    unrelated runner still cannot steer the engine to another host, even with the suffix set."""
+    runner = Runner(
+        url="https://api.example.com/apps/r-1/session",
+        app="other/app",
+        mode="persistent",
+        orchestrator_url="https://api.example.com",
+    )
+    with pytest.raises(_Unusable, match="another origin"):
+        _reserved(
+            ReplyBody(
+                json.dumps(
+                    {
+                        "session_id": "s-1",
+                        "app_url": "https://r-1.livepeer.vip/session/s-1/app",
+                        "control_url": "https://r-1.livepeer.vip/session/s-1/control",
+                    }
+                ).encode()
+            ),
+            runner,
+            ("livepeer.vip",),
+        )
 
 
 async def test_a_refusal_after_signing_is_the_paid_calls_own(net: Net) -> None:

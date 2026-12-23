@@ -61,6 +61,7 @@ from livepeer_builder.contracts import CallTimings, PaymentReport, ProxiedReques
 from livepeer_builder.contracts.sessions import from_app
 from livepeer_builder.errors import InvalidRequest, RunnerCallError, SessionAppUnavailable
 from livepeer_builder.protocols import FundingEnd
+from livepeer_builder.utils import under_zone
 
 _LOG = logging.getLogger(__name__)
 RESERVE_LIMIT = 64 * 1024  # a reserve answer is three addresses; more is not one
@@ -293,7 +294,11 @@ class SdkProxiedReply:
 
 
 async def reserve(
-    paid: PaidRequest, runner: Runner, events: PaymentEvents, timeout_s: float
+    paid: PaidRequest,
+    runner: Runner,
+    events: PaymentEvents,
+    timeout_s: float,
+    trusted_suffixes: tuple[str, ...] = (),
 ) -> SdkReservation:
     """The paid reserve. A refusal is the paid call's own error (a 503 after signing fails over, D52). An
     answer without the three addresses, or with one on another origin, is a paid failure: what it
@@ -311,7 +316,7 @@ async def reserve(
             finally:
                 response.release()
     try:
-        session_id, app_url, control_url = _reserved(body, runner)
+        session_id, app_url, control_url = _reserved(body, runner, trusted_suffixes)
     except _Unusable as unusable:
         await stop_funding(funding)
         events.ended()
@@ -327,8 +332,17 @@ class _Unusable(Exception):
         self.control_url = control_url  # one the engine may call, to stop what it reserved, or ""
 
 
-def _reserved(body: ReplyBody, runner: Runner) -> tuple[str, str, str]:
-    """The three addresses, read as ``reserve_session`` reads them, each on an origin the engine calls."""
+def _reserved(
+    body: ReplyBody,
+    runner: Runner,
+    trusted_suffixes: tuple[str, ...] = (),
+) -> tuple[str, str, str]:
+    """The three addresses, read as ``reserve_session`` reads them, each on an origin the engine calls.
+
+    ``trusted_suffixes`` (ISS #366) widens the allowed origins for a runner whose own origin is already
+    under one of them: its ``app_url``/``control_url`` may then name any host under the same DNS zone.
+    A suffix is matched at a label boundary, so ``a.b.livepeer.vip`` is under ``livepeer.vip`` while
+    ``evilivepeer.vip`` and ``livepeer.vip.evil.example`` are not."""
     if body.size_bytes is not None and body.size_bytes > RESERVE_LIMIT:  # read_reply kept none of it
         raise _Unusable(f"runner session response is larger than {RESERVE_LIMIT} bytes", "")
     try:
@@ -336,16 +350,36 @@ def _reserved(body: ReplyBody, runner: Runner) -> tuple[str, str, str]:
     except (ValueError, RecursionError):
         data = None
     found = {name: _text(data.get(name)) if isinstance(data, dict) else "" for name in _FIELDS}
-    allowed = {origin(runner.url), origin(runner.orchestrator_url) if runner.orchestrator_url else None}
-    allowed.discard(None)
-    control = found["control_url"] if origin(found["control_url"]) in allowed else ""
+    runner_origins = (
+        origin(runner.url),
+        origin(runner.orchestrator_url) if runner.orchestrator_url else None,
+    )
+    allowed: set[str] = {o for o in runner_origins if o is not None}
+    # The exception applies only when the runner's own origin is already under a trusted zone (#366).
+    zones = tuple(suffix for suffix in trusted_suffixes if _under_any(allowed, suffix))
+    control = found["control_url"] if _callable_origin(found["control_url"], allowed, zones) else ""
     for name in _FIELDS:
         if not found[name]:
             raise _Unusable(f"runner session response missing {name}", control)
     for name in ("app_url", "control_url"):
-        if origin(found[name]) not in allowed:
+        if not _callable_origin(found[name], allowed, zones):
             raise _Unusable(f"runner session response names {name} on another origin", control)
     return found["session_id"], found["app_url"], found["control_url"]
+
+
+def _callable_origin(address: str, allowed: set[str], zones: tuple[str, ...]) -> bool:
+    """Whether the engine may call ``address``: on an allowed origin, or under a trusted zone when its
+    own runner is one too (#366)."""
+    own = origin(address)
+    if own is None:
+        return False
+    if own in allowed:
+        return True
+    return any(under_zone(own, zone) for zone in zones)
+
+
+def _under_any(origins: set[str], suffix: str) -> bool:
+    return any(under_zone(own, suffix) for own in origins)
 
 
 def _text(value: object) -> str:

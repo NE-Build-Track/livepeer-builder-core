@@ -61,14 +61,23 @@ class Delivery:
             awaited[1](sent)
 
 
+@dataclass(frozen=True)
+class Opened:
+    """A session and the credential that opened it, which may also close it: another credential of the same
+    actor may not."""
+
+    by: ActorContext
+    session_id: UUID
+
+
 @dataclass(eq=False)
 class Opening:
     """The calls in progress under one ``operation_ref``, and those that use the session it opened."""
 
-    actor: ActorContext
+    actor: ActorContext  # who the calls are of, by whichever credential came first
     operation_ref: str | None
     calls: int = 0
-    opened: UUID | None = None  # the session one of them opened; a repeat's was opened before
+    opened: Opened | None = None  # the session one of them opened; a repeat's was opened before
     told: set[UUID] = field(default_factory=set)  # the sessions somebody has the id of: a repeat may be
     # answered with one that then reaches no runner, and another call opens its replacement
 
@@ -101,15 +110,22 @@ class Openings:
         if opening.calls:
             return
         self._current.remove(opening)
-        if opening.opened is not None and opening.opened not in opening.told:
-            self._abandon(opening.actor, opening.opened)
+        opened = opening.opened
+        if opened is not None and opened.session_id not in opening.told:
+            self._abandon(opened.by, opened.session_id)
 
     @contextlib.contextmanager
     def used(self, actor: ActorContext, session_id: UUID) -> Iterator[None]:
         """Around the actor's use of a session: it is not closed under that use, nor after it, since the
         actor has the id (``list_sessions`` shows it). A use the policy refuses keeps nothing open: that
         credential may not close the session either."""
-        same = (each for each in self._current if each.opened == session_id and _is_same(each.actor, actor))
+        same = (
+            each
+            for each in self._current
+            if each.opened is not None
+            and each.opened.session_id == session_id
+            and _is_same(each.actor, actor)
+        )
         opening = next(same, None)
         if opening is None:  # nobody is opening it now: there is nothing to keep it from
             yield

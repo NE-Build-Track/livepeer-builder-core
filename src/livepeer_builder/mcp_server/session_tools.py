@@ -56,7 +56,7 @@ from livepeer_builder.mcp_server.calls import (
     shown,
     with_liveness,
 )
-from livepeer_builder.mcp_server.delivery import Opening, Openings
+from livepeer_builder.mcp_server.delivery import Opened, Opening, Openings
 from livepeer_builder.mcp_server.results import (
     DEFAULT_CONTENT_TYPE,
     AppAnswer,
@@ -257,7 +257,7 @@ def register_session_tools(
             session = await engine.sessions.open(actor, request)
             output = OpenedSession(session=session, replayed=OPERATION_REPLAYED.get())
             if not output.replayed:
-                opening.opened = session.id
+                opening.opened = Opened(actor, session.id)
             return output
 
         async def opened(

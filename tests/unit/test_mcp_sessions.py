@@ -28,10 +28,10 @@ from mcp_types import (
 from mcp_types.version import LATEST_HANDSHAKE_VERSION, LATEST_MODERN_VERSION
 from sse_starlette.sse import AppStatus
 
-from livepeer_builder.contracts import ProxiedRequest, Session
+from livepeer_builder.contracts import ActorContext, ProxiedRequest, Session, SessionRequest
 from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
 from livepeer_builder.mcp_server import calls, session_tools
-from livepeer_builder.mcp_server.delivery import Delivery, Openings
+from livepeer_builder.mcp_server.delivery import Delivery, Opened, Openings
 from livepeer_builder.testing import ScriptedReply, ScriptedReservation, ScriptedReservations
 from tests.conftest import EngineFactory
 from tests.unit.test_job_deadline import LoopTime, loop_time  # noqa: F401  # a fixture
@@ -528,6 +528,36 @@ async def test_a_refused_use_does_not_keep_a_session_nobody_was_told_of(make_eng
         assert held.stops == 1
 
 
+@pytest.mark.parametrize("reader_first", [True, False])
+async def test_a_session_is_closed_as_its_opener_and_not_as_whoever_joined_first(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch, reader_first: bool
+) -> None:
+    """Two keys of one actor under one reference: the one that only reads is refused, and may not close."""
+    held, asked, refuse = Slow(), asyncio.Event(), asyncio.Event()
+    async with serving_sessions(make_engine, held) as (stack, token):
+        reader = await key(stack.engine, "alice", ["jobs.read"])
+        opens = stack.engine.sessions.open
+
+        async def checked_late(actor: ActorContext, request: SessionRequest) -> Session:
+            if "jobs.run" not in actor.permissions:
+                asked.set()
+                await refuse.wait()
+            return await opens(actor, request)
+
+        monkeypatch.setattr(stack.engine.sessions, "open", checked_late)
+        ask = {"app": APP, "first_call": SUBMIT, "operation_ref": "cat", "keepalive_path": "/status"}
+        calls = {}
+        for who, reached in [(reader, asked), (token, held.reached)][:: 1 if reader_first else -1]:
+            calls[who] = asyncio.create_task(_call(stack, who, "open_session", ask))
+            await asyncio.wait_for(reached.wait(), 5)
+        refuse.set()
+        assert body(await calls[reader])["status"] == 403
+        assert await states(stack) == [("open", None)]
+        calls[token].cancel()
+        await until_closed(stack)
+        assert held.stops == 1
+
+
 async def test_a_session_is_not_closed_under_a_call_that_uses_it(make_engine: EngineFactory) -> None:
     held, using = Slow(), {"method": "POST", "path": SUBMIT["path"]}
     async with serving_sessions(make_engine, held) as (stack, token):
@@ -551,7 +581,7 @@ def test_being_told_of_a_session_does_not_keep_the_one_that_replaced_it() -> Non
     openings = Openings(lambda _, session_id: closed.append(session_id))
     replaced, replacement = uuid4(), uuid4()
     repeat, again = openings.join(ALICE, "cat"), openings.join(ALICE, "cat")
-    again.opened = replacement
+    again.opened = Opened(ALICE, replacement)
     openings.leave(repeat, replaced)
     openings.leave(again, None)
     assert closed == [replacement]

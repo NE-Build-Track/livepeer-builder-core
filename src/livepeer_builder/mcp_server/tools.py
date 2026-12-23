@@ -48,6 +48,7 @@ from livepeer_builder.mcp_server.calls import (
     checked,
     decoded,
     detach,
+    with_liveness,
 )
 from livepeer_builder.mcp_server.results import (
     JobOutput,
@@ -57,8 +58,6 @@ from livepeer_builder.mcp_server.results import (
     job_result,
     tool_error,
 )
-
-PROGRESS_INTERVAL_S = 5.0  # how often run_job says it is still running, to a client that asked
 
 
 class Offerings(BaseModel):
@@ -303,20 +302,13 @@ def register_tools(
 
 
 async def _with_liveness[T](ctx: Ctx, work: Awaitable[T], detached: Detached) -> T:
-    """Await ``work``, sending ``running, Ns`` progress every ``PROGRESS_INTERVAL_S`` (a no-op without a
-    progress token). A cancelled tool call leaves the job running to its own end, as a dropped REST
+    """``with_liveness``. A cancelled tool call leaves the job running to its own end, as a dropped REST
     request does: the job is recorded either way, and get_job reads it. It is kept in ``detached``, so
     that the endpoint ends it before the engine stops (``mcp_server/app.py``)."""
     task = asyncio.ensure_future(work)
-    ticks = 0
     try:
-        while True:
-            done, _ = await asyncio.wait({task}, timeout=PROGRESS_INTERVAL_S)
-            if done:
-                return task.result()
-            ticks += 1
-            await ctx.report_progress(ticks, None, f"running, {ticks * PROGRESS_INTERVAL_S:g}s")
-    except asyncio.CancelledError:
+        return await with_liveness(ctx, task)
+    except BaseException:
         if not task.done():  # held until it ends, so the loop does not drop it
             detach(task, detached)
         raise

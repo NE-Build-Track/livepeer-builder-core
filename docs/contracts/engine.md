@@ -532,7 +532,7 @@ run (`check`), that an admin must act on, or that ran and failed asks nobody to 
 | `not_provisioned` | 402 | The actor has no allocation |
 | `already_allotted` | 409 | An allotment for an actor that has an allocation |
 | `no_capacity` | 503 + `Retry-After` | The engine's own admission limits are full |
-| `session_app_unavailable` | 502 | (`SessionAppUnavailable` in process) A session's app could not be reached through its proxy; the session stays open, so sending again may work. `category` `execution`, `recovery` `retry` ([persistent sessions](#persistent-sessions)) |
+| `session_app_unavailable` | 502 | (`SessionAppUnavailable` in process) A session's app could not be reached through its proxy; the session stays open, so sending again may work. `category` `execution`, `recovery` `retry`, or `check` when the request was sent and the app may have acted on it (`may_have_acted`; MCP's `call_session` and `open_session` set it) ([persistent sessions](#persistent-sessions)) |
 | `cursor_mismatch` | 400 | A usage cursor the provider refuses for this tenant. `category` `validation`, `recovery` `fix_request`: read the feed again |
 | `identity_unavailable` | 503 + `Retry-After` | The identity provider's signing keys cannot be read. Nothing was sent. `category` `access`, `recovery` `retry`. Not a payment failure |
 | `provider_unavailable` | 503 + `Retry-After` | The payment provider could not be reached. Nothing was sent: `category` `payment`, `recovery` `retry` |

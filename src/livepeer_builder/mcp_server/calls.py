@@ -9,7 +9,7 @@ from uuid import UUID
 
 from mcp.server.mcpserver import Context
 from mcp_types import CallToolResult, ToolAnnotations
-from pydantic import BaseModel, BeforeValidator, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter, ValidationError, WithJsonSchema
 
 from livepeer_builder.contracts import ActorContext
 from livepeer_builder.contracts.common import CursorText, StoredText
@@ -19,9 +19,10 @@ from livepeer_builder.mcp_server.results import answer, invalid_arguments, tool_
 
 Ctx = Context[Any, Any]
 Detached = set[asyncio.Future[Any]]
-"""What cancelled tool calls left running: the jobs of ``run_job``, and the closing of a session whose
-``open_session`` was cancelled. Whoever runs the server ends them before the engine stops
-(``mcp_server/app.py``)."""
+"""What ended tool calls left running: the jobs of ``run_job``, a cancelled session call until it has let go
+of its session, and the closing of a session nobody was told of. Whoever runs the server ends them before
+the engine stops (``mcp_server/app.py``)."""
+PROGRESS_INTERVAL_S = 5.0  # how often a tool that waits says it is still running, to a client that asked
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 # Plain text in the tools' schema, so the SDK refuses none of them first: its refusal quotes the value back
@@ -72,6 +73,26 @@ def detach(work: asyncio.Future[Any], detached: Detached) -> None:
     """Keep ``work`` until it ends, so the loop does not drop it and the endpoint knows of it."""
     detached.add(work)
     work.add_done_callback(detached.discard)
+
+
+async def with_liveness[T](ctx: Ctx, task: "asyncio.Future[T]") -> T:
+    """Wait for ``task``, sending ``running, Ns`` progress every ``PROGRESS_INTERVAL_S`` (a no-op without a
+    progress token). A cancelled wait does not touch the task: its caller says what becomes of it."""
+    ticks = 0
+    while True:
+        done, _ = await asyncio.wait({task}, timeout=PROGRESS_INTERVAL_S)
+        if done:
+            return task.result()
+        ticks += 1
+        await ctx.report_progress(ticks, None, f"running, {ticks * PROGRESS_INTERVAL_S:g}s")
+
+
+def shown(kind: Any, *, optional: bool = False) -> WithJsonSchema:
+    """``kind`` in a tool's schema, for an argument taken as it comes (``Annotated[Any, shown(...)]``): the
+    SDK would refuse a wrong value in words that quote it, so the tool checks it. ``optional`` allows null
+    for a model, whose ``| None`` pydantic would write with a reference the tool's schema cannot hold."""
+    schema = TypeAdapter(kind).json_schema()
+    return WithJsonSchema({"anyOf": [schema, {"type": "null"}]} if optional else schema)
 
 
 async def answered(pending: Awaitable[BaseModel]) -> CallToolResult:

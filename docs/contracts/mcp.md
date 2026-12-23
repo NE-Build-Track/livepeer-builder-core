@@ -146,10 +146,12 @@ dispatched or paid. Every other tool reads. No tool queues an async job; that is
 ([engine.md](engine.md#async-jobs)), and the job is then read and cancelled here.
 
 Each answer is also a JSON text block for clients that read only text. `run_job` adds the runner's bytes by
-content type: JSON and `text/*` as text, `image/*` as image, `audio/*` as audio, anything else as an embedded
-blob (`livepeer-job://<id>/result`). Over `LPB_MCP_MAX_RESULT_BYTES` the bytes are left out and a note says
-where they are: an immediate job's are gone, and a stored result is read over REST. There is no admin tool,
-no streaming tool and no tool for a session's WebSocket.
+content type: JSON and `text/*` as text, `image/*` as image, `audio/*` as audio, anything else as an
+embedded blob (`livepeer-job://<id>/result`). JSON that cannot be written back as JSON (half a surrogate
+pair, or nested too deep) is left out of `data`, and a note says so: the text block has it as it came. Over
+`LPB_MCP_MAX_RESULT_BYTES` the bytes are left out and a note says where they are: an immediate job's are
+gone, and a stored result is read over REST. There is no admin tool, no streaming tool and no tool for a
+session's WebSocket.
 
 ### Sessions
 
@@ -183,28 +185,39 @@ close_session  {"session_id": "..."}
   `call_session`.
 
 **What ends one that was left.** Without a keepalive, the idle limit. With one, `max_duration_s`: 600
-seconds by default here (REST's default is 3600), or `LPB_SESSION_MAX_DURATION_S` when that is lower. An
-`open_session` whose client leaves before it was answered closes the session it opened, since nobody was
-told its id. `list_sessions` finds a session whose id was lost.
+seconds by default here (REST's default is 3600), or `LPB_SESSION_MAX_DURATION_S` when that is lower.
+
+A session whose id was told to nobody is closed at once: its `open_session` was cancelled or broke, or the
+client had gone before the answer was sent, `first_call` or not. It stays open when another call has its id:
+a repeat of the `operation_ref` that was answered meanwhile, or a `call_session` that used it. An answer
+counts as sent when the HTTP server took it and had not reported the client gone; what the network loses
+after that the engine cannot see. An id read over REST or with `list_sessions` alone does not count.
+`list_sessions` finds a session whose id was lost.
 
 **The first request.** It is checked before anything is reserved or paid. Once the session is open the tool
 answers with it whatever became of `first_call`: `first_answer` is the app's answer, or `first_error` is the
 problem `call_session` would have answered, and the session is still open and paid for. A repeated
 `operation_ref` answers the session it opened, with `replayed: true`, and does not send `first_call` again;
-`first_call` is not part of what the repeat is compared by.
+`first_call` is not part of what the repeat is compared by. The `note` says what the session's state allows:
+one that has ended is not opened again, and a new `operation_ref` opens another, which is paid for.
 
 **An answer.** `call_session` reads the app's answer to its end, within `timeout_s` (60 by default). One
 that is not finished by then, an endless event stream included, is `session_app_unavailable`: the app may
-have acted on the request, and the session stays open. An answer over `LPB_MCP_MAX_RESULT_BYTES` comes back
-without bytes and with `size_bytes: null`, as it is not read further. The engine keeps no session answer, so
-the note names the REST request that reads it whole, `GET /v1/sessions/{session_id}/app/{path}`, to send
-before the session is closed with a credential REST takes. For another method the note says that it sends
-the request to the app a second time.
+have acted on the request, and the session stays open. Its `recovery` is then `check` and not `retry`,
+except for a `GET`: look at the app's state before you send it again. The same holds for an answer the app
+breaks off, and for `first_error`. When the session ends while the app answers, the answer is what had
+arrived, and the `note` says so. The app is asked for an answer that is not compressed (`Accept-Encoding:
+identity`); one that comes compressed is an embedded blob, with its encoding in the `note`. An answer over
+`LPB_MCP_MAX_RESULT_BYTES` comes back without bytes and with `size_bytes: null`, as it is not read further.
+The engine keeps no session answer, so the note names the REST request that reads it whole, `GET
+/v1/sessions/{session_id}/app/{path}`, to send before the session is closed with a credential REST takes.
+For another method the note says that it sends the request to the app a second time.
 
-**Progress is not inference streaming.** When the client sends a `progressToken`, `run_job` sends
-`running, Ns` every 5 seconds; no runner bytes ever ride a progress notice. A streamed runner is run
-buffered. If the client cancels, the job still runs to its own end and is recorded, as with a dropped REST
-request; read it with `get_job`.
+**Progress is not inference streaming.** When the client sends a `progressToken`, `run_job`, `open_session`
+and `call_session` send `running, Ns` every 5 seconds; no runner bytes ever ride a progress notice. A
+streamed runner is run buffered. If the client cancels a `run_job`, the job still runs to its own end and is
+recorded, as with a dropped REST request; read it with `get_job`. A cancelled `call_session` stops waiting
+for the app, and its session stays open.
 
 **When the engine stops**, the endpoint ends first: the tool calls still running are cancelled, and so are
 the jobs they were waiting for, each of which writes its end before the engine closes its store. A paid job
@@ -226,11 +239,11 @@ adapters cannot drift: the codes are REST's ([rest.md](rest.md), [engine.md](eng
 | Repeated `operation_ref` | 409 | `operation_exists` / `operation_in_progress` / `operation_conflict` |
 | `mode: "async"`, and any request `jobs.run` refuses | 400 | `invalid_request` |
 | `open_session` past a limit on open sessions | 503 | `no_capacity` |
-| A session's app that could not be reached, broke off its answer or did not finish it within `timeout_s`; the session stays open | 502 | `session_app_unavailable` |
+| A session's app that could not be reached, broke off its answer or did not finish it within `timeout_s`; the session stays open. `recovery` is `check` when the app may have acted on the request | 502 | `session_app_unavailable` |
 | Result of a job that has not ended | 409 | `job_not_finished` (with the job) |
 | `cancel_job` of a job a worker took, or that ended other than cancelled (a cancelled one is answered again, as a `Job`) | 409 | `job_not_queued` (with the job) |
 | Result the engine does not hold: expired, or an immediate job's | 410 | `result_expired` (with the job) |
-| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. `app`, `job_id` and `session_id` are plain text in the tools' schema and checked by the tool, so the SDK never refuses one first in words that would quote it |
+| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. `app`, `job_id` and `session_id` are plain text in the tools' schema and checked by the tool, and so are `max_duration_s`, `timeout_s`, `method`, `payload` and `first_call` of the session tools, so the SDK never refuses one first in words that would quote it |
 
 ## Not yet
 

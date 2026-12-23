@@ -5,22 +5,40 @@ an end, errors, and that no call leaves a session open that its caller was never
 session is in ``test_isolation_sweep.py``."""
 
 import asyncio
+import base64
+import contextlib
+import gzip
 import json
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import pytest
-from mcp_types import CallToolResult, ImageContent
+from mcp_types import (
+    CLIENT_CAPABILITIES_META_KEY,
+    PROTOCOL_VERSION_META_KEY,
+    BlobResourceContents,
+    CallToolResult,
+    EmbeddedResource,
+    ImageContent,
+    TextContent,
+)
+from mcp_types.version import LATEST_HANDSHAKE_VERSION, LATEST_MODERN_VERSION
+from sse_starlette.sse import AppStatus
 
-from livepeer_builder.contracts import ProxiedRequest
+from livepeer_builder.contracts import ProxiedRequest, Session
 from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
+from livepeer_builder.mcp_server import calls, session_tools
+from livepeer_builder.mcp_server.delivery import Delivery
 from livepeer_builder.testing import ScriptedReply, ScriptedReservation
 from tests.conftest import EngineFactory
 from tests.unit.test_mcp import Stack, _call, body, key, serving
 from tests.unit.test_sessions import ALICE, APP, session_engine
 
 JSON = (("content-type", "application/json"),)
+PLAIN = ("accept-encoding", "identity")  # asked of every app: neither the proxy nor a model decompresses
 SUBMIT = {"method": "POST", "path": "/generate", "payload": {"model_id": "m", "prompt": "a cat"}}
 
 
@@ -46,6 +64,13 @@ def content(result: CallToolResult) -> dict[str, Any]:
 
 async def states(stack: Stack) -> list[tuple[str, str | None]]:
     return [(s.state, s.ending) for s in await stack.engine.sessions.list_sessions(ALICE)]
+
+
+async def until_closed(stack: Stack) -> None:
+    """The close of a session nobody was told of runs on after its call ended."""
+    async with asyncio.timeout(5):
+        while await states(stack) != [("closed", "closed")]:  # noqa: ASYNC110  # nothing tells it
+            await asyncio.sleep(0.01)
 
 
 def sent(held: ScriptedReservation) -> Sequence[tuple[str, str]]:
@@ -94,9 +119,9 @@ async def test_an_app_is_submitted_to_polled_read_and_closed(make_engine: Engine
         cost = content(await _call(stack, token, "get_job_cost", {"job_id": session["id"]}))
         assert cost["status"] == "pending"
     submitted, polled = held.forwarded[0], held.forwarded[1]
-    assert (submitted.method, submitted.path, submitted.headers) == ("POST", "/generate", JSON)
+    assert (submitted.method, submitted.path, submitted.headers) == ("POST", "/generate", (PLAIN, *JSON))
     assert json.loads(submitted.body) == SUBMIT["payload"]
-    assert (polled.query, polled.body, polled.headers) == ("a=1&b=%2F", b"", ())
+    assert (polled.query, polled.body, polled.headers) == ("a=1&b=%2F", b"", (PLAIN,))
 
 
 async def test_the_apps_error_is_its_answer_and_an_image_is_an_image(make_engine: EngineFactory) -> None:
@@ -122,7 +147,7 @@ async def test_a_raw_body_reaches_the_app_with_its_type(make_engine: EngineFacto
         raw = {"method": "PUT", "path": "/in", "raw_body_base64": "AAE", "content_type": "audio/wav"}
         content(await _call(stack, token, "open_session", {"app": APP, "first_call": raw}))
     (request,) = held.forwarded
-    assert (request.body, request.headers) == (b"\x00\x01", (("content-type", "audio/wav"),))
+    assert (request.body, request.headers) == (b"\x00\x01", (PLAIN, ("content-type", "audio/wav")))
 
 
 async def test_a_request_that_cannot_be_sent_is_refused_before_anything_is_paid(
@@ -260,8 +285,9 @@ async def test_a_first_call_that_breaks_unexpectedly_closes_the_session(make_eng
     held = Broken()
     async with serving_sessions(make_engine, held) as (stack, token):
         broken = await _call(stack, token, "open_session", {"app": APP, "first_call": SUBMIT})
-        assert broken.is_error and held.stops == 1
-        assert await states(stack) == [("closed", "closed")]
+        assert broken.is_error
+        await until_closed(stack)
+        assert held.stops == 1
 
 
 async def test_sessions_are_listed_page_by_page(make_engine: EngineFactory) -> None:
@@ -304,3 +330,338 @@ async def test_run_job_names_the_session_tool_for_a_persistent_app(make_engine: 
         assert (answered["status"], answered["kind"]) == (404, "no_offering")
         assert "open_session" in answered["job"]["failure"]["message"]
         assert answered["job"]["attempts"] == [] and held.signed is None  # unpaid
+
+
+# -- a session nobody was told of (review of #365) ---------------------------------------------------------
+
+
+@pytest.fixture
+def serving_sse(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A uvicorn that ended in this process, as another test's did, leaves the SSE library believing that
+    the server is on its way out, and it then ends every stream at its first byte."""
+    monkeypatch.setattr(AppStatus, "should_exit", False)
+
+
+async def post(
+    stack: Stack,
+    token: str,
+    arguments: dict[str, Any],
+    *,
+    leaves: str,
+    version: str = LATEST_HANDSHAKE_VERSION,
+) -> bytes:
+    """``open_session`` straight through ASGI, as a server passes it on, from a client that ``leaves``:
+    "never"; "told", when the server reports it gone as the answer is about to be written; "broken", when
+    the write itself fails."""
+    call: dict[str, Any] = {"name": "open_session", "arguments": arguments}
+    if version == LATEST_MODERN_VERSION:  # the SDK answers it by another path
+        call["_meta"] = {PROTOCOL_VERSION_META_KEY: version, CLIENT_CAPABILITIES_META_KEY: {}}
+    request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}).encode()
+    received, gone = False, asyncio.Event()
+    got = b""
+
+    async def receive() -> dict[str, Any]:
+        nonlocal received
+        if not received:
+            received = True
+            return {"type": "http.request", "body": request, "more_body": False}
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: Any) -> None:
+        nonlocal got
+        body = message.get("body", b"")
+        if b"proxy_path" in body and leaves != "never":
+            if leaves == "told":
+                gone.set()
+                await asyncio.sleep(1)  # cancelled: the SDK ends the response of a client that has gone
+            raise OSError("client went away")
+        got += body
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
+        "method": "POST", "path": "/mcp", "raw_path": b"/mcp", "query_string": b"", "root_path": "",
+        "scheme": "http", "server": ("engine", 80), "client": ("127.0.0.1", 1),
+        "headers": [
+            (b"host", b"engine"), (b"authorization", f"Bearer {token}".encode()),
+            (b"content-type", b"application/json"), (b"accept", b"application/json, text/event-stream"),
+            (b"mcp-protocol-version", version.encode()), (b"mcp-method", b"tools/call"),
+            (b"mcp-name", b"open_session"),
+        ],
+    }  # fmt: skip
+    app: Any = stack.app
+    with contextlib.suppress(OSError):
+        await app(scope, receive, send)
+    return got
+
+
+@pytest.mark.usefixtures("serving_sse")
+@pytest.mark.parametrize("first_call", [None, SUBMIT])
+@pytest.mark.parametrize("leaves", ["told", "broken"])
+@pytest.mark.parametrize("version", [LATEST_HANDSHAKE_VERSION, LATEST_MODERN_VERSION])
+async def test_an_open_whose_answer_was_not_sent_closes_the_session(
+    make_engine: EngineFactory, first_call: dict[str, Any] | None, leaves: str, version: str
+) -> None:
+    """Also with nothing left to wait for: the tool has returned when the client is found gone."""
+    held = ScriptedReservation()
+    async with serving_sessions(make_engine, held) as (stack, token):
+        ask = {"app": APP, "first_call": first_call, "keepalive_path": "/status"}
+        await post(stack, token, ask, leaves=leaves, version=version)
+        await until_closed(stack)
+        assert held.stops == 1
+
+
+@pytest.mark.usefixtures("serving_sse")
+@pytest.mark.parametrize("version", [LATEST_HANDSHAKE_VERSION, LATEST_MODERN_VERSION])
+async def test_an_open_whose_answer_was_sent_leaves_the_session_open(
+    make_engine: EngineFactory, version: str
+) -> None:
+    held = ScriptedReservation()
+    async with serving_sessions(make_engine, held) as (stack, token):
+        ask = {"app": APP, "operation_ref": "cat", "keepalive_path": "/status"}
+        assert b"proxy_path" in await post(stack, token, ask, leaves="never", version=version)
+        await post(stack, token, ask, leaves="broken")  # a repeat's own client left: the first one's has it
+        await asyncio.sleep(0.05)
+        assert await states(stack) == [("open", None)] and held.stops == 0
+
+
+class Slow(ScriptedReservation):
+    """Its app holds the first request until ``finish``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reached, self.finish = asyncio.Event(), asyncio.Event()
+
+    async def forward(self, request: ProxiedRequest) -> Any:
+        if request.path == SUBMIT["path"]:
+            self.reached.set()
+            await self.finish.wait()
+        return await super().forward(request)
+
+
+@pytest.mark.parametrize("known_by", ["repeat", "use"])
+async def test_a_session_another_call_has_the_id_of_is_not_closed_when_the_first_client_leaves(
+    make_engine: EngineFactory, known_by: str
+) -> None:
+    held = Slow()
+    async with serving_sessions(make_engine, held) as (stack, token):
+        ask = {"app": APP, "first_call": SUBMIT, "operation_ref": "cat", "keepalive_path": "/status"}
+        first = asyncio.create_task(_call(stack, token, "open_session", ask))
+        await asyncio.wait_for(held.reached.wait(), 5)
+        if known_by == "repeat":
+            again = content(await _call(stack, token, "open_session", ask))
+            assert again["replayed"] is True
+            session_id = again["session"]["id"]
+        else:
+            session_id = content(await _call(stack, token, "list_sessions", {}))["sessions"][0]["id"]
+        call = {"session_id": session_id, "method": "GET", "path": "/status"}
+        content(await _call(stack, token, "call_session", call))
+        first.cancel()
+        await asyncio.sleep(0.05)
+        assert content(await _call(stack, token, "call_session", call))["status_code"] == 200
+        assert held.stops == 0
+
+
+@pytest.mark.usefixtures("serving_sse")
+async def test_the_last_of_the_calls_that_told_nobody_closes_the_session(make_engine: EngineFactory) -> None:
+    held = Slow()
+    async with serving_sessions(make_engine, held) as (stack, token):
+        ask = {"app": APP, "first_call": SUBMIT, "operation_ref": "cat"}
+        first = asyncio.create_task(post(stack, token, ask, leaves="broken"))
+        await asyncio.wait_for(held.reached.wait(), 5)
+        await post(stack, token, ask, leaves="broken")  # the repeat's answer was not sent either
+        assert await states(stack) == [("open", None)]  # the first may still tell its client
+        held.finish.set()
+        await first
+        await until_closed(stack)
+
+
+@pytest.mark.parametrize("said", [b'{"a": "\\ud800"}', b"[" * 250 + b"]" * 250, b"[" * 5000 + b"]" * 5000])
+async def test_json_that_cannot_be_written_back_is_text_with_a_note(
+    make_engine: EngineFactory, said: bytes
+) -> None:
+    """It broke the answer that names the session, which stayed open and paid for."""
+    reply = ScriptedReply(headers=JSON, parts=(said,))
+    async with serving_sessions(make_engine, ScriptedReservation(replies=[reply])) as (stack, token):
+        opened = await _call(stack, token, "open_session", {"app": APP, "first_call": SUBMIT})
+        first = content(opened)["first_answer"]
+        assert first["data"] is None and "cannot be written back" in first["note"]
+        block = opened.content[1]
+        assert isinstance(block, TextContent) and block.text.encode() == said
+        assert await states(stack) == [("open", None)]
+
+
+# -- the answer, and what the client is told to do next (review of #365) ------------------------------------
+
+
+async def test_both_tools_say_that_they_are_still_running(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(calls, "PROGRESS_INTERVAL_S", 0.01)
+    held = Slow()
+    heard: list[str | None] = []
+
+    async def listen(progress: float, total: float | None, message: str | None) -> None:
+        heard.append(message)
+
+    async def answered(client: Any, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        heard.clear()
+        held.reached.clear()
+        held.finish.clear()
+        asking = asyncio.create_task(client.call_tool(tool, arguments, progress_callback=listen))
+        await asyncio.wait_for(held.reached.wait(), 5)
+        await asyncio.sleep(0.05)  # some notices; this transport hands them over with the answer
+        held.finish.set()
+        answer = content(await asking)
+        assert heard and heard[0] == "running, 0.01s"
+        return answer
+
+    async with serving_sessions(make_engine, held) as (stack, token), stack.connect(token) as client:
+        opened = await answered(client, "open_session", {"app": APP, "first_call": SUBMIT})
+        assert opened["first_answer"]["status_code"] == 200
+        call = {"session_id": opened["session"]["id"], **SUBMIT}
+        assert (await answered(client, "call_session", call))["status_code"] == 200
+
+
+async def test_a_cancelled_call_session_lets_go_of_the_session(make_engine: EngineFactory) -> None:
+    held = Slow()
+    async with serving_sessions(make_engine, held) as (stack, token):
+        session = content(await _call(stack, token, "open_session", {"app": APP}))["session"]
+        call = {"session_id": session["id"], **SUBMIT}
+        asking = asyncio.create_task(_call(stack, token, "call_session", call))
+        await asyncio.wait_for(held.reached.wait(), 5)
+        (live,) = stack.engine.sessions._live.values()  # type: ignore[attr-defined]
+        assert live.in_flight == 1
+        asking.cancel()
+        async with asyncio.timeout(5):
+            while live.in_flight:  # noqa: ASYNC110  # nothing tells it
+                await asyncio.sleep(0.01)
+        assert await states(stack) == [("open", None)]
+
+
+async def test_an_answer_the_sessions_end_cut_off_says_so(make_engine: EngineFactory) -> None:
+    begun = asyncio.Event()
+
+    class Announced(ScriptedReservation):
+        async def forward(self, request: ProxiedRequest) -> Any:
+            begun.set()
+            return await super().forward(request)
+
+    half = ScriptedReply(headers=JSON, parts=(b'{"state": "',), held=asyncio.Event())
+    async with serving_sessions(make_engine, Announced(replies=[half])) as (stack, token):
+        session = content(await _call(stack, token, "open_session", {"app": APP}))["session"]
+        named = {"session_id": session["id"]}
+        call = named | {"method": "GET", "path": "/result"}
+        reading = asyncio.create_task(_call(stack, token, "call_session", call))
+        await asyncio.wait_for(begun.wait(), 5)
+        content(await _call(stack, token, "close_session", named))
+        cut = content(await reading)
+        assert (cut["status_code"], cut["size_bytes"], cut["data"]) == (200, 11, None)
+        assert "the session ended" in cut["note"] and "may not be all" in cut["note"]
+
+
+async def test_a_request_the_app_may_have_acted_on_is_checked_and_not_sent_again(
+    make_engine: EngineFactory,
+) -> None:
+    def endless() -> ScriptedReply:
+        return ScriptedReply(held=asyncio.Event())
+
+    def broken() -> ScriptedReply:
+        return ScriptedReply(parts=(b"a", SessionAppUnavailable("the session's app broke off its answer")))
+
+    unreached = SessionAppUnavailable("the session's app could not be reached")
+    held = ScriptedReservation(replies=[endless(), endless(), endless(), broken(), broken(), unreached])
+    async with serving_sessions(make_engine, held) as (stack, token):
+        first = SUBMIT | {"timeout_s": 0.05}
+        opened = content(await _call(stack, token, "open_session", {"app": APP, "first_call": first}))
+        assert opened["first_error"]["recovery"] == "check"
+        advice = []
+        for method in ("POST", "GET", "POST", "GET", "POST"):
+            call = {"session_id": opened["session"]["id"], "method": method, "path": "/x", "timeout_s": 0.05}
+            failed = await _call(stack, token, "call_session", call)
+            assert failed.is_error and body(failed)["code"] == "session_app_unavailable"
+            advice.append(body(failed)["recovery"])
+        assert advice == ["check", "retry", "check", "retry", "retry"]  # the last one never reached the app
+
+
+async def test_a_repeat_after_the_session_ended_says_that_a_new_reference_is_needed(
+    make_engine: EngineFactory,
+) -> None:
+    async with serving_sessions(make_engine, ScriptedReservation()) as (stack, token):
+        ask = {"app": APP, "first_call": SUBMIT, "operation_ref": "cat"}
+        session = content(await _call(stack, token, "open_session", ask))["session"]
+        content(await _call(stack, token, "close_session", {"session_id": session["id"]}))
+        again = content(await _call(stack, token, "open_session", ask))
+        assert (again["replayed"], again["session"]["state"]) == (True, "closed")
+        assert "has ended (closed)" in again["note"] and "new operation_ref" in again["note"]
+        assert "paid for" in again["note"] and "call_session" not in again["note"]
+
+
+async def test_a_repeat_while_the_session_opens_says_to_wait(make_engine: EngineFactory) -> None:
+    now = datetime.now(UTC)
+    session = Session(
+        id=uuid4(), job_id=uuid4(), tenant_id="default", actor_id="alice", app=APP, state="opening",
+        proxy_path="/x", created_at=now, opened_at=None, closed_at=None,
+    )  # fmt: skip
+    assert "Use get_session until it is open" in session_tools._of_a_repeat(session, True)
+
+
+async def test_an_engine_with_a_lower_idle_limit_opens_sessions(make_engine: EngineFactory) -> None:
+    engine, _ = await session_engine(make_engine, [ScriptedReservation()], session_max_idle_s=20)
+    async with serving(engine, session_max_idle_s=20) as stack:
+        opened = content(await _call(stack, await key(engine, "alice"), "open_session", {"app": APP}))
+        assert opened["session"]["idle_timeout_s"] == 20
+
+
+async def test_a_compressed_answer_is_a_blob_and_named(make_engine: EngineFactory) -> None:
+    packed = gzip.compress(b'{"state": "done"}')
+    reply = ScriptedReply(headers=(*JSON, ("content-encoding", "gzip")), parts=(packed,))
+    async with serving_sessions(make_engine, ScriptedReservation(replies=[reply])) as (stack, token):
+        opened = await _call(stack, token, "open_session", {"app": APP, "first_call": SUBMIT})
+        first = content(opened)["first_answer"]
+        assert first["data"] is None and "compressed its answer (gzip)" in first["note"]
+        blob = opened.content[1]
+        assert isinstance(blob, EmbeddedResource) and isinstance(blob.resource, BlobResourceContents)
+        assert base64.b64decode(blob.resource.blob) == packed
+
+
+async def test_a_refused_argument_is_named_and_never_quoted(make_engine: EngineFactory) -> None:
+    """The SDK's own refusal quotes the value back to the model, so none of these reaches it."""
+    held = ScriptedReservation()
+    get = {"method": "GET", "path": "/x"}
+    named = get | {"session_id": "00000000-0000-4000-8000-000000000000"}
+    cases: list[tuple[str, dict[str, Any], str]] = [
+        ("open_session", {"app": APP, "max_duration_s": "secret"}, "max_duration_s"),
+        ("open_session", {"app": APP, "max_duration_s": 0}, "max_duration_s"),
+        ("open_session", {"app": APP, "first_call": "secret"}, "request"),
+        ("open_session", {"app": APP, "first_call": get | {"timeout_s": "secret"}}, "timeout_s"),
+        ("open_session", {"app": APP, "first_call": get | {"method": "secret"}}, "method"),
+        ("open_session", {"app": APP, "first_call": get | {"payload": "secret"}}, "payload"),
+        ("call_session", named | {"timeout_s": "secret"}, "timeout_s"),
+        ("call_session", named | {"timeout_s": 3601}, "timeout_s"),
+        ("call_session", named | {"method": "secret"}, "method"),
+        ("call_session", named | {"payload": "secret"}, "payload"),
+    ]
+    async with serving_sessions(make_engine, held) as (stack, token):
+        for tool, arguments, field in cases:
+            refused = await _call(stack, token, tool, arguments)
+            assert refused.is_error and "secret" not in refused.model_dump_json(), arguments
+            assert (body(refused)["code"], body(refused)["fields"]) == ("invalid_arguments", [field])
+        assert held.signed is None
+        async with stack.connect(token) as client:
+            tools = {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
+    duration = tools["open_session"]["properties"]["max_duration_s"]
+    assert (duration["type"], duration["exclusiveMinimum"], duration["default"]) == ("integer", 0, 600)
+    call, null = tools["open_session"]["properties"]["first_call"]["anyOf"]
+    assert call["required"] == ["method", "path"] and null == {"type": "null"}
+    method = tools["call_session"]["properties"]["method"]
+    assert method["enum"] == ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    assert tools["call_session"]["required"] == ["session_id", "method", "path"]
+
+
+async def test_a_request_that_is_over_already_did_not_send_its_answer() -> None:
+    delivery = Delivery(None, None)  # type: ignore[arg-type]
+    delivery.close()
+    settled: list[bool] = []
+    delivery.when_sent("an id", settled.append)
+    assert settled == [False]

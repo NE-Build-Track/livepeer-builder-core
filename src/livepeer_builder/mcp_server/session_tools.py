@@ -9,13 +9,15 @@ stops half way closes nothing, and with a keepalive it is the only limit left.
 ``open_session`` can send the app's first request itself (``first_call``), the one tool with two facade
 calls: the engine ends a session not used within 10 s of its open, and a model may take longer than that
 to make its next call. Once a session is open the tool always answers with it, also when that first request
-failed; a call that is cancelled or breaks before it could answer closes the session, whose id nobody has.
+failed. A session whose id was told to nobody is closed: the call was cancelled or broke, or its client had
+gone before the answer was sent, and no other call told the id either (``mcp_server/delivery.py``).
 
 ``call_session`` reads the app's whole answer, up to ``LPB_MCP_MAX_RESULT_BYTES`` and within ``timeout_s``:
 the proxy has no limit of its own on either, and an answer left open would hold the session.
 """
 
 import asyncio
+import functools
 import json
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
@@ -38,6 +40,7 @@ from livepeer_builder.contracts.jobs import HttpMethod
 from livepeer_builder.contracts.paging import SESSIONS, job_cursor
 from livepeer_builder.contracts.sessions import proxy_path
 from livepeer_builder.errors import EngineError, SessionAppUnavailable
+from livepeer_builder.mcp_server.auth import delivery_of
 from livepeer_builder.mcp_server.calls import (
     READ,
     AppName,
@@ -49,8 +52,12 @@ from livepeer_builder.mcp_server.calls import (
     checked,
     decoded,
     detach,
+    shown,
+    with_liveness,
 )
+from livepeer_builder.mcp_server.delivery import Opening, Openings
 from livepeer_builder.mcp_server.results import (
+    DEFAULT_CONTENT_TYPE,
     AppAnswer,
     answer,
     app_answer,
@@ -61,6 +68,7 @@ from livepeer_builder.mcp_server.results import (
 )
 
 DEFAULT_MAX_DURATION_S = 600  # REST's is an hour
+DEFAULT_IDLE_TIMEOUT_S = 30  # REST's too, and about when livepeer/node drops a quiet session
 Method = Annotated[HttpMethod, Field(description="The HTTP method the app's route takes")]
 AppPath = Annotated[str, Field(description="The app's route, such as /status, without its query")]
 AppQuery = Annotated[str, Field(description="The query string, already encoded, without the '?'")]
@@ -69,14 +77,16 @@ RawBody = Annotated[
     str | None, Field(description="A non-JSON body, base64; needs content_type. Not with payload")
 ]
 Timeout = Annotated[float, Field(gt=0, le=3600, description="The app's whole answer, in seconds")]
+MaxDuration = Annotated[
+    int, Field(gt=0, description="When the engine ends the session whatever happens, in seconds")
+]
 
 
-class FirstCall(BaseModel):
-    """One request to a session's app, as ``open_session``'s schema shows it. It takes any other name and
-    checks no rule, so the SDK, whose refusal quotes the value back to the model, refuses neither first:
-    ``AppCall`` does, in the tool."""
+class AppCall(BaseModel):
+    """One request to a session's app. The tools' schemas show it and its fields, and the tools check it
+    (``calls.shown``)."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")  # a misnamed body would be a paid request without one
 
     method: Method
     path: AppPath
@@ -85,12 +95,6 @@ class FirstCall(BaseModel):
     raw_body_base64: RawBody = None
     content_type: str | None = None
     timeout_s: Timeout = 60.0
-
-
-class AppCall(FirstCall):
-    """The request, checked."""
-
-    model_config = ConfigDict(extra="forbid")  # a misnamed body would be a paid request without one
 
     @field_validator("content_type")
     @classmethod
@@ -108,7 +112,8 @@ class AppCall(FirstCall):
         return self
 
     def proxied(self) -> ProxiedRequest:
-        """The request as the engine sends it. A path the contract refuses is a ``ValidationError``."""
+        """The request as the engine sends it. A path the contract refuses is a ``ValidationError``. The
+        proxy does not decompress, and a model reads no gzip, so the app is asked for plain bytes."""
         body = b""
         content_type = self.content_type
         if self.raw_body_base64 is not None:
@@ -116,7 +121,9 @@ class AppCall(FirstCall):
         elif self.payload is not None:
             body = json.dumps(self.payload).encode()
             content_type = content_type or "application/json"
-        headers = (("content-type", content_type),) if content_type else ()
+        headers: tuple[tuple[str, str], ...] = (("accept-encoding", "identity"),)
+        if content_type:
+            headers += (("content-type", content_type),)
         return ProxiedRequest(
             method=self.method, path=self.path, query=self.query, headers=headers, body=body
         )
@@ -142,30 +149,41 @@ def register_session_tools(
 ) -> None:
     max_bytes = settings.mcp_max_result_bytes
     max_duration = min(DEFAULT_MAX_DURATION_S, settings.session_max_duration_s)
+    idle_timeout = min(DEFAULT_IDLE_TIMEOUT_S, settings.session_max_idle_s)
+
+    def abandon(actor: ActorContext, session_id: UUID) -> None:
+        detach(asyncio.ensure_future(engine.sessions.close(actor, session_id)), detached)
+
+    openings = Openings(abandon)
 
     async def ask(
         actor: ActorContext, session_id: UUID, request: ProxiedRequest, timeout_s: float
     ) -> tuple[AppAnswer, list[ContentBlock]]:
-        """One request to the app and its answer, read to the end, the cap or the timeout."""
+        """One request to the app and its answer, read to the end, the cap or the timeout. A request that
+        was sent and got no whole answer may have done its work: only a ``GET`` is safe to send again."""
+        acts = request.method != "GET"
         try:
             async with asyncio.timeout(timeout_s):
                 reply = await engine.sessions.forward(actor, session_id, request)
                 try:
                     content = await _read(reply.chunks(), max_bytes)
+                except SessionAppUnavailable as broken:
+                    raise SessionAppUnavailable(str(broken), may_have_acted=acts) from None
                 finally:
                     await reply.aclose()  # an answer left open would hold the session
         except TimeoutError:
             raise SessionAppUnavailable(
                 f"the session's app did not finish its answer within {timeout_s:g} s; it may have acted on "
-                "the request, and the session is still open"
+                "the request, and the session is still open",
+                may_have_acted=acts,
             ) from None
-        content_type = dict(reply.headers).get("content-type", "application/octet-stream")
+        headers = dict(reply.headers)
         if content is not None:
-            return app_answer(session_id, reply.status_code, content_type, content)
+            return app_answer(session_id, reply.status_code, headers, content, cut_off=reply.cut_off)
         return AppAnswer(
             session_id=session_id,
             status_code=reply.status_code,
-            content_type=content_type,
+            content_type=headers.get("content-type", DEFAULT_CONTENT_TYPE),
             size_bytes=None,
             note=_over_the_cap(session_id, request, max_bytes),
         ), []
@@ -180,7 +198,9 @@ def register_session_tools(
         ctx: Ctx,
         app: AppName,
         first_call: Annotated[
-            FirstCall | None, Field(description="The app's first request, sent as soon as the session opens")
+            Any,
+            shown(AppCall, optional=True),
+            Field(description="The app's first request, sent as soon as the session opens"),
         ] = None,
         keepalive_path: Annotated[
             str | None,
@@ -189,9 +209,7 @@ def register_session_tools(
                 "every 10 s, so the session stays open between your calls"
             ),
         ] = None,
-        max_duration_s: Annotated[
-            int, Field(gt=0, description="When the engine ends the session whatever happens, in seconds")
-        ] = max_duration,
+        max_duration_s: Annotated[Any, shown(MaxDuration)] = max_duration,
         operation_ref: Annotated[
             str | None, Field(description="Your retry key: a repeat answers the session it opened")
         ] = None,
@@ -208,36 +226,46 @@ def register_session_tools(
                 app=app,
                 operation_ref=operation_ref,
                 max_duration_s=max_duration_s,
+                idle_timeout_s=idle_timeout,
                 keepalive_path=keepalive_path,
             )
-            first = None if first_call is None else AppCall.model_validate(first_call.model_dump()).proxied()
+            call = None if first_call is None else AppCall.model_validate(first_call)
+            first = None if call is None else (call.proxied(), call.timeout_s)
         except ValidationError as exc:
             return invalid_arguments(exc)
         except EngineError as exc:
             return tool_error(exc)
 
-        async def opened(actor: ActorContext) -> CallToolResult:
+        async def opened(actor: ActorContext, opening: Opening) -> tuple[UUID, CallToolResult]:
             session = await engine.sessions.open(actor, request)
             output = OpenedSession(session=session, replayed=OPERATION_REPLAYED.get())
-            if first is None or first_call is None:
-                return with_content(output, [])
             if output.replayed:
-                output.note = "first_call was not sent: this session was opened before. Use call_session"
-                return with_content(output, [])
+                output.note = _of_a_repeat(session, first is not None)
+                return session.id, with_content(output, [])
+            opening.opened = session.id
             blocks: list[ContentBlock] = []
-            try:
+            if first is not None:
                 try:
-                    output.first_answer, blocks = await ask(actor, session.id, first, first_call.timeout_s)
+                    output.first_answer, blocks = await ask(actor, session.id, *first)
                 except EngineError as exc:
                     output.first_error = problem_of(exc)
-            except BaseException:  # cancelled or broken: no answer names the session, so nobody can close it
-                closing = asyncio.ensure_future(engine.sessions.close(actor, session.id))
-                detach(closing, detached)  # one cut short by the engine's stop is closed by that stop
-                await asyncio.shield(closing)
-                raise
-            return with_content(output, blocks)
+            return session.id, with_content(output, blocks)
 
-        return await as_actor(ctx, opened)
+        async def told(actor: ActorContext) -> CallToolResult:
+            # read before anything is paid: a host that did not mount the gate has none
+            delivery = delivery_of(ctx.request_context.request.scope)  # type: ignore[union-attr]
+            opening = openings.join(actor, request.operation_ref)
+            work = asyncio.ensure_future(opened(actor, opening))
+            try:
+                session_id, result = await with_liveness(ctx, work)
+            except BaseException:  # refused, cancelled or broken: no answer names a session
+                work.add_done_callback(lambda _: openings.leave(opening, False))
+                _give_up(work, detached)
+                raise
+            delivery.when_sent(str(session_id), functools.partial(openings.leave, opening))
+            return result
+
+        return await as_actor(ctx, told)
 
     @server.tool(
         title="Call a session's app",
@@ -248,13 +276,13 @@ def register_session_tools(
     async def call_session(
         ctx: Ctx,
         session_id: SessionId,
-        method: Method,
+        method: Annotated[Any, shown(Method)],
         path: AppPath,
         query: AppQuery = "",
-        payload: Payload = None,
+        payload: Annotated[Any, shown(Payload)] = None,
         raw_body_base64: RawBody = None,
         content_type: str | None = None,
-        timeout_s: Timeout = 60.0,
+        timeout_s: Annotated[Any, shown(Timeout)] = 60.0,
     ) -> Annotated[CallToolResult, AppAnswer]:
         """Send one request to your open session's app and return its answer (JSON, text, image, audio or a
         blob). status_code is the app's own: check it, since an app's error is an answer here and not a tool
@@ -265,17 +293,24 @@ def register_session_tools(
         if isinstance(session, CallToolResult):
             return session
         try:
-            request = AppCall(
+            call = AppCall(
                 method=method, path=path, query=query, payload=payload, raw_body_base64=raw_body_base64,
                 content_type=content_type, timeout_s=timeout_s,
-            ).proxied()  # fmt: skip
+            )  # fmt: skip
+            request = call.proxied()
         except ValidationError as exc:
             return invalid_arguments(exc)
         except EngineError as exc:
             return tool_error(exc)
 
         async def asked(actor: ActorContext) -> CallToolResult:
-            return with_content(*await ask(actor, session, request, timeout_s))
+            openings.used(actor, session)
+            work = asyncio.ensure_future(ask(actor, session, request, call.timeout_s))
+            try:
+                return with_content(*await with_liveness(ctx, work))
+            except BaseException:
+                _give_up(work, detached)
+                raise
 
         return await as_actor(ctx, asked)
 
@@ -320,6 +355,27 @@ def register_session_tools(
         if isinstance(session, CallToolResult):
             return session
         return await as_actor(ctx, lambda actor: answered(engine.sessions.close(actor, session)))
+
+
+def _give_up(work: asyncio.Future[Any], detached: Detached) -> None:
+    """End what a tool call waited for. It is not awaited here, where a cancelled call is cancelled again
+    at each wait: ``detached`` keeps it until it has let go of its session."""
+    if not work.done():
+        work.cancel()
+        detach(work, detached)
+
+
+def _of_a_repeat(session: Session, first_call: bool) -> str:
+    """What a repeated ``operation_ref`` can do with the session it named, by the session's state."""
+    unsent = "first_call was not sent: " if first_call else ""
+    if session.state == "open":
+        return f"{unsent}this session was opened before. Use call_session"
+    if session.state == "opening":
+        return f"{unsent}another call is still opening this session. Use get_session until it is open"
+    return (
+        f"{unsent}this session has ended ({session.ending}), and this operation_ref only ever answers it. "
+        "A new operation_ref opens another session, which is paid for"
+    )
 
 
 async def _read(chunks: AsyncIterator[bytes], max_bytes: int) -> bytes | None:

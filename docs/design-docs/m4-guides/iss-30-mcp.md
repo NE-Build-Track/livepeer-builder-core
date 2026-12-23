@@ -295,8 +295,10 @@ here and one mounting rule.
 
 ## Amended on 22 December 2026
 
-John amended Q1 and D73 point 1: MCP has session tools. An app that only persistent runners serve cannot be
-run as a job, so an MCP client could not use it at all.
+John amended Q1 and D73 point 1, and Mike agreed on 23 December ([review of
+#365](https://github.com/NE-Build-Track/livepeer-builder-core/pull/365#pullrequestreview-6471139067)):
+MCP has session tools. An app that only persistent runners serve cannot be run as a job, so an MCP client
+could not use it at all.
 
 - **The tools:** `open_session`, `call_session`, `get_session`, `list_sessions` and `close_session`, over
   `engine.sessions`, the service REST's session routes call ([mcp.md](../../contracts/mcp.md#sessions)).

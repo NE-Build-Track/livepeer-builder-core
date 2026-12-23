@@ -25,11 +25,16 @@ from mcp_types import (
     ImageContent,
     TextContent,
 )
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from livepeer_builder.contracts import Job, JobResult
 from livepeer_builder.errors import EngineError
 from livepeer_builder.problems import describe
+
+DEFAULT_CONTENT_TYPE = "application/octet-stream"
+_ANY: TypeAdapter[Any] = TypeAdapter(Any)
+_ANSWER_LEVELS = 16  # more than JSON-RPC and the output models put around ``data``
+_UNWRITABLE = "data is left out: this JSON cannot be written back as JSON. The text block has it as it came"
 
 
 class JobOutput(Job):
@@ -121,21 +126,34 @@ def job_result(result: JobResult, max_bytes: int, *, kept: bool) -> CallToolResu
             f"returned over MCP; {where}"
         )
     else:
-        output.data = _parsed(result) if _is_json(media) else None
+        if _is_json(media):
+            output.data, output.note = _json(result.content)
         blocks = content_blocks(result.content, media, f"livepeer-job://{result.job.id}/result")
     return with_content(output, blocks)
 
 
 def app_answer(
-    session_id: UUID, status_code: int, content_type: str, content: bytes
+    session_id: UUID, status_code: int, headers: dict[str, str], content: bytes, *, cut_off: bool = False
 ) -> tuple[AppAnswer, list[ContentBlock]]:
-    """What a session's app answered, as ``job_result`` shows a job's result."""
+    """What a session's app answered, as ``job_result`` shows a job's result. ``cut_off``: the session
+    ended while it was read. A compressed answer, which the request asks the app not to send, is a blob:
+    its bytes are not of its content type."""
+    content_type = headers.get("content-type", DEFAULT_CONTENT_TYPE)
     media = _media(content_type)
     output = AppAnswer(
         session_id=session_id, status_code=status_code, content_type=content_type, size_bytes=len(content)
     )
-    if _is_json(media):
-        output.data = _json(content)
+    encoding = headers.get("content-encoding", "identity").strip().lower()
+    notes: list[str | None] = []
+    if cut_off:
+        notes.append(f"the session ended while the app answered: these {len(content)} bytes may not be all")
+    if encoding != "identity":
+        notes.append(f"the app compressed its answer ({encoding}): its bytes are the blob, not decompressed")
+        media = DEFAULT_CONTENT_TYPE
+    elif _is_json(media):
+        output.data, unwritable = _json(content)
+        notes.append(unwritable)
+    output.note = "; ".join(note for note in notes if note) or None
     return output, content_blocks(content, media, f"livepeer-session://{session_id}/answer")
 
 
@@ -169,17 +187,24 @@ def _is_json(media: str) -> bool:
     return media == "application/json" or media.endswith("+json")
 
 
-def _parsed(result: JobResult) -> Any:
-    if result.data is not None:
-        return result.data
-    return _json(result.content)
-
-
-def _json(content: bytes) -> Any:
+def _json(content: bytes) -> tuple[Any, str | None]:
+    """The parsed body, or None and, for JSON that an answer cannot carry, the note that says so. Half a
+    surrogate pair or deep nesting would break the whole answer as it is written or as the client
+    reads it, after the work was paid for. The levels around the test stand for the answer's own."""
     try:
-        return json.loads(content)
-    except (ValueError, RecursionError):  # not JSON, or nested past what the decoder reads
-        return None
+        data = json.loads(content)
+    except ValueError:  # not JSON
+        return None, None
+    except RecursionError:
+        return None, _UNWRITABLE
+    nested = data
+    for _ in range(_ANSWER_LEVELS):
+        nested = [nested]
+    try:
+        _ANY.validate_json(_ANY.dump_json(nested))
+    except ValueError:  # PydanticSerializationError is one
+        return None, _UNWRITABLE
+    return data, None
 
 
 def _b64(content: bytes) -> str:

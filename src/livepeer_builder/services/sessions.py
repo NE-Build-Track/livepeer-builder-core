@@ -53,10 +53,10 @@ from livepeer_builder.protocols import (
     AccessPolicy,
     Clock,
     JobRepo,
-    ProxiedReply,
     Reservation,
     ReservationTransport,
     SessionAddresses,
+    SessionReply,
     SessionRepo,
     SessionSocket,
 )
@@ -194,13 +194,13 @@ class SessionService:
         after = after_job(cursor, SESSIONS)
         return await self._sessions.list_sessions(actor.tenant_id, target, limit, after)
 
-    async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> ProxiedReply:
+    async def forward(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> SessionReply:
         """One request to the session's app, its answer streamed back. The idle timer does not run while
         an answer streams, and starts again when the last one ends. For the session's own actor only, as
         ``connect`` is: an admin gets the ``NotFound`` of a session that is not theirs."""
         async with self._busy(actor, session_id) as live:
             reply = await live.reservation.forward(request)
-        return StreamingReply(reply, functools.partial(self._quiet, live))
+        return StreamingReply(reply, functools.partial(self._quiet, live), lambda: live.ended_as)
 
     async def connect(self, actor: ActorContext, session_id: UUID, request: ProxiedRequest) -> SessionSocket:
         """A WebSocket to the session's app. Each frame restarts the idle timer, and no idle ending comes

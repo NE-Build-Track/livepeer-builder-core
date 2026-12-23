@@ -20,7 +20,7 @@ from livepeer_builder.contracts import (
     SessionRequest,
 )
 from livepeer_builder.errors import NotImplementedInMilestone
-from livepeer_builder.protocols import AccessPolicy, ProxiedReply, SessionSocket
+from livepeer_builder.protocols import AccessPolicy, SessionReply, SessionSocket
 
 
 class ReservedEventFeed:
@@ -87,7 +87,7 @@ class ReservedSessions:
 
     async def forward(  # NOSONAR - async by protocol (SessionManager)
         self, actor: ActorContext, session_id: UUID, request: ProxiedRequest
-    ) -> ProxiedReply:
+    ) -> SessionReply:
         del session_id, request
         raise self._refused(actor, Operation.JOBS_RUN)
 

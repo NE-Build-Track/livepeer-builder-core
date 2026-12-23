@@ -88,7 +88,7 @@ def create_mcp_server(
 ) -> MCPServer[Any]:
     """The tools over ``engine``, without a transport (for an in-memory client in tests, or stdio).
     ``detached`` is where a cancelled tool call keeps what it left running (``run_job``'s job, or the close
-    of ``open_session``'s session); whoever runs the server ends that before the engine stops, as
+    of a session nobody was told of); whoever runs the server ends that before the engine stops, as
     ``create_mcp_endpoint`` does. ``tools`` adds an embedder's own tools on the same server, after the
     engine's; a name already taken is refused. This server has no gate: its tools have a signed-in actor
     only behind ``create_mcp_endpoint``."""
@@ -139,7 +139,7 @@ def create_mcp_endpoint(
 @asynccontextmanager
 async def _running(manager: StreamableHTTPSessionManager, detached: Detached) -> AsyncIterator[None]:
     """The session manager, and on the way out what its tool calls left running: jobs, and the close of a
-    session whose ``open_session`` was cancelled (cut short here, the engine's own stop closes it).
+    session nobody was told of (cut short here, the engine's own stop closes it).
 
     The SDK runs each tool call in the manager's own task group, not in the request's task: ending a
     request does not end its tool call, and leaving ``manager.run()`` cancels them all. A cancelled
@@ -151,8 +151,7 @@ async def _running(manager: StreamableHTTPSessionManager, detached: Detached) ->
         async with manager.run():
             yield
     finally:
-        left = [job for job in detached if not job.done()]
-        for job in left:
-            job.cancel()
-        if left:
+        while left := [work for work in detached if not work.done()]:  # one's end may start a close
+            for work in left:
+                work.cancel()
             await asyncio.wait(left)

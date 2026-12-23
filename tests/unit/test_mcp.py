@@ -73,8 +73,8 @@ async def lifespan(app: Any) -> AsyncIterator[None]:
 
 
 class Stack:
-    def __init__(self, engine: BuilderEngine, rest: httpx.AsyncClient, connect: Connect) -> None:
-        self.engine, self.rest, self.connect = engine, rest, connect
+    def __init__(self, engine: BuilderEngine, rest: httpx.AsyncClient, connect: Connect, app: Any) -> None:
+        self.engine, self.rest, self.connect, self.app = engine, rest, connect, app
 
 
 @asynccontextmanager
@@ -105,7 +105,7 @@ async def serving(
         lifespan(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as rest,
     ):
-        yield Stack(engine, rest, connect)
+        yield Stack(engine, rest, connect, app)
 
 
 @pytest.fixture

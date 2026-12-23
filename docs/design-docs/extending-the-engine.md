@@ -359,7 +359,7 @@ path, or one version of the secret, in each reference
 
 | Interface | Status |
 | --- | --- |
-| `ServiceCredentialAuthenticator` (trusted backend with `actors.assert`) | Defined in [access.md](../contracts/access.md#service-mode); not built, moved to M5 (D76, T7) |
+| `ServiceCredentialAuthenticator` (trusted backend with `actors.assert`) | Defined in [access.md](../contracts/access.md#service-mode); not built, and not in M5 (D91, T7, [#362](https://github.com/NE-Build-Track/livepeer-builder-core/issues/362)) |
 | `EventFeed` | [Built](../contracts/events.md) over the engine's own log (ISS-46); supply `EngineSupply.events` to replace it. A supplied store offers the log with the optional `EventRepo` |
 | `SessionManager` | [Built](../contracts/engine.md#persistent-sessions) as `SessionService` (ISS-27) when the store keeps sessions (`SessionRepo`) and the transport reserves (`ReservationTransport`); supply `EngineSupply.sessions` to replace it |
 | `UsageMeter` (engine-side usage measurement) | A later extension; today usage is app-reported |

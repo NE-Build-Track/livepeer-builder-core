@@ -94,7 +94,11 @@ unless you say otherwise:
 docker compose stop --timeout 90 engine
 ```
 
-The last line of the log is `engine.stopped`.
+If a service manager starts the engine, stop it there, and allow it the same 90 seconds: `TimeoutStopSec=90` in a systemd
+unit.
+
+The log has `engine.stopped` once everything is written. A few lines of the web server follow. After Ctrl+C they end
+with Python's `KeyboardInterrupt`, which is no error here.
 
 After a crash or a kill, start it again. It settles by itself what it left behind:
 
@@ -227,7 +231,11 @@ prints `restored_from` all the same. The engine then starts on the database you 
 
 #### Python package
 
-Stop `lpb serve` with Ctrl+C. Then, in the engine's folder, with its settings loaded:
+Stop `lpb serve` with Ctrl+C. If a service manager starts the engine, stop the service there, for example with
+`systemctl stop <your service>`. **Go on only when the log has `engine.stopped`:** `lpb restore` does not notice an
+engine that still runs, and replaces the database under it.
+
+Then, in the engine's folder, with its settings loaded:
 
 ```sh
 lpb restore ./engine-2026-12-22.db --yes
@@ -293,7 +301,8 @@ docker run -d --name livepeer-engine -p 127.0.0.1:8080:8080 -v livepeer-engine-d
 LPB_ASYNC_QUEUE_TTL_S=1 lpb serve
 ```
 
-If a service manager starts the engine, add the line to the settings file it reads.
+If a service manager starts the engine, add the line `LPB_ASYNC_QUEUE_TTL_S=1` to the settings file it reads, and start
+the service.
 
 ### 3. Wait for the queue, then start it as usual
 
@@ -579,6 +588,8 @@ On 22 December 2026, on Linux, with a build of the code this page came with, SQL
   on a volume that was there and on a new one; a backup cut short, which was refused; the backup and the restore of the
   budgets, on a copy of a project with 32 charges, after which every budget and charge was the same; and an upgrade from
   0.4.3 to a build of the code for 0.5.0, before its release, in a Compose project and with the Docker image.
+- **Run on 23 December 2026, with the Python package:** a stop with SIGTERM, which a service manager sends, and with
+  Ctrl+C's signal; and a restore beside a running engine, which it did not notice.
 - **Not run from this page:** a paid job after the budgets were restored; the budgets' steps in `deploy/clearinghouse/`; a paid job with a budget that was given again; a
   budget made after the backup at a payment clearinghouse, which the engine's tests cover; an upgrade of the Python
   package; an upgrade between two database revisions, because only one exists;

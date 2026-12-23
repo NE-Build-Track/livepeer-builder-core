@@ -1067,6 +1067,14 @@ reserves it, keeps it funded, proxies its traffic and ends it; a caller holds th
 `proxy_path`, never the runner's `app_url` or `control_url` (D9, P2). Persistent sessions are distinct
 from continuous media streaming, which is stretch scope.
 
+The runner's reserve answer names those two addresses, and they may be on any host (#366): an orchestrator
+may give each session a host of its own, so a runner at `api.node.livepeer.vip` may answer with
+`session-1.node.livepeer.vip`. An `https` runner may name only `https` addresses, or its orchestrator's own
+origin. A reserve that names an address the engine may not call is a paid failure, and what it reserved is
+stopped when its stop address may be called. The engine sends no payment and no credential of its own to
+either address; a payment's address is still held to the runner's origin or its orchestrator's. It does not
+check whether a host is on a private network: keep that apart with the network the engine runs in.
+
 | Mode | How a caller runs it | What it holds | Ends |
 | --- | --- | --- | --- |
 | Immediate (`jobs.run`) | One request, one answer | Nothing after the answer | When the runner answers |

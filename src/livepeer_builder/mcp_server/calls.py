@@ -32,6 +32,7 @@ AppName = Annotated[
 ]
 SessionId = Annotated[str, Field(description="A session id from open_session or list_sessions")]
 JobId = Annotated[str, Field(description="A job id from run_job or list_jobs")]
+PageLimit = Annotated[int, Field(ge=1, le=500)]
 
 
 def _uuid(value: object) -> UUID:
@@ -48,10 +49,11 @@ class Arguments(BaseModel):
     job_id: Annotated[UUID, BeforeValidator(_uuid)] | None = None
     session_id: Annotated[UUID, BeforeValidator(_uuid)] | None = None
     cursor: CursorText | None = None
+    limit: PageLimit = 20
 
 
-def checked[T](field: str, value: str, kind: type[T]) -> T | CallToolResult:
-    """``value`` as ``Arguments`` reads its ``field`` (an app, an id or a cursor), of type ``kind``,
+def checked[T](field: str, value: object, kind: type[T]) -> T | CallToolResult:
+    """``value`` as ``Arguments`` reads its ``field`` (an app, an id, a cursor or a limit), of type ``kind``,
     or the tool's answer that the argument is invalid."""
     try:
         found = getattr(Arguments.model_validate({field: value}), field)
@@ -90,7 +92,9 @@ async def with_liveness[T](ctx: Ctx, task: "asyncio.Future[T]") -> T:
 def shown(kind: Any, *, optional: bool = False) -> WithJsonSchema:
     """``kind`` in a tool's schema, for an argument taken as it comes (``Annotated[Any, shown(...)]``): the
     SDK would refuse a wrong value in words that quote it, so the tool checks it. ``optional`` allows null
-    for a model, whose ``| None`` pydantic would write with a reference the tool's schema cannot hold."""
+    for a model, whose ``| None`` pydantic would write with a reference the tool's schema cannot hold.
+    An argument that is text is ``SkipValidation[...]`` instead: the SDK reads any other as JSON first, so
+    the text ``null`` would arrive as no value."""
     schema = TypeAdapter(kind).json_schema()
     return WithJsonSchema({"anyOf": [schema, {"type": "null"}]} if optional else schema)
 

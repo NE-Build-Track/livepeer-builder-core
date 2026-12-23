@@ -641,6 +641,22 @@ async def test_a_refused_argument_is_named_and_never_quoted(make_engine: EngineF
         ("call_session", named | {"timeout_s": 3601}, "timeout_s"),
         ("call_session", named | {"method": "secret"}, "method"),
         ("call_session", named | {"payload": "secret"}, "payload"),
+        *(("list_sessions", {"limit": bad}, "limit") for bad in ("secret", ["secret"], "null", 0, 501)),
+        *(
+            (tool, valid | {field: {"a": "secret"}}, field)  # not text
+            for tool, valid, fields in (
+                ("open_session", {"app": APP}, ("app", "keepalive_path", "operation_ref")),
+                (
+                    "call_session",
+                    named,
+                    ("session_id", "path", "query", "raw_body_base64", "content_type"),
+                ),
+                ("get_session", {}, ("session_id",)),
+                ("list_sessions", {}, ("cursor",)),
+                ("close_session", {}, ("session_id",)),
+            )
+            for field in fields
+        ),
     ]
     async with serving_sessions(make_engine, held) as (stack, token):
         for tool, arguments, field in cases:
@@ -657,6 +673,32 @@ async def test_a_refused_argument_is_named_and_never_quoted(make_engine: EngineF
     method = tools["call_session"]["properties"]["method"]
     assert method["enum"] == ["GET", "POST", "PUT", "PATCH", "DELETE"]
     assert tools["call_session"]["required"] == ["session_id", "method", "path"]
+    assert tools["call_session"]["properties"]["path"]["type"] == "string"
+    limit = tools["list_sessions"]["properties"]["limit"]
+    assert (limit["type"], limit["minimum"], limit["maximum"], limit["default"]) == ("integer", 1, 500, 20)
+
+
+async def test_a_page_of_sessions_is_as_long_as_its_limit(make_engine: EngineFactory) -> None:
+    held = [ScriptedReservation(session_id=f"s-{n}") for n in range(2)]
+    async with serving_sessions(make_engine, *held) as (stack, token):
+        for _ in held:
+            content(await _call(stack, token, "open_session", {"app": APP}))
+        for limit in (1, "1"):  # a number written as text is one, as for every tool
+            page = content(await _call(stack, token, "list_sessions", {"limit": limit}))
+            rest = {"limit": 500, "cursor": page["next_cursor"]}
+            last = content(await _call(stack, token, "list_sessions", rest))
+            assert (len(page["sessions"]), len(last["sessions"]), last["next_cursor"]) == (1, 1, None)
+
+
+@pytest.mark.parametrize("text", ["null", "[1]"])
+async def test_text_that_reads_as_json_reaches_the_app_as_text(make_engine: EngineFactory, text: str) -> None:
+    """The SDK reads an argument as JSON unless its type is exactly text."""
+    held = ScriptedReservation()
+    async with serving_sessions(make_engine, held) as (stack, token):
+        call = {"method": "GET", "path": "/x", "query": text}
+        opened = content(await _call(stack, token, "open_session", {"app": APP}))
+        content(await _call(stack, token, "call_session", call | {"session_id": opened["session"]["id"]}))
+        assert held.forwarded[-1].query == text
 
 
 async def test_a_request_that_is_over_already_did_not_send_its_answer() -> None:

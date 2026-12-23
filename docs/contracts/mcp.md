@@ -243,7 +243,7 @@ adapters cannot drift: the codes are REST's ([rest.md](rest.md), [engine.md](eng
 | Result of a job that has not ended | 409 | `job_not_finished` (with the job) |
 | `cancel_job` of a job a worker took, or that ended other than cancelled (a cancelled one is answered again, as a `Job`) | 409 | `job_not_queued` (with the job) |
 | Result the engine does not hold: expired, or an immediate job's | 410 | `result_expired` (with the job) |
-| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. `app`, `job_id` and `session_id` are plain text in the tools' schema and checked by the tool, and so are `max_duration_s`, `timeout_s`, `method`, `payload` and `first_call` of the session tools, so the SDK never refuses one first in words that would quote it |
+| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. `app` and `job_id` are plain text in the tools' schema, and the tool checks what the text says. The session tools check the value of every argument themselves, its type and bounds too, so the SDK never refuses one first in words that would quote it. A required argument left out is still refused by the SDK, whose words can quote the arguments that were sent |
 
 ## Not yet
 

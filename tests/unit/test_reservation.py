@@ -25,7 +25,6 @@ from livepeer_gateway import remote_signer
 from livepeer_builder import EngineSupply
 from livepeer_builder.adapters import reservation
 from livepeer_builder.adapters.reservation import SdkReservation
-from livepeer_builder.adapters.runner_address import root_domain
 from livepeer_builder.adapters.runner_call import PaymentEvents
 from livepeer_builder.adapters.sdk import SdkRunnerTransport
 from livepeer_builder.contracts import ActorContext, Runner, SessionRequest
@@ -211,15 +210,22 @@ async def test_an_answer_without_its_three_addresses_is_a_paid_failure(net: Net,
 
 
 @pytest.mark.parametrize("field", ["app_url", "control_url"])
-async def test_an_address_on_another_origin_is_refused_and_never_called(net: Net, field: str) -> None:
-    net.replies = [net.reserved("s-1", **{field: "https://elsewhere.example/session/s-1/x"})]
-    with pytest.raises(RunnerCallError) as failed:
+@pytest.mark.parametrize(
+    "address", ["ftp://elsewhere.example/s-1", "elsewhere.example/s-1", "http://h:0/s-1"]
+)
+async def test_an_address_the_engine_cannot_call_is_a_paid_failure(
+    net: Net, field: str, address: str
+) -> None:
+    net.replies = [net.reserved("s-1", **{field: address})]
+    with pytest.raises(
+        RunnerCallError, match=f"names {field} at an address the engine may not call"
+    ) as failed:
         await SdkRunnerTransport(net.url).reserve(net.persistent(), "lpg_k", Recorder(net))
-    assert failed.value.payment_sent and "origin" in str(failed.value)
+    assert failed.value.payment_sent
     assert net.log.count("stop s-1") == (1 if field == "app_url" else 0)
 
 
-# --- a host of its own for each session, under the runner's root domain (#366) ------------------------
+# --- a host of its own for each session (#366) --------------------------------------------------------
 
 
 class Answered:
@@ -256,15 +262,9 @@ def stopped(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 API = "https://api.node.livepeer.vip"
-APP = "https://proxy-1.node.livepeer.vip"
+APP = "https://session-1.node.livepeer.vip"
 CONTROL = f"{API}/session/s-1/control"
 VIP = Runner(url=f"{API}/apps/r-1/session", app="daydream/music", mode="persistent", orchestrator_url=API)
-OUTSIDE = Runner(  # paired with an orchestrator of another domain, as a discovery source may (``is_kept``)
-    url="https://runner.example.org/apps/r-1/session",
-    app="other/app",
-    mode="persistent",
-    orchestrator_url="https://orch.livepeer.vip",
-)
 
 
 async def reserved(runner: Runner, app_url: str, control_url: str) -> SdkReservation:
@@ -275,90 +275,59 @@ async def reserved(runner: Runner, app_url: str, control_url: str) -> SdkReserva
 @pytest.mark.parametrize(
     ("app_url", "control_url"),
     [
-        (APP, CONTROL),  # VIP's own shape (control-center ``tunnel/ingress.go``)
-        ("https://a.b.c.livepeer.vip/s-1", "https://livepeer.vip/s-1"),
+        (APP, CONTROL),  # what livepeer.vip answers
+        (APP, f"{APP}/control"),
+        ("https://proxy.elsewhere.example/s-1", "https://control.elsewhere.example/s-1"),
     ],
 )
-async def test_a_session_may_have_any_host_of_its_runners_root_domain(
-    stopped: list[str], app_url: str, control_url: str
-) -> None:
+async def test_a_session_may_be_on_any_host(stopped: list[str], app_url: str, control_url: str) -> None:
     held = await reserved(VIP, app_url, control_url)
-    assert (held.session_id, held.control_url, stopped) == ("s-1", control_url, [])
-
-
-@pytest.mark.parametrize(
-    "app_url",
-    ["https://evilivepeer.vip/s-1", "https://livepeer.vip.evil.example/s-1", "https://other.vip/s-1"],
-)
-async def test_a_host_of_another_root_domain_is_refused(stopped: list[str], app_url: str) -> None:
-    with pytest.raises(RunnerCallError, match="names app_url on another origin"):
-        await reserved(VIP, app_url, CONTROL)
-    assert stopped == [CONTROL]  # on the runner's own origin: what it reserved is stopped
-
-
-@pytest.mark.parametrize("app_url", ["https://b.up.railway.app/s-1", "https://a.up.railway.app/s-1", ""])
-async def test_another_customer_of_the_runners_hosting_platform_is_never_called(
-    stopped: list[str], app_url: str
-) -> None:
-    """Both are under ``railway.app``, and neither answers for the other: a runner must not have the engine
-    post a stop, or send a caller's traffic, to a stranger's host."""
-    own = "https://a.up.railway.app"
-    runner = Runner(url=f"{own}/session", app="other/app", mode="persistent", orchestrator_url=own)
-    with pytest.raises(RunnerCallError, match="another origin" if app_url else "missing app_url"):
-        await reserved(runner, app_url, "https://b.up.railway.app/session/s-1/control")
-    assert stopped == []
-    held = await reserved(runner, f"{own}/s-1", "https://s-1.a.up.railway.app/control")
-    assert held.control_url == "https://s-1.a.up.railway.app/control"  # a host of its own is
-
-
-async def test_an_orchestrators_root_domain_does_not_widen_an_outside_runner(stopped: list[str]) -> None:
-    """The runner answers, so only its own address counts; the orchestrator's exact origin stays
-    allowed."""
-    own = "https://runner.example.org/session/s-1/app"
-    sibling = "https://sibling.livepeer.vip/session/s-1"
-    for app_url, control_url in ((own, sibling), (sibling, sibling)):
-        with pytest.raises(RunnerCallError, match="another origin"):
-            await reserved(OUTSIDE, app_url, control_url)
-    assert stopped == []
-    exact = "https://orch.livepeer.vip/session/s-1/control"
-    assert (await reserved(OUTSIDE, own, exact)).control_url == exact
+    assert (held.app_url, held.control_url, stopped) == (app_url, control_url, [])
 
 
 @pytest.mark.parametrize("field", ["app_url", "control_url"])
-async def test_an_https_runner_cannot_name_a_cleartext_address_in_its_domain(
-    stopped: list[str], field: str
-) -> None:
+async def test_an_https_runner_cannot_name_a_cleartext_address(stopped: list[str], field: str) -> None:
     addresses = {"app_url": APP, "control_url": CONTROL} | {field: APP.replace("https", "http")}
-    with pytest.raises(RunnerCallError, match=f"names {field} on another origin"):
+    with pytest.raises(RunnerCallError, match=f"names {field} at an address the engine may not call"):
         await reserved(VIP, **addresses)
     assert stopped == ([CONTROL] if field == "app_url" else [])  # never the cleartext address
 
 
-@pytest.mark.parametrize(
-    ("runner", "control_url"),
-    [(OUTSIDE, "https://sibling.livepeer.vip/session/s-1"), (VIP, APP.replace("https", "http"))],
-)
-async def test_an_unusable_answer_sends_no_stop_to_an_address_it_may_not_name(
-    stopped: list[str], runner: Runner, control_url: str
-) -> None:
-    with pytest.raises(RunnerCallError, match="missing app_url"):
-        await reserved(runner, "", control_url)
+async def test_an_https_runners_own_orchestrator_may_be_in_clear(stopped: list[str]) -> None:
+    """A discovery source may pair the two (``is_kept``): that exact origin is allowed, and no other."""
+    runner = VIP.model_copy(update={"orchestrator_url": "http://orchestrator:8935"})
+    control = "http://orchestrator:8935/session/s-1/control"
+    assert (await reserved(runner, APP, control)).control_url == control
+    with pytest.raises(RunnerCallError, match="names control_url"):
+        await reserved(runner, APP, control.replace("8935", "8936"))
     assert stopped == []
 
 
-async def test_a_reserve_over_the_network_takes_a_sibling_host(
+@pytest.mark.parametrize(
+    ("control_url", "stops"),
+    [("https://control.elsewhere.example/s-1", 1), (APP.replace("https", "http"), 0)],
+)
+async def test_an_unusable_answer_is_stopped_where_the_engine_may_call(
+    stopped: list[str], control_url: str, stops: int
+) -> None:
+    with pytest.raises(RunnerCallError, match="missing app_url"):
+        await reserved(VIP, "", control_url)
+    assert stopped == [control_url] * stops
+
+
+async def test_a_reserve_over_the_network_takes_another_host(
     net: Net, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Through the engine's transport as it is built, with nothing to set: every host of the domain
-    resolves to the test's server."""
+    """Through the engine's transport as it is built, with nothing to set: each name resolves to the test's
+    server."""
     lookup = socket.getaddrinfo
 
     def resolve(host: Any, *args: Any, **kwargs: Any) -> Any:
-        return lookup("127.0.0.1" if str(host).endswith(".livepeer.vip") else host, *args, **kwargs)
+        return lookup("127.0.0.1" if str(host).endswith(".example") else host, *args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", resolve)
     port = urlsplit(net.url).port
-    api, proxy = (f"http://{name}.node.livepeer.vip:{port}" for name in ("api", "proxy-1"))
+    api, proxy = f"http://api.runner.example:{port}", f"http://session-1.elsewhere.example:{port}"
     runner = net.persistent(price="0").model_copy(
         update={"url": f"{api}/app/session", "orchestrator_url": api}
     )
@@ -366,30 +335,6 @@ async def test_a_reserve_over_the_network_takes_a_sibling_host(
     net.replies = [net.reserved("s-1", app_url=proxy, control_url=f"{proxy}/session/s-1/control")]
     await (await SdkRunnerTransport(None).reserve(runner, None)).stop()
     assert net.log.count("stop s-1") == 1
-
-
-@pytest.mark.parametrize(
-    ("url", "root"),
-    [
-        ("https://api.node.livepeer.vip:8443/x", "livepeer.vip"),
-        ("https://LIVEPEER.vip", "livepeer.vip"),
-        ("https://a.example.co.uk", "example.co.uk"),
-        ("https://co.uk", None),  # a registry: nobody owns it
-        ("https://proxy.node.livepeer.vip./x", "livepeer.vip"),  # the same host, written in full
-        ("https://a.up.railway.app", "a.up.railway.app"),  # a platform's customer owns what they were given
-        ("https://s-1.a.up.railway.app", "a.up.railway.app"),
-        ("https://up.railway.app", None),  # the platform's own suffix: no one customer's
-        ("https://pod-8000.proxy.runpod.net", "runpod.net"),  # not on the list: its customers count as one
-        ("http://a.b\u00fccher.example", "xn--bcher-kva.example"),  # as it is dialed
-        ("http://127.0.0.1:8080", None),
-        ("http://127.1", None),
-        ("http://[2001:db8::1]:8080", None),
-        ("http://runner:8080", None),
-        ("ftp://a.livepeer.vip", None),
-    ],
-)
-def test_the_root_domain_of_an_address(url: str, root: str | None) -> None:
-    assert root_domain(url) == root
 
 
 async def test_a_refusal_after_signing_is_the_paid_calls_own(net: Net) -> None:

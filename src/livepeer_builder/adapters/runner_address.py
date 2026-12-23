@@ -15,12 +15,10 @@ second check, for a runner handed to the transport some other way: a URL that ca
 ``RunnerCallError``, like any other.
 """
 
-import functools
 import re
 from urllib.parse import quote, urlsplit
 
 import yarl
-from publicsuffixlist import PublicSuffixList
 
 from livepeer_builder.errors import RunnerCallError
 
@@ -110,25 +108,3 @@ def origin(url: str) -> str | None:
     if scheme not in ("http", "https") or not host or not 1 <= port <= 65535:
         return None
     return f"{scheme}://{host.lower()}:{port}"
-
-
-def root_domain(url: str) -> str | None:
-    """The domain one owner answers for that ``url``'s host is under: ``livepeer.vip`` for any host below
-    it, and ``example.co.uk``, since nobody owns ``co.uk``. Each customer of a hosting platform is an owner
-    of their own: ``a.up.railway.app`` and ``b.up.railway.app`` are two. That holds for the platforms on
-    the Public Suffix List; the customers of one that is not on it count as one owner. ``None`` for an IP
-    address, a name without a dot, a public suffix itself, and a URL that has no ``origin``."""
-    named = origin(url)
-    if named is None:
-        return None
-    host = named.partition("://")[2].rpartition(":")[0]
-    if host.removesuffix(".").rpartition(".")[2][:1].isdigit():  # an IPv4 address: no TLD starts so
-        return None
-    return _public_suffixes().privatesuffix(host)
-
-
-@functools.cache
-def _public_suffixes() -> PublicSuffixList:
-    """The whole Public Suffix List as the package carries it: nothing is fetched. Its private part, where
-    the hosting platforms list themselves, is what keeps one platform's customers apart."""
-    return PublicSuffixList()

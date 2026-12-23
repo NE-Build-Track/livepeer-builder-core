@@ -1067,14 +1067,13 @@ reserves it, keeps it funded, proxies its traffic and ends it; a caller holds th
 `proxy_path`, never the runner's `app_url` or `control_url` (D9, P2). Persistent sessions are distinct
 from continuous media streaming, which is stretch scope.
 
-The engine calls those two addresses on the runner's own origin, on its orchestrator's, or on any host of
-the runner's root domain (#366): a runner at `api.node.livepeer.vip` may give a session
-`proxy-1.node.livepeer.vip`, since one owner answers for all of `livepeer.vip`. Each customer of a hosting
-platform is an owner of their own, so a runner at `a.up.railway.app` may not name `b.up.railway.app`. The
-engine knows the platforms that are on the [Public Suffix List](https://publicsuffix.org/); the customers of
-one that is not on it, such as `runpod.net`, count as one owner. An `https` runner may name only `https`
-addresses there. A reserve that names any other host is a paid failure, and what it reserved is stopped when
-its stop address may be called.
+The runner's reserve answer names those two addresses, and they may be on any host (#366): an orchestrator
+may give each session a host of its own, so a runner at `api.node.livepeer.vip` may answer with
+`session-1.node.livepeer.vip`. An `https` runner may name only `https` addresses, or its orchestrator's own
+origin. A reserve that names an address the engine may not call is a paid failure, and what it reserved is
+stopped when its stop address may be called. The engine sends no payment and no credential of its own to
+either address; a payment's address is still held to the runner's origin or its orchestrator's. It does not
+check whether a host is on a private network: keep that apart with the network the engine runs in.
 
 | Mode | How a caller runs it | What it holds | Ends |
 | --- | --- | --- | --- |

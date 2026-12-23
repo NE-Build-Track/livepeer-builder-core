@@ -243,7 +243,7 @@ adapters cannot drift: the codes are REST's ([rest.md](rest.md), [engine.md](eng
 | Result of a job that has not ended | 409 | `job_not_finished` (with the job) |
 | `cancel_job` of a job a worker took, or that ended other than cancelled (a cancelled one is answered again, as a `Job`) | 409 | `job_not_queued` (with the job) |
 | Result the engine does not hold: expired, or an immediate job's | 410 | `result_expired` (with the job) |
-| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. The same answer for an argument of the wrong type, out of bounds or left out, in every tool on the server, a host's own too: the SDK's own refusal would quote what was sent |
+| Arguments the job contract refuses | 422 | `invalid_arguments` (field names, never values): MCP's own, as REST's is `validation_failed`. The same answer for an argument of the wrong type, out of bounds or left out, in every tool on the server, a host's own too: the SDK's own refusal would quote what was sent. An optional text or date argument of the engine's tools is left out or JSON null for no value; the text `null` is text, as over REST |
 
 ## Not yet
 

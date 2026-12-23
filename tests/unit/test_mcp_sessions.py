@@ -695,15 +695,62 @@ async def test_a_page_of_sessions_is_as_long_as_its_limit(make_engine: EngineFac
             assert (len(page["sessions"]), len(last["sessions"]), last["next_cursor"]) == (1, 1, None)
 
 
-@pytest.mark.parametrize("text", ["null", "[1]"])
-async def test_text_that_reads_as_json_reaches_the_app_as_text(make_engine: EngineFactory, text: str) -> None:
-    """The SDK reads an argument as JSON unless its type is exactly text."""
+@pytest.mark.parametrize("text", ["null", "[1]", '{"a": 1}'])
+async def test_a_reference_that_reads_as_json_opens_one_session(
+    make_engine: EngineFactory, text: str
+) -> None:
+    """The SDK reads an argument as JSON unless its type is exactly text: the reference was dropped, and
+    its repeat paid for a second session."""
+    held = [ScriptedReservation(session_id=f"s-{n}") for n in range(2)]
+    async with serving_sessions(make_engine, *held) as (stack, token):
+        ask = {"app": APP, "operation_ref": text}
+        first = content(await _call(stack, token, "open_session", ask))
+        again = content(await _call(stack, token, "open_session", ask))
+        assert (first["replayed"], again["replayed"]) == (False, True)
+        assert first["session"]["id"] == again["session"]["id"]
+        assert len(content(await _call(stack, token, "list_sessions", {}))["sessions"]) == 1
+        assert held[0].signed is not None and held[1].signed is None  # one reserve, one payment
+
+
+async def test_a_keepalive_path_that_reads_as_json_is_refused_before_the_reserve(
+    make_engine: EngineFactory,
+) -> None:
     held = ScriptedReservation()
     async with serving_sessions(make_engine, held) as (stack, token):
-        call = {"method": "GET", "path": "/x", "query": text}
+        for text in ("null", "[1]"):
+            ask = {"app": APP, "keepalive_path": text}
+            refused = body(await _call(stack, token, "open_session", ask))
+            assert (refused["code"], refused["fields"]) == ("invalid_arguments", ["keepalive_path"])
+            assert "start" in refused["messages"][0]  # the path rule's words: it was read as text
+        assert held.signed is None
+
+
+async def test_text_that_reads_as_json_reaches_the_app_as_text(make_engine: EngineFactory) -> None:
+    held = ScriptedReservation()
+    async with serving_sessions(make_engine, held) as (stack, token):
         opened = content(await _call(stack, token, "open_session", {"app": APP}))
-        content(await _call(stack, token, "call_session", call | {"session_id": opened["session"]["id"]}))
-        assert held.forwarded[-1].query == text
+        call = {"session_id": opened["session"]["id"], "method": "POST", "path": "/x"}
+        raw = {"raw_body_base64": "null", "content_type": "text/plain"}
+        content(await _call(stack, token, "call_session", call | raw))
+        assert held.forwarded[-1].body == base64.b64decode("null") != b""
+        content(await _call(stack, token, "call_session", call | {"payload": {}, "content_type": "null"}))
+        assert ("content-type", "null") in held.forwarded[-1].headers
+        for text in ("null", "[1]"):
+            content(await _call(stack, token, "call_session", call | {"query": text}))
+            assert held.forwarded[-1].query == text
+
+
+async def test_a_cursor_that_reads_as_json_is_refused_and_a_null_one_is_none(
+    make_engine: EngineFactory,
+) -> None:
+    async with serving_sessions(make_engine, ScriptedReservation()) as (stack, token):
+        nothing = {"keepalive_path": None, "operation_ref": None, "first_call": None}
+        content(await _call(stack, token, "open_session", {"app": APP} | nothing))
+        assert len(content(await _call(stack, token, "list_sessions", {"cursor": None}))["sessions"]) == 1
+        for tool in ("list_sessions", "list_jobs"):
+            for text in ("null", "[1]"):
+                refused = await _call(stack, token, tool, {"cursor": text})
+                assert refused.is_error and body(refused)["status"] in (400, 422), (tool, text)
 
 
 async def test_a_request_that_is_over_already_did_not_send_its_answer() -> None:

@@ -22,7 +22,7 @@ from mcp_types import CallToolResult, ImageContent, TextContent
 from pydantic import TypeAdapter
 
 from livepeer_builder.config import EngineSettings
-from livepeer_builder.contracts import ActorContext, PriceInfo, Runner, RunnerReply
+from livepeer_builder.contracts import ActorContext, JobRequest, PriceInfo, Runner, RunnerReply
 from livepeer_builder.http import create_app
 from livepeer_builder.http.mcp import mount_mcp
 from livepeer_builder.mcp_server import actor_of, create_mcp_server
@@ -615,6 +615,55 @@ async def test_a_host_tools_own_failure_is_not_a_refused_argument(make_engine: E
     assert broke.is_error and refused.is_error
     words = [part.text for part in (*broke.content, *refused.content) if isinstance(part, TextContent)]
     assert words == ["Error executing tool breaks", "Error executing tool refuses: closed on Sundays"]
+
+
+async def test_a_job_reference_that_reads_as_json_runs_one_job(
+    stack: Stack, transport: ScriptedTransport
+) -> None:
+    sent: list[bytes | None] = []
+
+    def runs(_: Runner, request: JobRequest, __: str | None) -> RunnerReply:
+        sent.append(request.raw_body)
+        return ScriptedTransport.ok()
+
+    await provision(stack.engine, "alice")
+    token = await key(stack.engine, "alice")
+    transport.steps = [runs, runs]
+    ask = {"app": "example/echo", "operation_ref": "null", "raw_body_base64": "null", "content_type": "a/b"}
+    ran = await _call(stack, token, "run_job", ask)
+    assert ran.structured_content is not None
+    assert ran.structured_content["job"]["operation_ref"] == "null"
+    again = body(await _call(stack, token, "run_job", ask))
+    assert (again["status"], again["code"]) == (409, "operation_exists")
+    assert sent == [base64.b64decode("null")]  # one paid call, with the body the text stands for
+
+
+async def test_optional_text_is_text_or_null_in_every_tool(stack: Stack) -> None:
+    """The SDK reads an argument as JSON unless its type is exactly text (``calls.OptionalText``)."""
+    server = create_mcp_server(stack.engine)
+    checked = set()
+    async with stack.connect(await key(stack.engine, "alice")) as client:
+        for tool in (await client.list_tools()).tools:
+            served = server._tool_manager.get_tool(tool.name)
+            assert served is not None
+            for name, shape in tool.input_schema["properties"].items():
+                kinds = {kind.get("type") for kind in shape.get("anyOf", [])}
+                if {"string", "null"} <= kinds:
+                    for text in ("null", "[1]"):
+                        assert served.fn_metadata.pre_parse_json({name: text}) == {name: text}
+                    checked.add((tool.name, name))
+    assert {("run_job", "operation_ref"), ("open_session", "operation_ref")} <= checked
+    assert ("list_jobs", "before") in checked
+
+
+async def test_a_date_that_reads_as_no_value_is_refused(stack: Stack) -> None:
+    """A cost window or a page the caller bounded must not come back unbounded."""
+    token = await key(stack.engine, "alice")
+    for tool, field in (("list_jobs", "before"), ("get_cost_summary", "start"), ("get_cost_summary", "end")):
+        refused = body(await _call(stack, token, tool, {field: "null"}))
+        assert (refused["code"], refused["fields"]) == ("invalid_arguments", [field])
+        for value in (None, "2026-12-22T00:00:00Z"):
+            assert not (await _call(stack, token, tool, {field: value})).is_error
 
 
 async def test_another_actors_job_is_404_not_403(stack: Stack, transport: ScriptedTransport) -> None:

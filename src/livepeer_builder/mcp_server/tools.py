@@ -18,7 +18,7 @@ from uuid import UUID
 
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, ToolAnnotations
-from pydantic import AwareDatetime, BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from livepeer_builder.api import WorkApi
 from livepeer_builder.config import EngineSettings
@@ -42,6 +42,8 @@ from livepeer_builder.mcp_server.calls import (
     Ctx,
     Detached,
     JobId,
+    OptionalText,
+    OptionalTime,
     answered,
     answered_now,
     as_actor,
@@ -111,8 +113,8 @@ def register_tools(
 
     @server.tool(title="List offerings", annotations=READ)
     async def list_offerings(
-        search: Annotated[str | None, Field(description="Part of an app's name, any case")] = None,
-        mode: Annotated[str | None, Field(description=_MODE)] = None,
+        search: Annotated[OptionalText, Field(description="Part of an app's name, any case")] = None,
+        mode: Annotated[OptionalText, Field(description=_MODE)] = None,
         limit: Annotated[int, Field(ge=1, le=500, description="The most rows to answer")] = 50,
         offset: Annotated[
             int, Field(ge=0, description="How many matches to skip: the rows listed so far")
@@ -190,11 +192,11 @@ def register_tools(
             dict[str, Any] | None, Field(description="The JSON body the runner receives")
         ] = None,
         raw_body_base64: Annotated[
-            str | None, Field(description="A non-JSON body, base64; needs content_type. Not with payload")
+            OptionalText, Field(description="A non-JSON body, base64; needs content_type. Not with payload")
         ] = None,
-        content_type: str | None = None,
+        content_type: OptionalText = None,
         operation_ref: Annotated[
-            str | None, Field(description="Your retry key: a repeat with the same key never pays twice")
+            OptionalText, Field(description="Your retry key: a repeat with the same key never pays twice")
         ] = None,
         mode: Annotated[
             JobMode,
@@ -245,8 +247,8 @@ def register_tools(
     async def list_jobs(
         ctx: Ctx,
         limit: Annotated[int, Field(ge=1, le=500)] = 20,
-        cursor: Annotated[str | None, Field(description="next_cursor from the page before; opaque")] = None,
-        before: Annotated[AwareDatetime | None, Field(description="Only jobs created before this")] = None,
+        cursor: Annotated[OptionalText, Field(description="next_cursor from the page before; opaque")] = None,
+        before: Annotated[OptionalTime, Field(description="Only jobs created before this")] = None,
     ) -> Annotated[CallToolResult, Jobs]:
         """Your jobs, newest first. A full page has a next_cursor: pass it as cursor for the next page. It
         continues after the page's last job, as REST's Link does: jobs created in one instant are all listed
@@ -288,8 +290,8 @@ def register_tools(
     @server.tool(title="Get a cost summary", annotations=READ)
     async def get_cost_summary(
         ctx: Ctx,
-        start: Annotated[AwareDatetime | None, Field(description="Default: 30 days before end")] = None,
-        end: Annotated[AwareDatetime | None, Field(description="Default: now")] = None,
+        start: Annotated[OptionalTime, Field(description="Default: 30 days before end")] = None,
+        end: Annotated[OptionalTime, Field(description="Default: now")] = None,
     ) -> Annotated[CallToolResult, CostSummary]:
         """Your network cost over a window, by app and by fee class (final and pending never mixed)."""
         # As GET /v1/costs/summary: the engine's clock fills the window a caller leaves open.

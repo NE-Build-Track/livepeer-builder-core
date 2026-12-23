@@ -4,12 +4,21 @@ actor. ``tools.py`` and ``session_tools.py`` declare the tools."""
 import asyncio
 import base64
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID
 
 from mcp.server.mcpserver import Context
 from mcp_types import CallToolResult, ToolAnnotations
-from pydantic import BaseModel, BeforeValidator, Field, ValidationError, WithJsonSchema
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    GetCoreSchemaHandler,
+    ValidationError,
+    WithJsonSchema,
+)
 
 from livepeer_builder.contracts import ActorContext
 from livepeer_builder.contracts.common import CursorText, StoredText
@@ -31,6 +40,27 @@ AppName = Annotated[
 ]
 SessionId = Annotated[str, Field(description="A session id from open_session or list_sessions")]
 JobId = Annotated[str, Field(description="A job id from run_job or list_jobs")]
+
+
+@dataclass(frozen=True, slots=True)
+class _ReadAs:
+    """Pydantic reads and lists the argument as ``kind``, whatever its annotation says."""
+
+    kind: Any
+
+    def __get_pydantic_core_schema__(self, _: Any, handler: GetCoreSchemaHandler) -> Any:
+        return handler(self.kind)
+
+
+# An argument sent as text, or null. The SDK reads text as JSON first unless the annotation is exactly
+# ``str`` (SDK 2.3, ``pre_parse_json``), so the text ``null`` would arrive as no value: an operation_ref
+# dropped, and a retry paid again. ``str`` is what the SDK sees here, and the rest is what it is.
+if TYPE_CHECKING:
+    OptionalText = str | None
+    OptionalTime = AwareDatetime | None
+else:
+    OptionalText = Annotated[str, _ReadAs(str | None)]
+    OptionalTime = Annotated[str, _ReadAs(AwareDatetime | None)]
 
 
 def _uuid(value: object) -> UUID:

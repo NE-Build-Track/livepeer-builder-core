@@ -46,6 +46,7 @@ from livepeer_builder.mcp_server.calls import (
     AppName,
     Ctx,
     Detached,
+    OptionalText,
     SessionId,
     answered,
     as_actor,
@@ -74,7 +75,7 @@ AppPath = Annotated[str, Field(description="The app's route, such as /status, wi
 AppQuery = Annotated[str, Field(description="The query string, already encoded, without the '?'")]
 Payload = Annotated[dict[str, Any] | None, Field(description="The JSON body the app receives")]
 RawBody = Annotated[
-    str | None, Field(description="A non-JSON body, base64; needs content_type. Not with payload")
+    OptionalText, Field(description="A non-JSON body, base64; needs content_type. Not with payload")
 ]
 Timeout = Annotated[float, Field(gt=0, le=3600, description="The app's whole answer, in seconds")]
 MaxDuration = Annotated[
@@ -202,7 +203,7 @@ def register_session_tools(
             Field(description="The app's first request, sent as soon as the session opens"),
         ] = None,
         keepalive_path: Annotated[
-            str | None,
+            OptionalText,
             Field(
                 description="A GET route of the app with no side effect, such as /status: the engine asks it "
                 "every 10 s, so the session stays open between your calls"
@@ -210,7 +211,7 @@ def register_session_tools(
         ] = None,
         max_duration_s: MaxDuration = max_duration,
         operation_ref: Annotated[
-            str | None, Field(description="Your retry key: a repeat answers the session it opened")
+            OptionalText, Field(description="Your retry key: a repeat answers the session it opened")
         ] = None,
     ) -> Annotated[CallToolResult, OpenedSession]:
         """Reserve and pay for a persistent runner of one app (its modes list persistent), from your
@@ -280,7 +281,7 @@ def register_session_tools(
         query: AppQuery = "",
         payload: Payload = None,
         raw_body_base64: RawBody = None,
-        content_type: str | None = None,
+        content_type: OptionalText = None,
         timeout_s: Timeout = 60.0,
     ) -> Annotated[CallToolResult, AppAnswer]:
         """Send one request to your open session's app and return its answer (JSON, text, image, audio or a
@@ -326,7 +327,7 @@ def register_session_tools(
     async def list_sessions(
         ctx: Ctx,
         limit: Annotated[int, Field(ge=1, le=500)] = 20,
-        cursor: Annotated[str | None, Field(description="next_cursor from the page before; opaque")] = None,
+        cursor: Annotated[OptionalText, Field(description="next_cursor from the page before; opaque")] = None,
     ) -> Annotated[CallToolResult, Sessions]:
         """Your sessions, newest first, ended ones too. One whose state is open is still paid for: close it
         if you no longer use it."""

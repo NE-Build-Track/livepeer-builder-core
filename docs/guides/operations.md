@@ -365,15 +365,23 @@ with `docker compose build`. Then, in its folder:
 ```sh
 BATTERIES=$(docker compose config --services | grep -xE 'batteries|clearinghouse')   # its name differs by project
 docker compose stop --timeout 90 signer $BATTERIES
-gzip -t paid-state-2026-12-22.tgz && docker compose run --rm --no-deps -T --entrypoint sh $BATTERIES -c \
-  '[ -z "$(ls -A /data)" ] || { echo "the volume is not empty"; exit 1; }
-   tar -C /data -xzpf - && echo copied || { find /data -mindepth 1 -delete; echo "not copied"; exit 1; }' \
+tar -tzf paid-state-2026-12-22.tgz >/dev/null && docker compose run --rm --no-deps -T --entrypoint sh $BATTERIES -c \
+  '[ -z "$(ls -A /data)" ] || { echo "the volume is not empty"; exit 1; }; tar -C /data -xzpf - && echo copied' \
   < paid-state-2026-12-22.tgz
 ```
 
 **Go on only if it prints `copied`.** If it does not, leave Batteries and the signer stopped: started now, Batteries would
-make new, empty budgets. The command refuses a volume that holds something. It also refuses a copy that is cut short or
-damaged, and leaves the volume empty, so you can run it again with a good copy.
+make new, empty budgets. The command first reads the whole copy, and does not touch the volume if the copy is cut short or
+damaged. It also refuses a volume that holds something.
+
+If it stopped part way, because the disk was full or the machine went down, the volume holds a part of the copy. **Only
+then,** and only if Batteries has not run since, delete the volume and run the command above again:
+
+```sh
+BATTERIES=$(docker compose config --services | grep -xE 'batteries|clearinghouse')
+docker compose rm -sf signer $BATTERIES
+docker volume rm "$(docker compose config --format json | jq -r '.volumes["paid-state"].name')"
+```
 
 Then start Batteries and the signer, and what else a new machine does not run yet. The engine comes last,
 [after its own restore](#1-stop-the-engine-and-restore-the-backup):

@@ -77,8 +77,8 @@ The release is the merge of `releases/m3` into `releases/final`
 M4 closed on 20 December 2026. Its 13 delivery tickets were closed between 26 November and 19 December, and
 `releases/m4` was merged into `main` on 21 December
 ([#106](https://github.com/NE-Build-Track/livepeer-builder-core/pull/106)). ISS-47 and ISS-48, the runner
-contract and its use in the engine, are not part of M4 (Mike, 19 December), and both are open. M5's work lands on
-`releases/m5`.
+contract and its use in the engine, are not part of M4 (Mike, 19 December), and they come after M5 (Mike, 23 December).
+M5's work lands on `releases/m5`.
 
 | Ticket | Milestone | State |
 | --- | --- | --- |

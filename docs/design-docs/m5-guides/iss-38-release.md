@@ -102,9 +102,8 @@ Actions are pinned by SHA. This is a comparison only; builder-core copies nothin
 
 ### 1. Versions
 
-- PEP 440 versions from annotated `v*` tags, through hatch-vcs as today. The tags (Q1, D92): `v0.2.0` at
-  M3 close, `v0.3.0` at M4 close, and **`v0.5.0`** at the end of M5. Whether release candidates (`v0.5.0rc1`,
-  `rc2`) come before it is open.
+- PEP 440 versions from annotated `v*` tags, through hatch-vcs as today. M3 closed on `v0.2.0` and M4 on
+  `v0.4.0`. M5's final release is **`v0.5.0`** (Q1, D92).
 - **A release version has no local segment.** A version containing `+g` or `.d` is refused by the release
   check. This rules out an untagged commit and a dirty tree.
 - **Images get the version from the wheel, not from `.git`.** The release image installs the built wheel,
@@ -242,10 +241,14 @@ ISS-31 was replaced on 18 November (D82 to D86 in [m4-decisions.md](../m4-decisi
 - **Section 3 is still a proposal.** Today's `.github/workflows/release.yml` has none of its gates. A tag that starts with
   `v` builds the package, compares its version with the tag, and uploads it when the repository's variable
   `PYPI_PUBLISH_ENABLED` is `true`, as it was for `v0.4.3`. The `pypi` environment asks nobody first, and the workflow
-  does not wait for CI. Whether a release needs an approval and a passing CI is open.
-- **A final tag must not share a commit with a release candidate's tag.** `actions/checkout` fetches the pushed tag as a
-  lightweight one, and `git describe` prefers an annotated tag. So the build takes the candidate's version, and the
-  comparison with the tag fails.
+  does not wait for CI.
+- **John publishes `v0.5.0`** once every pull request is reviewed and merged (Mike, 23 December 2026). So the review and a
+  passing CI come before the tag, and not in the workflow.
+- **A final tag must not share a commit with a release candidate's tag.** `actions/checkout` first fetches every tag as it
+  is, and then the pushed tag a second time, as `+<commit>:refs/tags/<tag>`. That makes the pushed tag a lightweight one
+  ([the run of `v0.4.3`](https://github.com/NE-Build-Track/livepeer-builder-core/actions/runs/51112199097) shows both).
+  `git describe` prefers an annotated tag, so the build takes the candidate's version, and the comparison with the tag
+  fails.
 
 ## Open questions to lock
 

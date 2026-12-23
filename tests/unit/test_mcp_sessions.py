@@ -176,8 +176,6 @@ async def test_a_request_that_cannot_be_sent_is_refused_before_anything_is_paid(
         refused = body(await _call(stack, token, "open_session", misnamed))  # not sent without its body
         assert (refused["code"], refused["fields"]) == ("invalid_arguments", ["body"])
         assert "secret" not in json.dumps(refused)
-        too_long = await _call(stack, token, "open_session", {"app": APP, "max_duration_s": 10**6})
-        assert (body(too_long)["status"], body(too_long)["code"]) == (400, "invalid_request")
         assert await states(stack) == [] and held.signed is None
 
 
@@ -224,6 +222,7 @@ async def test_an_answer_over_the_cap_says_where_to_read_it(make_engine: EngineF
         assert content(over)["size_bytes"] is None and len(over.content) == 1  # the summary alone
         target = f"/v1/sessions/{session_id}/app/result?full=1"
         assert "LPB_MCP_MAX_RESULT_BYTES (8)" in note and f"GET {target}" in note
+        assert "a credential the REST API accepts" in note and "MCP sign-in may not be one" in note
         assert "second time" not in note
         whole = await stack.rest.get(target, headers={"Authorization": f"Bearer {token}"})
         assert whole.content == b"1234567890"  # the note's route has it all
@@ -681,6 +680,28 @@ async def test_a_refused_argument_is_named_and_never_quoted(make_engine: EngineF
     assert tools["call_session"]["properties"]["path"]["type"] == "string"
     limit = tools["list_sessions"]["properties"]["limit"]
     assert (limit["type"], limit["minimum"], limit["maximum"], limit["default"]) == ("integer", 1, 500, 20)
+
+
+@pytest.mark.parametrize(
+    ("engine_limit", "longest", "default"),
+    [(86_400, 3600, 600), (1800, 1800, 600), (300, 300, 300)],  # the engine's own limit when it is lower
+)
+async def test_a_session_over_mcp_is_asked_for_no_longer_than_its_ceiling(
+    make_engine: EngineFactory, engine_limit: int, longest: int, default: int
+) -> None:
+    held = ScriptedReservation()
+    async with serving_sessions(make_engine, held, session_max_duration_s=engine_limit) as (stack, token):
+        async with stack.connect(token) as client:
+            tools = {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
+        listed = tools["open_session"]["properties"]["max_duration_s"]
+        assert (listed.get("maximum"), listed["default"]) == (longest, default)
+        assert f"at most {longest}" in listed["description"]
+        over = await _call(stack, token, "open_session", {"app": APP, "max_duration_s": longest + 1})
+        assert over.is_error and str(longest + 1) not in over.model_dump_json()
+        assert (body(over)["code"], body(over)["fields"]) == ("invalid_arguments", ["max_duration_s"])
+        assert await states(stack) == [] and held.signed is None  # nothing reserved, nothing paid
+        opened = content(await _call(stack, token, "open_session", {"app": APP, "max_duration_s": longest}))
+        assert opened["session"]["max_duration_s"] == longest
 
 
 async def test_a_page_of_sessions_is_as_long_as_its_limit(make_engine: EngineFactory) -> None:

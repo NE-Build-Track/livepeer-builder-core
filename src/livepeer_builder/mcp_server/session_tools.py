@@ -3,8 +3,8 @@
 Each tool is a call on ``engine.sessions``, the service REST's session routes call, so permissions,
 ownership, limits, the repeat of an ``operation_ref`` and every ending are that service's. Nothing here
 keeps a session alive or ends one by a clock of its own: the engine's keepalive (``keepalive_path``), its
-idle limit and ``max_duration_s`` do. ``max_duration_s`` defaults lower than REST's, since a model that
-stops half way closes nothing, and with a keepalive it is the only limit left.
+idle limit and ``max_duration_s`` do. ``max_duration_s`` has a lower default and a lower ceiling than
+REST's, since a model that stops half way closes nothing, and with a keepalive it is the only limit left.
 
 ``open_session`` can send the app's first request itself (``first_call``), the one tool with two facade
 calls: the engine ends a session not used within 10 s of its open, and a model may take longer than that
@@ -69,6 +69,7 @@ from livepeer_builder.mcp_server.results import (
 )
 
 DEFAULT_MAX_DURATION_S = 600  # REST's is an hour
+LONGEST_MAX_DURATION_S = 3600  # or LPB_SESSION_MAX_DURATION_S, REST's only ceiling, when that is lower
 DEFAULT_IDLE_TIMEOUT_S = 30  # REST's too, and about when livepeer/node drops a quiet session
 Method = Annotated[HttpMethod, Field(description="The HTTP method the app's route takes")]
 AppPath = Annotated[str, Field(description="The app's route, such as /status, without its query")]
@@ -78,9 +79,6 @@ RawBody = Annotated[
     OptionalText, Field(description="A non-JSON body, base64; needs content_type. Not with payload")
 ]
 Timeout = Annotated[float, Field(gt=0, le=3600, description="The app's whole answer, in seconds")]
-MaxDuration = Annotated[
-    int, Field(gt=0, description="When the engine ends the session whatever happens, in seconds")
-]
 
 
 class AppCall(BaseModel):
@@ -148,7 +146,8 @@ def register_session_tools(
     server: MCPServer[Any], engine: WorkApi, settings: EngineSettings, detached: Detached
 ) -> None:
     max_bytes = settings.mcp_max_result_bytes
-    max_duration = min(DEFAULT_MAX_DURATION_S, settings.session_max_duration_s)
+    longest = min(LONGEST_MAX_DURATION_S, settings.session_max_duration_s)
+    max_duration = min(DEFAULT_MAX_DURATION_S, longest)
     idle_timeout = min(DEFAULT_IDLE_TIMEOUT_S, settings.session_max_idle_s)
 
     def abandon(actor: ActorContext, session_id: UUID) -> None:
@@ -209,7 +208,15 @@ def register_session_tools(
                 "every 10 s, so the session stays open between your calls"
             ),
         ] = None,
-        max_duration_s: MaxDuration = max_duration,
+        max_duration_s: Annotated[
+            int,
+            Field(
+                gt=0,
+                le=longest,
+                description="When the engine ends the session whatever happens, in seconds: at most "
+                f"{longest}",
+            ),
+        ] = max_duration,
         operation_ref: Annotated[
             OptionalText, Field(description="Your retry key: a repeat answers the session it opened")
         ] = None,
@@ -218,9 +225,10 @@ def register_session_tools(
         allocation, then use it with call_session. It is paid for while it is open: close it with
         close_session when you are done. Pass first_call: a session not used within 10 s of its open ends.
         Without a keepalive_path (yours or the runner's) it ends about 30 s after your last call; with one,
-        only close_session, the network or max_duration_s ends it. An app may also have a lease of its own
-        to renew with call_session, which the keepalive may not do. When first_call fails the session is
-        still open: first_error says why. A repeated operation_ref does not send first_call again."""
+        only close_session, the network or max_duration_s (an hour at most) ends it. An app may also have a
+        lease of its own to renew with call_session, which the keepalive may not do. When first_call fails
+        the session is still open: first_error says why. A repeated operation_ref does not send first_call
+        again."""
         try:
             request = SessionRequest(
                 app=app,
@@ -393,6 +401,6 @@ def _over_the_cap(session_id: UUID, request: ProxiedRequest, max_bytes: int) -> 
     again = "" if request.method == "GET" else ". That sends the request to the app a second time"
     return (
         f"the app's answer is over LPB_MCP_MAX_RESULT_BYTES ({max_bytes}): its bytes are not returned over "
-        f"MCP, and the engine does not keep them. Before you close the session, read it over REST: "
-        f"{request.method} {target}{again}"
+        f"MCP, and the engine does not keep them. Before you close the session, read it over REST, with a "
+        f"credential the REST API accepts (an MCP sign-in may not be one): {request.method} {target}{again}"
     )

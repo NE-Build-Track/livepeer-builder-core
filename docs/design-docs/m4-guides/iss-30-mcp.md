@@ -306,8 +306,9 @@ could not use it at all.
 - **`first_call` on the open.** A session not used within 10 seconds of its open ends (D70 point 9), and a
   model may take longer than that between two tool calls. The rule stays; the open can carry the first
   request.
-- **A shorter default for `max_duration_s`:** 600 seconds, where REST's is 3600. While a keepalive holds a
-  session no idle limit runs (D70 point 9), so this is what ends one its client forgot.
+- **A shorter default and ceiling for `max_duration_s`:** 600 seconds, where REST's default is 3600, and at
+  most 3600, where REST's only limit is `LPB_SESSION_MAX_DURATION_S`. While a keepalive holds a session no
+  idle limit runs (D70 point 9), so this is what ends one its client forgot.
 - **`run_job`** no longer offers `mode: "session"`, which only answered 400.
 - **Unchanged:** no admin, event, streaming or socket tool, and Q3's rule for a result over the cap.
 

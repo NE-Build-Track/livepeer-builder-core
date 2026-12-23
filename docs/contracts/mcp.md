@@ -184,8 +184,12 @@ close_session  {"session_id": "..."}
   `GET`. The Fal app, for one, renews its lease with `POST /heartbeat`, which the client sends with
   `call_session`.
 
-**What ends one that was left.** Without a keepalive, the idle limit. With one, `max_duration_s`: 600
-seconds by default here (REST's default is 3600), or `LPB_SESSION_MAX_DURATION_S` when that is lower.
+**What ends one that was left.** Without a keepalive, the idle limit. With one, `max_duration_s`. The
+keepalive is the caller's `keepalive_path` or, when the caller gives none, the one the runner declares, so
+a session opened without a `keepalive_path` may also last until `max_duration_s`. Over MCP that is 600
+seconds by default and at most 3600 (REST's default is 3600, and its limit `LPB_SESSION_MAX_DURATION_S`),
+or `LPB_SESSION_MAX_DURATION_S` when that is lower. A higher value is refused as `invalid_arguments`, before
+anything is reserved or paid; the tool's listed schema shows the limit.
 
 A session whose id was told to nobody is closed at once: its `open_session` was cancelled or broke, or the
 client had gone before the answer was sent, `first_call` or not. It stays open when another call has its id:
@@ -210,8 +214,9 @@ arrived, and the `note` says so. The app is asked for an answer that is not comp
 identity`); one that comes compressed is an embedded blob, with its encoding in the `note`. An answer over
 `LPB_MCP_MAX_RESULT_BYTES` comes back without bytes and with `size_bytes: null`, as it is not read further.
 The engine keeps no session answer, so the note names the REST request that reads it whole, `GET
-/v1/sessions/{session_id}/app/{path}`, to send before the session is closed with a credential REST takes.
-For another method the note says that it sends the request to the app a second time.
+/v1/sessions/{session_id}/app/{path}`, to send before the session is closed, and with a
+credential the REST API accepts, which an MCP sign-in may not be. For another method the note says that it
+sends the request to the app a second time.
 
 **Progress is not inference streaming.** When the client sends a `progressToken`, `run_job`, `open_session`
 and `call_session` send `running, Ns` every 5 seconds; no runner bytes ever ride a progress notice. A

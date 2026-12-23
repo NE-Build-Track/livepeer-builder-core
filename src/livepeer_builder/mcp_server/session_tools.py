@@ -252,13 +252,21 @@ def register_session_tools(
         except EngineError as exc:
             return tool_error(exc)
 
-        async def opened(actor: ActorContext, opening: Opening) -> tuple[UUID, CallToolResult]:
+        async def reserved(actor: ActorContext, opening: Opening) -> OpenedSession:
             session = await engine.sessions.open(actor, request)
             output = OpenedSession(session=session, replayed=OPERATION_REPLAYED.get())
+            if not output.replayed:
+                opening.opened = session.id
+            return output
+
+        async def opened(
+            actor: ActorContext, reserving: asyncio.Future[OpenedSession]
+        ) -> tuple[UUID, CallToolResult]:
+            output = await asyncio.shield(reserving)
+            session = output.session
             if output.replayed:
                 output.note = _of_a_repeat(session, first is not None)
                 return session.id, with_content(output, [])
-            opening.opened = session.id
             blocks: list[ContentBlock] = []
             if first is not None:
                 try:
@@ -274,12 +282,17 @@ def register_session_tools(
             # read before anything is paid: a host that did not mount the gate has none
             delivery = delivery_of(ctx.request_context.request.scope)  # type: ignore[union-attr]
             opening = openings.join(actor, request.operation_ref)
-            work = asyncio.ensure_future(opened(actor, opening))
+            reserving = asyncio.ensure_future(reserved(actor, opening))
+            work = asyncio.ensure_future(opened(actor, reserving))
             try:
                 session_id, result = await with_liveness(ctx, work)
             except BaseException:  # refused, cancelled or broken: no answer names a session
-                work.add_done_callback(lambda _: openings.leave(opening, False))
-                _give_up(work, detached)
+                # A reserve under way is not cut short: it may be paid, and only its answer says where to
+                # stop the runner. It is ended with the endpoint, as whatever is in ``detached`` is.
+                work.cancel()
+                both = asyncio.gather(reserving, work, return_exceptions=True)
+                both.add_done_callback(lambda _: openings.leave(opening, False))
+                detach(both, detached)
                 raise
             delivery.when_sent(str(session_id), functools.partial(openings.leave, opening))
             return result

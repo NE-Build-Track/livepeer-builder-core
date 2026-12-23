@@ -192,11 +192,13 @@ or `LPB_SESSION_MAX_DURATION_S` when that is lower. A higher value is refused as
 anything is reserved or paid; the tool's listed schema shows the limit.
 
 A session whose id was told to nobody is closed at once: its `open_session` was cancelled or broke, or the
-client had gone before the answer was sent, `first_call` or not. It stays open when another call has its id:
-a repeat of the `operation_ref` that was answered meanwhile, or a `call_session` that used it. An answer
-counts as sent when the HTTP server took it and had not reported the client gone; what the network loses
-after that the engine cannot see. An id read over REST or with `list_sessions` alone does not count.
-`list_sessions` finds a session whose id was lost.
+client had gone before the answer was sent, `first_call` or not. A client that leaves while the runner is
+being reserved does not cut the reserve short, since only the network's answer says where to stop the
+runner: the session is closed as soon as it opens, and `first_call` is not sent. It stays open when another
+call has its id: a repeat of the `operation_ref` that was answered meanwhile, or a `call_session` that used
+it. An answer counts as sent when the HTTP server took it and had not reported the client gone; what the
+network loses after that the engine cannot see. An id read over REST or with `list_sessions` alone does not
+count. `list_sessions` finds a session whose id was lost.
 
 **The first request.** It is checked before anything is reserved or paid. Once the session is open the tool
 answers with it whatever became of `first_call`: `first_answer` is the app's answer, or `first_error` is the

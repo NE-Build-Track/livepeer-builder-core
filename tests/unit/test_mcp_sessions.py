@@ -32,7 +32,7 @@ from livepeer_builder.contracts import ProxiedRequest, Session
 from livepeer_builder.errors import RunnerCallError, SessionAppUnavailable
 from livepeer_builder.mcp_server import calls, session_tools
 from livepeer_builder.mcp_server.delivery import Delivery
-from livepeer_builder.testing import ScriptedReply, ScriptedReservation
+from livepeer_builder.testing import ScriptedReply, ScriptedReservation, ScriptedReservations
 from tests.conftest import EngineFactory
 from tests.unit.test_mcp import Stack, _call, body, key, serving
 from tests.unit.test_sessions import ALICE, APP, session_engine
@@ -495,6 +495,85 @@ async def test_a_session_another_call_has_the_id_of_is_not_closed_when_the_first
         await asyncio.sleep(0.05)
         assert content(await _call(stack, token, "call_session", call))["status_code"] == 200
         assert held.stops == 0
+
+
+class Reserving:
+    """The network answers a reserve it was paid for only at ``finish``."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.reached, self.finish = asyncio.Event(), asyncio.Event()
+        reserve = ScriptedReservations.reserve
+
+        async def held(transport: ScriptedReservations, *args: Any, **kwargs: Any) -> ScriptedReservation:
+            self.reached.set()
+            await self.finish.wait()
+            return await reserve(transport, *args, **kwargs)
+
+        monkeypatch.setattr(ScriptedReservations, "reserve", held)
+
+
+async def test_a_client_that_leaves_during_the_reserve_leaves_no_runner_held(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The network's answer names the address the stop is sent to: a reserve cut short stops nothing."""
+    held, network = ScriptedReservation(), Reserving(monkeypatch)
+    async with serving_sessions(make_engine, held) as (stack, token):
+        ask = {"app": APP, "first_call": SUBMIT, "operation_ref": "cat", "keepalive_path": "/status"}
+        first = asyncio.create_task(_call(stack, token, "open_session", ask))
+        await asyncio.wait_for(network.reached.wait(), 5)
+        first.cancel()
+        await asyncio.sleep(0.05)
+        assert await states(stack) == [("opening", None)]
+        network.finish.set()
+        await until_closed(stack)
+        assert held.stops == 1 and sent(held) == []  # nobody is there to read the first answer
+
+
+async def test_a_session_a_repeat_was_told_of_during_the_reserve_stays_open(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held, network = ScriptedReservation(), Reserving(monkeypatch)
+    async with serving_sessions(make_engine, held) as (stack, token):
+        ask = {"app": APP, "operation_ref": "cat", "keepalive_path": "/status"}
+        first = asyncio.create_task(_call(stack, token, "open_session", ask))
+        await asyncio.wait_for(network.reached.wait(), 5)
+        again = content(await _call(stack, token, "open_session", ask))
+        assert (again["replayed"], again["session"]["state"]) == (True, "opening")
+        first.cancel()
+        await asyncio.sleep(0.05)
+        network.finish.set()
+        await asyncio.sleep(0.05)
+        call = {"session_id": again["session"]["id"], "method": "GET", "path": "/status"}
+        assert content(await _call(stack, token, "call_session", call))["status_code"] == 200
+        assert held.stops == 0
+
+
+async def test_a_reserve_that_fails_after_its_client_left_ends_as_any_other(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    network = Reserving(monkeypatch)
+    refused = RunnerCallError("http", "no", status_code=500, payment_sent=True)
+    async with serving_sessions(make_engine, refused) as (stack, token):
+        first = asyncio.create_task(_call(stack, token, "open_session", {"app": APP}))
+        await asyncio.wait_for(network.reached.wait(), 5)
+        first.cancel()
+        network.finish.set()
+        async with asyncio.timeout(5):
+            while await states(stack) != [("failed", "open_failed")]:  # noqa: ASYNC110  # nothing tells it
+                await asyncio.sleep(0.01)
+
+
+async def test_a_reserve_nobody_waits_for_does_not_hold_up_the_engines_stop(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    network = Reserving(monkeypatch)  # which never answers
+    async with asyncio.timeout(5):
+        async with serving_sessions(make_engine, ScriptedReservation()) as (stack, token):
+            first = asyncio.create_task(_call(stack, token, "open_session", {"app": APP}))
+            await network.reached.wait()
+            first.cancel()
+            await asyncio.sleep(0.05)
+        assert await states(stack) == [("failed", "open_failed")]
 
 
 @pytest.mark.usefixtures("serving_sse")

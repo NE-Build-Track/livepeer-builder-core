@@ -388,7 +388,8 @@ Then start Batteries and the signer, and what else a new machine does not run ye
 
 ```sh
 docker compose up -d --force-recreate --no-build signer      # starts Batteries as well
-docker compose up -d --no-build $(docker compose config --services | grep -xE 'discovery|onchain-discovery|signer-relay')
+OTHERS=$(docker compose config --services | grep -xE 'discovery|onchain-discovery|signer-relay') &&
+  docker compose up -d --no-build $OTHERS                    # not the engine
 ```
 
 **Batteries has now forgotten what was spent after the copy was made.** Each user can spend that much again, beyond their

@@ -251,7 +251,7 @@ async def test_the_record_has_all_seven_outcomes(stack: Stack) -> None:
     command.write_text('curl -H "Authorization: Bearer $ACTOR_KEY" "$ENGINE/v1/jobs"\n')
     code, record = await stack.collect(
         job, catalog=catalog, command=command, funding="iss36-allot-a",
-        stated={"node": "7fafb26", "batteries": "3ce0471", "discovery": "7fafb26", "sdk": "1.1.0"},
+        stated={"node": "9edd18d", "batteries": "c2a5aaa", "discovery": "75a71b5", "sdk": "1.1.0"},
     )  # fmt: skip
     assert code == 0
     outcomes = record["outcomes"]
@@ -370,11 +370,11 @@ async def test_a_session_is_row_d_with_how_it_ended(
 async def test_pins_are_what_the_services_report(stack: Stack) -> None:
     job = await stack.image()
     await stack.charge("manifest-aa11")
-    code, record = await stack.collect(job, stated={"node": "7fafb26"})
+    code, record = await stack.collect(job, stated={"node": "9edd18d"})
     assert code == 0
     health = stack.engine.health()
     assert record["pins"]["reported"]["engine"] == {"role": "both", "version": health.version}
-    assert record["pins"]["stated"] == {"node": "7fafb26"}
+    assert record["pins"]["stated"] == {"node": "9edd18d"}
     # what neither a service reports nor a person stated is named, never left out in silence
     assert any("batteries, discovery, sdk" in text for text in record["limitations"])
 

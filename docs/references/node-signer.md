@@ -1,6 +1,6 @@
 # livepeer/node signer (as relied on by the engine)
 
-Baseline livepeer/node `7fafb26` (v1.0.13; was `cafa3ce` / v1.0.11, `889d0fa` / v1.0.10, `eee09c4`, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). Since `f970be6` the signer takes the orchestrator's identity from `TicketParams.Recipient` and ignores `OrchestratorInfo.Address`; payment state and the `orch_address` in events are the recipient. Source: `signer/service.go`, `signer/events.go`, `docs/http-api.md`,
+Baseline livepeer/node `9edd18d` (v1.0.14; was `7fafb26` / v1.0.13, `cafa3ce` / v1.0.11, `889d0fa` / v1.0.10, `eee09c4`, `f45d83f`, 10 commits after v1.0.6, `406b248` / v1.0.2 before that, and `f970be6` and `1432123` earlier). Since `f970be6` the signer takes the orchestrator's identity from `TicketParams.Recipient` and ignores `OrchestratorInfo.Address`; payment state and the `orch_address` in events are the recipient. Source: `signer/service.go`, `signer/events.go`, `docs/http-api.md`,
 `docs/signer.md`.
 
 - **Authorization webhook:** before signing, the signer POSTs `{headers, state}` to the configured
@@ -10,12 +10,26 @@ Baseline livepeer/node `7fafb26` (v1.0.13; was `cafa3ce` / v1.0.11, `889d0fa` / 
   refusal is not that: it is an HTTP 200 whose body carries a `status` of 400 to 599, and the signer answers
   with that status.
 - **Accounting events: one per signing request, and no payment without an event.** Every signing
-  request emits exactly one `create_signed_ticket` event (`service.go:536` at `7fafb26`). It is **persisted to a
+  request emits exactly one `create_signed_ticket` event (`service.go:541` at `9edd18d`). It is **persisted to a
   SQLite outbox before the payment is returned**. If it cannot be persisted, the signer withholds the
   payment (503 when the outbox is full or unavailable, 413 when the event is too large). Delivery to
   Kafka is at least once, with stable event IDs.
+- **Identity call metadata (v1.0.14, node #146):** `POST /sign-orchestrator-info` answers an optional
+  `metadata` field beside `address` and `signature`, carrying the signer's payer expected-value limits
+  (`wire.EncodePayerMetadata`, form-encoded `tev`/`bev` in wei). The v1.0.14 handshake expects the client
+  to send that value back as `Livepeer-Payer-Metadata` on the runner request; an orchestrator that
+  receives it sizes tickets to those ceilings (`orchestrator/payment.go`), and one that receives no
+  header treats the limits as absent and quotes with its own (`sizing.forPayer` with zero-value limits).
+  The pinned SDK (`livepeer-gateway` 1.1.0) keeps only `address` and `signature`, and the engine's own
+  runner call (`adapters/runner_call.py`) sets `Livepeer-Payer-Address` and no metadata header, so the
+  paid path sends no metadata header exactly as before v1.0.14: an orchestrator quotes with its own EV
+  caps, which the stack signer's defaults (`MaxTicketEV` 3e12, `MaxBatchEV` 2e13 wei) still cover, so a
+  default quote signs. SDK `main` (`cd0fdd9`, #104) already forwards the header but is not in the
+  `>=1.1.0,<1.2` release. Recording the field here so a future reader knows it is the signer's EV policy,
+  not payment material, and that forwarding it is a follow-up (a later SDK pin or the engine's runner
+  call), not something this pin bump changes.
 - **ManifestID:** an empty `ManifestID` defaults to `OrchestratorInfo.Auth.SessionID`; any other value must
-  equal it, or the signer answers 400 `manifest ID does not match payment params` (`service.go:429` at `7fafb26`).
+  equal it, or the signer answers 400 `manifest ID does not match payment params` (`service.go:432` at `9edd18d`).
   The caller supplies both, and the signer doesn't verify them against the orchestrator (D20, T13).
 - **Chain observer (node #38 to #43):** the signer keeps the chain state a payment needs
   in memory: the block, the round and its block hash, the ticket validity period, and each known

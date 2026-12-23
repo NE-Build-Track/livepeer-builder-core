@@ -14,14 +14,14 @@
 # Upstream sources are pinned to the commits in docs/references/upstream-baseline.md.
 name: lpb-clearinghouse
 
-x-batteries-image: &batteries-image ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-roles/batteries:3ce0471
-x-node-image: &node-image ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-roles/node:7fafb26
+x-batteries-image: &batteries-image ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-roles/batteries:c2a5aaa
+x-node-image: &node-image ${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}livepeer-builder-roles/node:9edd18d
 
 services:
   batteries:
     image: *batteries-image
     build:
-      context: https://github.com/livepeer/clearinghouse-batteries.git#3ce0471c638571129558f1a4a645a395c32093d2
+      context: https://github.com/livepeer/clearinghouse-batteries.git#c2a5aaabb9d4b13ca8b26fd3eccd9b397d218d56
       dockerfile: examples/compose/Dockerfile
     # The on-chain listener reports the wallet's deposit and reserve, which the wallet report reads.
     # It needs an RPC address of its own and the wallet's public address.
@@ -49,7 +49,7 @@ services:
   signer:
     image: *node-image
     build:
-      context: https://github.com/livepeer/node.git#7fafb26d98e8d767645896ca5b585e8b33e89ee7
+      context: https://github.com/livepeer/node.git#9edd18d2bb54f79f9f1eb3fd7701e02150653094
       dockerfile: docker/Dockerfile
     user: "0:0"  # reads the owner-only key folder and secrets whatever the host uid is
     network_mode: service:batteries  # Kafka and the webhook listen on this namespace's loopback
@@ -107,7 +107,7 @@ services:
   discovery:  # livepeer/node's stock discovery, static mode: the runner list the clearinghouse publishes
     image: *node-image
     build:
-      context: https://github.com/livepeer/node.git#7fafb26d98e8d767645896ca5b585e8b33e89ee7
+      context: https://github.com/livepeer/node.git#9edd18d2bb54f79f9f1eb3fd7701e02150653094
       dockerfile: docker/Dockerfile
     user: "0:0"  # reads config/discovery.toml, which is owner-only on the host
     entrypoint: ["/usr/local/bin/livepeer-discovery"]

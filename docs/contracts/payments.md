@@ -38,8 +38,9 @@ network-accounting ledger. The engine projects cost per job and never keeps a se
 
 A payment refusal is decided by Batteries, passed on by the signer, and reported by the engine as
 `Failure.reason` (D58; [engine.md](engine.md#failures)). Read again on 16 December 2026 at the pins,
-livepeer/node `7fafb26` (v1.0.13) and Batteries `3ce0471`, whose refusals since v0.0.3 are the fourth and
-fifth rows (T28).
+livepeer/node `7fafb26` (v1.0.13) and Batteries `3ce0471`, and rechecked on 23 December 2026 at
+livepeer/node `9edd18d2` (v1.0.14) and Batteries `c2a5aaab` (v0.0.4): neither range changes a refusal
+below. The refusals since v0.0.3 are the fourth and fifth rows (T28).
 
 | Batteries decides (`internal/store/auth.go`) | The signer answers (`signer/auth.go`) | The engine reports | REST |
 | --- | --- | --- | --- |

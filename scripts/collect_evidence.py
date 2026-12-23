@@ -884,7 +884,7 @@ def report(asked: Run, failures: Sequence[str]) -> int:
 def _pin(text: str) -> tuple[str, str]:
     name, _, value = text.partition("=")
     if not name or not value:
-        raise argparse.ArgumentTypeError("a pin is NAME=VALUE, such as node=7fafb26")
+        raise argparse.ArgumentTypeError("a pin is NAME=VALUE, such as node=9edd18d")
     if name in ("engine", "clearinghouse", "runners"):
         raise argparse.ArgumentTypeError(f"the {name} reports its own version: it cannot be typed")
     return name, value

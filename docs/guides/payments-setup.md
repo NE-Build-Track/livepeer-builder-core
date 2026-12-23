@@ -60,7 +60,7 @@ included. If the engine of the [install guide](install.md) is running, stop it f
 ### 1. Get the project and make its secrets
 
 ```sh
-git clone --depth 1 --branch v0.4.4 https://github.com/NE-Build-Track/livepeer-builder-core.git
+git clone --depth 1 --branch v0.5.0 https://github.com/NE-Build-Track/livepeer-builder-core.git
 cd livepeer-builder-core/deploy/dev-stack
 umask 077                                   # every file made here is readable by you alone
 set -C                                      # and no step replaces a file that exists
@@ -339,7 +339,7 @@ An engine in the `work` role has no HTTP route that allots. An application that 
 lpb migrate
 mkdir -p secrets
 lpb bootstrap-admin > secrets/admin.json
-curl -fsSO https://raw.githubusercontent.com/NE-Build-Track/livepeer-builder-core/v0.4.4/deploy/enterprise/allot.py
+curl -fsSO https://raw.githubusercontent.com/NE-Build-Track/livepeer-builder-core/v0.5.0/deploy/enterprise/allot.py
 python allot.py alice 1 allot-alice        # user, amount in USD, a reference for this command
 ```
 

@@ -179,13 +179,18 @@ is empty or cut short, `lpb restore` refuses it and leaves the database as it wa
 
 ```sh
 docker stop -t 90 livepeer-engine
-docker run --rm -i -v livepeer-engine-data:/data livepeer-builder-engine:0.4.4 sh -c \
+docker run --rm -i -v livepeer-engine-data:/data livepeer-builder-engine:0.5.0 sh -c \
   'f=$(mktemp /data/restore-XXXXXX) && cat > "$f" && lpb restore "$f" --yes; s=$?; rm -f "$f"; exit $s' \
   < engine-2026-12-22.db
 ```
 
 The second command does what it does [in a Compose project](#compose-project), and the same holds: go on only if it prints
 `restored_from`. It needs `-i`, or the copy is empty.
+
+**If you set `LPB_DATABASE_URL` for the engine, the second command needs it too.** Add `--env-file <your settings file>`,
+or `-e LPB_DATABASE_URL=<your database URL>`, after `docker run --rm -i`. This is a new container, and it does not have
+the old one's settings. Without the address it restores into the image's own file, `/data/livepeer-builder.db`, and
+prints `restored_from` all the same. The engine then starts on the database you meant to replace.
 
 #### Python package
 
@@ -209,7 +214,7 @@ lpb events new-epoch
 `lpb events new-epoch` tells applications that read the events feed to read their data again. Without it they would
 miss events, because the restored engine uses the same event numbers a second time. `lpb restore` does it for you.
 The engine is stopped, so in a Compose project run it as `docker compose run --rm --no-deps -T engine lpb …`. With
-the Docker image, run it as `docker run --rm -e LPB_DATABASE_URL=<your database URL> livepeer-builder-engine:0.4.4 lpb …`,
+the Docker image, run it as `docker run --rm -e LPB_DATABASE_URL=<your database URL> livepeer-builder-engine:0.5.0 lpb …`,
 or with `--env-file` and your settings file in place of `-e` if you keep the URL in one.
 
 ### 2. Start it once without the old queue
@@ -235,7 +240,7 @@ Then make the new one with all of them, and `LPB_ASYNC_QUEUE_TTL_S=1`. If you ga
 ```sh
 docker rm livepeer-engine
 docker run -d --name livepeer-engine -p 127.0.0.1:8080:8080 -v livepeer-engine-data:/data \
-  --env-file <your settings file> -e LPB_ASYNC_QUEUE_TTL_S=1 livepeer-builder-engine:0.4.4
+  --env-file <your settings file> -e LPB_ASYNC_QUEUE_TTL_S=1 livepeer-builder-engine:0.5.0
 ```
 
 If you gave it only the discovery address, as [the install guide](install.md#install-the-docker-image) does at first:
@@ -243,7 +248,7 @@ If you gave it only the discovery address, as [the install guide](install.md#ins
 ```sh
 docker rm livepeer-engine
 docker run -d --name livepeer-engine -p 127.0.0.1:8080:8080 -v livepeer-engine-data:/data \
-  -e LPB_DISCOVERY_URL=<your discovery address> -e LPB_ASYNC_QUEUE_TTL_S=1 livepeer-builder-engine:0.4.4
+  -e LPB_DISCOVERY_URL=<your discovery address> -e LPB_ASYNC_QUEUE_TTL_S=1 livepeer-builder-engine:0.5.0
 ```
 
 **Python package.** The setting is for this one command, and is written nowhere:

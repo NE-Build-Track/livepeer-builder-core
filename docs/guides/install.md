@@ -50,7 +50,7 @@ mkdir livepeer-engine
 cd livepeer-engine
 python3 -m venv .venv
 . .venv/bin/activate
-pip install "livepeer-builder[server]==0.4.4"
+pip install "livepeer-builder[server]==0.5.0"
 lpb smoke
 ```
 
@@ -153,12 +153,12 @@ provider's tokens: [Let people sign in with your identity provider](enterprise-s
 ## Install the Docker image
 
 ```sh
-git clone --depth 1 --branch v0.4.4 https://github.com/NE-Build-Track/livepeer-builder-core.git
+git clone --depth 1 --branch v0.5.0 https://github.com/NE-Build-Track/livepeer-builder-core.git
 cd livepeer-builder-core
-docker build -f deploy/dev-stack/engine/Dockerfile -t livepeer-builder-engine:0.4.4 .
-docker run --rm livepeer-builder-engine:0.4.4 lpb smoke
+docker build -f deploy/dev-stack/engine/Dockerfile -t livepeer-builder-engine:0.5.0 .
+docker run --rm livepeer-builder-engine:0.5.0 lpb smoke
 docker run -d --name livepeer-engine -p 127.0.0.1:8080:8080 -v livepeer-engine-data:/data \
-  -e LPB_DISCOVERY_URL=https://orch-eu-central.open-pool.com:443/discovery livepeer-builder-engine:0.4.4
+  -e LPB_DISCOVERY_URL=https://orch-eu-central.open-pool.com:443/discovery livepeer-builder-engine:0.5.0
 umask 077; set -C                 # as in step 1 above: no step replaces a saved key
 docker exec livepeer-engine lpb bootstrap-admin > admin.json
 ```

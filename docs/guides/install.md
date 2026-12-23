@@ -50,7 +50,7 @@ mkdir livepeer-engine
 cd livepeer-engine
 python3 -m venv .venv
 . .venv/bin/activate
-pip install "livepeer-builder[server]==0.4.3"
+pip install "livepeer-builder[server]==0.4.4"
 lpb smoke
 ```
 
@@ -153,12 +153,12 @@ provider's tokens: [Let people sign in with your identity provider](enterprise-s
 ## Install the Docker image
 
 ```sh
-git clone --depth 1 --branch v0.4.3 https://github.com/NE-Build-Track/livepeer-builder-core.git
+git clone --depth 1 --branch v0.4.4 https://github.com/NE-Build-Track/livepeer-builder-core.git
 cd livepeer-builder-core
-docker build -f deploy/dev-stack/engine/Dockerfile -t livepeer-builder-engine:0.4.3 .
-docker run --rm livepeer-builder-engine:0.4.3 lpb smoke
+docker build -f deploy/dev-stack/engine/Dockerfile -t livepeer-builder-engine:0.4.4 .
+docker run --rm livepeer-builder-engine:0.4.4 lpb smoke
 docker run -d --name livepeer-engine -p 127.0.0.1:8080:8080 -v livepeer-engine-data:/data \
-  -e LPB_DISCOVERY_URL=https://orch-eu-central.open-pool.com:443/discovery livepeer-builder-engine:0.4.3
+  -e LPB_DISCOVERY_URL=https://orch-eu-central.open-pool.com:443/discovery livepeer-builder-engine:0.4.4
 umask 077; set -C                 # as in step 1 above: no step replaces a saved key
 docker exec livepeer-engine lpb bootstrap-admin > admin.json
 ```
@@ -198,5 +198,5 @@ To run it from day to day, read [Operate the engine](operations.md).
 
 ## How this guide was checked
 
-On 22 December 2026, on Linux, with release 0.4.3: the package on Python 3.12, `lpb smoke` on Python 3.14 as well, and
+On 22 December 2026, on Linux, with version 0.4.3: the package on Python 3.12, `lpb smoke` on Python 3.14 as well, and
 the image built from the tag. macOS and Windows were not tried.

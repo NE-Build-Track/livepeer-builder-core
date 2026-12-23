@@ -102,7 +102,7 @@ To make a new wallet:
 ```sh
 openssl rand -hex 32 | tr -d '\n' > secrets/keystore-password
 docker run --rm --network none --user 0:0 -v "$PWD/secrets:/keys" --entrypoint livepeer-chain \
-  livepeer-builder-dev/node:7fafb26 account create \
+  livepeer-builder-dev/node:9edd18d account create \
   --keystore-file /keys/keystore.json --keystore-password-file /keys/keystore-password
 ```
 

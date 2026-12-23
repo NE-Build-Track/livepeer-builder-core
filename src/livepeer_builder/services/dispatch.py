@@ -62,9 +62,11 @@ from livepeer_builder.services.discovery import DiscoveryService
 from livepeer_builder.services.evidence import Recorders, SignedSessionRecorder, store_evidence, with_payments
 from livepeer_builder.services.failover import (
     Candidates,
+    Endings,
     attempt_verdict,
     error_end,
     failure_of,
+    log_end,
     returned_failover,
     stream_timings,
 )
@@ -104,6 +106,7 @@ class Dispatcher:
         self._store = store
         self.recorders = Recorders(store)
         self.on_end: Callable[[], None] = lambda: None  # told of each end, once it is written
+        self._endings = Endings()
         self._transport = transport
         self._credentials = credentials
         self._clock = clock
@@ -435,10 +438,11 @@ class Dispatcher:
 
     async def close_after_error(self, job: Job, attempts: list[Attempt], exc: BaseException) -> None:
         """End a job the engine, not a runner, stopped: ``uncertain`` if it may have paid. A write that
-        fails is logged, not raised: what stopped the job is what its caller is told."""
+        fails, or hangs, is logged, not raised: what stopped the job is what its caller is told."""
         state, failure = error_end(attempts, type(exc).__name__, session=job.mode == "session")
         try:
-            await self.close(job, attempts, state, failure)
+            async with asyncio.timeout(self._stream_limits.finalize_timeout_s):
+                await self.close(job, attempts, state, failure)
         except Exception:
             _LOG.exception("could not close job", extra={"event": "jobs.close_failed", "job_id": str(job.id)})
 
@@ -451,11 +455,12 @@ class Dispatcher:
         *,
         claim: int | None = None,
     ) -> None:
-        """Write the end of a job that was stopped: the evidence its attempts hold, then its state.
-        Raises what the store raises, so the async worker, which owns a claimed job's end, can write it
-        again later: both writes can be repeated."""
-        await store_evidence(self._store, attempts)  # the write at signing may have failed (D42)
-        await self.finish(job, state, failure, None, attempts, claim=claim)
+        """Write the end of a job that was stopped, unless its own end was being written: the evidence its
+        attempts hold, then its state. Raises what the store raises, so the async worker, which owns a
+        claimed job's end, can write it again later: both writes can be repeated."""
+        if not await self._endings.written(job.id, self._stream_limits.finalize_timeout_s / 2):
+            await store_evidence(self._store, attempts)  # the write at signing may have failed (D42)
+            await self.finish(job, state, failure, None, attempts, claim=claim)
 
     async def _returned_inline(self, job: Job, reply: RunnerReply, attempts: Sequence[Attempt]) -> Job:
         return await self.finish(job, "succeeded", None, inline_result(reply), attempts)
@@ -477,24 +482,19 @@ class Dispatcher:
         job's, the job ends only while that claim holds it, and a miss is ``ClaimLost``."""
         completed = self._clock.now()
         with_job: dict[str, Any] = {"attempts": attempts} | ({} if claim is None else {"claim": claim})
-        if content is not None and result is not None:
-            ended = await self._store.finish_job_with_result(job.id, result, content, completed, **with_job)
-        else:
-            ended = await self._store.finish_job(job.id, state, failure, result, completed, **with_job)
-        if ended is False and claim is not None:
-            raise ClaimLost(job.id, claim)
-        self.on_end()
-        if ended is False:  # a supplied store that answers nothing has written, as it did before the guard
-            _LOG.warning(
-                "the job had already ended; its record is unchanged",
-                extra={"event": "jobs.finish_missed", "job_id": str(job.id), "state": state},
-            )
-        return job.model_copy(
-            update={
-                "state": state,
-                "failure": failure,
-                "result": result,
-                "attempts": tuple(attempts),
-                "completed_at": completed,
-            }
-        )
+        store = self._store
+
+        async def end() -> None:
+            if content is not None and result is not None:
+                ended = await store.finish_job_with_result(job.id, result, content, completed, **with_job)
+            else:
+                ended = await store.finish_job(job.id, state, failure, result, completed, **with_job)
+            if ended is False and claim is not None:
+                raise ClaimLost(job.id, claim)
+            self.on_end()
+            # a supplied store that answers nothing has written, as it did before the guard
+            log_end(job, state, completed, written=ended is not False)
+
+        await self._endings.write(job.id, end())  # a cancellation ends the wait, not the write
+        ending = {"state": state, "failure": failure, "result": result, "attempts": tuple(attempts)}
+        return job.model_copy(update=ending | {"completed_at": completed})

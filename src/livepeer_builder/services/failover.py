@@ -1,8 +1,11 @@
-"""What a failed attempt means for its job, and which runner is tried next (D52)."""
+"""What a failed attempt means for its job, which runner is tried next (D52), and how an end is logged."""
 
+import asyncio
+import functools
 import logging
-from collections.abc import Iterator, Sequence
-from typing import Literal, cast
+from collections.abc import Coroutine, Iterator, Sequence
+from datetime import datetime
+from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -13,6 +16,7 @@ from livepeer_builder.contracts import (
     Failure,
     FailureKind,
     FailureReason,
+    Job,
     JobState,
     Runner,
     reason_fits,
@@ -20,7 +24,7 @@ from livepeer_builder.contracts import (
 from livepeer_builder.contracts.recovery import NOT_RUN_STATUSES
 from livepeer_builder.errors import RunnerCallError
 from livepeer_builder.protocols import Clock, JobRepo, RunnerStream
-from livepeer_builder.utils import BODY_LIMIT
+from livepeer_builder.utils import BODY_LIMIT, spawn_shielded
 
 _LOG = logging.getLogger(__name__)
 
@@ -155,6 +159,46 @@ def error_end(attempts: Sequence[Attempt], cause: str, *, session: bool = False)
         payment_sent=any(attempt.payment_sent for attempt in attempts),
     )
     return ("uncertain" if _unresolved(attempts, session) else "failed"), failure
+
+
+def log_end(job: Job, state: JobState, completed: datetime, *, written: bool) -> None:
+    """One line for a running job's end, or a warning when it had already ended (``written`` is false)."""
+    said: dict[str, Any] = {"job_id": str(job.id), "state": state}
+    if not written:
+        message = "the job had already ended; its record is unchanged"
+        _LOG.warning(message, extra={"event": "jobs.finish_missed", **said})
+        return
+    began = job.started_at or job.created_at  # an async job began when a worker claimed it
+    seconds = round(max(0.0, (completed - began).total_seconds()), 3)  # a clock may be set back
+    _LOG.info("job finished", extra={"event": "jobs.finished", **said, "seconds": seconds})
+
+
+class Endings:
+    """The writes of jobs' ends that are under way. A cancellation ends the wait for one and never the
+    write, which goes on to its log line. So a clean-up asks ``written`` first: a second end written
+    beside the first could be stored in its place, ``uncertain`` for a job that succeeded."""
+
+    def __init__(self) -> None:
+        self._under_way: dict[UUID, asyncio.Task[None]] = {}
+
+    async def write(self, job_id: UUID, work: Coroutine[Any, Any, None]) -> None:
+        task = spawn_shielded(work)
+        self._under_way[job_id] = task
+        task.add_done_callback(functools.partial(self._ended, job_id))
+        await asyncio.shield(task)
+
+    def _ended(self, job_id: UUID, task: "asyncio.Task[None]") -> None:
+        if self._under_way.get(job_id) is task:
+            del self._under_way[job_id]
+
+    async def written(self, job_id: UUID, within_s: float) -> bool:
+        """Whether a write under way ended the job, waiting for it up to ``within_s``. ``False`` when
+        there is none, or it failed or hangs: the end is then the caller's to write."""
+        task = self._under_way.get(job_id)
+        if task is None:
+            return False
+        await asyncio.wait({task}, timeout=within_s)
+        return task.done() and not task.cancelled() and task.exception() is None
 
 
 def failure_kind(outcome: AttemptOutcome, status_code: int | None) -> FailureKind:

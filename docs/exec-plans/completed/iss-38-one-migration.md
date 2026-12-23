@@ -7,8 +7,7 @@
   ([Network-Engineering-SPE#58](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/58)). This is
   the first change of M5, and the rest of M5 starts after it.
 - **Decision:** D90 in [m5-decisions.md](../../design-docs/m5-decisions.md), which carries out D89 point 3.
-- **Progress:** built and tested, automated and live, on SQLite and PostgreSQL, and with both apps. The review,
-  the tag and the apps' move to it are open.
+- **Progress:** done on 22 December 2026. It is released as `v0.4.3`, and both apps are pinned to it.
 
 ## Goal
 
@@ -24,7 +23,7 @@ an earlier release wrote. Upgrades that M5 promises start from here.
 - [x] The documents of today describe no earlier release.
 - [x] The live runs pass on a new SQLite and on a new PostgreSQL database.
 - [x] ChatLPT and the inference gateway pass on the same commit, on new databases.
-- [ ] Mike and John have reviewed it, `v0.4.3` is tagged, and both apps are pinned to it.
+- [x] Mike and John have reviewed it, `v0.4.3` is tagged, and both apps are pinned to it.
 
 ## Progress
 
@@ -40,6 +39,10 @@ an earlier release wrote. Upgrades that M5 promises start from here.
 - [x] 22 December 2026: ChatLPT, whose own four revisions are one script the same way, and the inference gateway,
   whose accounting database had upgrade steps of its own, now one script too. Both pass every test and every live
   check on this commit, on new databases: $0.040339 and $0.017400. Their pull requests wait for `v0.4.3`.
+- [x] 22 December 2026: John approved
+  [#356](https://github.com/NE-Build-Track/livepeer-builder-core/pull/356) and Mike merged it. `v0.4.3` is on PyPI,
+  and both apps pin it on `main` ([ChatLPT #45](https://github.com/NE-Build-Track/chatlpt-sample-enterprise-app/pull/45),
+  [inference-gateway #49](https://github.com/NE-Build-Track/inference-gateway/pull/49)).
 
 ## Decision log
 

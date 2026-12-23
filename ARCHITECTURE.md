@@ -6,19 +6,20 @@ customer is and what they are charged**.
 
 ```mermaid
 flowchart TB
-    App["Enterprise application<br/>(imports the engine, or calls the REST service)"]
+    App["Enterprise application<br/>(imports the engine, or calls the service)"]
     subgraph Engine["livepeer-builder"]
-        HTTP["http (REST, [server] extra)"]
+        HTTP["http, mcp_server (REST and MCP, the [server] and [mcp] extras)"]
         RT["runtime: BuilderEngine wiring"]
-        SVC["services: policy, keys, discovery, jobs, payments, costs"]
+        SVC["services: policy, keys, discovery, jobs, sessions, payments, costs, events"]
         PROV["protocols (providers)"]
-        AD["adapters: SDK, Batteries, auth, secrets"]
+        AD["adapters: SDK, Batteries, clearinghouse, auth, secrets"]
         ST["store: SQLite / PostgreSQL"]
     end
     Disc["livepeer/node livepeer-discovery<br/>(GET /discovery)"]
-    SDK["livepeer-python-gateway (PyPI >=1.1.0)"]
+    SDK["livepeer-gateway (PyPI)"]
     Signer["livepeer/node signer"]
     Bat["clearinghouse-batteries"]
+    CH["A clearinghouse's engine<br/>(LPB_ROLE=clearinghouse)"]
     Orch["Orchestrators + Live Runners (on the network)"]
     App --> HTTP --> RT
     App -->|"in-process"| RT
@@ -28,13 +29,16 @@ flowchart TB
     AD --> SDK --> Signer -->|"webhook"| Bat
     SDK --> Orch
     AD -->|"LPB_DISCOVERY_URL: GET /discovery"| Disc -->|"GET /discovery, trusted TLS"| Orch
-    AD -->|"management API, /v1/usage"| Bat
+    AD -->|"both: management API, /v1/usage"| Bat
+    AD -->|"work: /v1/clearinghouse/*"| CH -->|"management API, /v1/usage"| Bat
 ```
 
-Diagrams for the components and the key flows (authentication, allotment, a paid job with
-failover, cost sync, reconciliation, recovery) are in
-[docs/design-docs/architecture-diagrams.md](docs/design-docs/architecture-diagrams.md). The database ER
-diagram is generated into [docs/generated/db-schema.md](docs/generated/db-schema.md#entity-relationship-diagram). Class and
+Diagrams for the components, the deployment topologies and the key flows (authentication, allotment, a paid
+job with failover, a background job, payment through a clearinghouse, MCP, cost sync, reconciliation,
+recovery) are in
+[docs/design-docs/architecture-diagrams.md](docs/design-docs/architecture-diagrams.md), which begins with
+what to read for which question. The data model is generated into
+[docs/generated/db-schema.md](docs/generated/db-schema.md#the-data-model-in-brief). Class and
 sequence diagrams of the interfaces and of the REST service are in
 [docs/design-docs/interfaces-and-http-servers.md](docs/design-docs/interfaces-and-http-servers.md).
 

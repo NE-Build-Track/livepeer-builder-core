@@ -234,15 +234,18 @@ this documentation covers.
 - **Audiences.** "Operator" in the new guides becomes the clearinghouse admin, the tenant admin or the
   person who installs, as fits each page.
 
+## Amended on 23 December 2026
+
+The guides are written and merged ([D93](../m5-decisions.md)). Q1 to Q4 are answered: the pages are in `docs/guides/`,
+a test holds them to the code, every page names one release, and the engine writes `jobs.finished`. Q5, who
+rehearses the installation, is open.
+
 ## Open questions to lock
 
-- **Q1.** Operator material in `docs/guides/` (recommended, one index) or a new `docs/operations/`?
-- **Q2.** Should a completeness test guard the configuration reference (recommended), or should
-  `lpb gen-docs` generate it from `Field` descriptions?
-- **Q3.** Should the version match rest on the tag (recommended) with version stamps only on
-  `limitations.md` and the release notes, or should every guide carry a "written for vX" line?
-- **Q4.** Add a `jobs.finished` event with `job_id` (recommended: log search is how operators
-  investigate), or document that jobs are investigated through `GET /v1/jobs/{id}` only?
+- **Q1.** Locked (D93): `docs/guides/`, with one index.
+- **Q2.** Locked (D93): a test guards the reference of settings, commands and log events.
+- **Q3.** Locked (D93): the guides name one release in their commands, and a test compares the pages.
+- **Q4.** Locked (D93): the engine writes `jobs.finished` with the `job_id`.
 - **Q5.** Who runs the fresh-reviewer rehearsal? Recommended: a fresh agent session on each release
   candidate, and the ISS-39 reviewer only on the final one.
 

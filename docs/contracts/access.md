@@ -378,7 +378,7 @@ enterprise identity provider's concern.
 | Engine API key (`lpk_…`, hashed at rest, scoped, revocable) | `ApiKeyAuthenticator` | **Implemented**, on by default. `EngineSupply(api_keys=None)` turns keys off: `engine.keys` is `None`, and the `/keys` routes of both sets (`/v1/keys`, `/v1/clearinghouse/keys`, `/v1/clearinghouse/tenants/{tenant_id}/keys`) are absent. OpenAPI then declares no bearer scheme unless JWT is on |
 | JWT bearer: `iss`, `aud`, `exp`, resource (RFC 8707) via JWKS; claim mapping in config | `JwtBearerAuthenticator` | **Implemented** (D45): `LPB_AUTH=jwt` or `jwt,api_keys`. See [JWT bearer](#jwt-bearer) |
 | MCP OAuth (PKCE public clients) | Enterprise authorization server issues; engine verifies with JWT bearer and publishes RFC 9728 protected-resource metadata | Implemented with MCP (ISS-30): with `LPB_MCP_RESOURCE`, the metadata at `/.well-known/oauth-protected-resource{LPB_MCP_PATH}`, `resource_metadata` on MCP's 401, and the MCP endpoint takes only tokens for that resource ([mcp.md](mcp.md#authentication)) |
-| Trusted backend (see [service mode](#service-mode)) | `ServiceCredentialAuthenticator` | Defined, not built: moved to M5 (D76, T7). A `service` key with `actors.assert` can be issued, and nothing reads `Livepeer-Actor` yet |
+| Trusted backend (see [service mode](#service-mode)) | `ServiceCredentialAuthenticator` | **Not built, and not in M5** (D91, T7, [#362](https://github.com/NE-Build-Track/livepeer-builder-core/issues/362)). A `service` key with `actors.assert` can be issued, and nothing reads `Livepeer-Actor` |
 | CIMD and client catalog, device flow, token exchange | Enterprise authorization server or client (appendix) | Not engine work |
 | HTTP Basic for end users | An enterprise-supplied `Authenticator` | Example only |
 | Local gateway (payment key leaves the server) | Per-device allocations | Out of scope |
@@ -539,19 +539,24 @@ token.
 
 **Not here:**
 - opaque tokens (RFC 7662 introspection);
-- the trusted backend, below.
+- the trusted backend, which is [designed below](#service-mode) and not built ([#362](https://github.com/NE-Build-Track/livepeer-builder-core/issues/362)).
 
 ## Service mode
 
-An enterprise backend calls the deployed engine on behalf of many users in one of two generic ways:
+Two generic ways are designed for an enterprise backend that calls the deployed engine on behalf of
+many users. **Only (A) is built:**
 
 - **(A) JWT bearer.** Use this for direct clients (browser, MCP). The enterprise identity provider
   issues tokens whose audience is the engine. The engine is configured with issuer(s), audience and a
   claim mapping (`sub` → `actor_id`, a claim → `tenant_id`, the scope claim → permissions).
-- **(B) Trusted backend.** Use this for backend-to-engine calls. The backend holds a **service
-  credential** with `actors.assert`, **bound to one `tenant_id`**, and names the actor in a
-  `Livepeer-Actor` header. The header is honored **only** for that credential, so it is never an
-  unchecked request field. Service credentials are never issued to browsers.
+- **(B) Trusted backend. Not built** (D91,
+  [#362](https://github.com/NE-Build-Track/livepeer-builder-core/issues/362)). The engine ignores the
+  `Livepeer-Actor` header, and a service key acts only as itself. Until it is built, a backend sends each
+  user's own token (A), keeps an engine key for each user, or embeds the engine.
+  - **The design:** the backend holds a **service credential** with `actors.assert`, **bound to one
+    `tenant_id`**, and names the actor in a `Livepeer-Actor` header. The header will count **only** with
+    that credential, so it is never an unchecked request field. Service credentials are never issued to
+    browsers.
 
 Both are generic: no enterprise logic lives in the engine.
 
@@ -594,7 +599,7 @@ endpoint. What it checks on every token is in [JWT bearer](#jwt-bearer).
 ## Boundaries
 
 - **End users:** an end user never needs an engine key. Enterprises enroll and authenticate their
-  users with their own identity provider (imported mode, JWT bearer or a trusted backend); `lpk_`
+  users with their own identity provider (imported mode or JWT bearer); `lpk_`
   keys are for standalone callers and operators.
 - **Browser:** browsers never hold admin, management or payment credentials. A browser reaches the
   engine through the enterprise backend, or directly with a JWT whose audience is the engine. CORS is
@@ -621,7 +626,7 @@ endpoint. What it checks on every token is in [JWT bearer](#jwt-bearer).
 | --- | --- | --- | --- |
 | Caller API key (`lpk_`) | Engine admin (`POST /v1/keys`) | Client or enterprise backend | Engine admin: `rotate` (instant) / `revoke`, see the [example flow](#example-standalone-flow) |
 | Caller JWT | Enterprise identity provider | Client | Identity provider (expiry) |
-| Service credential (`actors.assert`) | Engine admin | Enterprise backend | Engine admin |
+| Service credential (`actors.assert`: not used by anything yet, [#362](https://github.com/NE-Build-Track/livepeer-builder-core/issues/362)) | Engine admin | Enterprise backend | Engine admin |
 | Clearinghouse admin credential | `lpb bootstrap-admin`, then a clearinghouse admin | Operator | Clearinghouse admin |
 | Tenant admin key | Onboarding the tenant (`POST /v1/clearinghouse/tenants`), then a clearinghouse admin (`POST .../tenants/{tenant_id}/keys`, kind `tenant_admin`) | The enterprise app | Clearinghouse admin; never a tenant admin |
 | A tenant's auditor key | That tenant's admin (`POST /v1/clearinghouse/keys`), or a clearinghouse admin (`POST .../tenants/{tenant_id}/keys`) | A dashboard or audit reader | That tenant's admin, or a clearinghouse admin |

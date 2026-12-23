@@ -119,6 +119,13 @@ class ProxiedReply(Protocol):
     async def aclose(self) -> None: ...
 
 
+class SessionReply(ProxiedReply, Protocol):
+    """An answer as ``SessionManager.forward`` hands it on. ``cut_off`` is true once ``chunks`` has ended
+    in a session that had ended: the app may have had more to say."""
+
+    cut_off: bool
+
+
 class SessionAddresses(Protocol):
     """Where the engine keeps a session's stop address (ISS-27, P2), never on a record, for a stop after
     a restart. The default keeps it in the engine's SecretStore under the session's own name. The work

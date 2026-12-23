@@ -213,6 +213,8 @@ def describe(exc: EngineError) -> Problem:
         # The command may have been applied, so a repeat uses the same operation_ref (D87).
         # provider_unavailable means nothing was sent.
         return problem(503, "provider_outcome_unknown", message)
+    if isinstance(exc, SessionAppUnavailable) and exc.may_have_acted:
+        return problem(502, "session_app_unavailable", message, recovery="check")
     found = _simple(exc, message)
     if found is not None:
         return found

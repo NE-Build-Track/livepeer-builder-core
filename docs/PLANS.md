@@ -55,11 +55,10 @@ it is met.
 | ISS-23 Verification of access, repeated commands and accounting | [completed/iss-23-verification.md](exec-plans/completed/iss-23-verification.md) | John (Mike reviews) |
 | Native HTTP transport: bounded raw bodies, operation identity and stream headers ([#55](https://github.com/NE-Build-Track/livepeer-builder-core/pull/55)) | [completed/native-http-transport.md](exec-plans/completed/native-http-transport.md) | Mike |
 
-## M4: Reuse and reliability (open)
+## M4: Reuse and reliability (closed 20 December 2026)
 
 The implementation guides are in [design-docs/m4-guides/](design-docs/m4-guides/index.md), and what M3
-left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m4). Add a plan to
-`exec-plans/active/` when work on a ticket starts.
+left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m4).
 
 | Ticket | Plan | Owners |
 | --- | --- | --- |
@@ -78,10 +77,11 @@ left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m
 
 ## M5: Independent installation and release (open)
 
-The implementation guides are in [design-docs/m5-guides/](design-docs/m5-guides/index.md).
+The implementation guides are in [design-docs/m5-guides/](design-docs/m5-guides/index.md). The final release is
+`v0.5.0` ([D92](design-docs/m5-decisions.md)). Add a plan to `exec-plans/active/` when work on a ticket starts.
 
 | Ticket | Plan | Owners |
 | --- | --- | --- |
-| ISS-38 One first migration, released as v0.4.3 (before the rest of M5) | [active/iss-38-one-migration.md](exec-plans/active/iss-38-one-migration.md) | Mike (John reviews) |
+| ISS-38 One first migration, released as v0.4.3 (before the rest of M5) | [completed/iss-38-one-migration.md](exec-plans/completed/iss-38-one-migration.md) | Mike (John reviews) |
 
 Nothing closes without Mike's review. Josh reviews engine code.

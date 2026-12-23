@@ -8,6 +8,13 @@ Written 29 October 2026 and verified against builder-core `releases/m3` at `d3df
 [m4-decisions.md](../m4-decisions.md)). Each guide here carries an "Amended on 18 November 2026"
 section that says what changes for it.
 
+**Amended on 23 December 2026.** The final release is `v0.5.0` (D92), and the documentation is written (D93, both in
+[m5-decisions.md](../m5-decisions.md)). The tickets are
+[#57](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/57),
+[#58](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/58) and
+[#59](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/59). Where a guide and the merged work differ, the
+merged work holds.
+
 **No M5 guide needs an upstream change.** Publishing to PyPI is blocked while the SDK is a git
 dependency (T1); a GitHub release wheel works without it, and the remaining SDK imports could be vendored
 if PyPI matters.

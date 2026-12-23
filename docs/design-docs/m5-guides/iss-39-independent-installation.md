@@ -124,7 +124,7 @@ ISS-37 docs at candidate ────────┼─> ISS-38 rc tag ─> fres
                                  └─> reviewer chosen and payment handoff agreed (in M4)
 next rc ─> independent run (ISS-39) ─> code fix? new rc, re-run affected steps
                                     └─> doc-only fix? errata in the bundle (Q5)
-        ─> final tag v1.0.0 ─> decision record ─> sign-off (H6) ─> status update
+        ─> final tag v0.5.0 ─> decision record ─> sign-off (H6) ─> status update
 ```
 
 The M5 window holds about seven working days around the holidays, so the reviewer, the payment handoff

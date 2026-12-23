@@ -234,6 +234,12 @@ this documentation covers.
 - **Audiences.** "Operator" in the new guides becomes the clearinghouse admin, the tenant admin or the
   person who installs, as fits each page.
 
+## Amended on 23 December 2026
+
+The guides are written and merged ([D93](../m5-decisions.md)). Q1 to Q4 are answered: the pages are in `docs/guides/`,
+a test holds them to the code, every page names one release, and the engine writes `jobs.finished`. Q5, who
+rehearses the installation, is open.
+
 ## Open questions to lock
 
 - **Q1.** Operator material in `docs/guides/` (recommended, one index) or a new `docs/operations/`?

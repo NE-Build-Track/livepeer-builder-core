@@ -119,10 +119,16 @@ Keep a copy of each of these on another machine:
 | The engine's database | Where `LPB_DATABASE_URL` says |
 | `LPB_SECRET_KEY` | In the engine's settings |
 | If you run Batteries, the budgets and what was spent of them | On the Docker volume `paid-state`. [The engine's backup does not contain them](#the-budgets-if-you-run-batteries) |
-| If you hold the wallet, its key file and password | In the Compose project's `secrets/`, with the credentials its services use with each other |
+| If you hold the wallet, its key file and password | See below |
 
-**Keep the two databases apart from the two keys.** In a Compose project the keys are in `engine.env` and `secrets/`. Keep
-`.env` with them: a new machine needs all three.
+**Keep the two databases apart from the two keys.** In a Compose project the keys and passwords are in files, and a new
+machine needs all of them:
+
+| Project | Files to keep |
+| --- | --- |
+| [deploy/dev-stack/](../../deploy/dev-stack/README.md) | `engine.env`, `.env` and `secrets/`, which holds the wallet's key file and password too |
+| [deploy/clearinghouse/](../../deploy/clearinghouse/README.md) | `.env`, `secrets/`, `config/discovery.toml`, and the folder that `WALLET_KEY_DIR` in `.env` names. **The wallet is only in that folder**, outside the project |
+| [deploy/enterprise/](../../deploy/enterprise/README.md) | `engine.env`, or the file that `ENGINE_ENV_FILE` names, `.env`, and `secrets/`. It has no wallet and no Batteries |
 
 ### The engine's database
 
@@ -169,14 +175,17 @@ back beside an older Batteries, it can miss new charges.
 
 ```sh
 umask 077; set -C                           # the copy is readable by you alone, and replaces no other
-docker compose stop signer clearinghouse
-docker compose run --rm --no-deps -T --entrypoint tar clearinghouse -C /data -czf - . > paid-state-2026-12-22.tgz
+BATTERIES=$(docker compose config --services | grep -xE 'batteries|clearinghouse')   # its name differs by project
+docker compose stop --timeout 90 signer $BATTERIES
+docker compose run --rm --no-deps -T --entrypoint tar $BATTERIES -C /data -czf - . > paid-state-2026-12-22.tgz
 docker compose up -d --force-recreate --no-build signer      # starts Batteries as well
 tar -tzf paid-state-2026-12-22.tgz                           # lists clearinghouse.db and signer-events.sqlite
 ```
 
-Keep the two files of one day together. In the project [deploy/clearinghouse/](../../deploy/clearinghouse/README.md),
-write `batteries` for `clearinghouse`.
+**Protect this copy as you protect the wallet's key.** It holds payment keys that Batteries has issued, unencrypted.
+Whoever has one can spend that user's budget.
+
+Keep the two files of one day together.
 
 ## Restore it
 
@@ -267,6 +276,10 @@ echo LPB_ASYNC_QUEUE_TTL_S=1 >> engine.env
 docker compose up -d --no-deps engine
 ```
 
+The engine in `deploy/clearinghouse/` runs no jobs, so it has no queue, no costs of its own and no `engine.env`. Start it
+with the second command alone, and leave out steps 3 and 4. To see that it reaches Batteries and the signer, run
+`docker compose exec -T engine lpb payments check`.
+
 **Docker image.** A container keeps the settings it was made with, so make a new one. The records are on the volume, but
 **the settings are not: a setting you leave out is gone**. Without `LPB_SECRET_KEY` the engine starts and says
 `"ready": true`, and cannot open the users' payment keys. Without `LPB_DATABASE_URL` it leaves PostgreSQL for an SQLite
@@ -345,18 +358,39 @@ service knows of charges made after the backup, whose jobs the restored database
 Do this only if the volume `paid-state` is lost, and before you restore the engine. Use the copy that was made together
 with the engine's backup.
 
-On a new machine, first get the project of the same release, put `engine.env`, `.env` and `secrets/` back into its folder,
-and build it with `docker compose build`. Then, in that folder:
+On a new machine, first get the project of the same release and put back [the files you kept](#back-it-up). In
+`deploy/clearinghouse/`, `WALLET_KEY_DIR` in `.env` has to name the wallet's folder on this machine. Build the project
+with `docker compose build`. Then, in its folder:
 
 ```sh
-docker compose stop signer clearinghouse
-gzip -t paid-state-2026-12-22.tgz && docker compose run --rm --no-deps -T --entrypoint sh clearinghouse -c \
+BATTERIES=$(docker compose config --services | grep -xE 'batteries|clearinghouse')   # its name differs by project
+docker compose stop --timeout 90 signer $BATTERIES
+tar -tzf paid-state-2026-12-22.tgz >/dev/null && docker compose run --rm --no-deps -T --entrypoint sh $BATTERIES -c \
   '[ -z "$(ls -A /data)" ] || { echo "the volume is not empty"; exit 1; }; tar -C /data -xzpf - && echo copied' \
   < paid-state-2026-12-22.tgz
-docker compose up -d --force-recreate --no-build signer
 ```
 
-**Go on only if it prints `copied`.** It refuses a volume that holds something, and a copy that is cut short.
+**Go on only if it prints `copied`.** If it does not, leave Batteries and the signer stopped: started now, Batteries would
+make new, empty budgets. The command first reads the whole copy, and does not touch the volume if the copy is cut short or
+damaged. It also refuses a volume that holds something.
+
+If it stopped part way, because the disk was full or the machine went down, the volume holds a part of the copy. **Only
+then,** and only if Batteries has not run since, delete the volume and run the command above again:
+
+```sh
+BATTERIES=$(docker compose config --services | grep -xE 'batteries|clearinghouse')
+docker compose rm -sf signer $BATTERIES
+docker volume rm "$(docker compose config --format json | jq -r '.volumes["paid-state"].name')"
+```
+
+Then start Batteries and the signer, and what else a new machine does not run yet. The engine comes last,
+[after its own restore](#1-stop-the-engine-and-restore-the-backup):
+
+```sh
+docker compose up -d --force-recreate --no-build signer      # starts Batteries as well
+OTHERS=$(docker compose config --services | grep -xE 'discovery|onchain-discovery|signer-relay') &&
+  docker compose up -d --no-build $OTHERS                    # not the engine
+```
 
 **Batteries has now forgotten what was spent after the copy was made.** Each user can spend that much again, beyond their
 budget. The wallet's real deposit is in `chain ticketbroker get` ([Fund the wallet](payments-setup.md#3-fund-the-wallet)).
@@ -373,7 +407,8 @@ budget. The wallet's real deposit is in `chain ticketbroker get` ([Fund the wall
 **With your own Batteries,** list what it holds. Each name is the tenant's id and the user, or the label you gave them:
 
 ```sh
-docker compose exec -T clearinghouse clearinghouse allocation list --config-file /etc/clearinghouse.toml \
+BATTERIES=$(docker compose config --services | grep -xE 'batteries|clearinghouse')
+docker compose exec -T $BATTERIES clearinghouse allocation list --config-file /etc/$BATTERIES.toml \
   | jq -c '.[] | {name, status, allocated_usd, spent_usd}'
 ```
 
@@ -586,11 +621,12 @@ On 22 December 2026, on Linux, with a build of the code this page came with, SQL
   restore. With `LPB_ASYNC_QUEUE_TTL_S=1` it did not.
 - **Run on 23 December 2026, in containers:** the backup and the restore, in a Compose project and with the Docker image,
   on a volume that was there and on a new one; a backup cut short, which was refused; the backup and the restore of the
-  budgets, on a copy of a project with 32 charges, after which every budget and charge was the same; and an upgrade from
+  budgets, in `deploy/dev-stack/` with 32 charges and in `deploy/clearinghouse/` with one budget, after which every budget
+  and charge was the same, and a copy cut short and a damaged one, which were refused; and an upgrade from
   0.4.3 to a build of the code for 0.5.0, before its release, in a Compose project and with the Docker image.
 - **Run on 23 December 2026, with the Python package:** a stop with SIGTERM, which a service manager sends, and with
   Ctrl+C's signal; and a restore beside a running engine, which it did not notice.
-- **Not run from this page:** a paid job after the budgets were restored; the budgets' steps in `deploy/clearinghouse/`; a paid job with a budget that was given again; a
+- **Not run from this page:** a paid job after the budgets were restored; a paid job with a budget that was given again; a
   budget made after the backup at a payment clearinghouse, which the engine's tests cover; an upgrade of the Python
   package; an upgrade between two database revisions, because only one exists;
   `lpb costs settle` on a real payment; and the alerts, which were not made to fire. The engine's tests cover what

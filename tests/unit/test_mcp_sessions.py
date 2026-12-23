@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from mcp_types import (
@@ -34,8 +34,9 @@ from livepeer_builder.mcp_server import calls, session_tools
 from livepeer_builder.mcp_server.delivery import Delivery
 from livepeer_builder.testing import ScriptedReply, ScriptedReservation, ScriptedReservations
 from tests.conftest import EngineFactory
+from tests.unit.test_job_deadline import LoopTime, loop_time  # noqa: F401  # a fixture
 from tests.unit.test_mcp import Stack, _call, body, key, serving
-from tests.unit.test_sessions import ALICE, APP, session_engine
+from tests.unit.test_sessions import ALICE, APP, session_engine, settled, watcher_of
 
 JSON = (("content-type", "application/json"),)
 PLAIN = ("accept-encoding", "identity")  # asked of every app: neither the proxy nor a model decompresses
@@ -721,6 +722,32 @@ async def test_a_repeat_while_the_session_opens_says_to_wait(make_engine: Engine
         proxy_path="/x", created_at=now, opened_at=None, closed_at=None,
     )  # fmt: skip
     assert "Use get_session until it is open" in session_tools._of_a_repeat(session, True)
+
+
+@pytest.mark.parametrize(
+    ("keepalive", "open_until", "ending"), [("/healthz", 3600, "max_duration"), (None, 30, "idle")]
+)
+async def test_a_stream_that_bypasses_the_engine_lasts_as_long_as_its_keepalive_holds_it(
+    make_engine: EngineFactory,
+    loop_time: LoopTime,  # noqa: F811
+    keepalive: str | None,
+    open_until: int,
+    ending: str,
+) -> None:
+    """WebRTC media goes peer to peer: after its offer the engine sees no traffic at all."""
+    held = ScriptedReservation(keepalive=keepalive, replies=[app_says(200, {"sdp": "answer"})])
+    async with serving_sessions(make_engine, held) as (stack, token):
+        offer = {"method": "POST", "path": "/offer", "payload": {"sdp": "offer"}}
+        ask = {"app": APP, "first_call": offer, "max_duration_s": 3600}
+        opened = content(await _call(stack, token, "open_session", ask))
+        assert opened["first_answer"]["data"] == {"sdp": "answer"}
+        watcher = watcher_of(stack.engine.sessions, UUID(opened["session"]["id"]))
+        loop_time.advance(open_until - 5)
+        await settled()
+        assert not watcher.done() and held.stops == 0
+        loop_time.advance(10)
+        assert (await asyncio.wait_for(watcher, 2)).ending == ending
+        assert held.stops == 1
 
 
 async def test_an_engine_with_a_lower_idle_limit_opens_sessions(make_engine: EngineFactory) -> None:

@@ -184,6 +184,11 @@ close_session  {"session_id": "..."}
   `GET`. The Fal app, for one, renews its lease with `POST /heartbeat`, which the client sends with
   `call_session`.
 
+- WebRTC media goes straight between the client and the runner, so the engine and the node see no traffic,
+  where an open WebSocket through the proxy would hold the session. A stream needs a keepalive, the
+  caller's or the runner's, or it ends about 30 seconds after the last request. With one it runs until
+  `max_duration_s`, which cuts it off in mid-stream: 600 seconds unless the caller asks for more.
+
 **What ends one that was left.** Without a keepalive, the idle limit. With one, `max_duration_s`. The
 keepalive is the caller's `keepalive_path` or, when the caller gives none, the one the runner declares, so
 a session opened without a `keepalive_path` may also last until `max_duration_s`. Over MCP that is 600

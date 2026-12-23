@@ -233,7 +233,9 @@ def register_session_tools(
         allocation, then use it with call_session. It is paid for while it is open: close it with
         close_session when you are done. Pass first_call: a session not used within 10 s of its open ends.
         Without a keepalive_path (yours or the runner's) it ends about 30 s after your last call; with one,
-        only close_session, the network or max_duration_s (an hour at most) ends it. An app may also have a
+        only close_session, the network or max_duration_s (an hour at most) ends it. WebRTC media
+        goes straight to the runner and keeps nothing open: for a stream, pass a keepalive_path, and a
+        max_duration_s as long as the stream may last, since it is cut off then. An app may also have a
         lease of its own to renew with call_session, which the keepalive may not do. When first_call fails,
         first_error says why, and the session is still open unless its state says that it ended. A repeated
         operation_ref does not send first_call again."""

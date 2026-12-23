@@ -13,15 +13,19 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types import CallToolResult, InputRequiredResult
+from pydantic import ValidationError
 
 from livepeer_builder.api import WorkApi
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.mcp_server.auth import Accepts, ASGIApp, McpGate
 from livepeer_builder.mcp_server.calls import Detached
 from livepeer_builder.mcp_server.metadata import metadata_url
+from livepeer_builder.mcp_server.results import invalid_arguments
 from livepeer_builder.mcp_server.session_tools import register_session_tools
 from livepeer_builder.mcp_server.tools import register_tools
 
@@ -31,8 +35,14 @@ McpTools = Callable[[MCPServer[Any]], None]
 
 
 class _Server(MCPServer[Any]):
-    """Refuses a tool under a name the server already has. The SDK keeps the first and only logs, so a
-    host tool named like an engine tool would never run, and its callers would reach the engine's."""
+    """The SDK's server, but for two of its answers.
+
+    It refuses a tool under a name the server already has. The SDK keeps the first and only logs, so a
+    host tool named like an engine tool would never run, and its callers would reach the engine's.
+
+    It answers a call whose arguments do not fit the tool's schema as the tools answer one the contracts
+    refuse: by field, never by value. The SDK's words quote the value, or every argument when one is
+    missing (SDK 2.3)."""
 
     def __init__(self, **options: Any) -> None:
         super().__init__(**options)
@@ -48,6 +58,18 @@ class _Server(MCPServer[Any]):
     def remove_tool(self, name: str) -> None:
         super().remove_tool(name)
         self._names.discard(name)
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        try:
+            return await super().call_tool(name, arguments, context)
+        except UnexpectedToolError:  # the tool itself broke, whatever broke it
+            raise
+        except ToolError as refused:
+            if isinstance(refused.__cause__, ValidationError):
+                return invalid_arguments(refused.__cause__)
+            raise
 
 
 INSTRUCTIONS = """\

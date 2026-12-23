@@ -626,7 +626,7 @@ async def test_a_compressed_answer_is_a_blob_and_named(make_engine: EngineFactor
 
 
 async def test_a_refused_argument_is_named_and_never_quoted(make_engine: EngineFactory) -> None:
-    """The SDK's own refusal quotes the value back to the model, so none of these reaches it."""
+    """Whether the schema refuses it or the tool does, the answer is the same and names the field."""
     held = ScriptedReservation()
     get = {"method": "GET", "path": "/x"}
     named = get | {"session_id": "00000000-0000-4000-8000-000000000000"}
@@ -641,6 +641,11 @@ async def test_a_refused_argument_is_named_and_never_quoted(make_engine: EngineF
         ("call_session", named | {"timeout_s": 3601}, "timeout_s"),
         ("call_session", named | {"method": "secret"}, "method"),
         ("call_session", named | {"payload": "secret"}, "payload"),
+        *(  # text the tool itself reads
+            (tool, more | {"session_id": "secret"}, "session_id")
+            for tool, more in (("call_session", get), ("get_session", {}), ("close_session", {}))
+        ),
+        ("list_sessions", {"cursor": "secret\x00"}, "cursor"),
         *(("list_sessions", {"limit": bad}, "limit") for bad in ("secret", ["secret"], "null", 0, 501)),
         *(
             (tool, valid | {field: {"a": "secret"}}, field)  # not text

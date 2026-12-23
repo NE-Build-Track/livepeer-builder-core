@@ -17,7 +17,9 @@ import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, ImageContent, TextContent
+from pydantic import TypeAdapter
 
 from livepeer_builder.config import EngineSettings
 from livepeer_builder.contracts import ActorContext, PriceInfo, Runner, RunnerReply
@@ -562,6 +564,57 @@ async def test_get_job_result_reads_an_async_jobs_stored_result(
 async def _call(stack: Stack, token: str, tool: str, arguments: dict[str, Any]) -> CallToolResult:
     async with stack.connect(token) as client:
         return await client.call_tool(tool, arguments)
+
+
+def _host_tool_with_a_number(server: MCPServer[Any]) -> None:
+    @server.tool()
+    async def host_tool(count: int, note: str = "") -> str:
+        """A host's own tool, with an argument it needs."""
+        return note * count
+
+
+async def test_no_tool_quotes_an_argument_it_refuses(make_engine: EngineFactory) -> None:
+    """The SDK checks arguments before a tool runs, and its own refusal quotes them back to the model: the
+    value it refused, or all that was sent when one is missing. The server answers in its place."""
+    async with serving(await make_engine(), tools=_host_tool_with_a_number) as stack:
+        token = await key(stack.engine, "alice")
+        async with stack.connect(token) as client:
+            schemas = {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
+            assert {"run_job", "list_jobs", "call_session", "host_tool"} <= set(schemas)
+            for tool, schema in schemas.items():
+                required = set(schema.get("required", ()))
+                calls: list[dict[str, Any]] = [{name: ["secret"]} for name in schema["properties"]]
+                for sent in ([{"unknown": "secret"}] if required else []) + calls:
+                    refused = await client.call_tool(tool, sent)
+                    assert refused.is_error and "secret" not in refused.model_dump_json(), (tool, sent)
+                    assert (body(refused)["code"], body(refused)["status"]) == ("invalid_arguments", 422)
+                    assert required - set(sent) <= set(body(refused)["fields"]), (tool, sent)
+            limit = body(await client.call_tool("list_jobs", {"limit": "secret"}))
+            assert limit["fields"] == ["limit"] and "valid integer" in limit["messages"][0]
+            ran = await client.call_tool("host_tool", {"count": 2, "note": "a"})
+            assert ran.structured_content == {"result": "aa"}
+
+
+def _host_tools_that_fail(server: MCPServer[Any]) -> None:
+    @server.tool()
+    async def breaks() -> str:
+        """Breaks on data of its own, which is no argument of the caller's."""
+        return str(TypeAdapter(int).validate_python("secret"))
+
+    @server.tool()
+    async def refuses() -> str:
+        """Refuses in its own words."""
+        raise ToolError("closed on Sundays")
+
+
+async def test_a_host_tools_own_failure_is_not_a_refused_argument(make_engine: EngineFactory) -> None:
+    async with serving(await make_engine(), tools=_host_tools_that_fail) as stack:
+        token = await key(stack.engine, "alice")
+        broke = await _call(stack, token, "breaks", {})
+        refused = await _call(stack, token, "refuses", {})
+    assert broke.is_error and refused.is_error
+    words = [part.text for part in (*broke.content, *refused.content) if isinstance(part, TextContent)]
+    assert words == ["Error executing tool breaks", "Error executing tool refuses: closed on Sundays"]
 
 
 async def test_another_actors_job_is_404_not_403(stack: Stack, transport: ScriptedTransport) -> None:

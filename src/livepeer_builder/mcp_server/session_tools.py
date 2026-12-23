@@ -14,9 +14,6 @@ gone before the answer was sent, and no other call told the id either (``mcp_ser
 
 ``call_session`` reads the app's whole answer, up to ``LPB_MCP_MAX_RESULT_BYTES`` and within ``timeout_s``:
 the proxy has no limit of its own on either, and an answer left open would hold the session.
-
-The tools check their arguments themselves (``calls.shown``, ``SkipValidation``): a value the SDK refused
-would be quoted back to the model.
 """
 
 import asyncio
@@ -28,15 +25,7 @@ from uuid import UUID
 
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, ContentBlock, ToolAnnotations
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    SkipValidation,
-    ValidationError,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from livepeer_builder.api import WorkApi
 from livepeer_builder.config import EngineSettings
@@ -57,7 +46,6 @@ from livepeer_builder.mcp_server.calls import (
     AppName,
     Ctx,
     Detached,
-    PageLimit,
     SessionId,
     answered,
     as_actor,
@@ -95,8 +83,7 @@ MaxDuration = Annotated[
 
 
 class AppCall(BaseModel):
-    """One request to a session's app. The tools' schemas show it and its fields, and the tools check it
-    (``calls.shown``)."""
+    """One request to a session's app."""  # models read this: it is in open_session's schema
 
     model_config = ConfigDict(extra="forbid")  # a misnamed body would be a paid request without one
 
@@ -208,23 +195,22 @@ def register_session_tools(
     )
     async def open_session(
         ctx: Ctx,
-        app: SkipValidation[AppName],
+        app: AppName,
         first_call: Annotated[
             Any,
-            shown(AppCall, optional=True),
+            shown(AppCall),
             Field(description="The app's first request, sent as soon as the session opens"),
         ] = None,
         keepalive_path: Annotated[
-            SkipValidation[str | None],
+            str | None,
             Field(
                 description="A GET route of the app with no side effect, such as /status: the engine asks it "
                 "every 10 s, so the session stays open between your calls"
             ),
         ] = None,
-        max_duration_s: Annotated[Any, shown(MaxDuration)] = max_duration,
+        max_duration_s: MaxDuration = max_duration,
         operation_ref: Annotated[
-            SkipValidation[str | None],
-            Field(description="Your retry key: a repeat answers the session it opened"),
+            str | None, Field(description="Your retry key: a repeat answers the session it opened")
         ] = None,
     ) -> Annotated[CallToolResult, OpenedSession]:
         """Reserve and pay for a persistent runner of one app (its modes list persistent), from your
@@ -288,14 +274,14 @@ def register_session_tools(
     )
     async def call_session(
         ctx: Ctx,
-        session_id: SkipValidation[SessionId],
-        method: Annotated[Any, shown(Method)],
-        path: SkipValidation[AppPath],
-        query: SkipValidation[AppQuery] = "",
-        payload: Annotated[Any, shown(Payload)] = None,
-        raw_body_base64: SkipValidation[RawBody] = None,
-        content_type: SkipValidation[str | None] = None,
-        timeout_s: Annotated[Any, shown(Timeout)] = 60.0,
+        session_id: SessionId,
+        method: Method,
+        path: AppPath,
+        query: AppQuery = "",
+        payload: Payload = None,
+        raw_body_base64: RawBody = None,
+        content_type: str | None = None,
+        timeout_s: Timeout = 60.0,
     ) -> Annotated[CallToolResult, AppAnswer]:
         """Send one request to your open session's app and return its answer (JSON, text, image, audio or a
         blob). status_code is the app's own: check it, since an app's error is an answer here and not a tool
@@ -328,9 +314,7 @@ def register_session_tools(
         return await as_actor(ctx, asked)
 
     @server.tool(title="Get a session", annotations=READ)
-    async def get_session(
-        session_id: SkipValidation[SessionId], ctx: Ctx
-    ) -> Annotated[CallToolResult, Session]:
+    async def get_session(session_id: SessionId, ctx: Ctx) -> Annotated[CallToolResult, Session]:
         """One of your sessions: its state (opening, open, closed or failed), its limits and, once it ended,
         why (ending). Its id is also its job's: get_job and get_job_cost take it."""
         session = checked("session_id", session_id, UUID)
@@ -341,23 +325,18 @@ def register_session_tools(
     @server.tool(title="List sessions", annotations=READ)
     async def list_sessions(
         ctx: Ctx,
-        limit: Annotated[Any, shown(PageLimit)] = 20,
-        cursor: Annotated[
-            SkipValidation[str | None], Field(description="next_cursor from the page before; opaque")
-        ] = None,
+        limit: Annotated[int, Field(ge=1, le=500)] = 20,
+        cursor: Annotated[str | None, Field(description="next_cursor from the page before; opaque")] = None,
     ) -> Annotated[CallToolResult, Sessions]:
         """Your sessions, newest first, ended ones too. One whose state is open is still paid for: close it
         if you no longer use it."""
-        most = checked("limit", limit, int)
-        if isinstance(most, CallToolResult):
-            return most
         after = None if cursor is None else checked("cursor", cursor, str)
         if isinstance(after, CallToolResult):
             return after
 
         async def page(actor: ActorContext) -> CallToolResult:
-            found = list(await engine.sessions.list_sessions(actor, limit=most, cursor=after))
-            following = job_cursor(found[-1].id, SESSIONS) if len(found) == most else None
+            found = list(await engine.sessions.list_sessions(actor, limit=limit, cursor=after))
+            following = job_cursor(found[-1].id, SESSIONS) if len(found) == limit else None
             return answer(Sessions(sessions=found, next_cursor=following))
 
         return await as_actor(ctx, page)
@@ -368,9 +347,7 @@ def register_session_tools(
             read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True
         ),
     )
-    async def close_session(
-        session_id: SkipValidation[SessionId], ctx: Ctx
-    ) -> Annotated[CallToolResult, Session]:
+    async def close_session(session_id: SessionId, ctx: Ctx) -> Annotated[CallToolResult, Session]:
         """End your session: its payments stop and its runner is released. Collect what you need from the
         app first. Closing one that already ended answers it as it ended."""
         session = checked("session_id", session_id, UUID)

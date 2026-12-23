@@ -16,9 +16,18 @@ Baseline livepeer/node `9edd18d` (v1.0.14; was `7fafb26` / v1.0.13, `cafa3ce` / 
   Kafka is at least once, with stable event IDs.
 - **Identity call metadata (v1.0.14, node #146):** `POST /sign-orchestrator-info` answers an optional
   `metadata` field beside `address` and `signature`, carrying the signer's payer expected-value limits
-  (`wire.EncodePayerMetadata`). The SDK's `get_signer_info` reads `address` and `signature` only and
-  ignores it, so the engine is unaffected; the field is recorded here so a future reader of the reply
-  knows it is the signer's EV policy, not payment material.
+  (`wire.EncodePayerMetadata`, form-encoded `tev`/`bev` in wei). The v1.0.14 handshake expects the client
+  to send that value back as `Livepeer-Payer-Metadata` on the runner request; an orchestrator that
+  receives it sizes tickets to those ceilings (`orchestrator/payment.go`), and one that receives no
+  header treats the limits as absent and quotes with its own (`sizing.forPayer` with zero-value limits).
+  The pinned SDK (`livepeer-gateway` 1.1.0) keeps only `address` and `signature`, and the engine's own
+  runner call (`adapters/runner_call.py`) sets `Livepeer-Payer-Address` and no metadata header, so the
+  paid path sends no metadata header exactly as before v1.0.14: an orchestrator quotes with its own EV
+  caps, which the stack signer's defaults (`MaxTicketEV` 3e12, `MaxBatchEV` 2e13 wei) still cover, so a
+  default quote signs. SDK `main` (`cd0fdd9`, #104) already forwards the header but is not in the
+  `>=1.1.0,<1.2` release. Recording the field here so a future reader knows it is the signer's EV policy,
+  not payment material, and that forwarding it is a follow-up (a later SDK pin or the engine's runner
+  call), not something this pin bump changes.
 - **ManifestID:** an empty `ManifestID` defaults to `OrchestratorInfo.Auth.SessionID`; any other value must
   equal it, or the signer answers 400 `manifest ID does not match payment params` (`service.go:432` at `9edd18d`).
   The caller supplies both, and the signer doesn't verify them against the orchestrator (D20, T13).

@@ -6,7 +6,7 @@ Update this file in the same change that moves a grade.
 | Domain / layer | Grade | Evidence | Gap |
 | --- | --- | --- | --- |
 | Contracts | A | Frozen models; structural money/float check | — |
-| Access | B | `test_access.py` (policy, keys, chain, bootstrap) | Trusted backend is C (moved to M5, D76, T7) |
+| Access | B | `test_access.py` (policy, keys, chain, bootstrap) | Trusted backend is C (not built, not in M5: D91, T7, [#362](https://github.com/NE-Build-Track/livepeer-builder-core/issues/362)) |
 | Discovery | B | `test_adapters.py`, unit jobs tests | Capability resolution (T3) |
 | Jobs (immediate) | A | `test_jobs.py`: failover, uncertain, write ordering, recovery, admission, idempotency; `test_job_deadline.py`: one deadline for all of a job's attempts | |
 | Jobs (streaming) | B | `test_streaming.py`, `test_stream_lifecycle.py`, `test_stream_deadlines.py`, `test_stream_http.py`; the `FakeEngine` contract (`test_fake_engine_contract.py`) | |

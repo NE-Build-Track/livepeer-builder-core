@@ -99,7 +99,7 @@ class AppCall(BaseModel):
     def _header(cls, value: str | None) -> str | None:
         if value is not None and any(ord(c) < 32 or ord(c) > 126 for c in value):
             raise ValueError("Invalid content type")
-        return value
+        return value if value and value.strip() else None  # a blank one is none
 
     @model_validator(mode="after")
     def _one_body(self) -> "AppCall":

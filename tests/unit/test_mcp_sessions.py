@@ -151,6 +151,19 @@ async def test_a_raw_body_reaches_the_app_with_its_type(make_engine: EngineFacto
     assert (request.body, request.headers) == (b"\x00\x01", (PLAIN, ("content-type", "audio/wav")))
 
 
+@pytest.mark.parametrize("blank", ["", "  "])
+async def test_a_blank_content_type_is_none(make_engine: EngineFactory, blank: str) -> None:
+    """A raw body without its type would reach the app after the session was paid for."""
+    held = ScriptedReservation(replies=[app_says(200, {})])
+    async with serving_sessions(make_engine, held) as (stack, token):
+        raw = {"method": "POST", "path": "/in", "raw_body_base64": "AAE", "content_type": blank}
+        refused = body(await _call(stack, token, "open_session", {"app": APP, "first_call": raw}))
+        assert (refused["code"], await states(stack)) == ("invalid_arguments", [])
+        with_json = SUBMIT | {"content_type": blank}
+        content(await _call(stack, token, "open_session", {"app": APP, "first_call": with_json}))
+    assert held.forwarded[0].headers == (PLAIN, *JSON)
+
+
 async def test_a_request_that_cannot_be_sent_is_refused_before_anything_is_paid(
     make_engine: EngineFactory,
 ) -> None:

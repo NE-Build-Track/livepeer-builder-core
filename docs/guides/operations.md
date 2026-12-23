@@ -175,7 +175,7 @@ back beside an older Batteries, it can miss new charges.
 
 ```sh
 umask 077; set -C                           # the copy is readable by you alone, and replaces no other
-BATTERIES=clearinghouse                     # its service in deploy/dev-stack/. In deploy/clearinghouse/: batteries
+BATTERIES=$(docker compose config --services | grep -xE 'batteries|clearinghouse')   # its name differs by project
 docker compose stop --timeout 90 signer $BATTERIES
 docker compose run --rm --no-deps -T --entrypoint tar $BATTERIES -C /data -czf - . > paid-state-2026-12-22.tgz
 docker compose up -d --force-recreate --no-build signer      # starts Batteries as well
@@ -363,7 +363,7 @@ On a new machine, first get the project of the same release and put back [the fi
 with `docker compose build`. Then, in its folder:
 
 ```sh
-BATTERIES=clearinghouse                     # its service in deploy/dev-stack/. In deploy/clearinghouse/: batteries
+BATTERIES=$(docker compose config --services | grep -xE 'batteries|clearinghouse')   # its name differs by project
 docker compose stop --timeout 90 signer $BATTERIES
 gzip -t paid-state-2026-12-22.tgz && docker compose run --rm --no-deps -T --entrypoint sh $BATTERIES -c \
   '[ -z "$(ls -A /data)" ] || { echo "the volume is not empty"; exit 1; }
@@ -380,7 +380,7 @@ Then start Batteries and the signer, and what else a new machine does not run ye
 
 ```sh
 docker compose up -d --force-recreate --no-build signer      # starts Batteries as well
-docker compose up -d --no-build discovery onchain-discovery  # in deploy/clearinghouse/: discovery signer-relay
+docker compose up -d --no-build $(docker compose config --services | grep -xE 'discovery|onchain-discovery|signer-relay')
 ```
 
 **Batteries has now forgotten what was spent after the copy was made.** Each user can spend that much again, beyond their
@@ -398,7 +398,8 @@ budget. The wallet's real deposit is in `chain ticketbroker get` ([Fund the wall
 **With your own Batteries,** list what it holds. Each name is the tenant's id and the user, or the label you gave them:
 
 ```sh
-docker compose exec -T clearinghouse clearinghouse allocation list --config-file /etc/clearinghouse.toml \
+BATTERIES=$(docker compose config --services | grep -xE 'batteries|clearinghouse')
+docker compose exec -T $BATTERIES clearinghouse allocation list --config-file /etc/$BATTERIES.toml \
   | jq -c '.[] | {name, status, allocated_usd, spent_usd}'
 ```
 

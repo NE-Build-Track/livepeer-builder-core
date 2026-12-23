@@ -1069,9 +1069,12 @@ from continuous media streaming, which is stretch scope.
 
 The engine calls those two addresses on the runner's own origin, on its orchestrator's, or on any host of
 the runner's root domain (#366): a runner at `api.node.livepeer.vip` may give a session
-`proxy-1.node.livepeer.vip`, since one owner answers for all of `livepeer.vip`. An `https` runner may name
-only `https` addresses there. A reserve that names any other host is a paid failure, and what it reserved
-is stopped when its stop address may be called.
+`proxy-1.node.livepeer.vip`, since one owner answers for all of `livepeer.vip`. Each customer of a hosting
+platform is an owner of their own, so a runner at `a.up.railway.app` may not name `b.up.railway.app`. The
+engine knows the platforms that are on the [Public Suffix List](https://publicsuffix.org/); the customers of
+one that is not on it, such as `runpod.net`, count as one owner. An `https` runner may name only `https`
+addresses there. A reserve that names any other host is a paid failure, and what it reserved is stopped when
+its stop address may be called.
 
 | Mode | How a caller runs it | What it holds | Ends |
 | --- | --- | --- | --- |

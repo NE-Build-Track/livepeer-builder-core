@@ -296,6 +296,21 @@ async def test_a_host_of_another_root_domain_is_refused(stopped: list[str], app_
     assert stopped == [CONTROL]  # on the runner's own origin: what it reserved is stopped
 
 
+@pytest.mark.parametrize("app_url", ["https://b.up.railway.app/s-1", "https://a.up.railway.app/s-1", ""])
+async def test_another_customer_of_the_runners_hosting_platform_is_never_called(
+    stopped: list[str], app_url: str
+) -> None:
+    """Both are under ``railway.app``, and neither answers for the other: a runner must not have the engine
+    post a stop, or send a caller's traffic, to a stranger's host."""
+    own = "https://a.up.railway.app"
+    runner = Runner(url=f"{own}/session", app="other/app", mode="persistent", orchestrator_url=own)
+    with pytest.raises(RunnerCallError, match="another origin" if app_url else "missing app_url"):
+        await reserved(runner, app_url, "https://b.up.railway.app/session/s-1/control")
+    assert stopped == []
+    held = await reserved(runner, f"{own}/s-1", "https://s-1.a.up.railway.app/control")
+    assert held.control_url == "https://s-1.a.up.railway.app/control"  # a host of its own is
+
+
 async def test_an_orchestrators_root_domain_does_not_widen_an_outside_runner(stopped: list[str]) -> None:
     """The runner answers, so only its own address counts; the orchestrator's exact origin stays
     allowed."""
@@ -360,7 +375,11 @@ async def test_a_reserve_over_the_network_takes_a_sibling_host(
         ("https://LIVEPEER.vip", "livepeer.vip"),
         ("https://a.example.co.uk", "example.co.uk"),
         ("https://co.uk", None),  # a registry: nobody owns it
-        ("https://x.up.railway.app", "railway.app"),  # the platform owns what it hands out
+        ("https://proxy.node.livepeer.vip./x", "livepeer.vip"),  # the same host, written in full
+        ("https://a.up.railway.app", "a.up.railway.app"),  # a platform's customer owns what they were given
+        ("https://s-1.a.up.railway.app", "a.up.railway.app"),
+        ("https://up.railway.app", None),  # the platform's own suffix: no one customer's
+        ("https://pod-8000.proxy.runpod.net", "runpod.net"),  # not on the list: its customers count as one
         ("http://a.b\u00fccher.example", "xn--bcher-kva.example"),  # as it is dialed
         ("http://127.0.0.1:8080", None),
         ("http://127.1", None),

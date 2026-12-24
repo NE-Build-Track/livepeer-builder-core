@@ -153,7 +153,7 @@ def test_the_runbooks_second_enterprise_has_an_engine_file_of_its_own() -> None:
     allotted as tenant one. It names a file of its own, with ``ENGINE_ENV_FILE``."""
     text = runbook()
     helper = text.split("ent2() {", 1)[1].split("\n}\n", 1)[0]
-    assert "ENGINE_ENV_FILE=$ES2/engine.env" in helper and "-p lpb-enterprise-two" in helper
+    assert "ENGINE_ENV_FILE=$ES2/engine.env" in helper and "-p lpb-proof-enterprise-two" in helper
     assert not re.findall(r"^\s*LPB_\w+=\$", text, flags=re.M), (
         "an LPB_ setting set in the shell reaches no engine: write it in the project's engine.env"
     )
@@ -552,6 +552,27 @@ def test_no_service_is_given_the_secrets_folder_and_each_is_given_only_the_files
 
 def runbook() -> str:
     return (DEPLOY / "README.md").read_text()
+
+
+def test_the_runbook_reaches_no_other_installations_volumes() -> None:
+    """#379. Step 0 removes volumes. It ran under the projects' own names, so on a host with a clearinghouse
+    or an enterprise that is meant to stay it deleted their databases and their users' payment keys."""
+    text = runbook().split("## Proof runbook", 1)[1]
+    projects = {
+        name: re.search(rf"^{name}\(\).*?-p (\S+)", text, flags=re.M | re.S) for name in ("ch", "ent", "ent2")
+    }
+    named = {name: found.group(1) for name, found in projects.items() if found}
+    assert named == {
+        "ch": "lpb-proof-clearinghouse",
+        "ent": "lpb-proof-enterprise",
+        "ent2": "lpb-proof-enterprise-two",
+    }
+    removed = re.search(r"^docker volume rm ((?:.*\\\n)*.*)$", text, flags=re.M)
+    assert removed, "step 0 no longer removes the volumes of a project whose .env is gone"
+    volumes = re.findall(r"lpb-\S+", removed.group(1))
+    assert len(volumes) == 4 and all(volume.startswith("lpb-proof-") for volume in volumes), volumes
+    start = text.split("**Start from new volumes.**", 1)[1]
+    assert start.index("docker volume ls") < start.index("down -v"), "the volumes are listed before they go"
 
 
 def test_the_runbook_never_empties_a_saved_key() -> None:

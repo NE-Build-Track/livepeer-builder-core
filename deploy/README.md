@@ -167,6 +167,13 @@ the one handed to tenant two in step 2 is dropped as it arrives. The commands ne
 
 ### 0. Before anything is started
 
+**This is a test, and it throws its data away.** Run it from a clone of its own, never from the folder of
+a clearinghouse or an enterprise that is meant to stay: the steps write that folder's `.env`,
+`engine.env` and `secrets/`. Its projects have names of their own, `lpb-proof-…`, so no step reaches the
+volumes of another installation. They use the same ports and the same network, so first stop a
+clearinghouse or an enterprise that runs on this host, with `docker compose down` in its own folder.
+That keeps its volumes. **Do not add `-v`**, which deletes them.
+
 Only one signer may use the wallet. Stop every other stack that signs with it, and leave it stopped
 until [Stop everything](#stop-everything).
 
@@ -180,14 +187,15 @@ ALLOT=0.25   # each actor's allocation, USD: the most its jobs can cost
 FIXED_JOB='{"app":"<app from offerings>","path":"<path>","payload":{}}'
 LIVE_JOB='{"app":"<live app from offerings>","path":"<path>","payload":{},"timeout_s":15}'
 
-ch()  { docker compose -f "$D/clearinghouse/compose.yaml" "$@"; }   # the clearinghouse project
-ent() { docker compose -f "$D/enterprise/compose.yaml" "$@"; }      # the enterprise project
+# project names of the proof's own: never those of an installation that is meant to stay
+ch()  { docker compose -p lpb-proof-clearinghouse -f "$D/clearinghouse/compose.yaml" "$@"; }
+ent() { docker compose -p lpb-proof-enterprise -f "$D/enterprise/compose.yaml" "$@"; }
 CS=$D/clearinghouse/secrets ES=$D/enterprise/secrets
 ES2=$ES/two                           # the second enterprise's keys: git-ignored, as secrets/ is
 ent2() {  # the enterprise project again, as tenant two (step 3): another name, so its own volume,
           # and an engine file of its own, which step 3 writes
   ENGINE_ENV_FILE=$ES2/engine.env ENTERPRISE_PORT=8281 \
-    docker compose -p lpb-enterprise-two -f "$D/enterprise/compose.yaml" "$@"
+    docker compose -p lpb-proof-enterprise-two -f "$D/enterprise/compose.yaml" "$@"
 }
 PUBLIC=http://127.0.0.1:8180 SIGNER=http://127.0.0.1:8137 WORK=http://127.0.0.1:8280 WORK2=http://127.0.0.1:8281
 OWN=/v1/clearinghouse                 # a tenant's own routes, on the public listener: they name no tenant
@@ -235,22 +243,22 @@ print(db.execute('select actor_id, credential_custody from lpb_actors order by 1
 }
 ```
 
-**Start from new volumes.** A database from an earlier run of these projects cannot be used: its schema
-is the withdrawn design's, and the engine's revision check does not tell the two apart. Batteries'
-ledger from that run would also list its old grants as tenants. Remove them, which costs nothing and
-touches nothing on-chain:
+**Start from new volumes.** Batteries' ledger from an earlier run of the proof would list its old grants
+as tenants. Remove that run's volumes, which costs nothing and touches nothing on-chain. The first
+command lists what the next two remove:
 
 ```sh
+docker volume ls --format '{{.Name}}' | grep '^lpb-proof-'
 ent2 down -v 2>/dev/null; ent down -v 2>/dev/null; ch down -v 2>/dev/null   # stops the projects and removes their volumes
-docker volume rm lpb-enterprise-two_engine-data lpb-enterprise_engine-data \
-  lpb-clearinghouse_engine-data lpb-clearinghouse_paid-state 2>/dev/null
-docker volume ls --format '{{.Name}}' | grep -E '^lpb-(clearinghouse|enterprise(-two)?)_' || echo "no volumes left"
+docker volume rm lpb-proof-enterprise-two_engine-data lpb-proof-enterprise_engine-data \
+  lpb-proof-clearinghouse_engine-data lpb-proof-clearinghouse_paid-state 2>/dev/null
+docker volume ls --format '{{.Name}}' | grep '^lpb-proof-' || echo "no volumes left"
 ```
 
-Check: the last line prints `no volumes left`. The second line is for a project whose `.env` is gone,
+Check: the last line prints `no volumes left`. `docker volume rm` is for a project whose `.env` is gone,
 which `down` cannot read, and for the second enterprise, whose settings are files of an earlier run;
 it removes the same four volumes by name, and says nothing when they are already gone. If a volume is
-still listed, a container of an earlier run still holds it: `docker ps -a --filter name=lpb-` shows
+still listed, a container of an earlier run still holds it: `docker ps -a --filter name=lpb-proof-` shows
 it, and `docker rm -f` removes it.
 
 Then the files `clearinghouse/` needs. If `clearinghouse/.env`, `clearinghouse/secrets/` and
@@ -566,8 +574,7 @@ services:
 ```
 
 A project name of its own (`docker compose -p <name> ...`) gives the proof new volumes and leaves an
-existing dev stack's records alone. A dev stack database from before 23 November 2026 cannot be used
-either, for the reason in step 0.
+existing dev stack's records alone.
 
 Then its README's "Use" section, with one tenant, one actor, an allocation of `ALLOT` and `FIXED_JOB`.
 **Costs** the price of one fixed job. Check: the job `succeeded` with `payment_sent`, its cost is

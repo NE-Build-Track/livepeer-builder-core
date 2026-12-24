@@ -48,6 +48,7 @@ services:
     build:
       context: https://github.com/livepeer/node.git#9edd18d2bb54f79f9f1eb3fd7701e02150653094
       dockerfile: docker/Dockerfile
+    user: "0:0"  # reads config/discovery.toml, which is owner-only in a clone made with umask 077
     entrypoint: ["/usr/local/bin/livepeer-discovery"]
     command: [--config, /etc/livepeer/discovery.toml]
     volumes:

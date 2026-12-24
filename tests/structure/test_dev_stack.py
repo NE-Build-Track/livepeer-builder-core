@@ -94,6 +94,14 @@ def test_a_service_that_reads_an_owner_only_secret_runs_as_root() -> None:
     assert 'user: "0:0"' in block, "the signer cannot read its owner-only secret"
 
 
+def test_discovery_reads_its_settings_in_a_clone_only_its_owner_reads() -> None:
+    """#385. ``git clone`` under ``umask 077`` makes ``config/discovery.toml`` owner-only. The image's own user
+    could not read it: discovery stopped, and with it the engine and the signer."""
+    block = _service((STACK / "compose.yaml").read_text(), "discovery")
+    assert "./config/discovery.toml:" in block, "discovery reads no file of the clone; this check is stale"
+    assert 'user: "0:0"' in block, "discovery cannot read an owner-only config/discovery.toml"
+
+
 def test_onchain_discoverys_rpc_url_comes_from_env_not_the_command_line() -> None:
     """The RPC URL carries a provider key. onchain-discovery reads it from its environment, interpolated
     from .env, never from an argument, which the process list and compose.yaml would show."""

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Annotated, Any, Literal
+from urllib.parse import SplitResult, urlsplit
 
 from pydantic import (
     AfterValidator,
@@ -138,6 +139,16 @@ def _unsigned(money: Money) -> Money:
 TopUpAmount = Annotated[Money, AfterValidator(_provider_amount)]
 # Allotment: zero or more (zero sets up an identity with no money), within the same format and bound.
 AllotAmount = Annotated[Money, AfterValidator(_unsigned), AfterValidator(_provider_amount)]
+
+
+def split_url(value: str) -> SplitResult | None:
+    """The parts of an address, or None when ``urlsplit`` refuses it (an unclosed IPv6 literal, or a
+    character that would read as another one). Its own words can quote the address, and what refuses a
+    setting repeats no value."""
+    try:
+        return urlsplit(value)
+    except ValueError:
+        return None
 
 
 HIDDEN_INPUT = "[hidden]"  # what a refusal's errors() and json() say was given

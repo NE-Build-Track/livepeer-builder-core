@@ -47,7 +47,7 @@ from uuid import UUID
 
 from pydantic import SecretStr
 
-from livepeer_builder import EngineError, EngineSettings, InvalidRequest, MissingSetting, generate_secret_key
+from livepeer_builder import EngineError, EngineSettings, InvalidRequest, InvalidSettings, generate_secret_key
 from livepeer_builder.runtime import (
     BuilderEngine,
     check_payments,
@@ -282,8 +282,8 @@ async def _serve(_: argparse.Namespace) -> int:
         raise SystemExit(2)
     try:
         await serve(settings)
-    except MissingSetting as missing:
-        print(f"lpb serve: {missing}", file=sys.stderr)
+    except InvalidSettings as refused:
+        print(f"lpb serve: {refused}", file=sys.stderr)
         return 2
     return 0
 

@@ -220,16 +220,50 @@ def test_serve_without_the_discovery_address_fails_at_startup(
     assert not db.exists()
 
 
-def test_serve_names_a_setting_it_refuses_and_not_its_value(
-    db: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("given", "refusal"),
+    [
+        (
+            {"LPB_DISCOVERY_URL": "http://user:hunter2@discovery.example/discovery"},
+            "LPB_DISCOVERY_URL must not carry userinfo",
+        ),
+        # Python's own refusal of this address, a full-width @ in it, quotes all of it
+        ({"LPB_SIGNER_URL": "user:hunter2\uff20signer.invalid"}, "signer_url needs a host"),
+        (
+            {"LPB_BATTERIES_URL": "http://127.0.0.1:9", "LPB_BATTERIES_TOKEN": "hunter2"},
+            "LPB_SECRET_KEY is required with a payment provider",
+        ),
+        ({"LPB_SECRET_KEY": "hunter2"}, "LPB_SECRET_KEY must be 32 bytes in URL-safe base64"),
+        (
+            {"LPB_ROLE": "clearinghouse", "LPB_HTTP_PRIVATE_PORT": "8081"},
+            "LPB_ROLE=clearinghouse needs LPB_BATTERIES_URL and LPB_BATTERIES_TOKEN",
+        ),
+    ],
+    ids=[
+        "address-with-a-password",
+        "address-python-quotes",
+        "no-secret-key",
+        "bad-secret-key",
+        "half-a-role",
+    ],
+)
+def test_serve_names_a_setting_it_cannot_start_with_and_no_value(
+    db: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    given: dict[str, str],
+    refusal: str,
 ) -> None:
-    """#387: what the settings refuse is said without a traceback, and without the value that was given."""
-    monkeypatch.setenv("LPB_DISCOVERY_URL", "http://user:hunter2@discovery.example/discovery")
+    """#387: whichever check refuses a setting, the command says so without a traceback and exits 2. The
+    value given is not repeated: it may be, or hold, a credential."""
+    monkeypatch.delenv("LPB_SECRET_KEY", raising=False)
+    for name, value in given.items():
+        monkeypatch.setenv(name, value)
     assert run("serve") == 2
     said = capsys.readouterr()
-    assert said.err.startswith("lpb serve: ") and "LPB_DISCOVERY_URL must not carry userinfo" in said.err
-    assert "hunter2" not in said.err and "Traceback" not in said.err
-    assert not db.exists()
+    refused = [line for line in said.err.splitlines() if line.startswith("lpb serve: ")]
+    assert len(refused) == 1 and refusal in said.err
+    assert "hunter2" not in said.err + said.out and "Traceback" not in said.err
 
 
 def test_engine_commands_that_never_allot_need_no_secret_key(

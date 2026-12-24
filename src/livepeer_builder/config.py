@@ -4,7 +4,6 @@ import base64
 import os
 from collections.abc import Mapping
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from pydantic import (
     ConfigDict,
@@ -18,8 +17,8 @@ from pydantic import (
 
 from livepeer_builder.contracts import Contract, Currency, Role
 from livepeer_builder.contracts.access import CLEARINGHOUSE_TAKES_KEYS, resource_refusal, role_claim_refusal
-from livepeer_builder.contracts.common import GrantId, without_input
-from livepeer_builder.errors import MissingSetting
+from livepeer_builder.contracts.common import GrantId, split_url, without_input
+from livepeer_builder.errors import InvalidSettings
 
 ENV_PREFIX = "LPB_"
 # The clearinghouse's runner list, after its address: what an enterprise's engine reads by default (D87).
@@ -193,8 +192,8 @@ class EngineSettings(Contract):
         # userinfo in the path, where urlsplit does not look, and the SDK's error would quote it (#78).
         if any(mark in value for mark in "@?#"):
             raise ValueError("signer_url must not carry userinfo, a query or a fragment")
-        parts = urlsplit(value if "://" in value else f"https://{value}")  # the SDK's reading of host:port
-        if not parts.hostname:
+        parts = split_url(value if "://" in value else f"https://{value}")  # the SDK's reading of host:port
+        if parts is None or not parts.hostname:
             raise ValueError("signer_url needs a host, as http(s)://host[:port] or host:port")
         return value
 
@@ -214,18 +213,15 @@ class EngineSettings(Contract):
         if value is None:
             return None
         value = value.strip()
-        try:
-            parts = urlsplit(value)
-            valid = (
-                parts.scheme in ("http", "https")
-                and bool(parts.hostname)
-                and parts.path in ("", "/")
-                and not any(mark in value for mark in "@?#")
-                and not any(char.isspace() for char in value)
-            )
-        except ValueError:  # an unclosed IPv6 literal, for example
-            valid = False
-        if not valid:
+        parts = split_url(value)
+        if (
+            parts is None
+            or parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.path not in ("", "/")
+            or any(mark in value for mark in "@?#")
+            or any(char.isspace() for char in value)
+        ):
             raise ValueError(
                 "LPB_CLEARINGHOUSE_URL must be http:// or https://, a host and an optional port, with no "
                 "path, query, fragment or userinfo, such as https://clearinghouse.example: the "
@@ -245,16 +241,13 @@ class EngineSettings(Contract):
         # query or fragment, and this error does not echo it.
         if any(mark in value for mark in "@?#"):
             raise ValueError("LPB_DISCOVERY_URL must not carry userinfo, a query or a fragment")
-        try:
-            parts = urlsplit(value)
-            valid = (
-                parts.scheme in ("http", "https")
-                and bool(parts.hostname)
-                and not any(char.isspace() for char in value)
-            )
-        except ValueError:  # an unclosed IPv6 literal, for example
-            valid = False
-        if not valid:
+        parts = split_url(value)
+        if (
+            parts is None
+            or parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or any(char.isspace() for char in value)
+        ):
             raise ValueError(
                 "LPB_DISCOVERY_URL must be an http:// or https:// URL with a host and no whitespace, such "
                 "as http://discovery:8939/discovery"
@@ -463,7 +456,7 @@ class EngineSettings(Contract):
         """The discovery address, for an engine about to start: ``BuilderEngine.start()`` asks before
         anything polls, and ``serve`` before it opens anything (D63). Reading settings does not ask (#154)."""
         if self.discovery_url is None:
-            raise MissingSetting(DISCOVERY_URL_REQUIRED)
+            raise InvalidSettings(DISCOVERY_URL_REQUIRED)
         return self.discovery_url
 
     @classmethod

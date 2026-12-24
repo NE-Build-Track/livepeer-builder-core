@@ -11,7 +11,7 @@ import secrets as _random
 from cryptography.fernet import Fernet, InvalidToken
 
 from livepeer_builder.contracts import SecretRef
-from livepeer_builder.errors import EngineError, InvalidRequest, NotFound
+from livepeer_builder.errors import EngineError, InvalidRequest, InvalidSettings, NotFound
 from livepeer_builder.protocols import Clock, SecretRepo
 
 DB_PREFIX = "db:"
@@ -26,7 +26,13 @@ class EncryptedDbSecretStore:
 
     def __init__(self, repo: SecretRepo, key: str, clock: Clock) -> None:
         self._repo = repo
-        self._fernet = Fernet(key.encode())
+        try:
+            self._fernet = Fernet(key.encode())
+        except ValueError:  # its own words name no setting
+            raise InvalidSettings(
+                "LPB_SECRET_KEY must be 32 bytes in URL-safe base64, as lpb gen-secret-key prints them. An "
+                "engine that has stored payment keys needs the key it stored them under"
+            ) from None
         self._clock = clock
 
     async def put(self, name: str, secret: str) -> SecretRef:

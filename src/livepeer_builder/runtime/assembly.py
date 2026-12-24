@@ -30,7 +30,7 @@ from livepeer_builder.adapters.auth import ApiKeyAuthenticator, AuthenticatorCha
 from livepeer_builder.adapters.clock import SystemClock
 from livepeer_builder.config import DISCOVERY_URL_REQUIRED, EngineSettings
 from livepeer_builder.contracts import Runner
-from livepeer_builder.errors import MissingSetting
+from livepeer_builder.errors import InvalidSettings
 from livepeer_builder.protocols import (
     AccessPolicy,
     AllocationManager,
@@ -449,7 +449,7 @@ def _require_a_whole_clearinghouse(parts: EngineParts, tenants: TenantDesk | Non
         if absent
     ]
     if missing:
-        raise ValueError(
+        raise InvalidSettings(
             f"LPB_ROLE=clearinghouse needs {'; '.join(missing)}, or the part supplied in its place"
         )
 
@@ -491,7 +491,7 @@ async def _require_storable_payment_keys(parts: EngineParts) -> None:
         and isinstance(parts.secret_store, RoutingSecretStore)
         and not await parts.secret_store.writable()
     ):
-        raise MissingSetting(
+        raise InvalidSettings(
             "LPB_SECRET_KEY is required with a payment provider: the built-in secret store needs it to keep "
             "each actor's payment key (lpb gen-secret-key), or supply a secret_store"
         )

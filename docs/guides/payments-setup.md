@@ -194,8 +194,8 @@ admin $ENGINE/v1/keys \
 This costs nothing. Acme now has a grant of $5, and alice may spend $1 of it: her allocation is `active`.
 
 - **The tenant's id is its grant's id.** Use it as the `tenant_id` of each of the tenant's users.
-- `secrets/acme.json` holds the tenant's own admin key, shown once, at `.admin_key.token`. With it Acme's admin can manage Acme's users and
-  nobody else's.
+- `secrets/acme.json` holds the tenant's own admin key, shown once, at `.admin_key.token`. With it Acme's admin can
+  manage Acme's users and nobody else's.
 - Each command has an `operation_ref`. If an answer is lost, send the command again with the same reference: nothing is
   created or paid out twice.
 

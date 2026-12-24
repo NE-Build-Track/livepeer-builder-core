@@ -240,5 +240,5 @@ deploy/enterprise/engine.env
 deploy/dev-stack/paid/
 
 # The keys the install guide saves, for a reader who follows it in a clone (#381).
-/admin.json
-/alice.json
+admin.json
+alice.json

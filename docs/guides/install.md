@@ -102,11 +102,11 @@ It listens on `127.0.0.1:8080` until you stop it with Ctrl+C. Change the address
 
 ### 5. Check it
 
-In a second terminal, in the same folder. The first check waits up to 30 seconds for the engine to answer:
+In a second terminal, in the same folder. The first check asks again, up to 30 times, until the engine answers:
 
 ```sh
 ENGINE=http://127.0.0.1:8080
-curl -sf --retry 30 --retry-delay 1 --retry-all-errors $ENGINE/readyz | jq '{ready, discovery_fresh, discovery_error, version}'
+curl -sf -m 5 --retry 30 --retry-delay 1 --retry-all-errors $ENGINE/readyz | jq '{ready, discovery_fresh, discovery_error, version}'
 curl -s $ENGINE/v1/offerings | jq 'map({app, modes, ready_count})'
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $ENGINE/v1/jobs -H 'Content-Type: application/json' -d '{"app":"x"}'
 ```
@@ -176,7 +176,7 @@ cd livepeer-engine
 docker run --rm tztcloud/livepeer-builder:0.5.0 lpb smoke
 docker run -d --name livepeer-engine -p 127.0.0.1:8080:8080 -v livepeer-engine-data:/data \
   -e LPB_DISCOVERY_URL=https://orch-eu-central.open-pool.com:443/discovery tztcloud/livepeer-builder:0.5.0
-curl -sf --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8080/readyz   # wait for it to start
+curl -sf -m 5 --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8080/readyz  # wait for it
 docker exec livepeer-engine lpb bootstrap-admin > admin.json
 ```
 

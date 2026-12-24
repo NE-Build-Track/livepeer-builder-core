@@ -259,8 +259,8 @@ If the list is empty, wait a minute and ask again: discovery reads the network e
 
 **Read the price before you run a job.** Orchestrators set their own, and one may charge many times what another does
 for the same app. Choose an app whose `modes` include `single-shot`. This example is a chat model priced by the
-second; use an app from your own list. If `usd` is `null`, the orchestrator states no price in USD. The job still
-costs what `.rate_low.amount` says, in wei (10¹⁸ wei are one ETH), so work that out before you go on.
+second; use an app from your own list. If `usd` is `null`, the orchestrator states no price in USD, and the
+job is not free: `.rate_low.amount` is the same price in wei (10¹⁸ wei are one ETH), for each `per`.
 
 Then see what the app takes. A job's `path` and `payload` are the app's own, and many runners list their paths in the
 `metadata` they publish:
@@ -290,8 +290,9 @@ so a payload the app rejects is still charged.
 
 `state` is `succeeded` and `payment_sent` is `true`. **The answer may still hold no text.** This model reasons before it
 answers, and `max_tokens` limits both together. If `finish_reason` is `length` and `content` is `null`, it reached the
-limit while it was reasoning. The job ran and is charged, so raise the limit before you send another one. A longer
-answer takes more seconds, and costs more.
+limit while it was reasoning. The job ran and is charged. To try again, raise the limit and give the job a new
+`operation_ref`: with the old one, the engine answers 409, `operation_conflict`. A longer answer takes more seconds, and
+costs more.
 
 A few seconds later, read the cost:
 
@@ -379,7 +380,7 @@ engine answers, and issue alice's key with your tenant's id:
 ```sh
 umask 077; set -C
 ENGINE=http://127.0.0.1:8080
-curl -sf --retry 30 --retry-delay 1 --retry-all-errors $ENGINE/readyz | jq .ready    # true
+curl -sf -m 5 --retry 30 --retry-delay 1 --retry-all-errors $ENGINE/readyz | jq .ready    # true
 TENANT=$(sed -n 's/^LPB_CLEARINGHOUSE_TENANT_ID=//p' engine.env)
 admin() { curl -s -H "Authorization: Bearer $(jq -r .token secrets/admin.json)" -H 'Content-Type: application/json' "$@"; }
 admin $ENGINE/v1/keys \

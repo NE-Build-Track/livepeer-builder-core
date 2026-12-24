@@ -436,8 +436,8 @@ def test_what_is_not_committed_is_ignored_by_git_and_kept_out_of_the_image() -> 
         "deploy/enterprise/secrets/",
         "deploy/enterprise/.env",
         "deploy/enterprise/engine.env",
-        "/admin.json",  # the keys the install guide saves (#381)
-        "/alice.json",
+        "admin.json",  # the keys the install guide saves, in any folder (#381)
+        "alice.json",
     ):
         assert line in gitignore, f".gitignore lacks {line}"
     dockerignore = (ROOT / ".dockerignore").read_text().splitlines()
@@ -446,8 +446,8 @@ def test_what_is_not_committed_is_ignored_by_git_and_kept_out_of_the_image() -> 
         "deploy/enterprise/secrets/",
         "deploy/enterprise/engine.env",
         "**/.env",
-        "admin.json",
-        "alice.json",
+        "**/admin.json",
+        "**/alice.json",
     ):
         assert line in dockerignore, (
             f".dockerignore lacks {line}: the engine image is built from the repository root"

@@ -19,6 +19,7 @@ from pydantic import (
 from livepeer_builder.contracts import Contract, Currency, Role
 from livepeer_builder.contracts.access import CLEARINGHOUSE_TAKES_KEYS, resource_refusal, role_claim_refusal
 from livepeer_builder.contracts.common import GrantId, without_input
+from livepeer_builder.errors import MissingSetting
 
 ENV_PREFIX = "LPB_"
 # The clearinghouse's runner list, after its address: what an enterprise's engine reads by default (D87).
@@ -460,10 +461,9 @@ class EngineSettings(Contract):
 
     def require_discovery_url(self) -> str:
         """The discovery address, for an engine about to start: ``BuilderEngine.start()`` asks before
-        anything polls, and ``serve`` before it opens anything (D63). Reading settings does not ask
-        (#154). The refusal is not pydantic's: it holds no setting."""
+        anything polls, and ``serve`` before it opens anything (D63). Reading settings does not ask (#154)."""
         if self.discovery_url is None:
-            raise ValueError(DISCOVERY_URL_REQUIRED)
+            raise MissingSetting(DISCOVERY_URL_REQUIRED)
         return self.discovery_url
 
     @classmethod

@@ -8,7 +8,6 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
 
 from livepeer_builder import BuilderEngine, EngineSettings, cli, generate_secret_key
 from livepeer_builder.contracts import Job
@@ -199,11 +198,11 @@ def test_smoke_polls_the_configured_discovery_address_when_one_is_set(
 
 @pytest.mark.parametrize("address", [None, ""], ids=["unset", "empty"])
 def test_serve_without_the_discovery_address_fails_at_startup(
-    db: Path, monkeypatch: pytest.MonkeyPatch, address: str | None
+    db: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, address: str | None
 ) -> None:
-    """D63, #154: serve starts an engine, and an engine does not start without the address. The refusal
-    names the setting, is raised before the database is opened, and no server runs. An empty variable is
-    unset. It is not pydantic's error: settings without the address are read."""
+    """D63, #154, #387: serve starts an engine, and an engine does not start without the address. The
+    command exits 2 and says which setting is missing, in one line and with no traceback, before the
+    database is opened, and no server runs. An empty variable is unset."""
     import uvicorn
 
     async def never(self: uvicorn.Server) -> None:
@@ -213,9 +212,23 @@ def test_serve_without_the_discovery_address_fails_at_startup(
     monkeypatch.delenv("LPB_DISCOVERY_URL")
     if address is not None:
         monkeypatch.setenv("LPB_DISCOVERY_URL", address)
-    with pytest.raises(ValueError, match="LPB_DISCOVERY_URL is required to start the engine") as refused:
-        run("serve")
-    assert not isinstance(refused.value, ValidationError)
+    assert run("serve") == 2
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err.startswith("lpb serve: LPB_DISCOVERY_URL is required to start the engine")
+    assert said.err.count("\n") == 1
+    assert not db.exists()
+
+
+def test_serve_names_a_setting_it_refuses_and_not_its_value(
+    db: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#387: what the settings refuse is said without a traceback, and without the value that was given."""
+    monkeypatch.setenv("LPB_DISCOVERY_URL", "http://user:hunter2@discovery.example/discovery")
+    assert run("serve") == 2
+    said = capsys.readouterr()
+    assert said.err.startswith("lpb serve: ") and "LPB_DISCOVERY_URL must not carry userinfo" in said.err
+    assert "hunter2" not in said.err and "Traceback" not in said.err
     assert not db.exists()
 
 
@@ -233,9 +246,10 @@ def test_engine_commands_that_never_allot_need_no_secret_key(
     capsys.readouterr()
     with contextlib.closing(sqlite3.connect(db)) as stored:  # nothing was kept, by any key
         assert stored.execute("SELECT count(*) FROM lpb_secrets").fetchone() == (0,)
-    for command in ("smoke", "serve"):
-        with pytest.raises(ValueError, match="LPB_SECRET_KEY is required with a payment provider"):
-            run(command)
+    with pytest.raises(ValueError, match="LPB_SECRET_KEY is required with a payment provider"):
+        run("smoke")
+    assert run("serve") == 2
+    assert "LPB_SECRET_KEY is required with a payment provider" in capsys.readouterr().err
 
 
 def test_engine_commands_that_never_allot_use_the_secret_key_that_is_set(

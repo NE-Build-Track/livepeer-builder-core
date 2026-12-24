@@ -284,3 +284,8 @@ class RunnerCallError(EngineError):
         self.payment_unknown = payment_unknown
         self.timings = timings
         self.reason = reason
+
+
+class MissingSetting(ValueError):
+    """A setting this start needs is not set. Its words name the setting and hold no value, so ``lpb
+    serve`` prints them as they are (#387)."""

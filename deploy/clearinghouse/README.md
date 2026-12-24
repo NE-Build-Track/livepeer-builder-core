@@ -49,8 +49,6 @@ allocation, which this clearinghouse handed over at allotment. So two things are
 - **No TLS.** A key crosses the edge network in the clear, when it is handed over and with every
   payment. A clearinghouse that others reach puts TLS in front of both published addresses
   ([Limits](../README.md#limits)).
-- **A database from an earlier run cannot be used.** Start from new volumes
-  (`docker compose down -v`): [the runbook's step 0](../README.md#0-before-anything-is-started).
 
 ## Prerequisites
 

@@ -373,9 +373,10 @@ If the answer was lost, [the steps for alice's key](#if-an-answer-was-lost) work
 A clearinghouse is the engine in its `clearinghouse` role with Batteries, the signer and a funded wallet. It pays for
 other organizations' jobs and runs none itself.
 
-[deploy/clearinghouse/](../../deploy/clearinghouse/README.md) is a Compose project for it, and
-[the proof runbook](../../deploy/README.md#proof-runbook) takes it from an empty host to paid jobs by two tenants, with
-the result to expect at each step. Its [limits](../../deploy/README.md#limits) matter if anyone outside your host will
+[deploy/clearinghouse/](../../deploy/clearinghouse/README.md) is a Compose project for it, and its README starts one that
+is meant to stay. [The proof runbook](../../deploy/README.md#proof-runbook) is a test of the same files: it goes from an
+empty host to paid jobs by two tenants, with the result to expect at each step, and throws its data away. The project's
+[limits](../../deploy/README.md#limits) matter if anyone outside your host will
 use it: the project has no TLS, and payment keys cross its published addresses.
 
 Read the wallet report's **amounts**, not only its `signer.ready`. That field says the signer answers, and it is `true`

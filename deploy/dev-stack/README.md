@@ -129,9 +129,9 @@ For MCP and sign-in through an identity provider, add the Keycloak overlay:
   namespace (`network_mode: service:discovery`), so after discovery is recreated it stays on the old
   namespace, `http://127.0.0.1:8941` no longer reaches it, and after 6 failed refreshes discovery drops
   the chain source. Recreate it: `docker compose up -d --force-recreate --no-build onchain-discovery`.
-- **The signer container runs as root** (`user: "0:0"`) so its bind-mounted, owner-only secrets stay
-  readable. Clearinghouse, discovery and onchain-discovery mount no secret and run as their images' own
-  users. This is dev only.
+- **The signer and discovery run as root** (`user: "0:0"`), so that the files they read from this folder stay
+  readable when only their owner may read them: the signer's secrets, and `config/discovery.toml` in a clone
+  made under `umask 077`. Clearinghouse and onchain-discovery run as their images' own users. This is dev only.
 - **The wallet report's `escrow` is empty here** (`GET /v1/clearinghouse/wallet`, #167). This stack runs
   Batteries without its on-chain listener: the deposit and reserve are reported once Batteries runs with
   `--enable-onchain-listener`, an RPC address of its own and the signer's address

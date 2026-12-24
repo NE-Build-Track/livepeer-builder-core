@@ -551,13 +551,15 @@ wallet, so the clearinghouse's signer is stopped first.
 
 ```sh
 ch stop signer-relay signer
-dev up -d --build                               # as its README says, with its own secrets/ and .env
+# now the dev stack's files: see below
+dev up -d --build
 dev exec -T engine lpb payments check           # role both; exit 0
 ```
 
-`dev` is the dev stack under a project name of the proof's own, `lpb-proof-dev`. Use it for every command
-of this step, and wherever the dev stack's README says `docker compose`: that one opens the volumes of the
-dev stack you may already have.
+**Type `dev` wherever the dev stack's README says `docker compose`.** `dev` is that stack under a project
+name of the proof's own, `lpb-proof-dev`. A plain `docker compose` opens the volumes of the dev stack you
+may already have. From the README's "Start", take only the files: `secrets/`, `.env` and `engine.env`. Leave
+out its three `docker compose up` commands, because `dev up` starts everything.
 
 The dev stack's README copies the wallet's two files into its `secrets/` folder. To copy nothing, keep
 an override file outside the repository, and name it first in each command:
@@ -578,7 +580,7 @@ services:
       - {type: bind, source: <the wallet's key folder>, target: /run/wallet, read_only: true}
 ```
 
-Then its README's "Use" section, with one tenant, one actor, an allocation of `ALLOT` and `FIXED_JOB`.
+Then its README's "Use" section, with `dev` in place of `docker compose`, one tenant, one actor, an allocation of `ALLOT` and `FIXED_JOB`.
 **Costs** the price of one fixed job. Check: the job `succeeded` with `payment_sent`, its cost is
 `observed` after `POST /v1/costs/sync`, and `GET /v1/costs/reconciliation` for the actor is `balanced`.
 

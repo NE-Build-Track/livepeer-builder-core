@@ -32,7 +32,7 @@ COMMAND = re.compile(r"(?:^|[(`]|\bengine |:\S+ )lpb ([a-z][^|>`)#;&\n]*)", re.M
 SETTING = re.compile(rf"\b{ENV_PREFIX}[A-Z0-9_]*[A-Z0-9]\b(?!_?\*)")
 ROUTE = re.compile(r"/v1/[\w/{}$-]+|(?<![\w.])/(?:readyz|livez)\b")
 SAVED = re.compile(r" > (?!/dev/)[\w./-]+")
-RELEASE = re.compile(r"(?:==|--branch v|livepeer-builder-core/v|release |engine:)(\d+\.\d+\.\d+)")
+RELEASE = re.compile(r"(?:==|--branch v|livepeer-builder-core/v|release |livepeer-builder:)(\d+\.\d+\.\d+)")
 
 
 def _shell(page: Path) -> str:

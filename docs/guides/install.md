@@ -14,8 +14,8 @@ To run the engine inside a Python application instead of as a service, read
 | | Python package | Docker image |
 | --- | --- | --- |
 | Good for | Trying the engine, or a host you already run Python services on | A host that runs containers |
-| You need | Python 3.12 or later | Docker, and Git |
-| You get it from | PyPI: `livepeer-builder` | A build from a release tag. No image is published |
+| You need | Python 3.12 or later, with `venv` | Docker |
+| You get it from | PyPI: `livepeer-builder` | Docker Hub: `tztcloud/livepeer-builder`, for `amd64` processors only |
 | Its records are in | A SQLite file, or PostgreSQL | The same, with the file on a Docker volume |
 
 If you will pay with your own wallet, skip to [Set up payments](payments-setup.md#self-hosted-payments). Its Compose
@@ -42,6 +42,8 @@ Give the whole address, `/discovery` included.
 ## Install the Python package
 
 ### 1. Install, and check the package
+
+On Ubuntu and Debian, `venv` is a package of its own: `sudo apt install python3-venv`.
 
 ```sh
 umask 077                         # the files made here hold keys: only you can read them
@@ -100,11 +102,11 @@ It listens on `127.0.0.1:8080` until you stop it with Ctrl+C. Change the address
 
 ### 5. Check it
 
-In a second terminal, in the same folder:
+In a second terminal, in the same folder. The first check asks again, up to 30 times, until the engine answers:
 
 ```sh
 ENGINE=http://127.0.0.1:8080
-curl -s $ENGINE/readyz | jq '{ready, discovery_fresh, discovery_error, version}'
+curl -sf -m 5 --retry 30 --retry-delay 1 --retry-all-errors $ENGINE/readyz | jq '{ready, discovery_fresh, discovery_error, version}'
 curl -s $ENGINE/v1/offerings | jq 'map({app, modes, ready_count})'
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $ENGINE/v1/jobs -H 'Content-Type: application/json' -d '{"app":"x"}'
 ```
@@ -152,14 +154,29 @@ provider's tokens: [Let people sign in with your identity provider](enterprise-s
 
 ## Install the Docker image
 
+The published image is for `amd64` processors, those of Intel and AMD: `uname -m` prints `x86_64` on one.
+
+**On another kind,** such as `arm64`, build the image first, which needs Git. The commands further down then use your
+build, because it has the same name:
+
 ```sh
 git clone --depth 1 --branch v0.5.0 https://github.com/NE-Build-Track/livepeer-builder-core.git
-cd livepeer-builder-core
-docker build -f deploy/dev-stack/engine/Dockerfile -t livepeer-builder-engine:0.5.0 .
-docker run --rm livepeer-builder-engine:0.5.0 lpb smoke
+docker build -f livepeer-builder-core/deploy/dev-stack/engine/Dockerfile -t tztcloud/livepeer-builder:0.5.0 \
+  livepeer-builder-core
+```
+
+Keep your keys out of that clone. Git would offer to commit them, and the next build would copy them into the image.
+
+**On every processor:**
+
+```sh
+umask 077; set -C                 # as in step 1 above: only you read the keys, and no step replaces one
+mkdir livepeer-engine
+cd livepeer-engine
+docker run --rm tztcloud/livepeer-builder:0.5.0 lpb smoke
 docker run -d --name livepeer-engine -p 127.0.0.1:8080:8080 -v livepeer-engine-data:/data \
-  -e LPB_DISCOVERY_URL=https://orch-eu-central.open-pool.com:443/discovery livepeer-builder-engine:0.5.0
-umask 077; set -C                 # as in step 1 above: no step replaces a saved key
+  -e LPB_DISCOVERY_URL=https://orch-eu-central.open-pool.com:443/discovery tztcloud/livepeer-builder:0.5.0
+curl -sf -m 5 --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8080/readyz  # wait for it
 docker exec livepeer-engine lpb bootstrap-admin > admin.json
 ```
 
@@ -191,6 +208,7 @@ To run it from day to day, read [Operate the engine](operations.md).
 | `an admin key already exists` | `lpb bootstrap-admin` has run on this database. Use the key it printed, in `admin.json` |
 | `cannot overwrite existing file` | The step has run before, and its file is kept. Use the file |
 | 401 with a key you have just saved | Look at the saved answer. `"token": null` means that a repeat was answered: [replace the key](#6-give-one-user-a-key) |
+| `ensurepip is not available` | Python's `venv` is not installed. On Ubuntu and Debian: `sudo apt install python3-venv` |
 | The admin key is lost, and no other admin key exists | No command issues a second first key. On an engine with nothing to keep, start again with a new database |
 | `LPB_MCP=true needs: pip install 'livepeer-builder[mcp]'` | Install the `mcp` extra |
 | The engine refuses to start and names two revisions | The database belongs to another release ([migrations](../contracts/persistence.md#migrations)) |
@@ -198,5 +216,5 @@ To run it from day to day, read [Operate the engine](operations.md).
 
 ## How this guide was checked
 
-On 22 December 2026, on Linux, with version 0.4.3: the package on Python 3.12, `lpb smoke` on Python 3.14 as well, and
-the image built from the tag. macOS and Windows were not tried.
+On 24 December 2026, on Linux (`amd64`), with version 0.5.0: the package on Python 3.14, in an empty Ubuntu 26.04
+container; the published image; and an image built from the tag. macOS, Windows and other processors were not tried.

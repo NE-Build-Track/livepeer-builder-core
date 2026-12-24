@@ -12,7 +12,7 @@ issues and gate evidence are accepted. Nothing closes without Mike's review.
 | M2: Foundation and integration contracts | Source baseline, shared/access/payment contracts, importable core, SQLite evidence, and development build checks are reviewable | Done (19 Oct; target 16 Oct). Carried-forward items: [m2-traceability](m2-traceability.md#carried-forward-to-m3) |
 | M3: Complete builder journey | One minimum-app journey demonstrates all seven outcomes, with funded execution and correlated network-cost evidence | Done (9 Nov; target 20 Nov). [Tickets](#m3-tickets-and-where-each-is-met); carried-forward items: [below](#carried-forward-to-m4) |
 | M4: Reuse and reliability | Remaining execution modes, REST/MCP and embedded/service coverage, enterprise auth replacement, both payment configurations, failure/recovery evidence | Done (20 Dec). [Tickets](#m4-and-m5-tickets) |
-| **M5: Independent installation and release** | **Final artifacts, documentation, clean-environment reproduction, acceptance evidence** | **Open** (target 31 Dec). Its final release is `v0.5.0` ([D92](../design-docs/m5-decisions.md)) |
+| M5: Independent installation and release | Final artifacts, documentation, clean-environment reproduction, acceptance evidence | Done (24 Dec; target 31 Dec). Its final release is `v0.5.0` ([D92](../design-docs/m5-decisions.md)). [Tickets](#m4-and-m5-tickets) |
 
 ## M2 acceptance criteria (verbatim) and where each is met
 
@@ -78,7 +78,9 @@ M4 closed on 20 December 2026. Its 13 delivery tickets were closed between 26 No
 `releases/m4` was merged into `main` on 21 December
 ([#106](https://github.com/NE-Build-Track/livepeer-builder-core/pull/106)). ISS-47 and ISS-48, the runner
 contract and its use in the engine, are not part of M4 (Mike, 19 December), and they come after M5 (Mike, 23 December).
-M5's work lands on `releases/m5`.
+
+M5 closed on 24 December 2026. `releases/m5` was merged into `main` on 23 December
+([#353](https://github.com/NE-Build-Track/livepeer-builder-core/pull/353)), and `v0.5.0` was published the same day.
 
 | Ticket | Milestone | State |
 | --- | --- | --- |
@@ -95,9 +97,9 @@ M5's work lands on `releases/m5`.
 | ISS-36 Funded acceptance matrix | M4 | **Done** (19 December 2026): all seven rows passed on `v0.4.0`, a dry run and then the final run, $0.121868 against the $3 cap ([the evidence](../references/evidence/2026-12-19-m4-matrix.md), [the exec plan](../exec-plans/completed/iss-36-funded-matrix.md)). Row D runs on `media/ffmpeg-live` (Mike, 19 December) |
 | ISS-46 The versioned events feed | M4 | **Closed** on 16 December 2026 ([events.md](../contracts/events.md), [the plan](../exec-plans/completed/iss-46-events-feed.md)) |
 | ISS-49 Match every charge to its job by the payment's own id | M4 | **Closed** by 19 December 2026: merged into `releases/m4` (#315 to #318) and released in `v0.4.0`. A charge belongs to the attempt that holds its payment session's id; `lpb costs open` and `lpb costs settle` (D88, [payments.md](../contracts/payments.md#correlation), [the plan](../exec-plans/completed/iss-49-cost-by-payment-id.md)) |
-| ISS-37 Installation, extension and operating documentation | M5 | **Open.** The [guides](../guides/index.md) are merged into `releases/m5` (D93) |
-| ISS-38 Release artifacts and release procedures | M5 | **Open.** `v0.4.3` has one first migration (D90). `v0.5.0` is not released yet |
-| ISS-39 Independent installation and final acceptance | M5 | **Open.** It needs a published release to install |
+| ISS-37 Installation, extension and operating documentation | M5 | **Closed** on 24 December 2026: the [guides](../guides/index.md) are in `v0.5.0` (D93; [evidence](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/57)) |
+| ISS-38 Release artifacts and release procedures | M5 | **Closed** on 24 December 2026: one first migration in `v0.4.3` (D90), and `v0.5.0` on PyPI and Docker Hub ([evidence](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/58)) |
+| ISS-39 Independent installation and final acceptance | M5 | **Closed** on 24 December 2026: `v0.5.0` installed from the guides on a clean Ubuntu 26.04, with one paid job for each payment setup ([evidence](https://github.com/Cloud-SPE/Network-Engineering-SPE/issues/59)) |
 
 ## Upstream interfaces (H1–H6)
 
@@ -108,4 +110,4 @@ M5's work lands on `releases/m5`.
 | H3 | Remote signer and orchestrator/Live Runner | livepeer/node `9edd18d` (v1.0.14; was `7fafb26` / v1.0.13, `cafa3ce` / v1.0.11, `889d0fa` / v1.0.10, `eee09c4`, `f45d83f`, and `406b248` / v1.0.2 before that) in the dev stack. It includes `f970be6`, which accepts a ticket recipient that differs from the node address (T10, resolved upstream). Orchestrators are to serve CA-signed certificates (D27, T12) |
 | H4 | Funded acceptance environment | The dev stack plus the `cloud-spe-gateway` payer is funded; paid jobs on public orchestrators reconciled on 14 October ([evidence](../references/evidence/2026-10-14-dev-stack-public-orchestrators.md)) |
 | H5 | Source access and permitted reuse | Done (ISS-01): simple-infra reviewed; nothing private reused |
-| H6 | Scope and final acceptance | Mike's review per ticket; procedure open for M5 |
+| H6 | Scope and final acceptance | Mike's review per ticket; M5 was accepted on 24 December 2026 |

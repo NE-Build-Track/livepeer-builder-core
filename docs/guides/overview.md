@@ -104,7 +104,7 @@ These are true of the current release. Each is a decision or an open item, not a
 | One engine process for each database | No high availability, no replicas and no rolling upgrade. An upgrade is a short stop |
 | No downgrade | The way back from an upgrade is a backup |
 | No metrics endpoint | Your monitoring reads a JSON health page and JSON logs |
-| No image is published | You build the Docker image from the repository |
+| The Docker image is for `amd64` processors only | On another one you build it from the repository |
 | Tried on Linux only | macOS and Windows may work. Nobody has checked |
 | No published performance figures | Measure with your own jobs before you promise a speed |
 

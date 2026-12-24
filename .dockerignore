@@ -12,6 +12,9 @@ deploy/enterprise/engine.env
 deploy/dev-stack/paid/
 # Any secrets folder or env file the lines above do not name.
 **/secrets/
+# The keys the install guide saves, for a reader who follows it in a clone (#381).
+admin.json
+alice.json
 **/.env
 **/*.env
 # A file named as an env file with something after it: a copy kept as engine.env.bak, or another tenant's

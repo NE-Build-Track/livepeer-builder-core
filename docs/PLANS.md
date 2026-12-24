@@ -75,10 +75,10 @@ left open is in [milestones.md](product-specs/milestones.md#carried-forward-to-m
 | ISS-49 Match every charge to its job by the payment's own id | [completed/iss-49-cost-by-payment-id.md](exec-plans/completed/iss-49-cost-by-payment-id.md) | Mike (John reviews) |
 | ISS-35 Isolation, recovery and accounting replay | [completed/iss-35-replay.md](exec-plans/completed/iss-35-replay.md) | Mike |
 
-## M5: Independent installation and release (open)
+## M5: Independent installation and release (closed 24 December 2026)
 
 The implementation guides are in [design-docs/m5-guides/](design-docs/m5-guides/index.md). The final release is
-`v0.5.0` ([D92](design-docs/m5-decisions.md)). Add a plan to `exec-plans/active/` when work on a ticket starts.
+`v0.5.0` ([D92](design-docs/m5-decisions.md)).
 
 | Ticket | Plan | Owners |
 | --- | --- | --- |

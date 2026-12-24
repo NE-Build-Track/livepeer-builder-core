@@ -53,7 +53,10 @@ included. If the engine of the [install guide](install.md) is running, stop it f
 - an Arbitrum One RPC address, from a node of your own or an RPC provider;
 - ETH on Arbitrum One: for the deposit, the reserve and the gas of one transaction.
 
-**Use a wallet that no other signer uses.** Two signers on one wallet cannot see each other's payments.
+**Use a wallet that no other signer uses.** Each signer has a Batteries ledger of its own, and neither ledger knows
+what the other has approved. Together they can promise more than the wallet holds, and neither shows all that was
+spent. Several applications can still share one wallet, as users of one engine or as tenants of one
+[clearinghouse](#run-a-clearinghouse-for-others): then one signer signs every payment, and one ledger holds them all.
 
 **Run the commands in bash.** Another shell may refuse some of them, `read -s` for one. To be sure, start `bash` first.
 
@@ -147,8 +150,10 @@ smallest amounts that work have not been measured. This project's own paid tests
 0.12 ETH in reserve. One orchestrator can claim only a small part of a reserve (0.0012 ETH of that one), so a very
 small reserve may be refused.
 
-**To take the ETH back,** run `chain ticketbroker unlock --submit`, wait until the round that `chain ticketbroker get`
-shows, then run `chain ticketbroker withdraw --submit`. The unlock period was two rounds when this was written.
+**To take the ETH back,** run `chain ticketbroker unlock --submit`. `chain ticketbroker get` then shows the funding
+status `Unlocking`, and `Withdraw round`, the round in which you can withdraw. (`Projected withdraw round` is only a
+forecast, for a wallet that is still locked.) When the status is `Unlocked`, run `chain ticketbroker withdraw --submit`.
+The unlock period was two rounds when this was written.
 
 ### 4. Start it, and check both halves
 
@@ -189,7 +194,7 @@ admin $ENGINE/v1/keys \
 This costs nothing. Acme now has a grant of $5, and alice may spend $1 of it: her allocation is `active`.
 
 - **The tenant's id is its grant's id.** Use it as the `tenant_id` of each of the tenant's users.
-- `secrets/acme.json` holds the tenant's own admin key, shown once. With it Acme's admin can manage Acme's users and
+- `secrets/acme.json` holds the tenant's own admin key, shown once, at `.admin_key.token`. With it Acme's admin can manage Acme's users and
   nobody else's.
 - Each command has an `operation_ref`. If an answer is lost, send the command again with the same reference: nothing is
   created or paid out twice.
@@ -206,8 +211,8 @@ jq '{tenant_id, name}' secrets/acme.json    # an id means that the file is good:
 ```
 
 If there is no id, delete that one file, and send the onboarding command and the `TENANT=` line again, unchanged. The
-answer has the tenant's id. It cannot show the key a second time: `"token": null` means that Acme's admin key is lost,
-so issue another one:
+answer has the tenant's id. It cannot show the key a second time. If `jq .admin_key.token secrets/acme.json` prints
+`null`, Acme's admin key is lost, so issue another one:
 
 ```sh
 admin $ENGINE/v1/clearinghouse/tenants/$TENANT/keys \
@@ -254,24 +259,41 @@ If the list is empty, wait a minute and ask again: discovery reads the network e
 
 **Read the price before you run a job.** Orchestrators set their own, and one may charge many times what another does
 for the same app. Choose an app whose `modes` include `single-shot`. This example is a chat model priced by the
-second; use an app from your own list:
+second; use an app from your own list. If `usd` is `null`, the orchestrator states no price in USD. The job still
+costs what `.rate_low.amount` says, in wei (10¹⁸ wei are one ETH), so work that out before you go on.
+
+Then see what the app takes. A job's `path` and `payload` are the app's own, and many runners list their paths in the
+`metadata` they publish:
 
 ```sh
 alice() { curl -s -H "Authorization: Bearer $(jq -r .token secrets/alice.json)" -H 'Content-Type: application/json' "$@"; }
+alice "$ENGINE/v1/runners?app=blueclaw/chat/qwen3.8-27b" | jq '.[0].metadata | fromjson? | .endpoints'
+```
+
+Each entry has a `path`, and a `profile` that names the format of the request: `openai.chat.v1` is OpenAI's chat
+completions. If the command prints nothing, the runner publishes no list: ask whoever offers the app.
+
+Now run the job:
+
+```sh
 alice -D headers.txt $ENGINE/v1/jobs -d '{
   "app": "blueclaw/chat/qwen3.8-27b", "path": "/v1/chat/completions", "operation_ref": "first-job",
-  "payload": {"model": "qwen3.8-27b", "max_tokens": 16,
+  "payload": {"model": "qwen3.8-27b", "max_tokens": 500,
               "messages": [{"role": "user", "content": "Say hello in three words."}]}}' | jq
 JOB=$(grep -i '^livepeer-job-id:' headers.txt | tr -d '\r' | cut -d' ' -f2)
 alice $ENGINE/v1/jobs/$JOB | jq '{state, attempts: [.attempts[] | {outcome, payment_sent}]}'
 ```
 
 **This costs the price of one job,** or of two if the first orchestrator takes the payment and then refuses the work.
-[How to estimate the cost](for-agents.md#rules) has the steps.
-`path` and `payload` are the app's own, as its runner documents them. An orchestrator is paid before the app reads the
-request, so a payload the app rejects is still charged.
+[How to estimate the cost](for-agents.md#rules) has the steps. An orchestrator is paid before the app reads the request,
+so a payload the app rejects is still charged.
 
-`state` is `succeeded` and `payment_sent` is `true`. A few seconds later, read the cost:
+`state` is `succeeded` and `payment_sent` is `true`. **The answer may still hold no text.** This model reasons before it
+answers, and `max_tokens` limits both together. If `finish_reason` is `length` and `content` is `null`, it reached the
+limit while it was reasoning. The job ran and is charged, so raise the limit before you send another one. A longer
+answer takes more seconds, and costs more.
+
+A few seconds later, read the cost:
 
 ```sh
 admin -X POST $ENGINE/v1/costs/sync | jq
@@ -351,12 +373,13 @@ whoever allots, once. If that is not your engine, your engine cannot pay for tha
 
 ### 4. Start the engine and run a job
 
-Start it with `lpb serve`. In a second terminal, in the same folder, define what the job commands use and issue
-alice's key with your tenant's id:
+Start it with `lpb serve`. In a second terminal, in the same folder, define what the job commands use, wait until the
+engine answers, and issue alice's key with your tenant's id:
 
 ```sh
 umask 077; set -C
 ENGINE=http://127.0.0.1:8080
+curl -sf --retry 30 --retry-delay 1 --retry-all-errors $ENGINE/readyz | jq .ready    # true
 TENANT=$(sed -n 's/^LPB_CLEARINGHOUSE_TENANT_ID=//p' engine.env)
 admin() { curl -s -H "Authorization: Bearer $(jq -r .token secrets/admin.json)" -H 'Content-Type: application/json' "$@"; }
 admin $ENGINE/v1/keys \
@@ -415,10 +438,10 @@ Every reason, and what an application should do about it, is in [the failure tab
 
 ## How this guide was checked
 
-On 22 December 2026, on Linux, with version 0.4.3:
+On Linux:
 
-- **Run as written, on a new and empty wallet:** both arrangements, through the allocation and up to the job, which
-  the signer refused for lack of funds. The funding transaction was simulated, not submitted.
-- **Not run from this page:** funding a new wallet, and a paid job. The same steps were paid for from an already
-  funded wallet, on the build that became 0.4.3
-  ([evidence](../references/evidence/2026-12-22-one-migration.md)).
+- **With version 0.5.0, on 24 December 2026:** both arrangements, from an empty folder to one paid job each, with a
+  wallet that already had its deposit and reserve. The engine that used a clearinghouse used one started on the same
+  host for the test. Each job cost $0.000138, and allowed the model 16 tokens where the example now allows 500.
+- **With version 0.4.3, on 22 December 2026:** making a new wallet. Its funding transaction was simulated, not submitted.
+- **Not run from this page:** funding a new wallet, and taking the ETH back.

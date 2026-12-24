@@ -9,8 +9,8 @@ Python gateway SDK, controls access, and reports network cost. Use it in two way
 Retail pricing, customer accounts and billing stay in your application. The engine reports
 wholesale **network** cost and classifies every charge, so you can reconcile what you bill.
 
-> Status: the current release is **v0.5.0** (`livepeer-builder` 0.5.0 on PyPI). M4 closed on 20 December
-> 2026, and M5, the documentation and the final release, is open (Cloud SPE Build Track). The builder journey
+> Status: the current release is **v0.5.0** (`livepeer-builder` 0.5.0 on PyPI). M5, the
+> documentation and that release, closed on 24 December 2026 (Cloud SPE Build Track). The builder journey
 > works end to end: access, discovery, paid jobs, history and network-cost reports, in both payment
 > configurations, with async jobs, persistent sessions and the events feed. An engine whose supplied store or
 > transport cannot keep one of those three answers `501` for it.

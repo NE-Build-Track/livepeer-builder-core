@@ -293,9 +293,8 @@ def test_smoke_in_a_role_its_settings_contradict_does_not_start(
     with pytest.raises(ValidationError, match="LPB_HTTP_PRIVATE_PORT"):
         cli.main(["smoke"])
     environment.setenv("LPB_HTTP_PRIVATE_PORT", "8081")  # and no Batteries
-    with pytest.raises(ValueError, match="LPB_BATTERIES_TOKEN"):
-        cli.main(["smoke"])
-    capsys.readouterr()
+    assert cli.main(["smoke"]) == 2
+    assert "LPB_BATTERIES_TOKEN" in capsys.readouterr().err
 
 
 _SELF_HOSTED = {

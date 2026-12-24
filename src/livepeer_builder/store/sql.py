@@ -13,6 +13,7 @@ from weakref import WeakValueDictionary
 
 from sqlalchemy import delete, event, func, insert, select, update
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError, InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 
@@ -25,7 +26,7 @@ from livepeer_builder.contracts import (
     UsageRow,
 )
 from livepeer_builder.contracts.costs import storable_content
-from livepeer_builder.errors import InvalidRequest
+from livepeer_builder.errors import InvalidRequest, InvalidSettings
 from livepeer_builder.store import actors, cost_reads
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.charges import settle_waited
@@ -54,7 +55,18 @@ _LOG = logging.getLogger(__name__)
 def create_engine(url: str, *, read_only: bool = False) -> AsyncEngine:
     """An async engine with the pragmas SQLite needs (WAL, foreign keys, busy timeout). ``read_only`` is for a
     report on a database that may belong to a stopped engine: on SQLite it changes nothing of the file, not
-    its journal mode either (``PRAGMA journal_mode=WAL`` is kept in the file), and creates none."""
+    its journal mode either (``PRAGMA journal_mode=WAL`` is kept in the file), and creates none. An address
+    SQLAlchemy cannot use is refused as the setting it is, in words that do not quote it."""
+    try:
+        return _created(url, read_only=read_only)
+    except (ArgumentError, InvalidRequestError, ModuleNotFoundError):  # not one, not async, not installed
+        raise InvalidSettings(
+            "LPB_DATABASE_URL must be sqlite+aiosqlite:///<file>, or postgresql+asyncpg://<user>:<password>@<host>/"
+            "<database> with the postgres extra installed: pip install 'livepeer-builder[postgres]'"
+        ) from None
+
+
+def _created(url: str, *, read_only: bool) -> AsyncEngine:
     parsed = make_url(url)
     if parsed.get_backend_name() != "sqlite":
         return create_async_engine(url, pool_pre_ping=True)

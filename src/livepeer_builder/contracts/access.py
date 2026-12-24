@@ -4,11 +4,10 @@ from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 from typing import Literal
-from urllib.parse import urlsplit
 
 from pydantic import Field
 
-from livepeer_builder.contracts.common import Contract
+from livepeer_builder.contracts.common import Contract, split_url
 
 
 class Operation(StrEnum):
@@ -164,12 +163,8 @@ def resource_refusal(url: str, endpoint_path: str, allow_http: bool) -> str | No
         return (
             "LPB_MCP_RESOURCE must be a plain ASCII URL, with no quote, backslash, space or control character"
         )
-    parts = urlsplit(url)
-    try:
-        port_ok = parts.port is None or parts.port > 0
-    except ValueError:
-        port_ok = False
-    if parts.scheme not in ("http", "https") or not parts.hostname or not port_ok:
+    parts = split_url(url)
+    if parts is None or parts.scheme not in ("http", "https") or not parts.hostname or parts.port == 0:
         return "LPB_MCP_RESOURCE must be an absolute URL with a host: the MCP endpoint's own"
     if parts.scheme == "http" and not allow_http:
         return "LPB_MCP_RESOURCE must be https (LPB_JWT_ALLOW_HTTP=true for local development)"

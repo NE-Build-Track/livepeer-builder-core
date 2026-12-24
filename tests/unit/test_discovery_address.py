@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from livepeer_builder import BuilderEngine, EngineParts, EngineSettings, EngineSupply, cli
+from livepeer_builder import BuilderEngine, EngineParts, EngineSettings, EngineSupply, InvalidSettings, cli
 from livepeer_builder.contracts import Job, Runner
 from livepeer_builder.http import build_app, create_app, serve
 from livepeer_builder.protocols import DiscoverySource
@@ -98,7 +98,7 @@ def test_the_refusal_names_the_setting_and_holds_no_setting_given() -> None:
     settings = no_address(secret_key=f"key-{CREDENTIAL}", batteries_token=f"tok-{CREDENTIAL}")
     with pytest.raises(ValueError, match=REFUSAL) as refused:
         settings.require_discovery_url()
-    assert type(refused.value) is ValueError  # not pydantic's: it carries no settings
+    assert type(refused.value) is InvalidSettings  # not pydantic's: it carries no settings
     assert CREDENTIAL not in "".join(traceback.format_exception(refused.value))
 
 

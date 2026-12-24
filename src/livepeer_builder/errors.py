@@ -284,3 +284,8 @@ class RunnerCallError(EngineError):
         self.payment_unknown = payment_unknown
         self.timings = timings
         self.reason = reason
+
+
+class InvalidSettings(ValueError):
+    """This engine cannot start with its settings: one it needs is not set, or cannot be used. The words
+    name the setting and hold no value, so ``lpb serve`` prints them as they are (#387)."""

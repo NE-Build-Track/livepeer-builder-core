@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Annotated, Any, Literal
+from urllib.parse import SplitResult, urlsplit
 
 from pydantic import (
     AfterValidator,
@@ -138,6 +139,26 @@ def _unsigned(money: Money) -> Money:
 TopUpAmount = Annotated[Money, AfterValidator(_provider_amount)]
 # Allotment: zero or more (zero sets up an identity with no money), within the same format and bound.
 AllotAmount = Annotated[Money, AfterValidator(_unsigned), AfterValidator(_provider_amount)]
+
+
+def split_url(value: str) -> SplitResult | None:
+    """The parts of an address, or None when ``urlsplit`` refuses it (an unclosed IPv6 literal, a port that
+    is no number, or a character that would read as another one). Its own words can quote the address, and
+    what refuses a setting repeats no value."""
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018  (read when it is asked for, and refused then)
+    except ValueError:
+        return None
+    return parts
+
+
+def split_http_url(value: str) -> SplitResult | None:
+    """The parts of an address the engine can call over HTTP, or None: http or https, a host, no space."""
+    parts = split_url(value)
+    if parts is None or parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    return None if any(char.isspace() for char in value) else parts
 
 
 HIDDEN_INPUT = "[hidden]"  # what a refusal's errors() and json() say was given

@@ -8,7 +8,6 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
 
 from livepeer_builder import BuilderEngine, EngineSettings, cli, generate_secret_key
 from livepeer_builder.contracts import Job
@@ -199,11 +198,11 @@ def test_smoke_polls_the_configured_discovery_address_when_one_is_set(
 
 @pytest.mark.parametrize("address", [None, ""], ids=["unset", "empty"])
 def test_serve_without_the_discovery_address_fails_at_startup(
-    db: Path, monkeypatch: pytest.MonkeyPatch, address: str | None
+    db: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, address: str | None
 ) -> None:
-    """D63, #154: serve starts an engine, and an engine does not start without the address. The refusal
-    names the setting, is raised before the database is opened, and no server runs. An empty variable is
-    unset. It is not pydantic's error: settings without the address are read."""
+    """D63, #154, #387: serve starts an engine, and an engine does not start without the address. The
+    command exits 2 and says which setting is missing, in one line and with no traceback, before the
+    database is opened, and no server runs. An empty variable is unset."""
     import uvicorn
 
     async def never(self: uvicorn.Server) -> None:
@@ -213,10 +212,93 @@ def test_serve_without_the_discovery_address_fails_at_startup(
     monkeypatch.delenv("LPB_DISCOVERY_URL")
     if address is not None:
         monkeypatch.setenv("LPB_DISCOVERY_URL", address)
-    with pytest.raises(ValueError, match="LPB_DISCOVERY_URL is required to start the engine") as refused:
-        run("serve")
-    assert not isinstance(refused.value, ValidationError)
+    assert run("serve") == 2
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err.startswith("lpb serve: LPB_DISCOVERY_URL is required to start the engine")
+    assert said.err.count("\n") == 1
     assert not db.exists()
+
+
+@pytest.mark.parametrize(
+    ("given", "refusal"),
+    [
+        (
+            {"LPB_DISCOVERY_URL": "http://user:hunter2@discovery.example/discovery"},
+            "LPB_DISCOVERY_URL must not carry userinfo",
+        ),
+        # Python's own refusal of this address, a full-width @ in it, quotes all of it
+        ({"LPB_SIGNER_URL": "user:hunter2\uff20signer.invalid"}, "signer_url needs a host"),
+        (
+            {"LPB_BATTERIES_URL": "http://127.0.0.1:9", "LPB_BATTERIES_TOKEN": "hunter2"},
+            "LPB_SECRET_KEY is required with a payment provider",
+        ),
+        ({"LPB_SECRET_KEY": "hunter2"}, "LPB_SECRET_KEY must be 32 bytes in URL-safe base64"),
+        (
+            {"LPB_BATTERIES_URL": "http://user:hunter2\uff20127.0.0.1:9", "LPB_BATTERIES_TOKEN": "hunter2"},
+            "LPB_BATTERIES_URL must be an http:// or https:// URL",
+        ),
+        (
+            {
+                "LPB_AUTH": "jwt",
+                "LPB_JWT_ISSUER": "https://id.example",
+                "LPB_JWT_AUDIENCE": "engine",
+                "LPB_JWT_TENANT_ID": "acme",
+                "LPB_MCP_RESOURCE": "https://[hunter2]/mcp",
+            },
+            "LPB_MCP_RESOURCE must be an absolute URL with a host",
+        ),
+        ({"LPB_DATABASE_URL": "hunter2.db"}, "LPB_DATABASE_URL must be sqlite+aiosqlite:///<file>"),
+        (
+            {"LPB_ROLE": "clearinghouse", "LPB_HTTP_PRIVATE_PORT": "8081"},
+            "LPB_ROLE=clearinghouse needs LPB_BATTERIES_URL and LPB_BATTERIES_TOKEN",
+        ),
+    ],
+    ids=[
+        "address-with-a-password",
+        "address-python-quotes",
+        "no-secret-key",
+        "bad-secret-key",
+        "batteries-address",
+        "mcp-address",
+        "database-address",
+        "half-a-role",
+    ],
+)
+def test_serve_names_a_setting_it_cannot_start_with_and_no_value(
+    db: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    given: dict[str, str],
+    refusal: str,
+) -> None:
+    """#387: whichever check refuses a setting, the command says so without a traceback and exits 2. The
+    value given is not repeated: it may be, or hold, a credential."""
+    monkeypatch.delenv("LPB_SECRET_KEY", raising=False)
+    for name, value in given.items():
+        monkeypatch.setenv(name, value)
+    assert run("serve") == 2
+    said = capsys.readouterr()
+    refused = [line for line in said.err.splitlines() if line.startswith("lpb serve: ")]
+    assert len(refused) == 1 and refusal in said.err
+    assert "hunter2" not in said.err + said.out and "Traceback" not in said.err
+
+
+@pytest.mark.parametrize(
+    "address", ["hunter2.db", "sqlite:///hunter2.db", "mysql://user:hunter2@db.invalid/lpb"]
+)
+def test_migrate_names_a_database_address_it_cannot_use(
+    db: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    """#387: migrate comes before serve in the install guide, so it meets a wrong address first: a file name
+    alone, a driver that is not async, or another database."""
+    monkeypatch.setenv("LPB_DATABASE_URL", address)
+    assert run("migrate") == 2
+    said = capsys.readouterr()
+    refused = json.loads(said.err)
+    assert refused["type"] == "InvalidSettings"
+    assert refused["error"].startswith("LPB_DATABASE_URL must be sqlite+aiosqlite:///<file>")
+    assert "hunter2" not in said.err
 
 
 def test_engine_commands_that_never_allot_need_no_secret_key(
@@ -234,8 +316,8 @@ def test_engine_commands_that_never_allot_need_no_secret_key(
     with contextlib.closing(sqlite3.connect(db)) as stored:  # nothing was kept, by any key
         assert stored.execute("SELECT count(*) FROM lpb_secrets").fetchone() == (0,)
     for command in ("smoke", "serve"):
-        with pytest.raises(ValueError, match="LPB_SECRET_KEY is required with a payment provider"):
-            run(command)
+        assert run(command) == 2
+        assert "LPB_SECRET_KEY is required with a payment provider" in capsys.readouterr().err
 
 
 def test_engine_commands_that_never_allot_use_the_secret_key_that_is_set(

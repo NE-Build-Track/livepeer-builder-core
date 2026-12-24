@@ -253,7 +253,7 @@ async def test_a_failure_part_way_through_construction_closes_what_it_opened(
         secret_key="not-a-fernet-key",
         log_json=False,
     )
-    with pytest.raises(ValueError, match="Fernet key"):
+    with pytest.raises(ValueError, match="LPB_SECRET_KEY must be 32 bytes"):
         await BuilderEngine.create(settings)
     assert len(opened) == 1 and closed == opened
 

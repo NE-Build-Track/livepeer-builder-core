@@ -47,7 +47,7 @@ from uuid import UUID
 
 from pydantic import SecretStr
 
-from livepeer_builder import EngineError, EngineSettings, InvalidRequest, generate_secret_key
+from livepeer_builder import EngineError, EngineSettings, InvalidRequest, InvalidSettings, generate_secret_key
 from livepeer_builder.runtime import (
     BuilderEngine,
     check_payments,
@@ -67,6 +67,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except EngineError as exc:
         print(json.dumps({"error": str(exc), "type": type(exc).__name__}), file=sys.stderr)
         return 1
+    except InvalidSettings as refused:  # its words name the setting and hold no value (#387)
+        print(json.dumps({"error": str(refused), "type": "InvalidSettings"}), file=sys.stderr)
+        return 2
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -264,17 +267,28 @@ async def _smoke(_: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-async def _serve(_: argparse.Namespace) -> None:
+async def _serve(_: argparse.Namespace) -> int:
+    """2 when the settings are refused, with the refusal's words and no traceback (#387): whoever starts
+    the service for the first time has a setting to add, and no error in the program to read."""
     try:
         from livepeer_builder.http import serve
     except ImportError:
         print("the REST service needs: pip install 'livepeer-builder[server]'", file=sys.stderr)
         raise SystemExit(2) from None
-    settings = EngineSettings.from_env()
+    try:
+        settings = EngineSettings.from_env()
+    except ValueError as refused:  # pydantic's, which names the settings and echoes no value
+        print(f"lpb serve: {refused}", file=sys.stderr)
+        return 2
     if settings.mcp and importlib.util.find_spec("mcp") is None:
         print("LPB_MCP=true needs: pip install 'livepeer-builder[mcp]'", file=sys.stderr)
         raise SystemExit(2)
-    await serve(settings)
+    try:
+        await serve(settings)
+    except InvalidSettings as refused:
+        print(f"lpb serve: {refused}", file=sys.stderr)
+        return 2
+    return 0
 
 
 async def _payments_check(_: argparse.Namespace) -> int:

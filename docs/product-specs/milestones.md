@@ -110,4 +110,4 @@ M5 closed on 24 December 2026. `releases/m5` was merged into `main` on 23 Decemb
 | H3 | Remote signer and orchestrator/Live Runner | livepeer/node `9edd18d` (v1.0.14; was `7fafb26` / v1.0.13, `cafa3ce` / v1.0.11, `889d0fa` / v1.0.10, `eee09c4`, `f45d83f`, and `406b248` / v1.0.2 before that) in the dev stack. It includes `f970be6`, which accepts a ticket recipient that differs from the node address (T10, resolved upstream). Orchestrators are to serve CA-signed certificates (D27, T12) |
 | H4 | Funded acceptance environment | The dev stack plus the `cloud-spe-gateway` payer is funded; paid jobs on public orchestrators reconciled on 14 October ([evidence](../references/evidence/2026-10-14-dev-stack-public-orchestrators.md)) |
 | H5 | Source access and permitted reuse | Done (ISS-01): simple-infra reviewed; nothing private reused |
-| H6 | Scope and final acceptance | Mike's review per ticket; procedure open for M5 |
+| H6 | Scope and final acceptance | Mike's review per ticket; M5 was accepted on 24 December 2026 |

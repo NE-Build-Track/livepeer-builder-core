@@ -7,7 +7,7 @@ This file is a **map**, not a manual. Read the linked documents when a task touc
 `livepeer-builder` is the shared, noncommercial **builder engine** for Livepeer. Applications either
 import it (in-process) or run it as a REST service. It does discovery, paid job execution, access
 control and network-cost reporting. Retail pricing, customers and billing stay in each enterprise
-application. Delivery track: Cloud SPE Build Track. Its last milestone, M5, closed on 24 December 2026.
+application. Delivery track: Cloud SPE Build Track (M5 closed 24 December 2026).
 
 **If you were asked to use, install or operate the engine, and not to change this code,** read
 [docs/guides/for-agents.md](docs/guides/for-agents.md) instead.

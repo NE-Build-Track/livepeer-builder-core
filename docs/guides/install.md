@@ -154,6 +154,21 @@ provider's tokens: [Let people sign in with your identity provider](enterprise-s
 
 ## Install the Docker image
 
+The published image is for `amd64` processors, those of Intel and AMD: `uname -m` prints `x86_64` on one.
+
+**On another kind,** such as `arm64`, build the image first, which needs Git. The commands further down then use your
+build, because it has the same name:
+
+```sh
+git clone --depth 1 --branch v0.5.0 https://github.com/NE-Build-Track/livepeer-builder-core.git
+docker build -f livepeer-builder-core/deploy/dev-stack/engine/Dockerfile -t tztcloud/livepeer-builder:0.5.0 \
+  livepeer-builder-core
+```
+
+Keep your keys out of that clone. Git would offer to commit them, and the next build would copy them into the image.
+
+**On every processor:**
+
 ```sh
 umask 077; set -C                 # as in step 1 above: only you read the keys, and no step replaces one
 mkdir livepeer-engine
@@ -167,17 +182,6 @@ docker exec livepeer-engine lpb bootstrap-admin > admin.json
 
 The image has every extra, runs as an unprivileged user, and keeps its database on the volume. It creates the database
 when it starts. Continue with [step 5](#5-check-it), in the folder that holds `admin.json`.
-
-**On another kind of processor,** such as `arm64`, build the image yourself first. You need Git. The commands above then
-use your build, because it has the same name:
-
-```sh
-git clone --depth 1 --branch v0.5.0 https://github.com/NE-Build-Track/livepeer-builder-core.git
-docker build -f livepeer-builder-core/deploy/dev-stack/engine/Dockerfile -t tztcloud/livepeer-builder:0.5.0 \
-  livepeer-builder-core
-```
-
-Keep your keys out of that clone. Git would offer to commit them, and the next build would copy them into the image.
 
 Once you have more settings, put them in a file that only you can read and replace `-e` with `--env-file`. Docker
 passes the file's lines as they are written, so do not quote the values.

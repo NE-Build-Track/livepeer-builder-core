@@ -171,8 +171,8 @@ the one handed to tenant two in step 2 is dropped as it arrives. The commands ne
 a clearinghouse or an enterprise that is meant to stay: the steps write that folder's `.env`,
 `engine.env` and `secrets/`. Its projects have names of their own, `lpb-proof-…`, so no step reaches the
 volumes of another installation. They use the same ports and the same network, so first stop a
-clearinghouse or an enterprise that runs on this host, with `docker compose down` in its own folder.
-That keeps its volumes. **Do not add `-v`**, which deletes them.
+clearinghouse, an enterprise or a dev stack that runs on this host, with `docker compose down` in its own
+folder. That keeps its volumes. **Do not add `-v`**, which deletes them.
 
 Only one signer may use the wallet. Stop every other stack that signs with it, and leave it stopped
 until [Stop everything](#stop-everything).
@@ -190,6 +190,7 @@ LIVE_JOB='{"app":"<live app from offerings>","path":"<path>","payload":{},"timeo
 # project names of the proof's own: never those of an installation that is meant to stay
 ch()  { docker compose -p lpb-proof-clearinghouse -f "$D/clearinghouse/compose.yaml" "$@"; }
 ent() { docker compose -p lpb-proof-enterprise -f "$D/enterprise/compose.yaml" "$@"; }
+dev() { docker compose -p lpb-proof-dev -f "$D/dev-stack/compose.yaml" "$@"; }                 # step 8
 CS=$D/clearinghouse/secrets ES=$D/enterprise/secrets
 ES2=$ES/two                           # the second enterprise's keys: git-ignored, as secrets/ is
 ent2() {  # the enterprise project again, as tenant two (step 3): another name, so its own volume,
@@ -249,15 +250,16 @@ command lists what the next two remove:
 
 ```sh
 docker volume ls --format '{{.Name}}' | grep '^lpb-proof-'
-ent2 down -v 2>/dev/null; ent down -v 2>/dev/null; ch down -v 2>/dev/null   # stops the projects and removes their volumes
+for project in dev ent2 ent ch; do $project down -v 2>/dev/null; done   # stops them and removes their volumes
 docker volume rm lpb-proof-enterprise-two_engine-data lpb-proof-enterprise_engine-data \
-  lpb-proof-clearinghouse_engine-data lpb-proof-clearinghouse_paid-state 2>/dev/null
+  lpb-proof-clearinghouse_engine-data lpb-proof-clearinghouse_paid-state \
+  lpb-proof-dev_engine-data lpb-proof-dev_paid-state 2>/dev/null
 docker volume ls --format '{{.Name}}' | grep '^lpb-proof-' || echo "no volumes left"
 ```
 
 Check: the last line prints `no volumes left`. `docker volume rm` is for a project whose `.env` is gone,
 which `down` cannot read, and for the second enterprise, whose settings are files of an earlier run;
-it removes the same four volumes by name, and says nothing when they are already gone. If a volume is
+it removes the same six volumes by name, and says nothing when they are already gone. If a volume is
 still listed, a container of an earlier run still holds it: `docker ps -a --filter name=lpb-proof-` shows
 it, and `docker rm -f` removes it.
 
@@ -549,15 +551,18 @@ wallet, so the clearinghouse's signer is stopped first.
 
 ```sh
 ch stop signer-relay signer
-cd dev-stack
-docker compose up -d --build                    # as its README says, with its own secrets/ and .env
-docker compose exec -T engine lpb payments check            # role both; exit 0
+dev up -d --build                               # as its README says, with its own secrets/ and .env
+dev exec -T engine lpb payments check           # role both; exit 0
 ```
 
+`dev` is the dev stack under a project name of the proof's own, `lpb-proof-dev`. Use it for every command
+of this step, and wherever the dev stack's README says `docker compose`: that one opens the volumes of the
+dev stack you may already have.
+
 The dev stack's README copies the wallet's two files into its `secrets/` folder. To copy nothing, keep
-an override file outside the repository and name it after `compose.yaml` with a second `-f`. It mounts
-the key folder read-only into the signer and gives the signer the same start as the clearinghouse
-project's, with the two file names written out:
+an override file outside the repository, and name it first in each command:
+`dev -f <the file> up -d --build`. It mounts the key folder read-only into the signer and gives the signer
+the same start as the clearinghouse project's, with the two file names written out:
 
 ```yaml
 services:
@@ -572,9 +577,6 @@ services:
     volumes:
       - {type: bind, source: <the wallet's key folder>, target: /run/wallet, read_only: true}
 ```
-
-A project name of its own (`docker compose -p <name> ...`) gives the proof new volumes and leaves an
-existing dev stack's records alone.
 
 Then its README's "Use" section, with one tenant, one actor, an allocation of `ALLOT` and `FIXED_JOB`.
 **Costs** the price of one fixed job. Check: the job `succeeded` with `payment_sent`, its cost is
@@ -591,13 +593,13 @@ charged to allocations.
 ### Stop everything
 
 ```sh
-(cd "$D/dev-stack" && docker compose down)       # only if step 8 was run; keeps its volumes
+dev down                                         # only if step 8 was run
 ent2 down                                        # only if the second enterprise was started
 ent down
 ch down
 ```
 
-`down` keeps the named volumes: the clearinghouse's ledger and both engines' records, which are the
-evidence. To remove them as well, once the evidence is written down: `ent2 down -v`, `ent down -v` and
-`ch down -v`, then delete each project's `.env` and `secrets/`. Start the stacks that were stopped in
+`down` keeps the named volumes: the clearinghouse's ledger and the engines' records, which are the
+evidence. To remove them as well, once the evidence is written down: `dev down -v`, `ent2 down -v`,
+`ent down -v` and `ch down -v`, then delete each project's `.env` and `secrets/`. Start the stacks that were stopped in
 step 0 again only after the clearinghouse's signer is down.

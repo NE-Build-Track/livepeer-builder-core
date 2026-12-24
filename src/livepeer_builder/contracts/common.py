@@ -142,13 +142,23 @@ AllotAmount = Annotated[Money, AfterValidator(_unsigned), AfterValidator(_provid
 
 
 def split_url(value: str) -> SplitResult | None:
-    """The parts of an address, or None when ``urlsplit`` refuses it (an unclosed IPv6 literal, or a
-    character that would read as another one). Its own words can quote the address, and what refuses a
-    setting repeats no value."""
+    """The parts of an address, or None when ``urlsplit`` refuses it (an unclosed IPv6 literal, a port that
+    is no number, or a character that would read as another one). Its own words can quote the address, and
+    what refuses a setting repeats no value."""
     try:
-        return urlsplit(value)
+        parts = urlsplit(value)
+        parts.port  # noqa: B018  (read when it is asked for, and refused then)
     except ValueError:
         return None
+    return parts
+
+
+def split_http_url(value: str) -> SplitResult | None:
+    """The parts of an address the engine can call over HTTP, or None: http or https, a host, no space."""
+    parts = split_url(value)
+    if parts is None or parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    return None if any(char.isspace() for char in value) else parts
 
 
 HIDDEN_INPUT = "[hidden]"  # what a refusal's errors() and json() say was given

@@ -375,6 +375,17 @@ RULE_REFUSALS: dict[str, list[Refused]] = {
             value_error("signer_url", "signer_url needs a host, as http(s)://host[:port] or host:port"),
         ),
     ],
+    "_batteries_url_can_be_called": [  # #387
+        Refused(
+            "a Batteries address that is not one",
+            {"batteries_url": f"not a url {CREDENTIAL}"},
+            value_error(
+                "batteries_url",
+                "LPB_BATTERIES_URL must be an http:// or https:// URL with a host and no whitespace, such "
+                "as http://batteries:8081",
+            ),
+        ),
+    ],
     "_http_discovery_url": [
         Refused(
             "a discovery URL with a query",

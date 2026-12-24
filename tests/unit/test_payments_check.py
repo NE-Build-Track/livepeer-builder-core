@@ -252,11 +252,15 @@ async def test_a_grants_credential_with_no_batteries_address_is_not_configured()
     assert by_name["batteries_grants"].setting == "LPB_BATTERIES_URL" and not report.ok
 
 
-async def test_a_batteries_address_that_cannot_be_read_is_unavailable_and_no_error() -> None:
-    """``LPB_BATTERIES_URL`` is not checked when the settings load, so the check meets it as it is."""
-    report = await probe_payments(settings(batteries_url="http://[::1", batteries_token=BATTERIES_TOKEN))
-    by_name = {probe.name: probe for probe in report.probes}
-    assert by_name["batteries"].outcome == "unavailable" and not report.ok
+def test_a_batteries_address_that_cannot_be_read_is_a_refused_setting(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#387. It was met by each request before, and ``lpb serve`` ended in the HTTP client's traceback."""
+    monkeypatch.setenv("LPB_BATTERIES_URL", "http://[::1")
+    monkeypatch.setenv("LPB_BATTERIES_TOKEN", BATTERIES_TOKEN)
+    assert cli.main(["payments", "check"]) == 2
+    refused = capsys.readouterr().err
+    assert "LPB_BATTERIES_URL must be an http:// or https:// URL" in refused and "[::1" not in refused
 
 
 async def test_an_answer_that_is_no_json_is_unexpected() -> None:

@@ -17,7 +17,7 @@ from pydantic import (
 
 from livepeer_builder.contracts import Contract, Currency, Role
 from livepeer_builder.contracts.access import CLEARINGHOUSE_TAKES_KEYS, resource_refusal, role_claim_refusal
-from livepeer_builder.contracts.common import GrantId, split_url, without_input
+from livepeer_builder.contracts.common import GrantId, split_http_url, split_url, without_input
 from livepeer_builder.errors import InvalidSettings
 
 ENV_PREFIX = "LPB_"
@@ -213,21 +213,25 @@ class EngineSettings(Contract):
         if value is None:
             return None
         value = value.strip()
-        parts = split_url(value)
-        if (
-            parts is None
-            or parts.scheme not in ("http", "https")
-            or not parts.hostname
-            or parts.path not in ("", "/")
-            or any(mark in value for mark in "@?#")
-            or any(char.isspace() for char in value)
-        ):
+        parts = split_http_url(value)
+        if parts is None or parts.path not in ("", "/") or any(mark in value for mark in "@?#"):
             raise ValueError(
                 "LPB_CLEARINGHOUSE_URL must be http:// or https://, a host and an optional port, with no "
                 "path, query, fragment or userinfo, such as https://clearinghouse.example: the "
                 "clearinghouse's routes are called at its root"
             )
         return f"{parts.scheme}://{parts.netloc}"
+
+    @field_validator("batteries_url")
+    @classmethod
+    def _batteries_url_can_be_called(cls, value: str | None) -> str | None:
+        """Refused here, in words that hold no value: the HTTP client's own refusal quotes the address."""
+        if value is not None and split_http_url(value) is None:
+            raise ValueError(
+                "LPB_BATTERIES_URL must be an http:// or https:// URL with a host and no whitespace, such "
+                "as http://batteries:8081"
+            )
+        return value
 
     @field_validator("discovery_url")
     @classmethod
@@ -241,13 +245,7 @@ class EngineSettings(Contract):
         # query or fragment, and this error does not echo it.
         if any(mark in value for mark in "@?#"):
             raise ValueError("LPB_DISCOVERY_URL must not carry userinfo, a query or a fragment")
-        parts = split_url(value)
-        if (
-            parts is None
-            or parts.scheme not in ("http", "https")
-            or not parts.hostname
-            or any(char.isspace() for char in value)
-        ):
+        if split_http_url(value) is None:
             raise ValueError(
                 "LPB_DISCOVERY_URL must be an http:// or https:// URL with a host and no whitespace, such "
                 "as http://discovery:8939/discovery"

@@ -235,6 +235,21 @@ def test_serve_without_the_discovery_address_fails_at_startup(
         ),
         ({"LPB_SECRET_KEY": "hunter2"}, "LPB_SECRET_KEY must be 32 bytes in URL-safe base64"),
         (
+            {"LPB_BATTERIES_URL": "http://user:hunter2\uff20127.0.0.1:9", "LPB_BATTERIES_TOKEN": "hunter2"},
+            "LPB_BATTERIES_URL must be an http:// or https:// URL",
+        ),
+        (
+            {
+                "LPB_AUTH": "jwt",
+                "LPB_JWT_ISSUER": "https://id.example",
+                "LPB_JWT_AUDIENCE": "engine",
+                "LPB_JWT_TENANT_ID": "acme",
+                "LPB_MCP_RESOURCE": "https://[hunter2]/mcp",
+            },
+            "LPB_MCP_RESOURCE must be an absolute URL with a host",
+        ),
+        ({"LPB_DATABASE_URL": "hunter2.db"}, "LPB_DATABASE_URL must be sqlite+aiosqlite:///<file>"),
+        (
             {"LPB_ROLE": "clearinghouse", "LPB_HTTP_PRIVATE_PORT": "8081"},
             "LPB_ROLE=clearinghouse needs LPB_BATTERIES_URL and LPB_BATTERIES_TOKEN",
         ),
@@ -244,6 +259,9 @@ def test_serve_without_the_discovery_address_fails_at_startup(
         "address-python-quotes",
         "no-secret-key",
         "bad-secret-key",
+        "batteries-address",
+        "mcp-address",
+        "database-address",
         "half-a-role",
     ],
 )
@@ -266,6 +284,23 @@ def test_serve_names_a_setting_it_cannot_start_with_and_no_value(
     assert "hunter2" not in said.err + said.out and "Traceback" not in said.err
 
 
+@pytest.mark.parametrize(
+    "address", ["hunter2.db", "sqlite:///hunter2.db", "mysql://user:hunter2@db.invalid/lpb"]
+)
+def test_migrate_names_a_database_address_it_cannot_use(
+    db: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    """#387: migrate comes before serve in the install guide, so it meets a wrong address first: a file name
+    alone, a driver that is not async, or another database."""
+    monkeypatch.setenv("LPB_DATABASE_URL", address)
+    assert run("migrate") == 2
+    said = capsys.readouterr()
+    refused = json.loads(said.err)
+    assert refused["type"] == "InvalidSettings"
+    assert refused["error"].startswith("LPB_DATABASE_URL must be sqlite+aiosqlite:///<file>")
+    assert "hunter2" not in said.err
+
+
 def test_engine_commands_that_never_allot_need_no_secret_key(
     db: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -280,10 +315,9 @@ def test_engine_commands_that_never_allot_need_no_secret_key(
     capsys.readouterr()
     with contextlib.closing(sqlite3.connect(db)) as stored:  # nothing was kept, by any key
         assert stored.execute("SELECT count(*) FROM lpb_secrets").fetchone() == (0,)
-    with pytest.raises(ValueError, match="LPB_SECRET_KEY is required with a payment provider"):
-        run("smoke")
-    assert run("serve") == 2
-    assert "LPB_SECRET_KEY is required with a payment provider" in capsys.readouterr().err
+    for command in ("smoke", "serve"):
+        assert run(command) == 2
+        assert "LPB_SECRET_KEY is required with a payment provider" in capsys.readouterr().err
 
 
 def test_engine_commands_that_never_allot_use_the_secret_key_that_is_set(

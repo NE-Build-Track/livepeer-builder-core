@@ -67,6 +67,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except EngineError as exc:
         print(json.dumps({"error": str(exc), "type": type(exc).__name__}), file=sys.stderr)
         return 1
+    except InvalidSettings as refused:  # its words name the setting and hold no value (#387)
+        print(json.dumps({"error": str(refused), "type": "InvalidSettings"}), file=sys.stderr)
+        return 2
 
 
 def _parser() -> argparse.ArgumentParser:

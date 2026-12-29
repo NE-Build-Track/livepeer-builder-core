@@ -15,7 +15,8 @@ from livepeer_builder.store.operations import insert_operation, read_operation
 class SqlKeys:
     """``KeyRepo`` for ``SqlStore``."""
 
-    engine: AsyncEngine
+    engine: AsyncEngine  # a transaction of several statements
+    single: AsyncEngine  # one statement, or reads (``store/connections.py``)
 
     async def insert_access_key(
         self, key: AccessKey, token_hash: str, operation: OperationRecord | None = None
@@ -33,7 +34,7 @@ class SqlKeys:
         return True
 
     async def _held(self, operation: OperationRecord) -> bool:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             found = await read_operation(
                 conn, operation.tenant_id, operation.actor_id, operation.operation_ref
             )
@@ -41,7 +42,7 @@ class SqlKeys:
 
     async def access_key_by_hash(self, token_hash: str) -> AccessKey | None:
         query = select(t.access_keys).where(t.access_keys.c.token_hash == token_hash)
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             row = (await conn.execute(query)).mappings().first()
         return _access_key(row) if row else None
 
@@ -51,12 +52,12 @@ class SqlKeys:
             .where(t.access_keys.c.key_id == key_id, t.access_keys.c.revoked_at.is_(None))
             .values(revoked_at=revoked_at)
         )
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             return (await conn.execute(query)).rowcount > 0
 
     async def get_access_key(self, key_id: str) -> AccessKey | None:
         query = select(t.access_keys).where(t.access_keys.c.key_id == key_id)
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             row = (await conn.execute(query)).mappings().first()
         return _access_key(row) if row else None
 
@@ -94,14 +95,14 @@ class SqlKeys:
         query = select(t.access_keys).order_by(t.access_keys.c.created_at)
         if tenant_id is not None:
             query = query.where(t.access_keys.c.tenant_id == tenant_id)
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return [_access_key(row) for row in (await conn.execute(query)).mappings()]
 
     async def count_active_admin_keys(self) -> int:
         query = select(func.count()).where(
             t.access_keys.c.kind == "clearinghouse_admin", t.access_keys.c.revoked_at.is_(None)
         )
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return int((await conn.execute(query)).scalar_one())
 
 

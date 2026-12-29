@@ -1266,6 +1266,9 @@ These are the explicit decisions for ISS-02.
   [payments.md](payments.md#cost-classification)). The enterprise decides what to bill.
 - **Performance:** admission limits bound concurrent dispatch. Discovery runs in the
   background (every 15 s by default), and usage is read when a job's cost needs it ([payments.md](payments.md#when-usage-is-read)). There are no latency guarantees in M2.
+  A request waits for the database: one round trip for its key, which is all a request through an open
+  session needs, and about 34 for a paid job. Run the engine in the same region as its PostgreSQL.
+  140 ms away, those trips add 4.8 s to a paid job.
 - **Streaming is per job, not continuous media.** `jobs.streaming.stream` delivers one runner response as it
   arrives (above). Persistent sessions are their own mode ([persistent sessions](#persistent-sessions), ISS-27).
 

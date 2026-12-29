@@ -64,7 +64,7 @@ async def read_pending(
 
 
 class SqlPendingCosts:
-    engine: AsyncEngine
+    single: AsyncEngine  # one statement, or reads (``store/connections.py``)
 
     async def pending_costs_ended_before(
         self,
@@ -73,5 +73,5 @@ class SqlPendingCosts:
         actor_id: str | None = None,
         limit: int = 100,
     ) -> tuple[int, list[tuple[UUID, datetime]]]:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return await read_pending(conn, ended_before, tenant_id, actor_id, limit)

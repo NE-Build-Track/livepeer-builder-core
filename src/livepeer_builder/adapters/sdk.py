@@ -93,7 +93,7 @@ class HttpDiscoverySource:
 
     async def fetch(self) -> tuple[Runner, ...]:
         body = raised(await self._read())
-        runners = read_inventory(body)
+        runners = await asyncio.to_thread(read_inventory, body)  # a long list would stop every request
         self._document = body  # kept only once it read: the document the snapshot is built from
         return runners
 

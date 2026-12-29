@@ -19,6 +19,7 @@ from livepeer_builder.contracts.discovery import ObservedBy, UnreadableInventory
 from livepeer_builder.contracts.payments import is_payable, payable_rate, signable
 from livepeer_builder.protocols import AccessPolicy, Clock, DiscoverySource
 from livepeer_builder.services.failure_codes import source_failure
+from livepeer_builder.utils import with_rests
 
 _LOG = logging.getLogger(__name__)
 # livepeer-node's collectors reject a stamp this far ahead (discovery/shared/inventory.go, ClockSkew).
@@ -134,8 +135,8 @@ def _kept(runners: tuple[Runner, ...]) -> tuple[Runner, ...]:
     runner already; one a supplied source built is skipped here, and counted as the reader counts its
     own. With runners in the answer and none kept, it is an answer the engine could not read, as the
     reader's is (#114, C28): ``UnreadableInventory``, so the refresh fails and the snapshot stays. An
-    answer with no runner in it is an empty inventory."""
-    kept = tuple(runner for runner in runners if is_kept(runner))
+    answer with no runner in it is an empty inventory. Called in a worker thread, where it rests."""
+    kept = tuple(runner for runner in with_rests(runners) if is_kept(runner))
     skipped = len(runners) - len(kept)
     if skipped:
         _LOG.warning(
@@ -178,7 +179,8 @@ class DiscoveryService:
     async def refresh(self) -> DiscoverySnapshot:
         attempted = self._clock.now()
         try:
-            kept = _kept(_runners(await self._source.fetch()))
+            runners = _runners(await self._source.fetch())  # here: a supplied source's list is its own
+            kept = await asyncio.to_thread(_kept, runners)  # a long list would stop every request
         except Exception as exc:  # any failure keeps the last good snapshot: an answer that is not
             # runners (NotRunners), or one whose runners were all skipped (UnreadableInventory), too
             code = source_failure(exc)  # /readyz shows the code; the text is logged (#113, C7)

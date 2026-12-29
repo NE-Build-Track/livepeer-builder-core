@@ -4,13 +4,16 @@ import asyncio
 import base64
 import hashlib
 import json
-from collections.abc import Coroutine
+import time
+from collections.abc import Coroutine, Iterable, Iterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 
 _SHIELDED: set["asyncio.Task[Any]"] = set()  # strong references, so a shielded task is never collected
 
 BODY_LIMIT = 4096  # how much of a runner's, a signer's or the payment provider's error body an error keeps
+REST_EVERY: Final = 50  # items of long work in a worker thread, a few ms, between two rests
+REST_S: Final = 0.0005
 
 
 def token_hash(token: str) -> str:
@@ -46,6 +49,18 @@ def utc(value: datetime) -> datetime:
     is ``None`` is read as UTC too. ``astimezone`` reads such a time in the host's own zone, so a bound of
     a cost summary moved by the host's offset (#187 review)."""
     return value.replace(tzinfo=UTC) if value.utcoffset() is None else value.astimezone(UTC)
+
+
+def with_rests[T](items: Iterable[T]) -> Iterator[T]:
+    """``items``, with a short sleep after every ``REST_EVERY``: for long work in a worker thread.
+
+    A thread that computes keeps Python's lock and gives it up only when asked, up to 5 ms later, each time
+    the event loop wants it. One request wants it a dozen times, so it would feel most of the work. A
+    thread that sleeps gives the lock up at once. Never use it on the event loop: the sleep blocks."""
+    for count, item in enumerate(items, 1):
+        yield item
+        if count % REST_EVERY == 0:
+            time.sleep(REST_S)
 
 
 async def run_shielded[T](work: Coroutine[Any, Any, T]) -> T:

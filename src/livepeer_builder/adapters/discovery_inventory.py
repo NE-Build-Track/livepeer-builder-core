@@ -27,6 +27,7 @@ from livepeer_builder.contracts.discovery import (
     is_optional_text,
     is_text,
 )
+from livepeer_builder.utils import with_rests
 
 _LOG = logging.getLogger(__name__)
 _FRACTION = re.compile(r"(\.\d{6})\d+")
@@ -59,6 +60,9 @@ def read_inventory(raw: str | bytes | bytearray) -> tuple[Runner, ...]:
     ``UnreadableInventory``.
     A number ``Decimal`` cannot hold is still a number: the runner is kept, and ``payable_rate`` reports
     that its price cannot be paid.
+
+    A list of thousands of runners takes long enough to hold up every request, so call this in a worker
+    thread: it rests as it reads (``with_rests``).
     """
     entries = _loads(raw)
     if not isinstance(entries, list):
@@ -66,7 +70,7 @@ def read_inventory(raw: str | bytes | bytearray) -> tuple[Runner, ...]:
     runners: list[Runner] = []
     skipped_entries = 0
     skipped_runners = 0
-    for entry in entries:
+    for entry in with_rests(entries):
         if _metadata(entry):
             continue
         parsed = _entry(entry)
@@ -74,7 +78,7 @@ def read_inventory(raw: str | bytes | bytearray) -> tuple[Runner, ...]:
             skipped_entries += 1
             continue
         address, records = parsed
-        for record in records:
+        for record in with_rests(records):
             runner = _runner(record, address)
             if runner is None:
                 skipped_runners += 1

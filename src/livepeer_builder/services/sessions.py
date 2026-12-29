@@ -223,8 +223,10 @@ class SessionService:
         """The caller's open session, busy from here: its idle timer stops while ``in_flight`` is above
         zero. A failure inside ends that at once (``_quiet``); otherwise the reply or socket the caller
         hands back ends it."""
-        session = await self._used_by(actor, session_id)
-        live = self._live.get(session.id)
+        live = self._live.get(session_id)  # an open one says whose it is, with no read: that never changes
+        session = await self._owned(actor, Operation.JOBS_RUN, session_id, live.session if live else None)
+        check_session_user(actor, session)  # its own, whatever the policy allows
+        live = live or self._live.get(session_id)
         if live is None:  # opening, ended, or held by an engine that is gone
             raise NotFound(f"session {session_id} is not open")
         live.in_flight += 1
@@ -449,16 +451,13 @@ class SessionService:
         )
         await self._store.finish_attempt(live.attempts[-1])
 
-    async def _used_by(self, actor: ActorContext, session_id: UUID) -> Session:
-        """A session the caller may send to and read from: its own, whatever the policy allows."""
-        session = await self._owned(actor, Operation.JOBS_RUN, session_id)
-        check_session_user(actor, session)
-        return session
-
-    async def _owned(self, actor: ActorContext, operation: Operation, session_id: UUID) -> Session:
-        """A session the caller may act on; another actor's, or none, is ``NotFound`` (D44)."""
+    async def _owned(
+        self, actor: ActorContext, operation: Operation, session_id: UUID, held: Session | None = None
+    ) -> Session:
+        """A session the caller may act on; another actor's, or none, is ``NotFound`` (D44). One the engine
+        holds open is given as ``held``, and is not read."""
         self._policy.check(actor, operation, ResourceRef(kind="job", tenant_id=actor.tenant_id))
-        session = await self._sessions.get_session(session_id)
+        session = held or await self._sessions.get_session(session_id)
         missing = f"session {session_id} not found"
         if session is None:
             raise NotFound(missing)

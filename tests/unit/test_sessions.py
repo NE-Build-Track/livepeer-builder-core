@@ -98,6 +98,35 @@ def watcher_of(service: SessionService, session_id: UUID) -> "asyncio.Task[Sessi
     return watcher
 
 
+async def test_a_request_through_an_open_session_reads_nothing_from_the_store(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live traffic would wait for the database at every request. Whose an open session is never changes, so the
+    engine answers that from the session it holds. Anybody else is refused as before, and so is its owner
+    once it has ended."""
+    engine, _ = await session_engine(make_engine, [ScriptedReservation()])
+    session = await engine.sessions.open(ALICE, SessionRequest(app=APP))
+    read, reads = engine.sessions._sessions.get_session, []
+
+    async def counted(session_id: UUID) -> Session | None:
+        reads.append(session_id)
+        return await read(session_id)
+
+    monkeypatch.setattr(engine.sessions._sessions, "get_session", counted)
+    asked = ProxiedRequest(method="GET", path="/x")
+    reply = await engine.sessions.forward(ALICE, session.id, asked)
+    assert [chunk async for chunk in reply.chunks()] == [] and reply.status_code == 200
+    socket = await engine.sessions.connect(ALICE, session.id, asked)
+    await socket.close()
+    for other in (BOB, ADMIN):
+        with pytest.raises(NotFound, match="not found"):
+            await engine.sessions.forward(other, session.id, asked)
+    assert reads == []
+    await engine.sessions.close(ALICE, session.id)
+    with pytest.raises(NotFound, match="is not open"):
+        await engine.sessions.forward(ALICE, session.id, asked)
+
+
 async def test_a_session_opens_on_a_persistent_runner_and_its_job_holds_the_reservation(
     make_engine: EngineFactory,
 ) -> None:

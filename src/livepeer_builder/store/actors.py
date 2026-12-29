@@ -38,7 +38,8 @@ class SqlActorCommands:
     write is an insert, which the primary key refuses when the actor has a row, or an update of the
     revoked row it read."""
 
-    engine: AsyncEngine
+    engine: AsyncEngine  # a transaction of several statements
+    single: AsyncEngine  # one statement, or reads (``store/connections.py``)
 
     async def set_actor_status(
         self,
@@ -83,11 +84,11 @@ class SqlActorCommands:
         c = t.actors.c
         if replacing is None:
             try:
-                async with self.engine.begin() as conn:
+                async with self.single.begin() as conn:
                     await conn.execute(insert(t.actors).values(_values(actor)))
                 return True
             except IntegrityError:
-                async with self.engine.connect() as conn:
+                async with self.single.connect() as conn:
                     if await get_actor(conn, actor.tenant_id, actor.actor_id) is None:
                         raise  # not this actor's row: the allocation is stored as another actor's
                 return False  # another allotment inserted the row first
@@ -97,7 +98,7 @@ class SqlActorCommands:
             c.allocation_id == replacing,
             c.status == "revoked",
         )
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             return (await conn.execute(update(t.actors).where(read).values(_values(actor)))).rowcount == 1
 
     async def _write(

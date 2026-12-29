@@ -37,11 +37,11 @@ async def read_operation(
 class SqlOperations:
     """``OperationRepo`` for ``SqlStore``."""
 
-    engine: AsyncEngine
+    single: AsyncEngine  # one statement, or reads (``store/connections.py``)
 
     async def begin_operation(self, record: OperationRecord) -> OperationRecord | None:
         try:
-            async with self.engine.begin() as conn:
+            async with self.single.begin() as conn:
                 await insert_operation(conn, record)
             return None
         except IntegrityError:
@@ -55,12 +55,12 @@ class SqlOperations:
             update={"fencing_token": record.fencing_token + 1, "started_at": started_at}
         )
         values = {"fencing_token": taken.fencing_token, "started_at": started_at}
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             moved = await conn.execute(update(t.operations).where(fenced(record)).values(values))
         return taken if moved.rowcount == 1 else None
 
     async def remember_operation(self, record: OperationRecord) -> bool:
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             changed = await conn.execute(
                 update(t.operations).where(fenced(record)).values(context=record.context)
             )
@@ -68,17 +68,17 @@ class SqlOperations:
 
     async def complete_operation(self, record: OperationRecord, result: Any, completed_at: datetime) -> bool:
         done = {"state": "done", "result": result, "completed_at": completed_at}
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             return (await conn.execute(update(t.operations).where(fenced(record)).values(done))).rowcount == 1
 
     async def abandon_operation(self, record: OperationRecord) -> bool:
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             return (await conn.execute(delete(t.operations).where(fenced(record)))).rowcount == 1
 
     async def get_operation(
         self, tenant_id: str, actor_id: str, operation_ref: str
     ) -> OperationRecord | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return await read_operation(conn, tenant_id, actor_id, operation_ref)
 
 

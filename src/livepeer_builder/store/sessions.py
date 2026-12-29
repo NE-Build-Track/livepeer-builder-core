@@ -17,17 +17,17 @@ LIVE = ("opening", "open")
 
 
 class SqlSessions:
-    engine: AsyncEngine
+    single: AsyncEngine  # one statement, or reads (``store/connections.py``)
 
     async def create_session(self, session: Session) -> None:
         values = _values(session) | {"id": str(session.id), "job_id": str(session.job_id)}
         values |= {"tenant_id": session.tenant_id, "actor_id": session.actor_id, "app": session.app}
         values |= {"created_at": session.created_at}
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             await conn.execute(insert(t.sessions).values(values))
 
     async def get_session(self, session_id: UUID) -> Session | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             row = (
                 await conn.execute(select(t.sessions).where(t.sessions.c.id == str(session_id)))
             ).mappings()
@@ -43,7 +43,7 @@ class SqlSessions:
         if actor_id is not None:
             scope.append(t.sessions.c.actor_id == actor_id)
         query = select(t.sessions).where(*scope)
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             if after is not None:
                 anchor = select(t.sessions.c.created_at).where(t.sessions.c.id == str(after), *scope)
                 at = (await conn.execute(anchor)).scalar_one_or_none()
@@ -57,12 +57,12 @@ class SqlSessions:
     async def save_session(self, session: Session, control_secret_ref: SecretRef | None) -> None:
         ref = None if control_secret_ref is None else control_secret_ref.ref
         values = _values(session) | {"control_secret_ref": ref}
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             await conn.execute(update(t.sessions).where(t.sessions.c.id == str(session.id)).values(values))
 
     async def live_sessions(self) -> list[tuple[Session, SecretRef | None]]:
         query = select(t.sessions).where(t.sessions.c.state.in_(LIVE))
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             rows = list((await conn.execute(query)).mappings())
         return [(_session(row), _ref(row["control_secret_ref"])) for row in rows]
 

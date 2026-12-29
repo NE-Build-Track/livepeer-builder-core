@@ -152,19 +152,20 @@ async def _end(
 class SqlJobQueue:
     """The queue half of ``JobRepo`` for ``SqlStore``."""
 
-    engine: AsyncEngine
+    engine: AsyncEngine  # a transaction of several statements
+    single: AsyncEngine  # one statement, or reads (``store/connections.py``)
 
     async def queued_jobs(self, limit: int, skip_apps: Collection[str] = ()) -> list[tuple[UUID, str]]:
         query = select(t.jobs.c.id, t.jobs.c.app).where(t.jobs.c.state == QUEUED)
         if skip_apps:
             query = query.where(t.jobs.c.app.not_in(sorted(skip_apps)))
         query = query.order_by(t.jobs.c.created_at, t.jobs.c.id).limit(limit)
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return [(UUID(job_id), app) for job_id, app in await conn.execute(query)]
 
     async def queued_stats(self) -> tuple[int, datetime | None]:
         query = select(func.count(), func.min(t.jobs.c.created_at)).where(t.jobs.c.state == QUEUED)
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             count, oldest = (await conn.execute(query)).one()
         return int(count), oldest
 
@@ -196,7 +197,7 @@ class SqlJobQueue:
             mine = and_(mine, t.jobs.c.claims - given_back < max_claims)
         else:  # the claim is given back: it never counts against ``max_claims``, and its number is spent
             back["claims_given_back"] = given_back + 1
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             moved = await conn.execute(update(t.jobs).where(mine).values(back))
         return moved.rowcount == 1
 
@@ -242,7 +243,7 @@ class SqlJobQueue:
     async def read_result(self, job_id: UUID, now: datetime) -> bytes | None:
         live = or_(t.job_results.c.expires_at.is_(None), t.job_results.c.expires_at > now)
         query = select(t.job_results.c.content).where(t.job_results.c.job_id == str(job_id), live)
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             content = (await conn.execute(query)).scalar_one_or_none()
         return None if content is None else bytes(content)
 

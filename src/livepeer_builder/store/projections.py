@@ -44,10 +44,11 @@ class _Said:
 class SqlProjections:
     """The projection half of ``CostRepo`` for ``SqlStore``."""
 
-    engine: AsyncEngine
+    engine: AsyncEngine  # a transaction of several statements
+    single: AsyncEngine  # one statement, or reads (``store/connections.py``)
 
     async def get_projection(self, job_id: UUID) -> JobCost | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return await cost_reads.get_projection(conn, job_id)
 
     async def save_projection(self, cost: JobCost, *, evidence_version: int) -> JobCost:

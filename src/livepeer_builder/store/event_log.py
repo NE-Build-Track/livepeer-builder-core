@@ -15,7 +15,8 @@ from livepeer_builder.store.rows import CHUNK
 
 
 class SqlEvents:
-    engine: AsyncEngine
+    engine: AsyncEngine  # a transaction of several statements
+    single: AsyncEngine  # one statement, or reads (``store/connections.py``)
 
     async def events_after(
         self, tenant_id: str, actor_id: str | None, cursor: int, limit: int
@@ -37,7 +38,7 @@ class SqlEvents:
         )
         joined = t.event_floor.join(t.event_log, true()).outerjoin(page, true())
         query = select(*state, page).select_from(joined).order_by(page.c.sequence)
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             rows = (await conn.execute(query)).mappings().all()
         if not rows:
             raise RuntimeError("the event log has no counter row: the database was not migrated")
@@ -55,7 +56,7 @@ class SqlEvents:
 
     async def new_epoch(self) -> str:
         epoch = str(uuid4())
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             await conn.execute(update(t.event_log).values(epoch=epoch))
         return epoch
 
@@ -78,6 +79,6 @@ class SqlEvents:
         return deleted
 
     async def _number(self, query: Select[Any]) -> int | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             found: int | None = (await conn.execute(query)).scalar_one()
         return found

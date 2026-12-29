@@ -29,6 +29,7 @@ from livepeer_builder.errors import InvalidRequest
 from livepeer_builder.store import actors, cost_reads
 from livepeer_builder.store import schema as t
 from livepeer_builder.store.charges import settle_waited
+from livepeer_builder.store.connections import one_statement, postgres_engine
 from livepeer_builder.store.event_log import SqlEvents
 from livepeer_builder.store.evidence import (
     bump_evidence_on_new_rows,
@@ -57,7 +58,7 @@ def create_engine(url: str, *, read_only: bool = False) -> AsyncEngine:
     its journal mode either (``PRAGMA journal_mode=WAL`` is kept in the file), and creates none."""
     parsed = make_url(url)
     if parsed.get_backend_name() != "sqlite":
-        return create_async_engine(url, pool_pre_ping=True)
+        return postgres_engine(url)
     memory = parsed.database in (None, "", ":memory:")
     if read_only and not memory and not Path(str(parsed.database)).is_file():
         raise InvalidRequest(f"there is no database at {parsed.database}")
@@ -92,7 +93,8 @@ class SqlStore(
     actors.SqlActorCommands,
 ):
     def __init__(self, engine: AsyncEngine) -> None:
-        self.engine = engine
+        self.engine = engine  # a transaction of several statements
+        self.single = one_statement(engine)  # the same pool: one statement, or reads
         self.maintenance = SqlMaintenance(engine)
         self._evidence_locks: WeakValueDictionary[tuple[str, int], asyncio.Lock] = WeakValueDictionary()
 
@@ -113,7 +115,7 @@ class SqlStore(
     # -- actors -------------------------------------------------------------------------------------
 
     async def get_actor(self, tenant_id: str, actor_id: str) -> ActorAllocation | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return await actors.get_actor(conn, tenant_id, actor_id)
 
     async def save_actor(self, actor: ActorAllocation) -> None:
@@ -121,11 +123,11 @@ class SqlStore(
             await actors.save_actor(conn, actor)
 
     async def list_actors(self, tenant_id: str | None = None) -> list[ActorAllocation]:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return await actors.list_actors(conn, tenant_id)
 
     async def actor_by_allocation(self, tenant_id: str, allocation_id: str) -> ActorAllocation | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return await actors.actor_by_allocation(conn, tenant_id, allocation_id)
 
     async def save_sighting(self, seen: SeenActor) -> None:
@@ -133,17 +135,17 @@ class SqlStore(
             await actors.save_sighting(conn, seen)
 
     async def get_sighting(self, tenant_id: str, actor_id: str) -> SeenActor | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return await actors.get_sighting(conn, tenant_id, actor_id)
 
     async def list_sightings(self, tenant_id: str | None = None) -> list[SeenActor]:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return await actors.list_sightings(conn, tenant_id)
 
     # -- costs ----------------------------------------------------------------------------------------
 
     async def cost_checkpoint(self) -> SyncCheckpoint | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             row = (
                 (await conn.execute(select(t.cost_cursor).where(t.cost_cursor.c.id == 1))).mappings().first()
             )
@@ -203,7 +205,7 @@ class SqlStore(
         return new
 
     async def count_set_aside_usage(self) -> int:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return int((await conn.execute(select(func.count()).select_from(t.usage_set_aside))).scalar_one())
 
     async def settle_waited(self, read_began: datetime) -> int:
@@ -214,7 +216,7 @@ class SqlStore(
             return len(await settle_waited(conn, read_began))
 
     async def first_open_cost(self, ended_after: datetime) -> datetime | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             query = open_costs_ended_after(ended_after)
             first: datetime | None = (await conn.execute(query)).scalar_one()
         return first
@@ -235,7 +237,7 @@ class SqlStore(
     async def job_for_projection(self, job_id: UUID) -> tuple[Job, int] | None:
         """The job and its evidence version, read first: evidence changed after this read bumps it again,
         so a projection saved with this version can never claim evidence it did not see."""
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             query = select(t.jobs.c.evidence_version).where(t.jobs.c.id == str(job_id))
             version = (await conn.execute(query)).scalar_one_or_none()
             if version is None:
@@ -245,11 +247,11 @@ class SqlStore(
         return job, version
 
     async def usage_for_payment_sessions(self, payment_session_ids: Sequence[str]) -> list[UsageRow]:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return await cost_reads.usage_for_payment_sessions(conn, payment_session_ids)
 
     async def unattributed_usage(self, allocation_id: str) -> list[UsageRow]:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             return await cost_reads.unattributed_usage(conn, allocation_id)
 
     def cost_snapshot(self) -> AbstractAsyncContextManager[cost_reads.SqlCostSnapshot]:
@@ -258,20 +260,20 @@ class SqlStore(
     # -- secrets --------------------------------------------------------------------------------------
 
     async def put_secret(self, ref: str, ciphertext: str, created_at: datetime) -> None:
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             await conn.execute(
                 insert(t.secrets).values(ref=ref, ciphertext=ciphertext, created_at=created_at)
             )
 
     async def get_secret(self, ref: str) -> str | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             value = (
                 await conn.execute(select(t.secrets.c.ciphertext).where(t.secrets.c.ref == ref))
             ).scalar()
         return None if value is None else str(value)
 
     async def delete_secret(self, ref: str) -> None:
-        async with self.engine.begin() as conn:
+        async with self.single.begin() as conn:
             await conn.execute(delete(t.secrets).where(t.secrets.c.ref == ref))
 
 

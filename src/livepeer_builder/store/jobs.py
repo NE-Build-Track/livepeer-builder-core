@@ -36,7 +36,8 @@ from livepeer_builder.store.rows import load_jobs
 class SqlJobs:
     """``JobRepo`` for ``SqlStore``, which makes the engine and the evidence locks."""
 
-    engine: AsyncEngine
+    engine: AsyncEngine  # a transaction of several statements
+    single: AsyncEngine  # one statement, or reads (``store/connections.py``)
     _evidence_locks: WeakValueDictionary[tuple[str, int], asyncio.Lock]
 
     async def create_job(self, job: Job, fingerprint: str | None, *, retry_of: UUID | None = None) -> None:
@@ -115,14 +116,14 @@ class SqlJobs:
         self, tenant_id: str, actor_id: str, operation_ref: str
     ) -> tuple[Job, str | None] | None:
         """The job holding the reference: the one no retry superseded (D57)."""
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             row = (await conn.execute(refs.holder(tenant_id, actor_id, operation_ref))).mappings().first()
             if row is None:
                 return None
             return (await load_jobs(conn, [row]))[0], row["request_fingerprint"]
 
     async def get_job(self, job_id: UUID) -> Job | None:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             row = (await conn.execute(select(t.jobs).where(t.jobs.c.id == str(job_id)))).mappings().first()
             return (await load_jobs(conn, [row]))[0] if row else None
 
@@ -140,14 +141,14 @@ class SqlJobs:
             query = query.where(t.jobs.c.actor_id == actor_id)
         if before is not None:
             query = query.where(t.jobs.c.created_at < before)
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             if after is not None:
                 query = await after_job(conn, query, tenant_id, actor_id, after)
             query = newest_first(query).limit(limit)
             return await load_jobs(conn, list((await conn.execute(query)).mappings()))
 
     async def jobs_in_state(self, state: JobState) -> list[Job]:
-        async with self.engine.connect() as conn:
+        async with self.single.connect() as conn:
             rows = list((await conn.execute(select(t.jobs).where(t.jobs.c.state == state))).mappings())
             return await load_jobs(conn, rows)
 
@@ -155,10 +156,15 @@ class SqlJobs:
         """Insert the attempt, before its call. With ``claim``, an async job's (ISS-26), only while the
         job is ``running`` under that claim, in the same transaction: ``False``, and nothing written,
         for a worker that no longer holds the job."""
+        started = insert(t.attempts).values(_attempt_values(attempt))
+        if claim is None:
+            async with self.single.begin() as conn:
+                await conn.execute(started)
+            return True
         async with self.engine.begin() as conn:
-            if claim is not None and not await queue.holds(conn, attempt.job_id, claim):
+            if not await queue.holds(conn, attempt.job_id, claim):
                 return False
-            await conn.execute(insert(t.attempts).values(_attempt_values(attempt)))
+            await conn.execute(started)
         return True
 
     async def finish_attempt(self, attempt: Attempt) -> None:

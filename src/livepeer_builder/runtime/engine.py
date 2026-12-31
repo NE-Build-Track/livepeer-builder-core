@@ -89,6 +89,11 @@ class BuilderEngine:
         resolves no interrupted job, and runs no cost sync, no retention purge and no async worker,
         because it holds no job. It still reads discovery, for the runner list it publishes.
 
+        An engine that does not own the database's work (``LPB_OWNS_WORK=false``, a serving replica
+        beside one owner; docs/design-docs/2026-12-30-serving-replicas.md) starts the same way, less: it
+        resolves no interrupted job (the owner's were its own), runs none of the three job loops, and
+        holds no session watchers. It still reads discovery and checks the schema, and it still serves.
+
         If starting fails (no address, a schema that does not match, a store error, or a cancellation), the
         engine stops: what ``create`` opened is closed before the error reaches the caller, and a new
         engine is needed.
@@ -103,10 +108,17 @@ class BuilderEngine:
             )
         self._started = True
         runs_jobs = self.settings.runs_jobs
+        # What this process owns: the work half's machinery, and only where it runs jobs (D84) and the
+        # deployment says this process owns the database's work
+        # (docs/design-docs/2026-12-30-serving-replicas.md).
+        # A serving replica (LPB_OWNS_WORK=false) resolves nothing and runs no loop but discovery: the
+        # owner's jobs are the owner's to resolve, and two engines resolving one database's are the race
+        # T44 names.
+        owns_work = runs_jobs and self.settings.owns_work
         try:
             self.settings.require_discovery_url()
             await self._require_current_schema()
-            if runs_jobs:
+            if owns_work:
                 await self.jobs.recover_interrupted()
                 if isinstance(self.sessions, SessionService):  # what a restart left open (ISS-27)
                     await self.sessions.recover()
@@ -120,7 +132,7 @@ class BuilderEngine:
         self._stop.clear()
         self._tasks = []
         self._run_loop(self.discovery.run(self._stop), "lpb-discovery")
-        if runs_jobs:
+        if owns_work:
             self._run_loop(self.costs.run(self._stop), "lpb-cost-sync")
             self._run_loop(self._retention_loop(), "lpb-retention")
             # after recover_interrupted, which put back the jobs a restart left claimed (ISS-26)
@@ -130,6 +142,7 @@ class BuilderEngine:
             extra={
                 "event": "engine.started",
                 "role": self.role,
+                "owns_work": owns_work,
                 "version": package_version(),
                 "api_keys": "on" if self.keys is not None else "off",
                 "own_authenticators": self._own_authenticators,

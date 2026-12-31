@@ -38,8 +38,7 @@ ASYMMETRIC_ALGORITHMS = frozenset(
 
 # What named an admin before the role claim (D77). With jwt, an engine still set with one does not start.
 _REMOVED_ADMIN_SCOPES = ("LPB_JWT_ADMIN_SCOPE", "LPB_JWT_ADMIN_READ_SCOPE")
-# What an engine asked to start without LPB_DISCOVERY_URL is told (#154).
-DISCOVERY_URL_REQUIRED = (
+DISCOVERY_URL_REQUIRED = (  # what an engine asked to start without LPB_DISCOVERY_URL is told (#154)
     "LPB_DISCOVERY_URL is required to start the engine: it reads its runners from that address, as "
     "livepeer/node's /discovery contract (such as http://discovery:8939/discovery), and has no built-in list"
 )
@@ -67,8 +66,9 @@ class EngineSettings(Contract):
     model_config = ConfigDict(hide_input_in_errors=True)  # merged with Contract's frozen, extra="forbid"
 
     engine_id: str = Field(default="livepeer-builder", min_length=1)  # namespaces provider idempotency keys
-    # The half this deployment runs (D84, #169): both, work (uses a clearinghouse) or clearinghouse (no jobs)
+    # The half this deployment runs (D84, #169); owns_work=false: a serving replica (design doc).
     role: Role = "both"
+    owns_work: bool = True
 
     # persistence
     database_url: str = DEFAULT_DATABASE_URL  # durable by default; there is no silent in-memory store

@@ -201,3 +201,37 @@ def test_the_role_is_set_in_code_as_it_is_in_the_environment() -> None:
         EngineSettings.model_validate(
             {"clearinghouse_url": URL, "clearinghouse_token": TOKEN, "clearinghouse_tenant_id": "grant_7"}
         )
+
+
+# -- ownership: which process of a deployment owns the database's work -----------------------------------
+
+
+def test_owns_work_is_true_unless_it_is_set() -> None:
+    """Every deployment that sets nothing owns the database's work, as it did before the setting: the
+    default changes nothing for a single engine."""
+    assert EngineSettings.from_env(DISCOVERY | SELF_HOSTED).owns_work is True
+    assert EngineSettings.model_fields["owns_work"].default is True
+
+
+@pytest.mark.parametrize("value", ["true", "false", "True", "FALSE", "1", "0"])
+def test_lpb_owns_work_is_read_from_the_environment(value: str) -> None:
+    settings = EngineSettings.from_env({"LPB_OWNS_WORK": value} | DISCOVERY | SELF_HOSTED)
+    assert settings.owns_work is (value.lower() in ("true", "1"))
+
+
+def test_an_empty_lpb_owns_work_is_the_default_as_any_unset_variable_is() -> None:
+    assert EngineSettings.from_env({"LPB_OWNS_WORK": ""} | DISCOVERY | SELF_HOSTED).owns_work is True
+
+
+def test_a_serving_replica_is_a_setting_of_any_role_that_runs_jobs() -> None:
+    """Ownership is orthogonal to the role: a ``both``, a ``work`` and a ``clearinghouse`` engine may each
+    be the one that owns the database or a replica beside its owner (docs/design-docs/
+    2026-12-30-serving-replicas.md)."""
+    replica = {"LPB_OWNS_WORK": "false"}
+    assert EngineSettings.from_env(replica | DISCOVERY | SELF_HOSTED).owns_work is False
+    work = EngineSettings.from_env(replica | {"LPB_ROLE": "work"} | THREE | DISCOVERY)
+    assert work.role == "work" and work.owns_work is False
+    house = EngineSettings.from_env(
+        replica | {"LPB_ROLE": "clearinghouse"} | SELF_HOSTED | PRIVATE | DISCOVERY
+    )
+    assert house.role == "clearinghouse" and house.owns_work is False

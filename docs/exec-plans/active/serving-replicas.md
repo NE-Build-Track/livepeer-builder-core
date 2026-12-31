@@ -17,8 +17,9 @@ owner uses — with default behaviour unchanged for every existing deployment.
 ## Acceptance
 
 - [ ] The design in [2026-12-30-serving-replicas.md](../../design-docs/2026-12-30-serving-replicas.md) is
-      reviewed and turned into a D-decision (it amends the "No HA" decision in
-      [engine.md](../../contracts/engine.md#deployment-performance-and-recovery-assumptions)).
+      reviewed and turned into a D-decision (the "No HA" decision in
+      [engine.md](../../contracts/engine.md#deployment-performance-and-recovery-assumptions) is amended in
+      the contract; Mike's formal sign-off is still requested).
 - [x] Scaffold: `LPB_OWNS_WORK` setting with refusals in the repo's style; default `true` keeps every
       deployment's behaviour byte-for-byte.
 - [x] Scaffold: `start()` gates restart recovery and the cost-sync, retention and async-worker loops on
@@ -45,6 +46,9 @@ owner uses — with default behaviour unchanged for every existing deployment.
 
 ## Decision log
 
+- 2026-12-30: **The "No HA" contract decision is amended.** [engine.md](../../contracts/engine.md#deployment-performance-and-recovery-assumptions) now states the owner-plus-serving-replicas topology (opt-in `LPB_OWNS_WORK`, default `true`) as an accepted
+  design path superseding the prior no-HA decision. Mike's formal sign-off is still requested; no-HA is no
+  longer treated as a hard blocker for this topology.
 - 2026-12-30: **Database as the protocol, not a relay.** Serving talks to the shared store directly; the
   conditional-UPDATE claims and claim-number fencing in `store/job_queue.py` already make concurrent
   writers safe at the statement level. A relay would add an owner-down failure mode the database does

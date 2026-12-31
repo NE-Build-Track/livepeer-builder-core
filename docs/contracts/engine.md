@@ -1254,11 +1254,20 @@ runner with no `mode`, or one the engine does not know, takes jobs. `GET /v1/off
 
 These are the explicit decisions for ISS-02.
 
-- **No HA.** One engine process per database. Neither SQLite nor PostgreSQL implies multi-instance
-  scheduling. The async worker runs in that one process: a job's claim is a compare-and-set and every
-  later write checks the claim's number, so a worker that lost a job writes nothing more for it, but
-  there is no lease, so a second engine on the same database is not detected, and its start ends or
-  requeues the jobs the first one is running (tech debt T44).
+- **No HA, except the opt-in split of 30 December 2026.** One engine process per database. Neither
+  SQLite nor PostgreSQL implies multi-instance scheduling. The async worker runs in that one process: a
+  job's claim is a compare-and-set and every later write checks the claim's number, so a worker that lost
+  a job writes nothing more for it, but there is no lease, so a second engine on the same database is not
+  detected, and its start ends or requeues the jobs the first one is running (tech debt T44). This prior
+  no-HA decision is **amended**: an HA-style multi-process topology — one work-owning process per database
+  (`LPB_OWNS_WORK=true`, the default, which keeps the behaviour above unchanged) plus any number of
+  stateless serving replicas over the same PostgreSQL database — is now an accepted design path. A replica
+  serves HTTP, immediate, streamed and async-submitted jobs through the same statement-level-safe
+  conditional writes the owner uses; the owner keeps job claims, cost sync, retention purge, session
+  watchers and restart recovery; a replica's session routes answer 501. No election, no schema change;
+  the design is [2026-12-30-serving-replicas.md](../design-docs/2026-12-30-serving-replicas.md). Mike's
+  formal sign-off as the upstream stakeholder is still requested, but no-HA is no longer treated as a hard
+  blocker for this topology.
 - **No exactly-once.** At most one job per `operation_ref` reaches a runner (a job that never did may
   be dispatched again, see [idempotency](#idempotency)). Paid-but-unknown is `uncertain`;
   the engine never retries it automatically.

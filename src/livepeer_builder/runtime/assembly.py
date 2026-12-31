@@ -381,7 +381,11 @@ def assemble(settings: EngineSettings, parts: EngineParts) -> EngineServices:
         parts.store, dispatcher, parts.transport, parts.policy, admission, parts.clock, stream_limits, worker,
         redaction,
     )  # fmt: skip
-    session_service = built_sessions(settings, parts, dispatcher, runs_jobs, redaction)
+    # A serving replica (LPB_OWNS_WORK=false) holds no session: a watcher, an idle clock and an in-flight
+    # count live in one process, so the open session belongs to the engine that opened it. The placeholder
+    # answers its session routes as it answers a clearinghouse's: permission first, then a loud 501.
+    owns_work = runs_jobs and settings.owns_work
+    session_service = built_sessions(settings, parts, dispatcher, owns_work, redaction)
     # Cost sync attributes the provider's usage to this engine's jobs: an engine that runs none has no
     # worker. A tenant's usage route reads the provider itself (TenantUsage, above).
     source = parts.usage_source if runs_jobs else None

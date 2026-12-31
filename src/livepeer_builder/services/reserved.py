@@ -45,7 +45,8 @@ class ReservedEventFeed:
             "the events feed",
             "M4",
             "ISS-46",
-            unavailable="it runs no jobs, or its supplied store keeps no event log",
+            unavailable="it runs no jobs, it serves beside an owning engine (LPB_OWNS_WORK=false), or "
+            "its supplied store keeps no event log",
         )
 
 
@@ -105,5 +106,6 @@ class ReservedSessions:
             "persistent sessions",
             "M4",
             "ISS-27",
-            unavailable="it runs no jobs, or its supplied transport or store cannot hold a session",
+            unavailable="it runs no jobs, it serves beside an owning engine (LPB_OWNS_WORK=false), or "
+            "its supplied transport or store cannot hold a session",
         )
